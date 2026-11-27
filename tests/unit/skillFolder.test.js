@@ -211,6 +211,28 @@ describe('skill folder', () => {
       expect(trash.calls).toEqual([]);
    });
 
+   it('recycles an unlisted skill whole, a junction inside it included, and leaves the link target intact',
+      async () => {
+         const { root, dir, lines, log } = setup();
+         /** @type {string} The folder outside the skill folder that the junction points to. */
+         const outside = path.join(root, 'outside');
+         fs.mkdirSync(outside);
+         fs.writeFileSync(path.join(outside, 'keep.md'), 'K');
+         fs.mkdirSync(path.join(dir, 'held__s'), { recursive: true });
+         fs.writeFileSync(path.join(dir, 'held__s', 'SKILL.md'), 'S');
+         fs.symlinkSync(outside, path.join(dir, 'held__s', 'refs'), 'junction');
+         /** @type {import('../../server/skillFolder.ts').SkillFolder} A folder on the real recycle bin. */
+         const real = createSkillFolder(PORT, {
+            root,
+            log,
+         });
+         expect(await real.sync([])).toBe(true);
+         expect(fs.readdirSync(dir)).toEqual([]);
+         expect(fs.readdirSync(outside)).toEqual(['keep.md']);
+         expect(fs.readFileSync(path.join(outside, 'keep.md'), 'utf8')).toBe('K');
+         expect(lines).toEqual([]);
+      });
+
    it('logs a failed recycle and goes on', async () => {
       const { root, dir, lines, log } = setup();
       const failing = createSkillFolder(PORT, {
