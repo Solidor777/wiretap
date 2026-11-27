@@ -281,6 +281,25 @@ describe('guardWrite: Setting documents', () => {
       }
    });
 
+   it('refuses a tool write to the skill decisions setting with the gate open', () => {
+      stored.allowSettingWrites = true;
+      for (const target of [
+         { key: 'wiretap.skillDecisions' },
+         {
+            namespace: 'wiretap',
+            key: 'skillDecisions',
+         },
+      ]) {
+         const error = refusal({
+            documentName: 'Setting',
+            values: [{ value: '[]' }],
+            settingTargets: [target],
+         });
+         expect(error?.code, JSON.stringify(target)).toBe(GATE_DENIED);
+         expect(error.message).toContain('Wiretap settings');
+      }
+   });
+
    it('refuses a wiretap key when only one of several targets names it', () => {
       stored.allowSettingWrites = true;
       const error = refusal({
