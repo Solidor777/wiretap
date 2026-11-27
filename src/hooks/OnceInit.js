@@ -2,6 +2,7 @@ import { bridgeState, reidentifyBridge } from '~/bridge/foundryBridge.js';
 import WiretapSidebarTab from '~/apps/WiretapSidebarTab.js';
 import { registerGateSettings } from '~/settings/gates.js';
 import { registerBridgeSettings } from '~/settings/bridgeSettings.js';
+import { registerSkillReviewMenu } from '~/settings/skillReviewMenu.js';
 import { registerTerminalSettings } from '~/settings/terminalSettings.js';
 import { registerSheetQueries } from '~/bridge/sheetQuery.js';
 import { TERMINAL_THEME_CHOICES, terminalTheme } from '~/components/terminalThemes.svelte.js';
@@ -103,6 +104,9 @@ export default function onceInit() {
 
    // The bridge settings the sidecar acts on: the GM-only world setting naming the backup folder.
    registerBridgeSettings();
+
+   // The GM-only settings menu whose button opens the window where the GM allows or blocks risky plugin skills.
+   registerSkillReviewMenu();
 
    // The sheet user queries, on every client: a player's client must be able to receive them. Each handler refuses a
    // sender who is not a GM.
