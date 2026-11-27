@@ -50,7 +50,9 @@
    }));
 
    /**
-    * Store the GM's choice for one skill's exact version, then show the stored decisions.
+    * Store the GM's choice for one skill's exact version, then show the stored decisions. The new list is built from
+    * the decisions stored at click time, not this window's copy, so a decision another window or GM stored since this
+    * window last read is kept.
     * @param {ReviewRow} row - The row whose button was clicked.
     * @param {'allow' | 'block'} choice - The button the GM clicked.
     * @returns {Promise<void>} Resolves once the decisions are stored and read back.
@@ -58,7 +60,7 @@
    async function decide(row, choice) {
       writing = true;
       try {
-         await write(withDecision(decisions, row.name, row.sha256, choice));
+         await write(withDecision(read(), row.name, row.sha256, choice));
          decisions = read();
       } finally {
          writing = false;
