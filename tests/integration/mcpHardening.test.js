@@ -429,6 +429,7 @@ describe('MCP HTTP hardening and session robustness', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          await expect(human.client.listTools()).rejects.toThrow();
@@ -536,6 +537,7 @@ describe('MCP HTTP hardening and session robustness', () => {
             'late_tool',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -577,8 +579,8 @@ describe('MCP HTTP hardening and session robustness', () => {
             notified += 1;
          });
          const before = await harness.toolNames(client);
-         // The registry tools plus `read_handle` and the four backup tools.
-         expect(before).toHaveLength(count + 5);
+         // The registry tools plus `read_handle`, `read_skill` and the four backup tools.
+         expect(before).toHaveLength(count + 6);
          // The session was built and then held, so the bridge has been asked twice; the change below asks once more.
          expect(asked).toBe(2);
          const register = vi.spyOn(McpServer.prototype, 'registerTool');
