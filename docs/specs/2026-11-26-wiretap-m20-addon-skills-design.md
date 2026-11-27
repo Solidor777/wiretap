@@ -135,9 +135,14 @@ this, so a skill with any of these powers needs the GM's explicit choice.
 - **Where the GM sees it:** a review window (ApplicationV2 with Svelte) listing every held skill with its module, name,
   reasons and Allow / Block buttons, and the current decisions so they can be changed. A notice at GM startup says how
   many add-on skills need review and opens it; a button in Wiretap's settings (a settings menu) opens it too.
-- **Where it is judged:** the GM client detects the powers and sends each skill's reasons and hash; the sidecar
-  re-detects them (it is the trust boundary) and holds any risky skill whose hash the endpoint's decisions do not
-  allow. The decisions travel with the gate snapshot.
+- **Where it is judged:** the GM client sends the raw skill files only. The sidecar detects the powers and the hash
+  itself (it is the trust boundary) and holds any risky skill whose hash the endpoint's decisions do not allow; the
+  review window computes the same reasons and hash locally to show them. The decisions travel with the bridge
+  settings that accompany the gate snapshot.
+- **Which skills the window shows:** every risky add-on skill of an active module, whether or not the module is in
+  `allowedPluginModules` yet, so the GM can decide early.
+- **Known limit (stated in the README):** any active module's browser code runs with GM authority and can write the
+  decisions setting itself. The review protects against skill text, not against module code the GM chose to enable.
 - **`@` file references (owner ruling: a stated limit):** a skill can name files with `@`; how Claude Code attaches
   them for local skills is not described on the skills page (Unverified). The README states it as a known limit; no
   rule is built.
