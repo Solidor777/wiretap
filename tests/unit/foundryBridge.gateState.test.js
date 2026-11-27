@@ -272,7 +272,10 @@ describe('createFoundryBridge gate state', () => {
             ...closedGateState(),
             allowUserWrites: true,
          },
-         settings: { backupFolder: 'C:/backups' },
+         settings: {
+            backupFolder: 'C:/backups',
+            skillDecisions: [],
+         },
       });
       fake.fire(BRIDGE_GATE_STATE, { gateState: {} }, () => undefined);
       expect(bridge.snapshot().settings).toEqual(defaultBridgeSettings());

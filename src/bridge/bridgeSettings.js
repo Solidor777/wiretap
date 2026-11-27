@@ -49,8 +49,9 @@ function noticeUnusableFolder(folder) {
 }
 
 /**
- * Read the bridge settings from this client's world settings into a sanitized snapshot for the sidecar. A Backup
- * folder value the sanitizer treats as unset is logged (see `noticeUnusableFolder`).
+ * Read the bridge settings (the Backup folder and the skill decisions) from this client's world settings into a
+ * sanitized snapshot for the sidecar. A Backup folder value the sanitizer treats as unset is logged (see
+ * `noticeUnusableFolder`).
  * @returns {import('$shared/bridgeSettings.js').BridgeSettings} A fresh, complete settings object; the defaults when
  * a read throws.
  */
@@ -58,8 +59,13 @@ export function readBridgeSettings() {
    try {
       /** @type {unknown} The stored Backup folder value. */
       const folder = game.settings.get('wiretap', 'backupFolder');
+      /** @type {unknown} The stored skill decisions. */
+      const skillDecisions = game.settings.get('wiretap', 'skillDecisions');
       noticeUnusableFolder(folder);
-      return sanitizeBridgeSettings({ backupFolder: folder });
+      return sanitizeBridgeSettings({
+         backupFolder: folder,
+         skillDecisions,
+      });
    } catch {
       return defaultBridgeSettings();
    }

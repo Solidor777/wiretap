@@ -1944,7 +1944,10 @@ describe('createEndpointRegistry settings', () => {
          's1',
          validateIdentify(identify({ settings: { backupFolder: 'C:/backups', extra: 1 } })).identity,
       );
-      expect(registry.get('s1').settings).toEqual({ backupFolder: 'C:/backups' });
+      expect(registry.get('s1').settings).toEqual({
+         backupFolder: 'C:/backups',
+         skillDecisions: [],
+      });
       add(registry, 's2', 'human');
       expect(registry.get('s2').settings).toEqual(defaultBridgeSettings());
       for (const settings of ['C:/backups', 5, null, { backupFolder: 7 }, { backupFolder: 'a\u0000b' }]) {
