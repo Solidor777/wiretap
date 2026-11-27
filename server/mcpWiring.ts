@@ -101,13 +101,20 @@ export function isSafeConfigPath(configPath: string, platform: NodeJS.Platform =
 }
 
 /**
- * Append `--mcp-config "<configPath>"` to a command line. The path is double-quoted so a path containing
- * spaces survives the verbatim Windows command line built by `resolveSpawn` and the POSIX `sh -c` string. Performs no
- * checks: the caller must have received `wire` from `planMcpWiring` and a true `isSafeConfigPath`.
+ * Append `--mcp-config "<configPath>"` to a command line, followed by `--add-dir "<addDir>"` when an add-dir path
+ * is given. Each path is double-quoted so a path containing spaces survives the verbatim Windows command line built by
+ * `resolveSpawn` and the POSIX `sh -c` string. Performs no checks: the caller must have received `wire` from
+ * `planMcpWiring` and a true `isSafeConfigPath` for each path.
  * @param {string} command - The allowlisted `claude` command line.
  * @param {string} configPath - The absolute, safely quotable path of the MCP config file.
+ * @param {string} [addDir] - The absolute, safely quotable skill folder path passed to `--add-dir`.
  * @returns {string} The command line to spawn.
  */
-export function wireMcpConfig(command: string, configPath: string): string {
-   return `${command.trim()} --mcp-config "${configPath}"`;
+export function wireMcpConfig(command: string, configPath: string, addDir?: string): string {
+   // The command line with the MCP config wired in.
+   const wired: string = `${command.trim()} --mcp-config "${configPath}"`;
+   if (addDir === undefined) {
+      return wired;
+   }
+   return `${wired} --add-dir "${addDir}"`;
 }
