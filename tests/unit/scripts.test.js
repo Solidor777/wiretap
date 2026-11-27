@@ -55,6 +55,7 @@ describe('script constants', () => {
       expect(SCRIPT_API_VERSION).toBe(1);
       expect(RESERVED_SCRIPT_NAMES).toEqual([
          'read_handle',
+         'read_skill',
          'backup_documents',
          'list_backups',
          'restore_backup',

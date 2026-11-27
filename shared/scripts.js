@@ -148,6 +148,7 @@ export const SCRIPT_REQUIRES = Object.freeze([
  */
 export const RESERVED_SCRIPT_NAMES = Object.freeze([
    'read_handle',
+   'read_skill',
    'backup_documents',
    'list_backups',
    'restore_backup',

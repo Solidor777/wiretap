@@ -3,8 +3,8 @@ name: wiretap
 description: Use when working with the live Foundry VTT world through the Wiretap MCP server (tools named mcp__wiretap__*), for example reading, creating, updating, replacing or deleting documents, copying documents by uuid, backing up or restoring documents, opening or closing sheets, rolling dice or drawing from a table, running a macro, creating or deleting a compendium pack, or reading a large stored result.
 ---
 # Wiretap: Foundry VTT tools
-Wiretap acts on the live Foundry world through MCP tools that work via a connected GM's browser. With none connected, a
-call fails with `NO_ENDPOINT`, naming what to start. An undeclared argument (a misspelled `dryrun`) is refused.
+Wiretap acts on the live Foundry world via a connected GM's browser; with none, a call fails with `NO_ENDPOINT`,
+naming what to start. Undeclared arguments are refused. `mcp__wiretap__read_skill` lists and reads the add-on guides.
 - **Read a document.** `mcp__wiretap__get_document` with `uuid`, or `documentName` and `id` (plus `parentUuid` if
 embedded, `pack` if in a compendium). The default is a compact view (name, type, `version`, key fields, embedded `[id,
 name, type]` rows; `cut: true`: data left out, not just a name shortened with "…"); `paths` (like `items.*.name`, keyed
