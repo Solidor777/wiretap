@@ -31,6 +31,7 @@ import {
 import { createLogThrottle } from './logThrottle.ts';
 import { describeCause } from './logText.ts';
 import { sanitizeRegistry, type RegistryOutcome, type RegistryTool } from './toolRegistry.ts';
+import type { RegistrySkill } from './skillRegistry.ts';
 
 // Milliseconds to wait for a Foundry client to ack a liveness ping before the endpoint counts as unresponsive: a 1 s
 // ping on loopback is far above normal event-loop latency yet keeps a timed-out caller's wait to at most the call's
@@ -201,15 +202,18 @@ export interface FoundryBridgeOptions {
  * op name and params.
  * @param {FoundryBridgeOptions} [options] - Injectable logger and clock.
  * @returns {{ handleConnection: (socket: Socket) => void, invoke: Function, invokeTool: Function,
- *          gateState: Function, snapshot: Function, tools: Function, subscribe: Function, expectPieces: Function,
+ *          gateState: Function, snapshot: Function, tools: Function, skills: Function, subscribe: Function,
+ *          expectPieces: Function,
  *          sendPiece: Function, dispose: () => void }} The bridge with a per-socket connection handler, the router's
  *          `invoke(op, params, options?)`, the router's `invokeTool(name, args, { endpoint?, listed })` (a registry
  *          tool call that resolves the tool by name on the picked endpoint), the router's `gateState({ endpoint? })`
  *          (a copy of the risk-gate snapshot of the endpoint such a call would reach, every gate closed when none is
  *          eligible; never part of a tool result), the router's `snapshot({ endpoint? })` (copies of that endpoint's
  *          socket id, gate snapshot and settings, or undefined), the router's `tools({ endpoint? })` (the registered
- *          tools of that endpoint), `subscribe` (listener for endpoint-set, health and tool changes; returns its
- *          unsubscribe function), `expectPieces` (routes one socket's backup pieces of one requestId to a sink),
+ *          tools of that endpoint), the router's `skills({ endpoint? })` (that endpoint's skills the module gate and
+ *          its skill decisions let through), `subscribe` (listener for endpoint-set, health, tool, skill, allowed
+ *          module and skill decision changes; returns its unsubscribe function), `expectPieces` (routes one socket's
+ *          backup pieces of one requestId to a sink),
  *          `sendPiece` (sends one restore piece and awaits its ack), and `dispose`, which stops every endpoint health
  *          probe.
  */
@@ -220,6 +224,7 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    gateState: (options?: InvokeOptions) => GateState;
    snapshot: Router['snapshot'];
    tools: (options?: InvokeOptions) => RegistryTool[];
+   skills: (options?: InvokeOptions) => RegistrySkill[];
    subscribe: (listener: () => void) => () => void;
    expectPieces: (socketId: string, requestId: string, sink: PieceSink) => () => void;
    sendPiece: (socketId: string, piece: OutgoingPiece, timeoutMs: number) => Promise<void>;
@@ -367,10 +372,11 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    }
 
    /**
-    * Apply a `bridge:registry` payload (`{ apiVersion, scripts }`) to a registered endpoint and ack the outcome. A
-    * payload that is not a registry object of the current api version, or one whose processing throws, clears the
-    * endpoint's tools (fail closed), acks OP_FAILED and writes a throttled log line naming the endpoint socket and
-    * saying its tools were cleared.
+    * Apply a `bridge:registry` payload (`{ apiVersion, scripts, skills }`) to a registered endpoint and ack the
+    * outcome with the accepted and refused counts of the scripts and of the skills. A payload that is not a registry
+    * object of the current api version, or one whose processing throws, clears the endpoint's tools and skills (fail
+    * closed), acks OP_FAILED and writes a throttled log line naming the endpoint socket and saying its tools and
+    * skills were cleared.
     * @param {Socket} socket - The sending socket.
     * @param {unknown} payload - The untrusted payload.
     * @param {unknown} ack - The ack callback, if any.
@@ -392,9 +398,10 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
          const outcome: RegistryOutcome = sanitizeRegistry(payload, logRegistryLine);
          if (!outcome.ok) {
             registry.setTools(socket.id, []);
+            registry.setSkills(socket.id, []);
             logRegistryLine(
                `Wiretap sidecar | registry payload from ${socket.id} refused: ${outcome.reason}; `
-                  + 'its tools were cleared',
+                  + 'its tools and skills were cleared',
             );
             reply(ack, {
                ok: false,
@@ -406,21 +413,26 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
             return;
          }
          registry.setTools(socket.id, outcome.tools);
+         registry.setSkills(socket.id, outcome.skills);
          reply(ack, {
             ok: true,
             accepted: outcome.tools.length,
             refused: outcome.refused,
+            skillsAccepted: outcome.skills.length,
+            skillsRefused: outcome.skillsRefused,
          });
       } catch (cause) {
          registry.setTools(socket.id, []);
+         registry.setSkills(socket.id, []);
          logRegistryLine(
-            `Wiretap sidecar | registry from ${socket.id} failed: ${describeCause(cause)}; its tools were cleared`,
+            `Wiretap sidecar | registry from ${socket.id} failed: ${describeCause(cause)}; `
+               + 'its tools and skills were cleared',
          );
          reply(ack, {
             ok: false,
             error: {
                code: OP_FAILED,
-               message: 'The registry could not be applied; the endpoint has no tools.',
+               message: 'The registry could not be applied; the endpoint has no tools or skills.',
             },
          });
       }
@@ -722,6 +734,8 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       snapshot: router.snapshot,
 
       tools: router.tools,
+
+      skills: router.skills,
 
       subscribe: registry.subscribe,
 

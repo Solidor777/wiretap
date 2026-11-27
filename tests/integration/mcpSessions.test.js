@@ -448,6 +448,8 @@ describe('stateful MCP sessions', () => {
             ok: true,
             accepted: 1,
             refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
          await expect.poll(notifications, { timeout: 1000 }).toBe(1);
          expect(await toolNames(client)).toEqual([
@@ -693,6 +695,8 @@ describe('stateful MCP sessions', () => {
             ok: true,
             accepted: 1,
             refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
          await expect
             .poll(() => toolNames(client).then((list) => list.includes('fine_tool')), { timeout: 1000 })
@@ -724,6 +728,8 @@ describe('stateful MCP sessions', () => {
             ok: true,
             accepted: 40,
             refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
          const { client } = await connectClient();
          expect(await toolNames(client)).toHaveLength(40 + RESERVED_SCRIPT_NAMES.length);
