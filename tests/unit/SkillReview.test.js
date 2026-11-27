@@ -117,6 +117,43 @@ describe('SkillReview.svelte', () => {
       expect(document.querySelector('[data-skill]')).toBeNull();
    });
 
+   it('keeps a decision another window stored since this window opened', async () => {
+      const skills = createSkillRegistry();
+      skills.register(risky('a'), 'plugin');
+      skills.register(risky('b'), 'plugin');
+      /** @type {object[]} The decisions both windows share. */
+      let stored = [];
+      /** @type {object} The props both windows are rendered with. */
+      const props = {
+         skills,
+         read: () => stored,
+         write: async (next) => {
+            stored = next;
+         },
+      };
+      const first = render(SkillReview, { props }).container;
+      const second = render(SkillReview, { props }).container;
+      const firstRow = first.querySelector('[data-skill="my-mod__a"]');
+      await fireEvent.click(within(firstRow).getByRole('button', { name: 'WIRETAP.SkillReview.Block' }));
+      await tick();
+      const secondRow = second.querySelector('[data-skill="my-mod__b"]');
+      await fireEvent.click(within(secondRow).getByRole('button', { name: 'WIRETAP.SkillReview.Allow' }));
+      await tick();
+      expect(stored).toEqual(expect.arrayContaining([
+         {
+            name: 'my-mod__a',
+            sha256: sha(risky('a')),
+            decision: 'block',
+         },
+         {
+            name: 'my-mod__b',
+            sha256: sha(risky('b')),
+            decision: 'allow',
+         },
+      ]));
+      expect(stored).toHaveLength(2);
+   });
+
    it('renders a snippet as text, not markup', () => {
       renderReview([risky('a', '<img src=x onerror=alert(1)>')]);
       const item = row('my-mod__a');
