@@ -58,7 +58,7 @@ Execution method: parallel
 
 ## Buddy-check directives
 
-- Plan buddy check: accepted by the owner 2026-11-26; runs on this revised plan before any code task
+- Plan buddy check: done 2026-11-26, findings folded in (agreed findings: C:/Users/emper/.claude/work/m20-plan-buddy/agreed.md)
 - Flagged tasks: Tasks 2, 3, 4, 5, 6, 9, 10, 11 — buddy check replaces the task review
 - Unflagged tasks showing risk signals: ask
 
@@ -119,9 +119,13 @@ Every task's requirements include each line below.
   capped; a long result becomes a handle through the result enforcer.
 - **Trust.** Loopback only. A skill is instructions to the agent: allowing a module gives its plain skills the same
   trust as its tools. A skill from a module the GM has not allowed never reaches disk or the tool. A risky plugin skill
-  (a shell-command line, frontmatter `allowed-tools` or `hooks`) reaches disk or the tool only while the decisions of
-  the endpoint it is listed from hold `allow` for its exact sha256; the sidecar detects the powers itself. Shipped
-  skills are not checked (Wiretap writes them).
+  (a shell-command line, frontmatter `allowed-tools` or `hooks`, or frontmatter YAML syntax that could hide them)
+  reaches disk or the tool only while the decisions of the endpoint it is listed from hold `allow` for its exact
+  sha256; the sidecar detects the powers itself. A shipped-route entry (one with no `moduleId`) is not held. The hold
+  does not defend against a local process that claims a GM endpoint: it can send its own gate and decisions, and
+  replace the shipped `wiretap` skill's text. An active module's browser code runs with GM authority: it can write the
+  decisions setting, and it can also connect to the sidecar itself and push entries, including a replacement for the
+  shipped `wiretap` skill's text.
 - **Names and values pinned by this plan** (used across tasks; do not rename):
   - Registered skill name: `<moduleId>__<name>` (plugin) or a shipped name; it is the folder name on disk and the
     frontmatter `name` Wiretap writes.
@@ -129,9 +133,9 @@ Every task's requirements include each line below.
     `{ path: string, text: string }`; `files[0].path` is `'SKILL.md'`; paths are relative to the skill folder.
   - Folder: `<root>/.wiretap/skills-<mcpPort>` is the `--add-dir` path; skills live in its `.claude/skills/<name>/`.
   - Tool: `read_skill`.
-  - Powers: `SkillPower` = `{ kind, line, reason, snippet }` (`kind` is `'shell' | 'allowed-tools' | 'hooks'`, `line`
-    a number, the others strings); `inspectSkill(files)` returns `{ powers: SkillPower[], sha256: string }`
-    (`shared/skills.js`).
+  - Powers: `SkillPower` = `{ kind, line, reason, snippet }` (`kind` is `'shell' | 'allowed-tools' | 'hooks' |
+    'yaml'`, `line` a number, the others strings); `inspectSkill(files)` returns `{ powers: SkillPower[], sha256:
+    string }` (`shared/skills.js`).
   - Decisions: the world setting `wiretap.skillDecisions` (`restricted: true`, `config: false`, `type: Array`, default
     `[]`) holds `SkillDecision` = `{ name: string, sha256: string, decision: 'allow' | 'block' }`; `BridgeSettings` =
     `{ backupFolder: string, skillDecisions: SkillDecision[] }` (`shared/bridgeSettings.js`).
@@ -143,15 +147,18 @@ Every task's requirements include each line below.
 
 Each line's test is in the named task.
 
-1. **A held skill reaching disk or the tool:** a risky plugin skill whose module is allowed (a body line `` !`cmd` ``, a
-   fence opened with ```` ```! ```` or `~~~!`, or `allowed-tools` or `hooks` in a frontmatter line other than the
-   `name` and `description` lines, quoted, indented or behind a YAML merge key) is never on disk and never listed or
-   readable through `read_skill` until the endpoint's decisions hold `allow` for its exact sha256; Block, an allow for
-   another hash and a changed file hold it again, and a held skill already on disk is recycled at the next sync.
-   Tests: Task 3 (`detects every shell-line form in the body with its line and command`, `detects allowed-tools and
-   hooks however the key is written`), Task 6 (`holds a risky plugin skill until the endpoint allows its exact
-   version`), Task 13 (`holds a risky skill until the endpoint's decisions allow its exact version`), Task 15 (`holds
-   the risky fixture skill until the GM allows it in the review window, and holds it again once it changes`).
+1. **A held skill reaching disk or the tool:** a risky plugin skill whose module is allowed (a `SKILL.md` line,
+   frontmatter included, holding `` !`cmd` `` or opening a fence of three or more backticks or tildes with `!`;
+   `allowed-tools` or `hooks` in a frontmatter line other than the `name` line, quoted, indented or behind a YAML
+   merge key; or frontmatter YAML that can hide those keys: a backslash escape, an anchor, alias or other indicator
+   opening the `name` or `description` value, a `?` key line, an alias used as a key, a flow-mapping frontmatter) is
+   never on disk and never listed or readable through `read_skill` until the endpoint's decisions hold `allow` for its
+   exact sha256; Block, an allow for another hash and a changed file hold it again, and a held skill already on disk is
+   recycled at the next sync. Tests: Task 3 (`detects every shell-line form on any SKILL.md line with its line and
+   command`, `detects allowed-tools and hooks however the key is written`), Task 6 (`holds a risky plugin skill until
+   the endpoint allows its exact version`), Task 13 (`holds a risky skill until the endpoint's decisions allow its
+   exact version`), Task 15 (`holds the risky fixture skill until the GM allows it in the review window, and holds it
+   again once it changes`).
 2. **A skill file path that tries to leave its folder** (`../x.md`, `a/../b.md`, `/x.md`, `C:/x.md`, `a\\b.md`,
    `.claude-plugin/plugin.json`, a Windows device name such as `nul.md`): refused by both sides, and over real sockets
    nothing is written outside `<root>/.wiretap/skills-<port>/.claude/skills/<name>/`. Tests: Task 2
@@ -216,23 +223,24 @@ task starts before the plan buddy check (see `## Buddy-check directives`) ends.
 | T3 power detection and hash | `shared/skills.js`, `tests/unit/skills.test.js` | none | T2 | G1 shared rules (buddy check) | on landing | yes |
 | T4 decisions setting | `shared/bridgeSettings.js`, `src/bridge/bridgeSettings.js`, `src/settings/bridgeSettings.js`, `tests/unit/bridgeSettings.test.js`, `tests/unit/bridgeSettings.client.test.js`, `tests/unit/writeGuard.test.js`, `tests/unit/foundryBridge.gatePush.test.js`, `tests/unit/backupTools.test.js`, `tests/unit/endpoints.test.js`, `tests/unit/foundryBridge.gateState.test.js`, `tests/unit/foundryBridge.identify.test.js` | none | T1 | G2 decisions setting (buddy check) | on landing | yes |
 | T5 sidecar skill sanitizing | `server/skillRegistry.ts`, `server/toolRegistry.ts`, `shared/scripts.js` (payload parser), `tests/unit/skillSanitize.test.js`, `tests/unit/toolRegistry.test.js`, `tests/unit/scripts.test.js`, `tests/unit/scriptFixtures.js`, `tests/unit/schemaStrict.test.js` | none | T3 | G3 sidecar registry (buddy check) | on landing | yes |
-| T6 endpoint skills, decisions judgment, ack | `server/endpoints.ts`, `server/foundryBridge.ts`, `shared/protocol.js`, `tests/unit/endpoints.test.js`, `tests/unit/foundryBridge.registry.test.js` | none | T4, T5 | G3 sidecar registry (buddy check) | on landing | yes |
+| T6 endpoint skills, decisions judgment, ack | `server/endpoints.ts`, `server/foundryBridge.ts`, `shared/protocol.js`, `tests/unit/endpoints.test.js`, `tests/unit/foundryBridge.registry.test.js`, `tests/integration/mcpSessions.test.js`, `tests/integration/scriptRegistry.test.js` | none | T4, T5 | G3 sidecar registry (buddy check) | on landing | yes |
 | T7 client skill registry and API | `src/bridge/skillRegistry.js`, `src/bridge/skillFiles.js`, `src/bridge/shippedSkills.js`, `src/bridge/pluginApi.js`, `src/hooks/OnceReady.js`, `lang/en.json`, `tests/unit/skillRegistry.client.test.js`, `tests/unit/skillFiles.test.js`, `tests/unit/shippedSkills.test.js`, `tests/unit/pluginApi.test.js`, `tests/unit/OnceReady.test.js`, `tests/unit/gateSettings.test.js` | none | T5 | G4 client registry and push | on landing | yes |
 | T8 client registry push | `src/bridge/scripts/registryPayload.js`, `src/bridge/foundryBridge.js`, `tests/unit/registryPayload.test.js`, `tests/unit/foundryBridge.scripts.test.js` | none | T7 | G4 client registry and push | on landing | no |
 | T9 review window, menu and notice | `src/bridge/skillReview.js`, `src/bridge/skillReviewNotice.js`, `src/apps/SkillReviewApp.js`, `src/components/SkillReview.svelte`, `src/settings/skillReviewMenu.js`, `src/hooks/OnceInit.js`, `src/hooks/OnceReady.js`, `lang/en.json`, `tests/unit/skillReview.test.js`, `tests/unit/SkillReview.test.js`, `tests/unit/skillReviewNotice.test.js`, `tests/unit/OnceInit.test.js`, `tests/unit/OnceReady.test.js` | none | T3, T4, T7 | G5 review window (buddy check) | on landing | yes |
 | T10 skill folder writer and mirror | `server/skillFolder.ts`, `tests/unit/skillFolder.test.js`, `tests/unit/noPermanentDelete.test.js` | none | T5 | G6 skill files and launch (buddy check) | on landing | yes |
 | T11 launch wiring and composition | `server/mcpWiring.ts`, `server/terminal.ts`, `server/server.ts`, `tests/unit/mcpWiring.test.js`, `tests/unit/sidecarPty.test.js`, `tests/integration/serverModes.test.js`, `tests/integration/serverDispose.test.js` | none | T6, T10 | G6 skill files and launch (buddy check) | on landing | yes |
-| T12 read_skill tool | `server/skillTool.ts`, `server/mcp.ts`, `shared/scripts.js` (`RESERVED_SCRIPT_NAMES`), `skills/wiretap/SKILL.md`, `tests/unit/skillTool.test.js`, `tests/unit/scripts.test.js`, `tests/unit/contextBudget.test.js`, `tests/unit/contextBudgetHarness.js` | none | T6 | G7 skill tool | on landing | no |
+| T12 read_skill tool | `server/skillTool.ts`, `server/mcp.ts`, `shared/scripts.js` (`RESERVED_SCRIPT_NAMES`), `skills/wiretap/SKILL.md`, `tests/unit/skillTool.test.js`, `tests/unit/scripts.test.js`, `tests/unit/contextBudget.test.js`, `tests/unit/contextBudgetHarness.js`, `tests/integration/mcpSessions.test.js`, `tests/integration/scriptRegistry.test.js`, `tests/integration/mcpHardening.test.js`, `tests/integration/readTools.test.js` | none | T6 | G7 skill tool | on landing | no |
 | T13 integration over real sockets | `tests/integration/addonSkills.test.js`, `tests/integration/mcpHarness.js` | none | T11, T12 | G8 end to end | on landing | no |
 | T14 example add-on | `examples/spell-text-plugin/index.js`, `tests/unit/examplePlugin.test.js` | none | T7 | G9 example | phase end | no |
 | T15 e2e fixture and spec | `tests/e2e/plugin-fixture/index.js`, `tests/e2e/plugin-fixture/skills/**`, `tests/e2e/pluginFixtureInstall.js`, `tests/unit/pluginFixtureInstall.test.js`, `tests/e2e/ports.js`, `tests/e2e/gates.js`, `tests/e2e/addonSkills.spec.js`; outside the repo `Data/modules/wiretap-e2e-plugin/` (the install) | R1, R2, R3 | T8, T9, T11, T12 | G8 end to end | on landing | yes |
 | T16 docs, skills, graph | `docs/PLAN.md`, `docs/PROGRESS.md`, `README.md`, `docs/README.md`, `.claude/CLAUDE.md` (skills table), `docs/TODO.md`, `docs/OPEN_BUGS.md`, `docs/POST_WORK_FINDINGS.md` (when an anomaly is found); outside the repo `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/**`; `graphify-out/` | none | T2-T15 | G10 docs | phase end | no |
 
 Ordering notes: `shared/skills.js` and `tests/unit/skills.test.js` are written by T2 then T3; `shared/scripts.js` and
-`tests/unit/scripts.test.js` by T5 then T12; `tests/unit/endpoints.test.js` by T4 then T6; `src/hooks/OnceReady.js`,
-`tests/unit/OnceReady.test.js` and `lang/en.json` by T7 then T9. Each pair is ordered by its Waits on column. No other
-file is written by two tasks. Between T5 landing and T8 landing the sidecar refuses the client's old payload shape;
-nothing runs the two together until T15.
+`tests/unit/scripts.test.js` by T5 then T12; `tests/unit/endpoints.test.js` by T4 then T6;
+`tests/integration/mcpSessions.test.js` and `tests/integration/scriptRegistry.test.js` by T6 then T12;
+`src/hooks/OnceReady.js`, `tests/unit/OnceReady.test.js` and `lang/en.json` by T7 then T9. Each pair is ordered by its
+Waits on column. No other file is written by two tasks. Between T5 landing and T8 landing the sidecar refuses the
+client's old payload shape; nothing runs the two together until T15.
 
 Waves: T2 and T4; then T3; then T5; then T6, T7 and T10; then T8, T9, T11, T12 and T14; then T13; then T15 (alone, it
 holds R1-R3); then T16. T7 waits on T5 because its tests use the `skillEntry` and `skillText` helpers T5 adds to
@@ -291,10 +299,15 @@ show here: the `--add-dir` path is `<scratch>/.wiretap/skills-31499` and skills 
 - [ ] **Step 6: Check (d), removed while running.** Recycle the second skill's folder with
   `trash "<scratch>/.wiretap/skills-31499/.claude/skills/M20-Probe_mod__second"` (forward slashes; then confirm with
   `Test-Path` that it is gone). Run `/skills`. Expected: `M20-Probe_mod__second` is no longer listed.
-- [ ] **Step 7: Record and decide.** Write the results file: date, Claude Code version, the exact commands, for each of
-  checks (a) to (d) what was seen (quote the `/skills` line and the answer), and the verdict. Every check passed: go on.
-  Any check failed: stop the whole run and take the results file to the owner; no code task starts.
-- [ ] **Step 8: Clean up and commit.** Exit `claude`, recycle the scratch folder with `trash` and confirm it is gone.
+- [ ] **Step 7: Check (e), optional and informational: an agent edit inside the folder.** In the same session, in the
+  default permission mode, ask "Append the line `Probe edit.` to the end of the M20-Probe_mod__first skill's
+  SKILL.md". Record whether Claude Code asks for permission before the edit and whether the edit is made. The result
+  stops nothing; it informs the README's known limit on agent edits in the skill folder.
+- [ ] **Step 8: Record and decide.** Write the results file: date, Claude Code version, the exact commands, for each of
+  checks (a) to (d), and (e) when it was run, what was seen (quote the `/skills` line and the answer), and the verdict.
+  The verdict rests on (a) to (d). Every one passed: go on. Any failed: stop the whole run and take the results file
+  to the owner; no code task starts.
+- [ ] **Step 9: Clean up and commit.** Exit `claude`, recycle the scratch folder with `trash` and confirm it is gone.
 
 ```bash
 git add docs/experiments/2026-11-26-m20-add-dir-results.md
@@ -320,7 +333,8 @@ no dependencies, own properties only, never throws).
   `isWellFormedDescription` (`shared/schemaValidate.js`: a non-empty string with no control characters); `utf8Bytes`
   (`shared/utf8.js`); `cleanForLog` (`shared/logText.js`).
 - Produces (all exported from `shared/skills.js`):
-  - Constants: `SKILL_FILE_NAME = 'SKILL.md'`; `SKILL_NAME_MAX_CHARS = 64`; `SHIPPED_SKILL_NAME_MAX_CHARS = 32`;
+  - Constants: `SKILL_FILE_NAME = 'SKILL.md'`; `SKILL_NAME_MAX_CHARS = 64`; `SHIPPED_SKILL_NAMES =
+    Object.freeze(['wiretap'])` (the skills Wiretap ships);
     `SKILL_FILES_MAX = 32`; `SKILL_FILE_MAX_BYTES = 262_144`; `SKILL_PATH_MAX_CHARS = 160`;
     `SKILL_PATH_SEGMENTS_MAX = 8`; `SKILL_DESCRIPTION_MAX_CHARS = 1536` (Claude Code truncates a skill's listed
     description at 1,536 characters; READ, https://code.claude.com/docs/en/skills.md, frontmatter reference).
@@ -347,8 +361,8 @@ no dependencies, own properties only, never throws).
   starts with a space or tab (a continuation), is not one line.
 - Plugin entry (an own `moduleId` that is not `undefined`): `moduleId` passes `isModuleId`; `name` is
   `${moduleId}__<short>` with `<short>` a non-empty `PLUGIN_NAME_PATTERN` string; `name` at most 64 characters.
-  Shipped entry (no own `moduleId`): `name` matches `/^[a-z][a-z0-9-]*$/` and is at most 32 characters (no `_`, so no
-  `__`: an entry without a `moduleId` cannot take a plugin name and escape the module gate).
+  Shipped entry (no own `moduleId`): `name` is exactly one of `SHIPPED_SKILL_NAMES` (none holds `_`, so an entry
+  without a `moduleId` cannot take a `__` plugin name and escape the module gate).
 - `files`: an array of 1 to 32 plain objects with own string `path` and `text`; every path safe; `files[0].path` is
   exactly `SKILL.md`; no path repeats an earlier one compared in lower case; no path is a folder of another (lower
   case `a` and `a/b.md`); every `text` at most 262,144 UTF-8 bytes; `files[0].text` passes `parseSkillFrontmatter`.
@@ -359,7 +373,8 @@ no dependencies, own properties only, never throws).
     (the same text the tool route uses).
   - `name must be <moduleId>__<skill>, where <skill> uses only A-Z, a-z, 0-9, _ and -`;
     `name is ${n} characters; a skill name may be at most 64`;
-    `a shipped skill name uses only a-z, 0-9 and -, starts with a letter and is at most 32 characters`.
+    `a shipped skill name must be one of: ${SHIPPED_SKILL_NAMES.join(', ')}` (today `a shipped skill name must be one
+    of: wiretap`).
   - `files must list 1 to 32 files, SKILL.md first`; `files[${i}] must be { path, text }`;
     `files[${i}].path "${path}" is not a safe relative path: 1 to 8 segments of A-Z, a-z, 0-9, ., _ and - joined by /,
     none starting or ending with ., at most 160 characters` (path cut to 64 bytes with `cleanForLog`);
@@ -442,9 +457,9 @@ it('refuses bad names and module ids with the pinned reasons', () => {
       .toBe('name is 65 characters; a skill name may be at most 64');
    expect(validateSkillEntry(entry({ moduleId: 'my.mod', name: 'my.mod__guide' })).reason).toBe('moduleId must be your '
       + "module's id from module.json: one or more of A-Z, a-z, 0-9, _ and - (no dots or spaces)");
-   for (const name of ['Wiretap', 'wire__tap', 'wire_tap', 'w'.repeat(33)]) {
-      expect(validateSkillEntry({ name, files: entry().files }).reason, name).toBe('a shipped skill name uses only '
-         + 'a-z, 0-9 and -, starts with a letter and is at most 32 characters');
+   for (const name of ['helper', 'con', 'Wiretap', 'wire__tap']) {
+      expect(validateSkillEntry({ name, files: entry().files }).reason, name)
+         .toBe('a shipped skill name must be one of: wiretap');
    }
 });
 
@@ -514,9 +529,9 @@ sibling `shared/scripts.js`).
 - Consumes: Task 2's `SkillFile`, `parseSkillFrontmatter`, and the `entry()` and `text()` test helpers; `utf8Bytes`
   (`shared/utf8.js`); `cleanForLog` (`shared/logText.js`).
 - Produces (exported from `shared/skills.js`):
-  - Typedefs: `SkillPowerKind = 'shell' | 'allowed-tools' | 'hooks'`; `SkillPower { kind: SkillPowerKind, line: number,
-    reason: string, snippet: string }` (`line` is 1-based in `SKILL.md`); `SkillInspection { powers: SkillPower[],
-    sha256: string }`.
+  - Typedefs: `SkillPowerKind = 'shell' | 'allowed-tools' | 'hooks' | 'yaml'`; `SkillPower { kind: SkillPowerKind,
+    line: number, reason: string, snippet: string }` (`line` is 1-based in `SKILL.md`); `SkillInspection { powers:
+    SkillPower[], sha256: string }`.
   - Constants: `SKILL_POWER_REASONS` (frozen record from kind to the exact reason below); `SKILL_SNIPPET_MAX_BYTES =
     120`.
   - `sha256Hex(text: string): string`: the SHA-256 of the UTF-8 bytes of `text` as 64 lowercase hex digits.
@@ -528,25 +543,35 @@ sibling `shared/scripts.js`).
   (READ, same page). Every file is hashed.
 - Lines split on `\n` with one trailing `\r` removed. The frontmatter is the lines after the first line (`---`) up to
   the next line that is exactly `---`; the body is every line after that one.
-- `shell`, judged on body lines only: a line matching `/(^|\s)!`/` (the inline form at line start or after
-  whitespace) or `/^\s*(```|~~~)!/` (a fence opened with `!`). The tilde fence counts because CommonMark treats it as
-  the same fence and the skills page does not say Claude Code ignores it (Inferred); a false hit only holds a skill for
-  the GM's choice. Snippet: for the inline form, the text after the first `` !` `` up to the next backtick on that
-  line (the rest of the line when there is none); for a fence, the first non-empty line after the opener, trimmed
-  (empty when there is none).
-- `allowed-tools` and `hooks`, judged on frontmatter lines other than the `name:` and `description:` lines
-  `parseSkillFrontmatter` read: a line holding the word with a line start or end, or a character outside
+- `shell`, judged on every line of `SKILL.md`, the frontmatter and its `---` lines included: a line matching
+  `/(^|\s)!`/` (the inline form at line start or after whitespace; per the skills page, `` KEY=!`cmd` ``, with `!`
+  after another character, stays literal text) or `/^\s*(`{3,}|~{3,})!/` (a fence of three or more backticks or
+  tildes opened with `!`). The tilde fence counts because CommonMark treats it as the same fence and the skills page
+  does not say Claude Code ignores it (Inferred); a false hit only holds a skill for the GM's choice. Snippet: for the
+  inline form, the text after the first `` !` `` up to the next backtick on that line (the rest of the line when
+  there is none); for a fence, the first non-empty line after the opener, trimmed (empty when there is none).
+- `allowed-tools` and `hooks`, judged on every frontmatter line except the `name:` line `parseSkillFrontmatter` read
+  (its `description:` line is judged): a line holding the word with a line start or end, or a character outside
   `[A-Za-z0-9_-]`, on each side (`/(^|[^A-Za-z0-9_-])(allowed-tools|hooks)(?=[^A-Za-z0-9_-]|$)/`). A word match, not a
-  key parse, so a quoted key, an indented key, a flow mapping and a YAML merge key (`<<: *anchor` pointing at a line
-  that holds the word) cannot hide the field from the subset parser; a false hit only holds a skill. Snippet: the line
-  trimmed, then each following frontmatter line that starts with a space, a tab or `-`, trimmed, joined with one
-  space. A line holding both words gives two powers, `allowed-tools` first.
+  key parse, so a quoted key, an indented key, a flow mapping, a YAML merge key (`<<: *anchor` pointing at a line
+  that holds the word) and an anchor on the `description:` line cannot hide the field from the subset parser; a false
+  hit only holds a skill. Snippet: the line trimmed, then each following frontmatter line that starts with a space, a
+  tab or `-`, trimmed, joined with one space. A line holding both words gives two powers, `allowed-tools` first.
+- `yaml`, judged on frontmatter lines: YAML the subset parser does not read, which can spell a key or point at one
+  the word match cannot see. A line gives one `yaml` power when any of these holds: (a) it is not the `name:` line
+  and holds a backslash (a double-quoted escape such as `"\x68ooks"` spells a key); (b) it is the `name:` or
+  `description:` line and its value, after the colon and trimmed, starts with `&`, `*`, `!`, `{`, `[`, `|`, `>`, `%`,
+  `@` or a backtick (an anchor, alias, tag, flow collection, block scalar or reserved indicator); (c) it matches
+  `/^\s*\?/` (an explicit key, which can span lines); (d) it holds an alias used as a key,
+  `/(^|[\s{,?])\*[^\s,[\]{}]+\s*:/`; (e) it is the first non-blank frontmatter line and, trimmed, starts with `{` (a
+  flow-mapping frontmatter). Snippet: the line trimmed. A false hit only holds a skill.
 - Every snippet is `cleanForLog(snippet, SKILL_SNIPPET_MAX_BYTES)` (control characters become spaces, cut to 120
-  UTF-8 bytes). `powers` is ordered by line, then as above.
+  UTF-8 bytes). `powers` is ordered by line, then `shell`, `allowed-tools`, `hooks`, `yaml` within a line.
 - Reasons, exact (`SKILL_POWER_REASONS`):
   - `shell`: `Runs a shell command on this computer when the skill loads`
   - `allowed-tools`: `Pre-approves tools, so the agent can use them without asking`
   - `hooks`: `Adds hooks that run commands for the rest of the session`
+  - `yaml`: `Uses YAML syntax Wiretap does not read, which can hide allowed-tools or hooks`
 - The hash is `sha256Hex` of the concatenation, for each file in order of `path` compared by code unit, of
   `${path}\u0000${utf8Bytes(text)}\u0000${text}`: the path, a NUL, the text's UTF-8 byte count in decimal, a NUL, the
   text. A safe path holds no NUL and the byte count frames the text, so two different file sets cannot give the same
@@ -594,18 +619,20 @@ it('finds no power in a plain skill', () => {
    expect(inspectSkill(entry().files).powers).toEqual([]);
 });
 
-it('detects every shell-line form in the body with its line and command', () => {
+it('detects every shell-line form on any SKILL.md line with its line and command', () => {
    const reason = 'Runs a shell command on this computer when the skill loads';
    expect(inspectSkill(body('!`git status`')).powers)
       .toEqual([{ kind: 'shell', line: 6, reason, snippet: 'git status' }]);
    expect(inspectSkill(body('Now: !`date`')).powers[0].snippet).toBe('date');
    expect(inspectSkill(body('```!', '  npm test  ', '```')).powers).toEqual([{ kind: 'shell', line: 6, reason,
       snippet: 'npm test' }]);
+   expect(inspectSkill(body('````!', 'ls', '````')).powers).toEqual([{ kind: 'shell', line: 6, reason,
+      snippet: 'ls' }]);
    expect(inspectSkill(body('~~~!', 'ls')).powers.map((p) => p.kind)).toEqual(['shell']);
    expect(inspectSkill(body('KEY=!`cmd`', 'Wow! `code`', '```js')).powers).toEqual([]);
    expect(inspectSkill([...body('ok'), { path: 'notes.md', text: '!`ls`\n' }]).powers).toEqual([]);
    expect(inspectSkill([{ path: 'SKILL.md', text: '---\nname: g\ndescription: d\nx: !`ls`\n---\nB\n' }]).powers)
-      .toEqual([]);
+      .toEqual([{ kind: 'shell', line: 4, reason, snippet: 'ls' }]);
 });
 
 it('detects allowed-tools and hooks however the key is written', () => {
@@ -620,8 +647,20 @@ it('detects allowed-tools and hooks however the key is written', () => {
    expect(inspectSkill(front('allowed-tools: Read # hooks')).powers.map((p) => p.kind))
       .toEqual(['allowed-tools', 'hooks']);
    expect(inspectSkill(front('meta: hookshot', 'my-hooks: 1', 'allowed-tools-x: 1')).powers).toEqual([]);
-   expect(inspectSkill([{ path: 'SKILL.md', text: '---\nname: hooks\ndescription: Uses hooks.\n---\nB\n' }]).powers)
-      .toEqual([]);
+   const kinds = (text) => inspectSkill([{ path: 'SKILL.md', text }]).powers.map((p) => [p.kind, p.line]);
+   expect(kinds('---\nname: hooks\ndescription: d\n---\nB\n')).toEqual([]);
+   expect(kinds('---\nname: g\ndescription: Uses hooks.\n---\nB\n')).toEqual([['hooks', 3]]);
+   const yaml = 'Uses YAML syntax Wiretap does not read, which can hide allowed-tools or hooks';
+   for (const line of ['"\\x68ooks": x', '"ho\\u006fks": x', '? h', '*h : x', 'meta: { *h : x }']) {
+      expect(inspectSkill(front(line)).powers, line).toEqual([{ kind: 'yaml', line: 4, reason: yaml, snippet: line }]);
+   }
+   expect(kinds('---\nname: g\ndescription: &h hooks\n*h : x\n---\nB\n')).toEqual([['hooks', 3], ['yaml', 3],
+      ['yaml', 4]]);
+   for (const value of ['!g', '*g', '&g g', '{g}', '[g]', '%g', '@g', '`g`']) {
+      expect(kinds(`---\nname: ${value}\ndescription: d\n---\nB\n`), value).toEqual([['yaml', 2]]);
+   }
+   expect(kinds('---\nname: g\ndescription: `d`\n---\nB\n')).toEqual([['yaml', 3]]);
+   expect(kinds('---\n{\nname: g,\ndescription: d,\nx: y\n}\n---\nB\n')).toEqual([['yaml', 2]]);
 });
 
 it('cuts a snippet to 120 bytes and turns control characters into spaces', () => {
@@ -921,6 +960,8 @@ filter), and reports the skill counts in the registry ack. Load
   `server/foundryBridge.ts` (`applyRegistry` and the returned bridge), `shared/protocol.js` (`BridgeRegistryAck` typedef
   only)
 - Test: `tests/unit/endpoints.test.js`, `tests/unit/foundryBridge.registry.test.js`
+- Modify (tests whose exact assertions change): `tests/integration/mcpSessions.test.js`,
+  `tests/integration/scriptRegistry.test.js`
 
 **Interfaces:**
 - Consumes: Task 5's `RegistrySkill` (`server/skillRegistry.ts`, with `sha256` and `powers`), `RegistryOutcome` with
@@ -937,7 +978,7 @@ filter), and reports the skill counts in the registry ack. Load
     `moduleId` that endpoint's sanitized `allowedPluginModules` does not list and (b) the held skills: plugin skills
     whose `powers` is not empty and for which that endpoint's `settings.skillDecisions` holds no entry with the
     skill's `name`, its `sha256` and `decision: 'allow'` (Block, an allow for another hash and no entry all hold). A
-    skill without `moduleId` is always kept, powers or not: Wiretap writes its shipped skills. Empty when no endpoint
+    skill without `moduleId` is always kept, powers or not: a shipped-route entry is not held (Global Constraints, Trust). Empty when no endpoint
     is eligible. A listing aid, like `tools`; the folder mirror and `read_skill` read it at their own time, so a held
     skill already on disk leaves at the next sync.
   - `EndpointRegistry.setSettings(socketId, settings)` also notifies the subscribers when the `skillDecisions` list
@@ -982,6 +1023,10 @@ filter), and reports the skill counts in the registry ack. Load
     '---\nname: risky\ndescription: d\nallowed-tools: Read\n---\nB\n' }] })`) with `my-mod` allowed is not in
     `bridge.skills({})`; after a `BRIDGE_GATE_STATE` push whose `settings.skillDecisions` holds `{ name:
     'my-mod__risky', sha256: inspectSkill(<those files>).sha256, decision: 'allow' }` it is.
+
+  `tests/integration/scriptRegistry.test.js` and `tests/integration/mcpSessions.test.js`: every registry ack they
+  assert with `toEqual` gains `skillsAccepted: 0, skillsRefused: 0` (scriptRegistry near lines 44, 224, 244 and 255;
+  mcpSessions near lines 447, 692 and 723). No other assertion in them changes here.
 - [ ] **Step 2: Run to verify they fail.** Run `npx vitest run tests/unit/endpoints.test.js
   tests/unit/foundryBridge.registry.test.js`. Expected: FAIL (`setSkills` and `skills` missing).
 - [ ] **Step 3: Implement** as pinned. `Router.skills` builds one `Set` of the allowed ids, as `tools` does, and one
@@ -992,7 +1037,8 @@ filter), and reports the skill counts in the registry ack. Load
 
 ```bash
 git add server/endpoints.ts server/foundryBridge.ts shared/protocol.js tests/unit/endpoints.test.js \
-   tests/unit/foundryBridge.registry.test.js
+   tests/unit/foundryBridge.registry.test.js tests/integration/mcpSessions.test.js \
+   tests/integration/scriptRegistry.test.js
 git commit -m "feat(sidecar): per-endpoint skills behind the module gate"
 ```
 
@@ -1480,14 +1526,16 @@ order lists, recycling removed skills and files with `trash`. Load `wiretap:wire
     <path> is a symbolic link`), returns the add-dir path.
   - `export interface SkillFolderOptions { root?: string; trash?: TrashFunction; log?: (line: string) => void }`
     (defaults: the module root, the `trash` package, `console.log`).
-  - `export interface SkillFolder { addDir: string; ensure(): string; sync(skills: RegistrySkill[]): Promise<void> }`
-    and `export function createSkillFolder(mcpPort: number, options?: SkillFolderOptions): SkillFolder`.
+  - `export interface SkillFolder { addDir: string; ensure(): string; sync(skills: RegistrySkill[]): Promise<boolean>
+    }` (`sync` resolves `true` when no step failed, `false` when any failure was logged) and `export function
+    createSkillFolder(mcpPort: number, options?: SkillFolderOptions): SkillFolder`.
   - `export interface SkillMirror { idle(): Promise<void>; dispose(): void }` and
     `export function startSkillMirror(bridge: { skills: (options?: object) => RegistrySkill[]; subscribe: (listener:
     () => void) => () => void }, folder: SkillFolder): SkillMirror`.
 
 **Rules this task pins:**
-- `sync(skills)` never rejects. In order: (1) `ensure()`; (2) every entry of the skills directory whose name is not a
+- `sync(skills)` never rejects; it resolves `false` when any failure below was logged and `true` otherwise. In order:
+  (1) `ensure()`; (2) every entry of the skills directory whose name is not a
   wanted skill name (exact match) is recycled; (3) per wanted skill: its folder is created when missing; every existing
   file below it whose relative path is not wanted (exact match) is recycled, then every existing directory below it
   that holds no wanted path is recycled; (4) per wanted file: missing parent directories are created (0o700), and the
@@ -1498,7 +1546,8 @@ order lists, recycling removed skills and files with `trash`. Load `wiretap:wire
   link (a junction on Windows reports as one) is never followed, written through or recycled: it is left in place,
   one line is logged, and the skill it belongs to is left as it is (other skills go on). Residual risk, stated in the
   file comment as `mcpConfigFile.ts` states it: the check and the write are separate calls, no `O_NOFOLLOW`.
-- Every failure (a read, a write, a recycle, the `ensure`) is logged and the sync goes on with the next item. Log
+- Every failure (a read, a write, a recycle, the `ensure`) is logged and the sync goes on with the next item;
+  a symbolic link left in place counts as a failure, since the folder then differs from the listed set. Log
   lines, through one `createLogThrottle` (10 per 60,000 ms, noun `skill folder lines`, `Date.now`):
   `Wiretap sidecar | skill folder: <path> is a symbolic link; it is left in place and not followed`;
   `Wiretap sidecar | skill folder: could not <write|recycle|read|create> <path>: <cause>` (cause through
@@ -1507,8 +1556,10 @@ order lists, recycling removed skills and files with `trash`. Load `wiretap:wire
   which also recycles skills left from an earlier run; on each bridge notification it schedules one sync with
   `setImmediate` (notifications in one turn coalesce); at most one sync runs at a time; a change during a sync runs
   exactly one more sync afterwards, with the skills read when it starts; a sync whose wanted skills serialize
-  (`JSON.stringify` of names, module ids and files) exactly as the last completed sync's is skipped. `idle()` resolves
-  once no sync runs or is scheduled; `dispose()` unsubscribes (a running sync finishes, none is scheduled after).
+  (`JSON.stringify` of names, module ids and files) exactly as those of the last sync that resolved `true` is skipped;
+  a sync that resolved `false` is never skipped against, so the next notification syncs the same set again. `idle()`
+  resolves once no sync runs or is scheduled; `dispose()` unsubscribes (a running sync finishes, none is scheduled
+  after).
 
 - [ ] **Step 1: Write the failing tests** in `tests/unit/skillFolder.test.js` (each test: `root =
   scratchRoot('skills')`, `bin = path.join(root, 'bin')`, `trash = fakeTrash(bin)`, `lines` collects `log`; `folder =
@@ -1533,7 +1584,7 @@ it('refuses a junction at the add-dir path', () => {
 
 it('writes each skill file and rewrites nothing on an identical sync', async () => {
    const one = skill('my-mod__guide', [['SKILL.md', 'S'], ['references/a.md', 'A']], 'my-mod');
-   await folder.sync([one]);
+   expect(await folder.sync([one])).toBe(true);
    expect(fs.readFileSync(path.join(dir, 'my-mod__guide', 'references', 'a.md'), 'utf8')).toBe('A');
    const write = vi.spyOn(fs, 'writeFileSync');
    await folder.sync([one]);
@@ -1592,7 +1643,7 @@ it('leaves a junction at a skill folder in place and writes nothing through it',
 it('logs a failed recycle and goes on', async () => {
    const failing = createSkillFolder(31499, { root, trash: async () => { throw new Error('bin full'); }, log });
    await failing.sync([skill('a__s', [['SKILL.md', 'S']], 'a'), skill('b__s', [['SKILL.md', 'S']], 'b')]);
-   await failing.sync([skill('b__s', [['SKILL.md', 'S3']], 'b')]);
+   expect(await failing.sync([skill('b__s', [['SKILL.md', 'S3']], 'b')])).toBe(false);
    expect(lines.some((l) => /could not recycle .*a__s: .*bin full/.test(l))).toBe(true);
    expect(fs.readFileSync(path.join(dir, 'b__s', 'SKILL.md'), 'utf8')).toBe('S3');
 });
@@ -1606,7 +1657,7 @@ it.skipIf(process.platform === 'win32')('creates folders 0o700 and files 0o600',
 
   Mirror tests (a fake bridge `{ skills: vi.fn(() => current), subscribe: (l) => { listener = l; return () => {
   listener = undefined; }; } }` and a fake folder whose `sync` records each call, counts how many run at once and
-  resolves when the test releases it):
+  resolves `true` when the test releases it):
   - `starts with one sync of the default-order skills`: after `await mirror.idle()` the fake folder saw one sync with
     `[]` and `bridge.skills` was called with no arguments.
   - `runs one more sync with the latest set when changes arrive during a sync`: while the first sync is held, three
@@ -1615,6 +1666,10 @@ it.skipIf(process.platform === 'win32')('creates folders 0o700 and files 0o600',
   - `skips a sync whose skills did not change`: a notification with the same `current` runs no sync.
   - `stops following the bridge after dispose`: after `dispose()` the listener is unsubscribed and a notification runs
     nothing.
+  - `syncs the same set again after a sync with a failure`: a real `createSkillFolder(31499, { root, trash: failOnce,
+    log })` with `failOnce = vi.fn().mockRejectedValueOnce(new Error('bin full')).mockResolvedValue(undefined)`, a
+    `stale__s` folder in `dir` and `current = []`; after `idle()`, one notification with the same `current`, then
+    `idle()`: `failOnce` was called twice, both times with `[path.join(dir, 'stale__s')]` and `{ glob: false }`.
 
   `tests/unit/noPermanentDelete.test.js`: the importer test expects `['server/backups.ts', 'server/skillFolder.ts']`.
 - [ ] **Step 2: Run to verify they fail.** Run `npx vitest run tests/unit/skillFolder.test.js
@@ -1653,8 +1708,9 @@ launch, and makes a `full`-mode sidecar create the folder at start and run the m
 - Consumes: Task 10's `ensureSkillsDir(mcpPort, root?)`, `createSkillFolder(mcpPort, options)`, `SkillFolderOptions`,
   `startSkillMirror(bridge, folder)`, `SkillMirror`; Task 6's `bridge.skills` and `bridge.subscribe`.
 - Produces:
-  - `wireMcpConfig(command: string, configPath: string, addDir: string): string` →
-    ``${command.trim()} --mcp-config "${configPath}" --add-dir "${addDir}"`` (still performs no checks).
+  - `wireMcpConfig(command: string, configPath: string, addDir?: string): string` →
+    ``${command.trim()} --mcp-config "${configPath}"``, followed by `` --add-dir "${addDir}"`` when `addDir` is given
+    (still performs no checks).
   - `TerminalManagerOptions.ensureSkillsDir?: (mcpPort: number, root?: string) => string` (default `ensureSkillsDir`
     of `server/skillFolder.ts`), called on every wired launch with `options.configRoot`.
   - `createWiretapServer(port, mcpPort, mode = 'full', options: { backups?: BackupStoreOptions; skills?:
@@ -1662,12 +1718,16 @@ launch, and makes a `full`-mode sidecar create the folder at start and run the m
 
 **Rules this task pins:**
 - `withMcpWiring`: unchanged for an unset or non-positive port, a `not-claude` command and a `skip` plan (neither flag
-  is appended to a skipped command). For a `wire` plan it writes the config, then calls `ensureSkillsDir(mcpPort,
-  options.configRoot)`; when either path fails `isSafeConfigPath` it logs `Wiretap sidecar | MCP auto-wiring skipped:
-  the config or skill folder path cannot be safely quoted` and spawns the command unchanged; when either call throws
-  it logs `Wiretap sidecar | could not write the MCP config file or the skill folder; launching claude without them:`
-  with the error and spawns unchanged. A user's own `--add-dir` does not skip wiring (the flag may be repeated);
-  `planMcpWiring` is unchanged.
+  is appended to a skipped command). For a `wire` plan the MCP config is handled as today: a write that throws logs
+  `Wiretap sidecar | could not write the MCP config file; launching claude without it:` with the error, and a config
+  path that fails `isSafeConfigPath` logs `Wiretap sidecar | MCP auto-wiring skipped: the config path cannot be safely
+  quoted`; both spawn the command unchanged and do not call `ensureSkillsDir`. With the config written and safe it
+  calls `ensureSkillsDir(mcpPort, options.configRoot)`: when that throws it logs `Wiretap sidecar | could not create
+  the skill folder; launching claude without --add-dir:` with the error, and when its path fails `isSafeConfigPath` it
+  logs `Wiretap sidecar | --add-dir skipped: the skill folder path cannot be safely quoted`; both spawn
+  `wireMcpConfig(command, configPath)`, so MCP wiring never depends on the skill folder. Otherwise it spawns
+  `wireMcpConfig(command, configPath, addDir)`. A user's own `--add-dir` does not skip wiring (the flag may be
+  repeated); `planMcpWiring` is unchanged.
 - `createWiretapServer`: only when `mode === 'full'` and `mcpPort > 0`: `folder = createSkillFolder(mcpPort,
   options.skills ?? {})`; `folder.ensure()` runs synchronously before the function returns (a throw is logged as
   `Wiretap sidecar | could not create the skill folder: <cause>` and the sidecar still starts); `mirror =
@@ -1678,14 +1738,16 @@ launch, and makes a `full`-mode sidecar create the folder at start and run the m
 - [ ] **Step 1: Write the failing tests.**
   - `tests/unit/mcpWiring.test.js`: `wireMcpConfig('claude', cfg, dir)` is ``claude --mcp-config "${cfg}" --add-dir
     "${dir}"``; `wireMcpConfig('claude --model opus -c', cfg, dir)` ends `-c --mcp-config "${cfg}" --add-dir
-    "${dir}"`; `planMcpWiring('claude --add-dir ../x')` is `{ kind: 'wire' }`. Update the three existing
-    `wireMcpConfig` assertions to the new form.
+    "${dir}"`; `wireMcpConfig('claude', cfg)` is ``claude --mcp-config "${cfg}"``; `planMcpWiring('claude --add-dir
+    ../x')` is `{ kind: 'wire' }`. The three existing two-argument `wireMcpConfig` assertions stay as they are.
   - `tests/unit/sidecarPty.test.js` (the existing wiring tests inject `writeConfig`; add an injected `ensureSkillsDir:
     vi.fn(() => dir)`): a wired launch spawns `/c claude --mcp-config "<cfg>" --add-dir "<dir>"` on win32 and `['-c',
     'claude --mcp-config "<cfg>" --add-dir "<dir>"']` on POSIX; `ensureSkillsDir` was called with `(port, configRoot)`;
-    `claude --add-dir ../mine` is wired with both flags after `../mine`; a `dir` holding `%` spawns `claude` unchanged
-    with the pinned warning; an `ensureSkillsDir` that throws spawns unchanged with the pinned error; a quoted-argument
-    command gets neither flag. Update the existing `--mcp-config` assertions near lines 339-358.
+    `claude --add-dir ../mine` is wired with both flags after `../mine`; a `dir` holding `%` spawns `claude
+    --mcp-config "<cfg>"` (no `--add-dir`) with the pinned `--add-dir skipped` warning; an `ensureSkillsDir` that
+    throws spawns `claude --mcp-config "<cfg>"` with the pinned skill-folder error; a `writeConfig` that throws spawns
+    `claude` unchanged and `ensureSkillsDir` is not called; a quoted-argument command gets neither flag. Update the
+    existing `--mcp-config` assertions near lines 339-358.
   - `tests/integration/serverModes.test.js`: a `full` server with `options.skills = { root, trash: fakeTrash(bin) }`
     (`root = scratchRoot('serverModes')`) has `<root>/.wiretap/skills-<mcpPort>/.claude/skills` as a directory right
     after `createWiretapServer` returns; an `mcp-only` server with the same kind of options leaves `<root>/.wiretap`
@@ -1727,6 +1789,9 @@ enforcer), `wiretap:wiretap-mcp-sessions` (`buildServer`, `fixedNames`, `WIRETAP
 - Test: `tests/unit/skillTool.test.js` (new), `tests/unit/scripts.test.js` (the `RESERVED_SCRIPT_NAMES` list near line
   56), `tests/unit/contextBudget.test.js` (the listed-names array near line 120), `tests/unit/contextBudgetHarness.js`
   (`FIXTURES.read_skill` and the registry its fake GM pushes)
+- Modify (tests whose exact assertions change): `tests/integration/mcpSessions.test.js`,
+  `tests/integration/scriptRegistry.test.js`, `tests/integration/mcpHardening.test.js`,
+  `tests/integration/readTools.test.js`
 
 **Interfaces:**
 - Consumes: Task 6's `bridge.skills(options?: { endpoint?: EndpointKind }): RegistrySkill[]`; `ToolRegistration` and
@@ -1815,6 +1880,12 @@ it('reads the skills at call time', async () => {
   `tests/unit/contextBudget.test.js`: add `'read_skill'` to the listed-names array (the count line
   `RESERVED_SCRIPT_NAMES.length + SHIPPED_COUNT` follows on its own). `tests/unit/scripts.test.js`: the
   `RESERVED_SCRIPT_NAMES` list holds `'read_skill'` after `'read_handle'`.
+  `tests/integration/scriptRegistry.test.js`, `tests/integration/mcpSessions.test.js`,
+  `tests/integration/mcpHardening.test.js` and `tests/integration/readTools.test.js`: every exact tool-name list gains
+  `'read_skill'` right after `'read_handle'` (scriptRegistry near lines 30, 49, 194 and 230; mcpSessions near lines
+  440, 453, 483, 517, 567, 596 and 710; mcpHardening near lines 427 and 533; readTools near line 59); in mcpHardening
+  the length near line 581 becomes `count + 6` and the comment above it names `read_handle`, `read_skill` and the four
+  backup tools. The `RESERVED_SCRIPT_NAMES` assertions in mcpSessions (near lines 193 and 729) follow on their own.
 - [ ] **Step 2: Run to verify they fail.** Run `npx vitest run tests/unit/skillTool.test.js
   tests/unit/contextBudget.test.js tests/unit/scripts.test.js tests/unit/shippedSkill.test.js`. Expected: FAIL.
 - [ ] **Step 3: Implement** `server/skillTool.ts` and the `mcp.ts`, `shared/scripts.js`, `SKILL.md` and harness changes
@@ -1826,7 +1897,9 @@ it('reads the skills at call time', async () => {
 
 ```bash
 git add server/skillTool.ts server/mcp.ts shared/scripts.js skills/wiretap/SKILL.md tests/unit/skillTool.test.js \
-   tests/unit/scripts.test.js tests/unit/contextBudget.test.js tests/unit/contextBudgetHarness.js
+   tests/unit/scripts.test.js tests/unit/contextBudget.test.js tests/unit/contextBudgetHarness.js \
+   tests/integration/mcpSessions.test.js tests/integration/scriptRegistry.test.js \
+   tests/integration/mcpHardening.test.js tests/integration/readTools.test.js
 git commit -m "feat(mcp): the read_skill tool lists and reads the allowed skills"
 ```
 
@@ -2117,7 +2190,7 @@ code to the skills.
   `allowedPluginModules`, and a risky skill only once the GM allows its exact version) in place. Remove the
   `allowSidecarPlugins` row of section 4.6 (line ~463) and its name from the known-limit sentence (line ~478). Section
   4.6 gains a row for `skillDecisions`, because it is gate-like (a GM-only world setting, empty by default, that unlocks
-  a capability that runs commands): Unlocks "a risky add-on skill (shell-command line, `allowed-tools`, `hooks`), per
+  a capability that runs commands): Unlocks "a risky add-on skill (shell-command line, `allowed-tools`, `hooks`, or YAML that can hide them), per
   skill and exact version"; Notes "`config: false`, written by Review add-on skills; judged by the sidecar, not by
   `requireGate`". The section's opening line no longer says every setting is `config: true` and default `false` (name
   this row as the exception). The risky-operation rule gains one sentence: a capability that runs outside the browser,
@@ -2143,13 +2216,19 @@ code to the skills.
   `<moduleId>__<name>`, the `files` rule (relative to the module folder, `SKILL.md` first, all under its folder), the
   frontmatter rule (a `name` and a one-line `description`), the size and path limits from `shared/skills.js`, and that
   the GM's `allowedPluginModules` covers skills. Add a subsection "Skills that can run commands": which skills count
-  (a body line `` !`command` `` or a fence opened with ```` ```! ```` or `~~~!`, `allowed-tools` or `hooks` in the
-  frontmatter) and why (a delivered skill is a local Claude Code skill); such a skill is held until the GM allows that
-  exact version in Review add-on skills (the startup notice opens it, and so does the button in Wiretap's settings);
-  a changed skill is asked again; Block keeps it held; the decisions live in the hidden GM-only world setting
+  (a `SKILL.md` line, frontmatter included, holding `` !`command` `` or opening a fence of three or more backticks or
+  tildes with `!`; `allowed-tools` or `hooks` in the frontmatter; frontmatter YAML syntax that could hide those keys)
+  and why (a delivered skill is a local Claude Code skill); such a skill is held until the GM allows that exact version
+  in Review add-on skills (the startup notice opens it, and so does the button in Wiretap's settings); a changed skill
+  is asked again; Block keeps it held; the decisions live in the hidden GM-only world setting
   `wiretap.skillDecisions`, which no Wiretap tool can write. Known limits there: `@` file references in a skill are
   not checked (how Claude Code attaches them for a local skill is not described on its skills page, Unverified); a
-  module's own browser code runs with GM authority and can write the decisions setting.
+  shipped-route entry (one with no `moduleId`) is not held; the hold does not defend against a local process that
+  claims a GM endpoint: it can send its own gate and decisions, and replace the shipped `wiretap` skill's text; an
+  active module's browser code runs with GM authority: it can write the decisions setting, and it can also connect to
+  the sidecar itself and push entries, including a replacement for the shipped `wiretap` skill's text; the terminal
+  agent can write to the skill folder within its normal edit permissions, and edits there load live until the next
+  sync rewrites the folder (Task 1 check (e), when it was run, records whether such an edit asks for permission).
 - [ ] **Step 4: `docs/README.md`.** Add the experiments file `2026-11-26-m20-add-dir-results.md` to the
   `experiments/` row.
 - [ ] **Step 5: `docs/TODO.md`, `docs/OPEN_BUGS.md`, `docs/POST_WORK_FINDINGS.md`.** Remove TODO items M20 completed
