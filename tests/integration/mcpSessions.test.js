@@ -442,6 +442,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          expect(await gm.register([entry('late_tool')])).toEqual({
@@ -458,6 +459,7 @@ describe('stateful MCP sessions', () => {
             'late_tool',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          const result = await client.callTool({
@@ -488,6 +490,7 @@ describe('stateful MCP sessions', () => {
             'early_tool',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          await new Promise((resolve) => setTimeout(resolve, 100));
@@ -521,6 +524,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
             'second_tool',
          ]);
@@ -571,6 +575,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -601,6 +606,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -716,6 +722,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -757,6 +764,7 @@ describe('stateful MCP sessions', () => {
             'human_only',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          expect(await toolNames(defaultSession.client)).toEqual([
@@ -765,6 +773,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          const fromHuman = await humanSession.client.callTool({
@@ -1001,6 +1010,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          // The one line names the new session and the open count.

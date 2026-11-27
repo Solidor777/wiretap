@@ -32,6 +32,7 @@ describe('scripts registered over the bridge', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -54,6 +55,7 @@ describe('scripts registered over the bridge', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -198,6 +200,7 @@ describe('scripts registered over the bridge', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -237,6 +240,7 @@ describe('scripts registered over the bridge', () => {
             'fine_tool',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
