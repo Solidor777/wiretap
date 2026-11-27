@@ -27,10 +27,13 @@ const DEFAULT_DATA_PATH = process.env.FOUNDRY_DATA_PATH ?? path.resolve(repoRoot
 /** @type {string} The fixture module's id, as its module.json names it. */
 export const FIXTURE_MODULE_ID = 'wiretap-e2e-plugin';
 
-/** @type {string[]} The files the install copies, all of the fixture module. */
+/** @type {string[]} The files the install copies, all of the fixture module, as paths relative to its folder. */
 export const FIXTURE_FILES = [
    'module.json',
    'index.js',
+   'skills/guide/SKILL.md',
+   'skills/guide/references/note.md',
+   'skills/risky/SKILL.md',
 ];
 
 /**
@@ -43,17 +46,19 @@ export function fixtureInstallDir(dataPath = DEFAULT_DATA_PATH) {
 }
 
 /**
- * Write every fixture file into the install folder, creating the folder when it is missing. Files already there are
- * overwritten; other files in the folder are left in place.
+ * Write every fixture file into the install folder, creating each file's parent folder when it is missing. Files
+ * already there are overwritten; other files in the folder are left in place.
  * @param {string} [dataPath] - The Foundry user-data directory, defaulted as `fixtureInstallDir` does.
  * @returns {string} The install folder.
  */
 export function installFixturePlugin(dataPath) {
    /** @type {string} The folder the files are written to. */
    const dir = fixtureInstallDir(dataPath);
-   fs.mkdirSync(dir, { recursive: true });
    for (const name of FIXTURE_FILES) {
-      fs.copyFileSync(path.join(SOURCE_DIR, name), path.join(dir, name));
+      /** @type {string} Where this file is written. */
+      const target = path.join(dir, name);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.copyFileSync(path.join(SOURCE_DIR, name), target);
    }
    return dir;
 }
