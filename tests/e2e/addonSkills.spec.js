@@ -224,14 +224,32 @@ test.describe('wiretap add-on skills', () => {
             await page.reload();
             await page.waitForFunction(() => globalThis.game?.ready === true, null, { timeout: 60_000 });
             await waitIdentified(page);
-            // The reloaded client pushed its skills once the plain skill is written again and the risky read resolved.
-            await expect.poll(() => fs.existsSync(path.join(skillsDir, GUIDE_NAME, 'SKILL.md')), { timeout: POLL_MS })
-               .toBe(true);
+            // The reloaded client counts the changed skill as waiting again and announces it.
+            await expect(notice).toBeVisible({ timeout: POLL_MS });
             await expect.poll(async () => (await skillState(page)).riskyOutcome?.ok, { timeout: POLL_MS }).toBe(true);
-            expect(fs.existsSync(path.join(skillsDir, RISKY_NAME))).toBe(false);
-            expect(await skillNames()).not.toContain(RISKY_NAME);
-            // The decision stands; the file's hash changed, so it no longer matches.
-            expect(await page.evaluate(() => game.settings.get('wiretap', 'skillDecisions'))).toEqual(decisions);
+            // Allowing the new version writes it, which shows the sidecar holds the changed skill's push.
+            await notice.click();
+            await expect(row).toContainText('Changed since your choice; waiting for your choice', { timeout: POLL_MS });
+            await row.getByRole('button', { name: 'Allow' }).click();
+            await expect.poll(() => folderText(`${RISKY_NAME}/SKILL.md`), { timeout: POLL_MS })
+               .toContain('WIRETAP-E2E-RISKY-CHANGED');
+            /** @type {object[]} The decisions stored once the GM allowed the changed version. */
+            const changedDecisions = await page.evaluate(() => game.settings.get('wiretap', 'skillDecisions'));
+            expect(changedDecisions).toEqual([
+               {
+                  name: RISKY_NAME,
+                  sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
+                  decision: 'allow',
+               },
+            ]);
+            expect(changedDecisions[0].sha256).not.toBe(decisions[0].sha256);
+
+            // Back to the allow of the earlier version: the sidecar holds the changed skill, so only a match on the
+            // hash, not the name alone, recycles its folder and drops it from the listing.
+            await page.evaluate((stored) => game.settings.set('wiretap', 'skillDecisions', stored), decisions);
+            await expect.poll(() => fs.existsSync(path.join(skillsDir, RISKY_NAME)), { timeout: POLL_MS }).toBe(false);
+            await expect.poll(skillNames, { timeout: POLL_MS }).not.toContain(RISKY_NAME);
+            expect(fs.existsSync(path.join(skillsDir, GUIDE_NAME, 'SKILL.md'))).toBe(true);
          } finally {
             installFixturePlugin();
          }
