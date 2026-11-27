@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { compileSchema } from '../../shared/schemaValidate.js';
 import { definitionBytes, validateScriptDefinition } from '../../shared/scripts.js';
+import { inspectSkill, validateSkillEntry } from '../../shared/skills.js';
 import { createSpellHandler, createSpellTool, mapSpell } from '../../examples/spell-text-plugin/spellTool.js';
 
 /**
@@ -115,7 +116,8 @@ describe('the example spell-text plugin', () => {
       expect(createDocuments).toHaveBeenCalledTimes(1);
    });
 
-   it('registers create_spell through the hook when the API version is 1, and not otherwise', async () => {
+   it('registers create_spell and the spells skill through the hook when the API version is 1, and not otherwise',
+      async () => {
       globalThis.Hooks = { once: vi.fn() };
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       await import('../../examples/spell-text-plugin/index.js');
@@ -131,11 +133,23 @@ describe('the example spell-text plugin', () => {
          ok: true,
          name: 'wiretap-example-spells__create_spell',
       }));
-      callback({
+      /** @type {import('vitest').Mock} The skill registration call of a version 1 API. */
+      const registerSkill = vi.fn(async () => ({
+         ok: true,
+         name: 'wiretap-example-spells__spells',
+      }));
+      await callback({
          apiVersion: 1,
          registerTool,
+         registerSkill,
       });
       expect(registerTool).toHaveBeenCalledTimes(1);
+      expect(registerSkill).toHaveBeenCalledTimes(1);
+      expect(registerSkill.mock.calls[0][0]).toEqual({
+         moduleId: 'wiretap-example-spells',
+         name: 'spells',
+         files: ['skills/wiretap-example-spells/SKILL.md'],
+      });
       expect(registerTool.mock.calls[0][0]).toMatchObject({
          moduleId: 'wiretap-example-spells',
          name: 'create_spell',
@@ -143,11 +157,15 @@ describe('the example spell-text plugin', () => {
       });
       /** @type {import('vitest').Mock} The registration call of an unknown API version. */
       const laterRegisterTool = vi.fn(() => ({ ok: true }));
-      callback({
+      /** @type {import('vitest').Mock} The skill registration call of an unknown API version. */
+      const laterRegisterSkill = vi.fn(async () => ({ ok: true }));
+      await callback({
          apiVersion: 2,
          registerTool: laterRegisterTool,
+         registerSkill: laterRegisterSkill,
       });
       expect(laterRegisterTool).not.toHaveBeenCalled();
+      expect(laterRegisterSkill).not.toHaveBeenCalled();
       expect(console.warn).toHaveBeenCalledTimes(1);
    });
 
@@ -157,15 +175,66 @@ describe('the example spell-text plugin', () => {
       await import('../../examples/spell-text-plugin/index.js');
       /** @type {Function} The registered hook callback. */
       const callback = globalThis.Hooks.once.mock.calls[0][1];
-      callback({
+      await callback({
          apiVersion: 1,
          registerTool: () => ({
             ok: false,
             reason: 'MOCK reason',
          }),
+         registerSkill: async () => ({
+            ok: true,
+            name: 'wiretap-example-spells__spells',
+         }),
       });
       expect(console.warn).toHaveBeenCalledTimes(1);
       expect(console.warn.mock.calls[0][0]).toContain('MOCK reason');
+   });
+
+   it('warns when Wiretap refuses the skill', async () => {
+      globalThis.Hooks = { once: vi.fn() };
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      await import('../../examples/spell-text-plugin/index.js');
+      /** @type {Function} The registered hook callback. */
+      const callback = globalThis.Hooks.once.mock.calls[0][1];
+      callback({
+         apiVersion: 1,
+         registerTool: () => ({
+            ok: true,
+            name: 'wiretap-example-spells__create_spell',
+         }),
+         registerSkill: async () => ({
+            ok: false,
+            reason: 'MOCK reason',
+         }),
+      });
+      await vi.waitFor(() => {
+         expect(console.warn).toHaveBeenCalledWith(
+            'wiretap-example-spells | Wiretap refused the spells skill: MOCK reason',
+         );
+      });
+      expect(console.warn).toHaveBeenCalledTimes(1);
+   });
+
+   it('ships a skill Wiretap accepts', () => {
+      /** @type {{ path: string, text: string }[]} The skill's files as Wiretap reads them. */
+      const files = [
+         {
+            path: 'SKILL.md',
+            text: readFileSync(
+               new URL('../../examples/spell-text-plugin/skills/wiretap-example-spells/SKILL.md', import.meta.url),
+               'utf8',
+            ),
+         },
+      ];
+      /** @type {ReturnType<typeof validateSkillEntry>} The validator outcome. */
+      const validated = validateSkillEntry({
+         moduleId: 'wiretap-example-spells',
+         name: 'wiretap-example-spells__spells',
+         files,
+      });
+      expect(validated.ok).toBe(true);
+      // A plain skill has no powers, so no GM review holds it.
+      expect(inspectSkill(files).powers).toEqual([]);
    });
 
    it('the guide skill names its tool', () => {
