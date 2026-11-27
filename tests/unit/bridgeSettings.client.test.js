@@ -3,6 +3,9 @@ import { registerBridgeSettings } from '~/settings/bridgeSettings.js';
 import { isBridgeSettingKey, readBridgeSettings } from '~/bridge/bridgeSettings.js';
 import { defaultBridgeSettings } from '$shared/bridgeSettings.js';
 
+/** @type {string} A well-formed sha256 hex digest. */
+const sha = 'a'.repeat(64);
+
 afterEach(() => {
    delete globalThis.game;
 });
@@ -19,7 +22,10 @@ describe('bridge settings on the client', () => {
          },
       };
       registerBridgeSettings();
-      expect([...registered.keys()]).toEqual(['wiretap.backupFolder']);
+      expect([...registered.keys()]).toEqual([
+         'wiretap.backupFolder',
+         'wiretap.skillDecisions',
+      ]);
       expect(registered.get('wiretap.backupFolder')).toEqual({
          name: 'WIRETAP.Settings.BackupFolder.Name',
          hint: 'WIRETAP.Settings.BackupFolder.Hint',
@@ -31,15 +37,52 @@ describe('bridge settings on the client', () => {
       });
    });
 
+   it('registers skillDecisions as a hidden GM-only world Array setting', () => {
+      /** @type {import('vitest').Mock} The register mock. */
+      const register = vi.fn();
+      globalThis.game = { settings: { register } };
+      registerBridgeSettings();
+      expect(register).toHaveBeenCalledWith('wiretap', 'skillDecisions', {
+         scope: 'world',
+         restricted: true,
+         config: false,
+         type: Array,
+         default: [],
+      });
+   });
+
+   it('reads the sanitized skill decisions', () => {
+      /** @type {object} A well-formed decision. */
+      const good = {
+         name: 'x__y',
+         sha256: sha,
+         decision: 'allow',
+      };
+      globalThis.game = {
+         settings: {
+            get: (module, key) => (key === 'skillDecisions'
+               ? [
+                  good,
+                  'junk',
+               ]
+               : ''),
+         },
+      };
+      expect(readBridgeSettings().skillDecisions).toEqual([good]);
+   });
+
    it('reads the sanitized backupFolder, and the defaults when the read throws', () => {
       /** @type {unknown} The stored value the fake settings return. */
       let stored = 'C:\\backups';
       globalThis.game = {
          settings: {
-            get: (module, key) => (module === 'wiretap' && key === 'backupFolder' ? stored : undefined),
+            get: (module, key) => (module === 'wiretap' && key === 'backupFolder' ? stored : []),
          },
       };
-      expect(readBridgeSettings()).toEqual({ backupFolder: 'C:\\backups' });
+      expect(readBridgeSettings()).toEqual({
+         backupFolder: 'C:\\backups',
+         skillDecisions: [],
+      });
       stored = 'C:\\bad\nfolder';
       expect(readBridgeSettings()).toEqual(defaultBridgeSettings());
       stored = 42;
@@ -50,8 +93,9 @@ describe('bridge settings on the client', () => {
       expect(readBridgeSettings()).toEqual(defaultBridgeSettings());
    });
 
-   it('recognises only wiretap.backupFolder as a bridge setting key', () => {
+   it('recognises wiretap.backupFolder and wiretap.skillDecisions as bridge setting keys', () => {
       expect(isBridgeSettingKey('wiretap.backupFolder')).toBe(true);
+      expect(isBridgeSettingKey('wiretap.skillDecisions')).toBe(true);
       for (const key of [
          'wiretap.allowDelete',
          'wiretap.allowBackupAnyFolder',
