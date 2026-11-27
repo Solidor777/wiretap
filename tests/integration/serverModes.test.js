@@ -1,7 +1,9 @@
 // @vitest-environment node
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
+import path from 'node:path';
 import { io as ioClient } from 'socket.io-client';
 import { createWiretapServer } from '../../server/server.ts';
 import { mcpCall } from './mcpHttp.js';
@@ -17,6 +19,21 @@ import {
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
 import { reservePort } from '../portPool.js';
+import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
+
+/**
+ * Build the skill folder options of one test: a new scratch root and a recycle bin stand-in inside it, so no test
+ * writes under the module's real `.wiretap` or runs the real `trash`.
+ * @returns {{ root: string, trash: Function }} The skill folder options.
+ */
+function scratchSkills() {
+   /** @type {string} The new scratch root holding `.wiretap`. */
+   const root = scratchRoot('serverModes');
+   return {
+      root,
+      trash: fakeTrash(path.join(root, 'bin')),
+   };
+}
 
 /**
  * Connect a socket.io client to the sidecar and wait for the connection.
@@ -184,7 +201,7 @@ describe('createWiretapServer modes', () => {
    });
 
    it('full mode handles terminal launch and streams a command to exit', async () => {
-      server = createWiretapServer(0, await reservePort(), 'full');
+      server = createWiretapServer(0, await reservePort(), 'full', { skills: scratchSkills() });
       await server.ready;
       client = await connect(server.io.httpServer.address().port);
       /** @type {Promise<{ code: number }>} Resolves with the terminal exit payload. */
@@ -194,13 +211,50 @@ describe('createWiretapServer modes', () => {
    });
 
    it('defaults to full mode', async () => {
-      server = createWiretapServer(0, await reservePort());
+      server = createWiretapServer(0, await reservePort(), undefined, { skills: scratchSkills() });
       await server.ready;
       /** @type {object[]} Terminal state payloads received. */
       const states = [];
       client = await connect(server.io.httpServer.address().port, { [TERMINAL_STATE]: (s) => states.push(s) });
       await poll(() => states.length > 0, 'the connect-time terminal state');
       expect(states[0]).toMatchObject({ running: false });
+   });
+
+   it('full mode creates the skills directory before createWiretapServer returns', async () => {
+      /** @type {{ root: string, trash: Function }} The skill folder options under test. */
+      const skills = scratchSkills();
+      /** @type {number} The MCP port under test. */
+      const mcpPort = await reservePort();
+      server = createWiretapServer(0, mcpPort, 'full', { skills });
+      /** @type {string} The directory Claude Code reads the skills from. */
+      const skillsDir = path.join(skills.root, '.wiretap', `skills-${mcpPort}`, '.claude', 'skills');
+      expect(fs.statSync(skillsDir).isDirectory()).toBe(true);
+      await server.ready;
+   });
+
+   it('full mode logs a skill folder that cannot be created and still starts', async () => {
+      /** @type {import('vitest').MockInstance} Records console.log output. */
+      const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+      /** @type {{ root: string, trash: Function }} The skill folder options under test. */
+      const skills = scratchSkills();
+      fs.writeFileSync(path.join(skills.root, '.wiretap'), 'not a directory');
+      try {
+         server = createWiretapServer(0, await reservePort(), 'full', { skills });
+         await server.ready;
+         expect(logSpy).toHaveBeenCalledWith(
+            expect.stringMatching(/^Wiretap sidecar \| could not create the skill folder: \S/),
+         );
+      } finally {
+         logSpy.mockRestore();
+      }
+   });
+
+   it('mcp-only mode creates no skill folder', async () => {
+      /** @type {{ root: string, trash: Function }} The skill folder options under test. */
+      const skills = scratchSkills();
+      server = createWiretapServer(0, await reservePort(), 'mcp-only', { skills });
+      await server.ready;
+      expect(fs.existsSync(path.join(skills.root, '.wiretap'))).toBe(false);
    });
 
    it('mcp-only mode ignores terminal events and never reports terminal state', async () => {
