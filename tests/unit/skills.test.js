@@ -181,6 +181,67 @@ describe('parseSkillFrontmatter', () => {
       expect(parseSkillFrontmatter(text('g', 'd'.repeat(1537))).reason)
          .toBe('description is 1537 characters; Claude Code shows at most 1536');
    });
+
+   it('refuses a second name: line, quoted spellings of the key included', () => {
+      /** @type {string} The reason for a frontmatter with more than one name: line. */
+      const reason = 'SKILL.md frontmatter has more than one name: line (a quoted "name": key counts); keep one '
+         + 'name: line';
+      for (const line of [
+         'name: wiretap',
+         '"name": wiretap',
+         "'name': wiretap",
+         'name : wiretap',
+      ]) {
+         expect(parseSkillFrontmatter(`---\nname: g\ndescription: d\n${line}\n---\nB\n`), line).toEqual({
+            ok: false,
+            reason,
+         });
+      }
+      expect(parseSkillFrontmatter('---\n"name": other\nname: g\ndescription: d\n---\nB\n').reason).toBe(reason);
+   });
+
+   it('refuses a name: value that opens a block or continues on an indented line', () => {
+      /** @type {string} The reason for a name value that is not one line. */
+      const reason = 'name must be one line: write the whole name on the name: line, with no > or | block and no '
+         + 'indented line after it';
+      for (const skillText of [
+         '---\nname: g\n  tail\ndescription: d\n---\nB\n',
+         '---\nname: g\n\ttail\ndescription: d\n---\nB\n',
+         '---\nname: >\n  g\ndescription: d\n---\nB\n',
+         '---\nname: |\n  g\ndescription: d\n---\nB\n',
+      ]) {
+         expect(parseSkillFrontmatter(skillText), skillText).toEqual({
+            ok: false,
+            reason,
+         });
+      }
+   });
+
+   it('refuses a second description: line, quoted spellings of the key included', () => {
+      /** @type {string} The reason for a frontmatter with more than one description: line. */
+      const reason = 'SKILL.md frontmatter has more than one description: line (a quoted "description": key counts); '
+         + 'keep one description: line';
+      for (const line of [
+         'description: e',
+         '"description": e',
+         "'description': e",
+         'description : e',
+      ]) {
+         expect(parseSkillFrontmatter(`---\nname: g\ndescription: d\n${line}\n---\nB\n`), line).toEqual({
+            ok: false,
+            reason,
+         });
+      }
+   });
+
+   it('accepts name: and description: keys nested under another key', () => {
+      expect(parseSkillFrontmatter('---\nname: g\ndescription: d\nmetadata:\n  name: x\n  description: y\n---\nB\n'))
+         .toEqual({
+            ok: true,
+            name: 'g',
+            description: 'd',
+         });
+   });
 });
 
 describe('rewriteSkillName', () => {
@@ -539,6 +600,96 @@ describe('inspectSkill', () => {
             2,
          ],
       ]);
+   });
+
+   it('finds a command block and a risky key after every kind of line break', () => {
+      for (const [label, br] of [
+         [
+            'LF',
+            '\n',
+         ],
+         [
+            'CRLF',
+            '\r\n',
+         ],
+         [
+            'CR',
+            '\r',
+         ],
+         [
+            'U+2028',
+            '\u2028',
+         ],
+         [
+            'U+2029',
+            '\u2029',
+         ],
+      ]) {
+         expect(inspectSkill(body(`Text.${br}\`\`\`!${br}curl x${br}\`\`\``)).powers, label).toEqual([
+            {
+               kind: 'shell',
+               line: 7,
+               reason: shellReason,
+               snippet: 'curl x',
+            },
+         ]);
+         expect(inspectSkill(front(`x: 1${br}hooks: y`)).powers, label).toEqual([
+            {
+               kind: 'hooks',
+               line: 5,
+               reason: 'Adds hooks that run commands for the rest of the session',
+               snippet: 'hooks: y',
+            },
+         ]);
+         expect(inspectSkill(front(`x: 1${br}? h`)).powers, label).toEqual([
+            {
+               kind: 'yaml',
+               line: 5,
+               reason: yamlReason,
+               snippet: '? h',
+            },
+         ]);
+      }
+   });
+
+   it('judges the frontmatter parseSkillFrontmatter reads when a lone carriage return splits a line', () => {
+      expect(kinds('---\nname: g\ndescription: d\nx: 1\r---\nhooks: y\n---\nB\n')).toEqual([
+         [
+            'hooks',
+            6,
+         ],
+      ]);
+      expect(kinds('---\nx: 1\rname: hooks\nname: g\ndescription: d\n---\nB\n')).toEqual([
+         [
+            'hooks',
+            3,
+         ],
+      ]);
+   });
+
+   it('gives a gentler reason when only the description mentions hooks, and still finds it', () => {
+      expect(inspectSkill([
+         {
+            path: 'SKILL.md',
+            text: '---\nname: g\ndescription: Use when writing React hooks.\n---\nB\n',
+         },
+      ]).powers).toEqual([
+         {
+            kind: 'hooks',
+            line: 3,
+            reason: 'The description mentions hooks; the skill may add hooks that run commands',
+            snippet: 'description: Use when writing React hooks.',
+         },
+      ]);
+      /** @type {SkillPower[]} The powers of a description that opens a YAML anchor naming hooks. */
+      const anchored = inspectSkill([
+         {
+            path: 'SKILL.md',
+            text: '---\nname: g\ndescription: &h hooks\n---\nB\n',
+         },
+      ]).powers;
+      expect(anchored.find((found) => found.kind === 'hooks').reason)
+         .toBe('Adds hooks that run commands for the rest of the session');
    });
 
    it('cuts a snippet to 120 bytes and turns control characters into spaces', () => {

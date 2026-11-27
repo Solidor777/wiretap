@@ -142,6 +142,25 @@ const NO_FRONTMATTER_REASON = 'SKILL.md must start with YAML frontmatter: a --- 
 const DESCRIPTION_FORM_REASON = 'description must be one non-empty line without control characters';
 
 /**
+ * The refusal for a name value that opens a YAML block or continues on the next line.
+ * @type {string}
+ */
+const NAME_FORM_REASON = 'name must be one line: write the whole name on the name: line, with no > or | block and no '
+   + 'indented line after it';
+
+/**
+ * A top-level frontmatter line whose key is `name`, plain or quoted, with optional spaces before the colon.
+ * @type {RegExp}
+ */
+const NAME_KEY_PATTERN = /^(?:name|"name"|'name')[ \t]*:/;
+
+/**
+ * A top-level frontmatter line whose key is `description`, plain or quoted, with optional spaces before the colon.
+ * @type {RegExp}
+ */
+const DESCRIPTION_KEY_PATTERN = /^(?:description|"description"|'description')[ \t]*:/;
+
+/**
  * The refusal for a plugin skill whose module id is not one.
  * @type {string}
  */
@@ -205,10 +224,33 @@ function frontmatterValue(line, key) {
 }
 
 /**
+ * Build the refusal for a frontmatter that holds a key on more than one top-level line.
+ * @param {string} key - The repeated key, such as `name`.
+ * @returns {string} The reason, naming the key and what to change.
+ */
+function repeatedKeyReason(key) {
+   return `SKILL.md frontmatter has more than one ${key}: line (a quoted "${key}": key counts); keep one ${key}: line`;
+}
+
+/**
+ * Check whether a frontmatter value runs past its own line: it opens a YAML block (`>` or `|`), or the next
+ * frontmatter line is indented, which YAML reads as part of the value.
+ * @param {string} value - The unquoted value after the key's colon.
+ * @param {string | undefined} next - The frontmatter line after the key's line, if any.
+ * @returns {boolean} Whether the value is not on one line.
+ */
+function spansLines(value, next) {
+   return value.startsWith('>') || value.startsWith('|') || next?.startsWith(' ') === true
+      || next?.startsWith('\t') === true;
+}
+
+/**
  * Read the frontmatter subset of a SKILL.md: the text starts with a `---` line (`\n` or `\r\n` endings) and a later
  * line is exactly `---`; among the lines between, the first line starting `name:` and the first starting
- * `description:` give the values. Other lines are left as they are. A description that opens a YAML block (`>` or
- * `|`) or continues on the next line (an indented line) is refused as not one line.
+ * `description:` give the values. Other lines are left as they are. A second top-level `name` or `description`
+ * key (`NAME_KEY_PATTERN`, `DESCRIPTION_KEY_PATTERN`) is refused, since a YAML reader would take one of them in place
+ * of the value read here. A name or description that opens a YAML block (`>` or `|`) or continues on the next line
+ * (an indented line) is refused as not one line.
  * @param {string} text - The SKILL.md text.
  * @returns {FrontmatterOutcome} The name and description, or the reason the text is refused.
  */
@@ -225,10 +267,22 @@ export function parseSkillFrontmatter(text) {
    }
    /** @type {string[]} The frontmatter lines between the fences. */
    const block = lines.slice(1, end);
-   /** @type {string | undefined} The first name line. */
-   const nameLine = block.find((line) => line.startsWith('name:'));
+   /** @type {number} The index of the first name line in the block, or -1. */
+   const nameAt = block.findIndex((line) => line.startsWith('name:'));
+   if (block.filter((line) => NAME_KEY_PATTERN.test(line)).length > 1) {
+      return {
+         ok: false,
+         reason: repeatedKeyReason('name'),
+      };
+   }
    /** @type {string} The name value, or an empty string when there is no name line. */
-   const name = nameLine === undefined ? '' : frontmatterValue(nameLine, 'name:');
+   const name = nameAt === -1 ? '' : frontmatterValue(block[nameAt], 'name:');
+   if (nameAt !== -1 && spansLines(name, block[nameAt + 1])) {
+      return {
+         ok: false,
+         reason: NAME_FORM_REASON,
+      };
+   }
    if (name === '') {
       return {
          ok: false,
@@ -243,12 +297,15 @@ export function parseSkillFrontmatter(text) {
          reason: 'SKILL.md frontmatter has no description: line',
       };
    }
+   if (block.filter((line) => DESCRIPTION_KEY_PATTERN.test(line)).length > 1) {
+      return {
+         ok: false,
+         reason: repeatedKeyReason('description'),
+      };
+   }
    /** @type {string} The description value. */
    const description = frontmatterValue(block[at], 'description:');
-   /** @type {string | undefined} The frontmatter line after the description, if any. */
-   const next = block[at + 1];
-   if (description.startsWith('>') || description.startsWith('|') || next?.startsWith(' ') || next?.startsWith('\t')
-      || !isWellFormedDescription(description)) {
+   if (spansLines(description, block[at + 1]) || !isWellFormedDescription(description)) {
       return {
          ok: false,
          reason: DESCRIPTION_FORM_REASON,
@@ -507,6 +564,14 @@ export const SKILL_POWER_REASONS = Object.freeze({
 });
 
 /**
+ * The reason of a `hooks` power found on the `description:` line alone, where the word is most often plain text in
+ * the description and not a key; the skill is still held, since the word match cannot tell the two apart.
+ * @type {string}
+ */
+export const SKILL_DESCRIPTION_HOOKS_REASON = 'The description mentions hooks; the skill may add hooks that run '
+   + 'commands';
+
+/**
  * The longest power snippet, in UTF-8 bytes.
  * @type {number}
  */
@@ -561,6 +626,13 @@ const EXPLICIT_KEY_PATTERN = /^\s*\?/;
  * @type {RegExp}
  */
 const ALIAS_KEY_PATTERN = /(^|[\s{,?])\*[^\s,[\]{}]+\s*:/;
+
+/**
+ * The line terminators a SKILL.md line is split on inside a `\n` or `\r\n` line: a lone carriage return, which
+ * CommonMark and YAML both count as a line ending, and the Unicode line and paragraph separators U+2028 and U+2029.
+ * @type {RegExp}
+ */
+const INNER_LINE_BREAK_PATTERN = /[\r\u2028\u2029]/;
 
 /**
  * A frontmatter line that continues the line before it: one starting with a space, a tab or `-`.
@@ -691,13 +763,14 @@ export function sha256Hex(text) {
  * @param {SkillPowerKind} kind - What the line can do on the host.
  * @param {number} index - The 0-based index of the line that holds it.
  * @param {string} snippet - The raw text that holds it.
+ * @param {string} [reason] - The reason to show; the kind's reason from `SKILL_POWER_REASONS` when omitted.
  * @returns {SkillPower} The power, with its 1-based line and its reason.
  */
-function power(kind, index, snippet) {
+function power(kind, index, snippet, reason = SKILL_POWER_REASONS[kind]) {
    return {
       kind,
       line: index + 1,
-      reason: SKILL_POWER_REASONS[kind],
+      reason,
       snippet: cleanForLog(snippet, SKILL_SNIPPET_MAX_BYTES),
    };
 }
@@ -762,18 +835,33 @@ function hidesYaml(line, isName, isDescription, isFirst) {
  * @returns {SkillInspection} The powers, by line and then kind, and the SHA-256 of the files.
  */
 export function inspectSkill(files) {
-   /** @type {string[]} The SKILL.md lines, each without one trailing carriage return. */
-   const lines = files[0].text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
-   /** @type {number} The index of the closing frontmatter fence. */
-   const end = lines.indexOf(FRONTMATTER_FENCE, 1);
-   /** @type {string[]} The frontmatter lines between the fences. */
-   const block = lines.slice(1, end);
+   // The frontmatter is the one parseSkillFrontmatter read from the `\n` and `\r\n` lines, and each of those lines
+   // is then split again at every other line terminator, so a command block or key after a lone carriage return or
+   // U+2028 / U+2029 starts a line of its own. Taking the closing fence and the name and description lines from the
+   // coarse lines keeps a `---` or `name:` that only follows such a terminator from ending the frontmatter early or
+   // from standing in for the name line.
+   /** @type {string[]} The SKILL.md lines split on `\n` and `\r\n`, as parseSkillFrontmatter splits them. */
+   const coarse = files[0].text.split(/\r?\n/);
+   /** @type {string[]} The SKILL.md lines split on every line terminator. */
+   const lines = [];
+   /** @type {number[]} For each coarse line, the index in the lines of its first part. */
+   const starts = [];
+   for (const line of coarse) {
+      starts.push(lines.length);
+      lines.push(...line.split(INNER_LINE_BREAK_PATTERN));
+   }
+   /** @type {number} The index in the coarse lines of the closing frontmatter fence. */
+   const coarseEnd = coarse.indexOf(FRONTMATTER_FENCE, 1);
+   /** @type {string[]} The coarse frontmatter lines between the fences. */
+   const block = coarse.slice(1, coarseEnd);
+   /** @type {number} The index in the lines of the closing frontmatter fence. */
+   const end = starts[coarseEnd];
    /** @type {number} The index in the lines of the name line parseSkillFrontmatter read. */
-   const nameAt = block.findIndex((line) => line.startsWith('name:')) + 1;
+   const nameAt = starts[block.findIndex((line) => line.startsWith('name:')) + 1];
    /** @type {number} The index in the lines of the description line parseSkillFrontmatter read. */
-   const descriptionAt = block.findIndex((line) => line.startsWith('description:')) + 1;
+   const descriptionAt = starts[block.findIndex((line) => line.startsWith('description:')) + 1];
    /** @type {number} The index in the lines of the first non-blank frontmatter line. */
-   const firstAt = block.findIndex((line) => line.trim() !== '') + 1;
+   const firstAt = lines.slice(1, end).findIndex((line) => line.trim() !== '') + 1;
    /** @type {SkillPower[]} The powers found, in order. */
    const powers = [];
    for (let index = 0; index < lines.length; index += 1) {
@@ -785,14 +873,22 @@ export function inspectSkill(files) {
       if (index < 1 || index >= end) {
          continue;
       }
+      /** @type {boolean} Whether the line uses YAML the subset parser does not read. */
+      const hidden = hidesYaml(lines[index], index === nameAt, index === descriptionAt, index === firstAt);
       if (index !== nameAt) {
          for (const [kind, pattern] of POWER_KEY_PATTERNS) {
-            if (pattern.test(lines[index])) {
+            if (!pattern.test(lines[index])) {
+               continue;
+            }
+            // On a description line that hides no YAML, the word can only be text of the description itself.
+            if (kind === 'hooks' && index === descriptionAt && !hidden) {
+               powers.push(power(kind, index, keySnippet(lines, index, end), SKILL_DESCRIPTION_HOOKS_REASON));
+            } else {
                powers.push(power(kind, index, keySnippet(lines, index, end)));
             }
          }
       }
-      if (hidesYaml(lines[index], index === nameAt, index === descriptionAt, index === firstAt)) {
+      if (hidden) {
          powers.push(power('yaml', index, lines[index].trim()));
       }
    }

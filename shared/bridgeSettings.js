@@ -5,13 +5,11 @@
  */
 
 import { PLUGIN_NAME_PATTERN } from './scripts.js';
+import { SKILL_NAME_MAX_CHARS } from './skills.js';
 import { utf8Bytes } from './utf8.js';
 
 // Longest `backupFolder` value, in UTF-8 bytes; a longer value is treated as unset.
 export const BACKUP_FOLDER_MAX_BYTES = 1024;
-
-// Longest skill name a decision may hold, in characters.
-const SKILL_NAME_MAX_LENGTH = 64;
 
 // The separator a plugin skill name holds between its module id and its own name.
 const PLUGIN_SKILL_SEPARATOR = '__';
@@ -106,7 +104,7 @@ function readSkillDecision(entry) {
    if (
       typeof name !== 'string'
       || name.length < 1
-      || name.length > SKILL_NAME_MAX_LENGTH
+      || name.length > SKILL_NAME_MAX_CHARS
       || !PLUGIN_NAME_PATTERN.test(name)
       || !name.includes(PLUGIN_SKILL_SEPARATOR)
    ) {
