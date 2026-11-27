@@ -14,7 +14,7 @@ while that session ran; the owner reported what `/skills` and the answers showed
 | (b) added while running | `M20-Probe_mod__second` written mid-session; later `M20-Probe_mod__third` written mid-session, `/skills` run about 10 s later | Second: listed only after `/reload-skills` (owner ran `/skills` soon after the write; Inferred: the watcher had not yet seen the new folder). Third: listed without `/reload-skills` | Pass (third probe); note the pickup delay |
 | (c) changed while running | First skill's word changed to `lantern-42` | "`Skill(M20-Probe_mod__first)` Loaded skill. The first M20 probe word is lantern-42." | Pass |
 | (d) removed while running | `M20-Probe_mod__second` folder recycled with `trash` (confirmed gone) | `/skills` no longer lists it (owner: "Its gone") | Pass |
-| (e) agent edit in the folder (optional) | Owner asked the session to append "Probe edit." to the first skill's SKILL.md | The file gained the line "Probe edit." (read on disk). Whether a permission prompt was shown: not reported | Edit made; prompt not recorded |
+| (e) agent edit in the folder (optional) | Owner asked the session to append "Probe edit." to the first skill's SKILL.md | The file gained the line "Probe edit." (read on disk); the owner reports Claude Code did not ask permission. The permission mode of that session was not recorded | Edit made with no prompt |
 
 Verdict: (a) to (d) pass. A skill folder named like `<moduleId>__<name>` (capitals, hyphen, single and double
 underscores) loads from `.claude/skills/` inside an `--add-dir` folder whose path holds a dot folder
