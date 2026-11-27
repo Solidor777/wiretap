@@ -7,6 +7,7 @@ import {
    sanitizeBridgeSettings,
    sanitizeSkillDecisions,
 } from '../../shared/bridgeSettings.js';
+import { SKILL_NAME_MAX_CHARS } from '../../shared/skills.js';
 
 /** @type {string} A well-formed sha256 hex digest. */
 const sha = 'a'.repeat(64);
@@ -23,6 +24,23 @@ describe('bridge settings', () => {
          'skillDecisions',
       ]);
       expect(Object.isFrozen(BRIDGE_SETTING_KEYS)).toBe(true);
+   });
+
+   it('bounds a decision name by the skill-name limit of shared/skills.js', () => {
+      /** @type {string} A plugin skill name of exactly the longest length a skill name may have. */
+      const longest = `a__${'b'.repeat(SKILL_NAME_MAX_CHARS - 3)}`;
+      expect(sanitizeSkillDecisions([
+         {
+            name: longest,
+            sha256: sha,
+            decision: 'allow',
+         },
+         {
+            name: `${longest}c`,
+            sha256: sha,
+            decision: 'allow',
+         },
+      ]).map((kept) => kept.name)).toEqual([longest]);
    });
 
    it('keeps well-formed skill decisions as fresh copies and drops every other entry', () => {
