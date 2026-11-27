@@ -1,6 +1,6 @@
 /**
- * Shared builders for tests of the script registry: a valid script definition and a registry payload. Not a test file
- * (vitest only collects `*.test.js`).
+ * Shared builders for tests of the script registry: a valid script definition, a registry payload and a skill entry.
+ * Not a test file (vitest only collects `*.test.js`).
  */
 import { compileSchema } from '../../shared/schemaValidate.js';
 import { SCRIPT_API_VERSION, definitionBytes } from '../../shared/scripts.js';
@@ -44,15 +44,47 @@ export function script(name, overrides = {}) {
 }
 
 /**
- * Wrap script definitions in the `bridge:registry` payload.
+ * Wrap script definitions in the `bridge:registry` payload, with an empty skill list unless `overrides` gives one.
  * @param {object[]} scripts - The script definitions to send.
  * @param {object} [overrides] - Payload fields replacing the defaults.
- * @returns {{ apiVersion: number, scripts: object[] }} The payload as the client emits it.
+ * @returns {{ apiVersion: number, scripts: object[], skills: object[] }} The payload as the client emits it.
  */
 export function registryPayload(scripts, overrides = {}) {
    return {
       apiVersion: SCRIPT_API_VERSION,
       scripts,
+      skills: [],
+      ...overrides,
+   };
+}
+
+/**
+ * Build a SKILL.md text with the frontmatter subset Wiretap reads and a one-line body.
+ * @param {string} name - The frontmatter `name` value.
+ * @param {string} [description] - The frontmatter `description` value.
+ * @returns {string} The SKILL.md text.
+ */
+export function skillText(name, description = 'A test guide.') {
+   return `---\nname: ${name}\ndescription: ${description}\n---\nBody.\n`;
+}
+
+/**
+ * Build a valid plugin skill entry of module `my-mod` named `my-mod__guide`; fields in `overrides` replace the
+ * defaults.
+ * @param {object} [overrides] - Fields replacing the defaults.
+ * @returns {{ moduleId: string, name: string, files: { path: string, text: string }[] }} The skill entry as the client
+ * sends it.
+ */
+export function skillEntry(overrides = {}) {
+   return {
+      moduleId: 'my-mod',
+      name: 'my-mod__guide',
+      files: [
+         {
+            path: 'SKILL.md',
+            text: skillText('guide'),
+         },
+      ],
       ...overrides,
    };
 }

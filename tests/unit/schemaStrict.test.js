@@ -171,6 +171,7 @@ describe('sanitizeRegistry: strict tools', () => {
                   mutates: false,
                },
             ],
+            skills: [],
          },
          (line) => lines.push(line),
       );
