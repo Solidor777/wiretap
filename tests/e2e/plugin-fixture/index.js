@@ -1,6 +1,7 @@
 /**
  * The Wiretap e2e fixture module: a separate Foundry module that registers one plugin tool,
- * `wiretap-e2e-plugin__echo`, through Wiretap's `wiretap.registerTools` hook. The e2e run installs it into the
+ * `wiretap-e2e-plugin__echo`, and two skills, `guide` (plain) and `risky` (frontmatter `allowed-tools`, which the
+ * GM must allow), through Wiretap's `wiretap.registerTools` hook. The e2e run installs it into the
  * Foundry data folder and enables it only for the spec that uses it. Plain browser module, no imports.
  */
 
@@ -11,6 +12,14 @@
  * @property {number | null} apiVersion - The `apiVersion` the Wiretap hook passed; null before the hook fires.
  * @property {{ ok: boolean, name?: string, reason?: string } | null} outcome - What `registerTool` returned; null
  * before the hook fires.
+ */
+
+/**
+ * @typedef {object} FixtureSkillState
+ * @property {{ ok: boolean, name?: string, reason?: string } | null} outcome - What `registerSkill` resolved for the
+ * `guide` skill; null until it resolves.
+ * @property {{ ok: boolean, name?: string, reason?: string } | null} riskyOutcome - What `registerSkill` resolved for
+ * the `risky` skill; null until it resolves.
  */
 
 /** @type {string} This module's id from its module.json. */
@@ -25,6 +34,12 @@ const state = {
    hookCalls: 0,
    apiVersion: null,
    outcome: null,
+};
+
+/** @type {FixtureSkillState} What the spec reads back about the two skill registrations. */
+const skillState = {
+   outcome: null,
+   riskyOutcome: null,
 };
 
 /**
@@ -53,7 +68,10 @@ async function handler(args, ctx) {
 }
 
 Hooks.once('init', () => {
-   game.modules.get(MODULE_ID).api = { state };
+   game.modules.get(MODULE_ID).api = {
+      state,
+      skillState,
+   };
 });
 
 Hooks.once('setup', () => {
@@ -84,5 +102,22 @@ Hooks.on('wiretap.registerTools', (api) => {
       mutates: true,
       requires: 'api',
       handler,
+   });
+   api.registerSkill({
+      moduleId: MODULE_ID,
+      name: 'guide',
+      files: [
+         'skills/guide/SKILL.md',
+         'skills/guide/references/note.md',
+      ],
+   }).then((outcome) => {
+      skillState.outcome = outcome;
+   });
+   api.registerSkill({
+      moduleId: MODULE_ID,
+      name: 'risky',
+      files: ['skills/risky/SKILL.md'],
+   }).then((outcome) => {
+      skillState.riskyOutcome = outcome;
    });
 });

@@ -20,12 +20,14 @@ const RECORD_FILE = path.join(repoRoot, 'test', 'state', 'gate-settings.json');
 const OBSERVER_TIMEOUT_MS = 1000;
 
 /**
- * @type {string[]} The world settings the record holds: every gate, and the Backup folder setting, which
- * `backupTools.spec.js` points at a `test/tmp/` scratch folder for each test.
+ * @type {string[]} The world settings the record holds: every gate, the Backup folder setting, which
+ * `backupTools.spec.js` points at a `test/tmp/` scratch folder for each test, and the skill decisions, which
+ * `addonSkills.spec.js` empties for each test and fills through the review window.
  */
 const RECORDED_SETTINGS = [
    ...Object.keys(GATES),
    'backupFolder',
+   'skillDecisions',
 ];
 
 /**
@@ -92,9 +94,10 @@ export async function restoreGateSettings(page) {
    if (!record.pending || record.world !== (await page.evaluate(() => game.world.id))) {
       return;
    }
+   // The values are compared as JSON, so an unchanged list such as the skill decisions is not written again.
    await page.evaluate(async (values) => {
       for (const [name, value] of Object.entries(values)) {
-         if (game.settings.get('wiretap', name) !== value) {
+         if (JSON.stringify(game.settings.get('wiretap', name)) !== JSON.stringify(value)) {
             await game.settings.set('wiretap', name, value);
          }
       }
