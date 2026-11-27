@@ -114,6 +114,34 @@ https://code.claude.com/docs/en/plugins/create.md), so it fails G2.
   handle). It is read-only and needs no gate.
 - Each MCP session lists the skills of the endpoint kind it routes to, like its tools.
 
+### 6.6 Skills that can run things: warn and let the GM choose (owner ruling)
+
+A skill on disk is a local Claude Code skill. Per https://code.claude.com/docs/en/skills.md (READ, 2026-11-26): a
+line holding `!` and a backticked command, or a fence opened with ````!`, runs a shell command when the skill loads,
+checked against the user's permission rules but never prompting; `allowed-tools` pre-approves tools for that turn;
+`hooks` registers hooks that run for the rest of the session. An add-on's tools run in the browser and can do none of
+this, so a skill with any of these powers needs the GM's explicit choice.
+
+- **Risky skill:** an add-on skill whose `SKILL.md` has a shell-command line (inline `!` form at line start or after
+  whitespace, or a ````!` fence) or frontmatter `allowed-tools` or `hooks`. Every other frontmatter field
+  passes. Shipped skills are not checked (Wiretap writes them). Path segments starting with `.` stay refused, so no
+  `.claude-plugin/` folder can arrive.
+- **Held back:** a risky skill is neither written to disk nor served by the skill tool until the GM allows it.
+- **The reasons:** each power is named in plain words with the offending text, for example "Runs a shell command when
+  it loads: `git status`", "Pre-approves tools: `Bash(*)`", "Adds hooks that run for the rest of the session".
+- **The choice:** per skill, Allow or Block. Allow covers that exact version only, pinned by a sha256 over the skill's
+  files; a changed skill is held and asked again. Block keeps it held. Decisions are stored in a GM-only world setting
+  under `wiretap.` (`restricted: true`, `config: false`), so the existing write guard refuses any tool write to it.
+- **Where the GM sees it:** a review window (ApplicationV2 with Svelte) listing every held skill with its module, name,
+  reasons and Allow / Block buttons, and the current decisions so they can be changed. A notice at GM startup says how
+  many add-on skills need review and opens it; a button in Wiretap's settings (a settings menu) opens it too.
+- **Where it is judged:** the GM client detects the powers and sends each skill's reasons and hash; the sidecar
+  re-detects them (it is the trust boundary) and holds any risky skill whose hash the endpoint's decisions do not
+  allow. The decisions travel with the gate snapshot.
+- **`@` file references (owner ruling: a stated limit):** a skill can name files with `@`; how Claude Code attaches
+  them for local skills is not described on the skills page (Unverified). The README states it as a known limit; no
+  rule is built.
+
 ### 6.5 What else changes
 
 - The plan (`docs/PLAN.md`): M20 rewritten to this design; D9 and D31 rewritten; the `allowSidecarPlugins` row
@@ -136,7 +164,7 @@ https://code.claude.com/docs/en/plugins/create.md), so it fails G2.
   not capped (the same owner decision as the number of tools); a long list becomes a handle.
 - Loopback only; untrusted payloads from any local process that claims a GM endpoint (section 4.7).
 - Known limit, stated in the README and the gate hint: a skill is instructions to the agent. Allowing a module gives
-  its skills the same trust as its tools.
+  its plain skills the same trust as its tools; a skill that can run commands needs the GM's per-skill choice (6.6).
 
 ## 8. Plan decisions rewritten
 
@@ -153,6 +181,8 @@ https://code.claude.com/docs/en/plugins/create.md), so it fails G2.
 - The skill folder path `.wiretap/skills-<mcpPort>`.
 - The frontmatter `name` rewritten to the registered name.
 - One tool with optional `name` and `file` rather than two tools.
+- `registerSkill` returns a Promise that never rejects (owner accepted: files are fetched before the outcome is known).
+- The skill folder exists only in the sidecar's `full` mode with an MCP port.
 - A second `trash` importer (the skill-folder writer).
 
 ## 10. Settled after the builder check (designer's calls)
