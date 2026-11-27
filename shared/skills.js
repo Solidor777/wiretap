@@ -804,19 +804,27 @@ export function inspectSkill(files) {
 
 /**
  * Build the snippet of a power key: its line trimmed, then each following frontmatter line that continues it, trimmed,
- * joined with one space.
+ * joined with one space. Joining stops once the text holds more than `SKILL_SNIPPET_MAX_BYTES` UTF-16 code units: each
+ * code unit is at least one UTF-8 byte after `cleanForLog`, and `truncateUtf8` keeps only the leading bytes of a text
+ * past its bound, so the lines left out never reach the cut snippet. The stop keeps the work for each key bounded, so a
+ * frontmatter of many key lines that all continue one another is inspected in time linear in its length.
  * @param {string[]} lines - The SKILL.md lines.
  * @param {number} index - The index of the line that holds the key.
  * @param {number} end - The index of the closing frontmatter fence.
- * @returns {string} The key line and its continuation lines, trimmed and joined with one space.
+ * @returns {string} The key line and its continuation lines, trimmed and joined with one space, up to the first line
+ * that takes the text past `SKILL_SNIPPET_MAX_BYTES` code units.
  */
 function keySnippet(lines, index, end) {
-   /** @type {string[]} The trimmed key line and its continuation lines. */
-   const parts = [lines[index].trim()];
-   for (let next = index + 1; next < end && CONTINUATION_PATTERN.test(lines[next]); next += 1) {
-      parts.push(lines[next].trim());
+   /** @type {string} The trimmed key line and the continuation lines joined so far. */
+   let snippet = lines[index].trim();
+   for (
+      let next = index + 1;
+      next < end && snippet.length <= SKILL_SNIPPET_MAX_BYTES && CONTINUATION_PATTERN.test(lines[next]);
+      next += 1
+   ) {
+      snippet += ` ${lines[next].trim()}`;
    }
-   return parts.join(' ');
+   return snippet;
 }
 
 /**

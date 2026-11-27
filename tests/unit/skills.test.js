@@ -9,6 +9,7 @@ import {
    parseSkillFrontmatter,
    rewriteSkillName,
    sha256Hex,
+   SKILL_FILE_MAX_BYTES,
    validateSkillEntry,
 } from '../../shared/skills.js';
 import { utf8Bytes } from '../../shared/utf8.js';
@@ -546,4 +547,32 @@ describe('inspectSkill', () => {
       expect(utf8Bytes(long.snippet)).toBeLessThanOrEqual(120);
       expect(inspectSkill(body('!`a\x07b`')).powers[0].snippet).toBe('a b');
    });
+
+   it('inspects a full-size frontmatter of repeated key lines with every snippet cut to 120 bytes', () => {
+      /** @type {string} One frontmatter line that holds the hooks key and continues the line before it. */
+      const keyLine = '- hooks';
+      /** @type {number} The bytes of the SKILL.md around the added lines. */
+      const frame = utf8Bytes(front('')[0].text);
+      /** @type {number} The most key lines that keep the SKILL.md within SKILL_FILE_MAX_BYTES. */
+      const count = Math.floor((SKILL_FILE_MAX_BYTES - frame + 1) / (keyLine.length + 1));
+      /** @type {SkillFile[]} The skill's one file. */
+      const files = front(...Array.from({ length: count }, () => keyLine));
+      expect(utf8Bytes(files[0].text)).toBeLessThanOrEqual(SKILL_FILE_MAX_BYTES);
+      expect(validateSkillEntry({
+         name: 'wiretap',
+         files,
+      }).ok).toBe(true);
+      /** @type {SkillPower[]} The powers found. */
+      const { powers } = inspectSkill(files);
+      expect(powers).toHaveLength(count);
+      expect(powers[0]).toEqual({
+         kind: 'hooks',
+         line: 4,
+         reason: 'Adds hooks that run commands for the rest of the session',
+         snippet: '- hooks - hooks - hooks - hooks - hooks - hooks - hooks - hooks - hooks - hooks - hooks - hooks - '
+            + 'hooks - hooks - hoo…',
+      });
+      expect(powers.at(-2).snippet).toBe('- hooks - hooks');
+      expect(powers.at(-1).snippet).toBe('- hooks');
+   }, 10_000);
 });
