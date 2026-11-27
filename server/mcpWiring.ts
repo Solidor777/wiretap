@@ -1,8 +1,9 @@
 /**
- * Pure helpers that auto-wire Wiretap's MCP endpoint into a terminal-launched `claude` command. No fs and no
- * node-pty import, so they are unit-testable without touching the disk or loading the native addon.
- * Flag and schema source: `claude --help` (`--mcp-config <configs...>` loads MCP servers from JSON files) and
- * `claude mcp add --help` (`--transport http` is the HTTP transport type).
+ * Pure helpers that auto-wire Wiretap's MCP endpoint and skill folder into a terminal-launched `claude` command. No fs
+ * and no node-pty import, so they are unit-testable without touching the disk or loading the native addon.
+ * Flag and schema source: `claude --help` (`--mcp-config <configs...>` loads MCP servers from JSON files,
+ * `--add-dir <directories...>` gives access to more directories) and `claude mcp add --help` (`--transport http` is
+ * the HTTP transport type).
  */
 
 // Matches an `--mcp-config` argument in either the space-separated or `=` form.
@@ -86,10 +87,10 @@ export function planMcpWiring(command: string): McpWiringPlan {
 }
 
 /**
- * Report whether a config path can be placed inside double quotes in the platform's shell without being altered:
- * rejects `"` and `%` everywhere and, on POSIX, `$`, the backtick and the backslash. This is the only path-safety
- * check.
- * @param {string} configPath - The absolute path of the MCP config file.
+ * Report whether a path can be placed inside double quotes in the platform's shell without being altered: rejects `"`
+ * and `%` everywhere and, on POSIX, `$`, the backtick and the backslash. This is the only path-safety check, run on
+ * the MCP config path and on the skill folder path.
+ * @param {string} configPath - The absolute path of the MCP config file or of the skill folder.
  * @param {NodeJS.Platform} [platform] - The host platform; defaults to `process.platform`.
  * @returns {boolean} True when the quoted path reaches `claude` verbatim.
  */

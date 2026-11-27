@@ -1,8 +1,9 @@
 /**
- * The backup file store: the one sidecar module that creates, reads, lists and recycles backup files, and the only
- * importer of the `trash` package. It never overwrites a file (every create is exclusive), never reads or recycles a
- * file whose name is off the backup pattern or whose header and size do not check out, and refuses every symbolic link
- * (on Windows a directory junction counts as one) on the folder, on `.wiretap` for the default folder, and on the file.
+ * The backup file store: the one sidecar module that creates, reads, lists and recycles backup files, and one of the
+ * two importers of the `trash` package (the other is `server/skillFolder.ts`). It never overwrites a file (every
+ * create is exclusive), never reads or recycles a file whose name is off the backup pattern or whose header and size do
+ * not check out, and refuses every symbolic link (on Windows a directory junction counts as one) on the folder, on
+ * `.wiretap` for the default folder, and on the file.
  * Residual risk, as for the MCP config file: each link check and the following open are separate calls (time-of-check
  * to time-of-use), so a link swapped in between is not caught; no `O_NOFOLLOW` open is used.
  */

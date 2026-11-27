@@ -37,7 +37,8 @@ interface FoundryBridge extends BackupBridge, SkillBridge {
    invokeTool: Router['invokeTool'];
    // The tools the endpoint a call with the same `endpoint` option would reach has registered.
    tools: (options?: InvokeOptions) => RegistryTool[];
-   // Calls the listener after each endpoint-set, health or tool change; returns the unsubscribe function.
+   // Calls the listener after each endpoint-set, health, tool, skill, allowed-module or skill-decision change; returns
+   // the unsubscribe function.
    subscribe: (listener: () => void) => () => void;
 }
 
