@@ -14,8 +14,9 @@ export function registerBridgeSettings() {
       type: String,
       default: '',
    });
-   // Hidden from the settings list. Wiretap's write guard refuses every tool write to a `wiretap.` key, so only the
-   // GM's own UI changes it.
+   // Hidden from the settings list; the skill review window writes it. Wiretap's write guard refuses every tool write
+   // to a `wiretap.` key, but any code that runs in a GM's browser can still set it: an active module's code, or a
+   // macro an agent runs through execute_macro while allowMacroExecution is open.
    game.settings.register('wiretap', 'skillDecisions', {
       scope: 'world',
       restricted: true,
