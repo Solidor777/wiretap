@@ -232,9 +232,11 @@ export const GATE_DENIED = 'GATE_DENIED';
  * @property {boolean} ok - True when the endpoint's list was replaced.
  * @property {number} [accepted] - Scripts accepted, when ok is true.
  * @property {number} [refused] - Entries refused or never examined, when ok is true.
+ * @property {number} [skillsAccepted] - Skills accepted, when ok is true.
+ * @property {number} [skillsRefused] - Skill entries refused, when ok is true.
  * @property {{ code: string, message: string }} [error] - NOT_GM for a socket that is not a registered endpoint;
- * OP_FAILED when the payload is not `{ apiVersion, scripts }` of the current api version or could not be processed (the
- * endpoint's list is then cleared).
+ * OP_FAILED when the payload is not `{ apiVersion, scripts, skills }` of the current api version or could not be
+ * processed (the endpoint's tools and skills are then cleared).
  */
 
 /**

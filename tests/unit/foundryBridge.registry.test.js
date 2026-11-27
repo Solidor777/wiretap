@@ -2,8 +2,17 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { getBudget } from '../../shared/budgets.js';
 import { createFoundryBridge } from '../../server/foundryBridge.ts';
-import { BRIDGE_IDENTIFY, BRIDGE_REGISTRY, NOT_GM, OP_FAILED, PROTOCOL_VERSION } from '../../shared/protocol.js';
-import { registryPayload, script } from './scriptFixtures.js';
+import {
+   BRIDGE_GATE_STATE,
+   BRIDGE_IDENTIFY,
+   BRIDGE_REGISTRY,
+   NOT_GM,
+   OP_FAILED,
+   PROTOCOL_VERSION,
+} from '../../shared/protocol.js';
+import { closedGateState } from '../../shared/gates.js';
+import { inspectSkill } from '../../shared/skills.js';
+import { registryPayload, script, skillEntry } from './scriptFixtures.js';
 
 /**
  * Build a fake Socket.IO server socket that records its registered handlers.
@@ -128,6 +137,8 @@ describe('createFoundryBridge registry event', () => {
          ok: true,
          accepted: 2,
          refused: 0,
+         skillsAccepted: 0,
+         skillsRefused: 0,
       });
       expect(bridge.tools().map((tool) => tool.name)).toEqual([
          'first',
@@ -149,6 +160,8 @@ describe('createFoundryBridge registry event', () => {
          ok: true,
          accepted: 0,
          refused: 0,
+         skillsAccepted: 0,
+         skillsRefused: 0,
       });
       expect(bridge.tools()).toEqual([]);
    });
@@ -160,6 +173,8 @@ describe('createFoundryBridge registry event', () => {
          ok: true,
          accepted: 1,
          refused: 3,
+         skillsAccepted: 0,
+         skillsRefused: 0,
       });
       expect(bridge.tools().map((tool) => tool.name)).toEqual(['good']);
       expect(lines.filter((line) => line.includes('registry refused tool'))).toHaveLength(3);
@@ -189,8 +204,9 @@ describe('createFoundryBridge registry event', () => {
          sendScripts(fake, [entry('first')]);
       }
       expect(lines.some((line) => line.includes('registry payload'))).toBe(true);
-      expect(lines.some((line) => /^Wiretap sidecar \| registry payload from a refused: .*; its tools were cleared$/
-         .test(line))).toBe(true);
+      /** @type {RegExp} The refusal line of a payload that is not a registry object. */
+      const refusal = /^Wiretap sidecar \| registry payload from a refused: .*; its tools and skills were cleared$/;
+      expect(lines.some((line) => refusal.test(line))).toBe(true);
    });
 
    it('refuses a socket that never identified: NOT_GM, logged, nothing stored', () => {
@@ -260,7 +276,7 @@ describe('createFoundryBridge registry event', () => {
       expect(bridge.tools()).toEqual([]);
       expect(lines.some((line) => line.includes('hostile length'))).toBe(true);
       expect(lines.some((line) =>
-         /^Wiretap sidecar \| registry from a failed: .*hostile length.*; its tools were cleared$/
+         /^Wiretap sidecar \| registry from a failed: .*hostile length.*; its tools and skills were cleared$/
             .test(line))).toBe(true);
    });
 
@@ -274,16 +290,131 @@ describe('createFoundryBridge registry event', () => {
       expect(lines.some((line) => line.includes('5 further registry refusal lines suppressed'))).toBe(true);
    });
 
-   it('notifies subscribers when a registry is applied', () => {
+   it('notifies subscribers when a registry is applied, once for its tools and once for its skills', () => {
       const { bridge } = makeBridge();
       const fake = register(bridge, 'a');
       const listener = vi.fn();
       const stop = bridge.subscribe(listener);
       sendScripts(fake, [entry('first')]);
-      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(2);
       stop();
       sendScripts(fake, [entry('second')]);
-      expect(listener).toHaveBeenCalledTimes(1);
+      expect(listener).toHaveBeenCalledTimes(2);
+   });
+});
+
+describe('createFoundryBridge registry skills', () => {
+   /**
+    * Push a gate state that allows module `my-mod`, with the given skill decisions.
+    * @param {{ fire: Function }} fake - The fake socket.
+    * @param {object[]} [skillDecisions] - The decisions the settings carry.
+    * @returns {void}
+    */
+   function allowMyMod(fake, skillDecisions = []) {
+      fake.fire(
+         BRIDGE_GATE_STATE,
+         {
+            gateState: {
+               ...closedGateState(),
+               allowedPluginModules: ['my-mod'],
+            },
+            settings: {
+               backupFolder: '',
+               skillDecisions,
+            },
+         },
+         () => undefined,
+      );
+   }
+
+   /**
+    * List the names of the skills the bridge lists for the default route.
+    * @param {ReturnType<typeof createFoundryBridge>} bridge - The bridge whose router picks the endpoint.
+    * @returns {string[]} The listed skill names.
+    */
+   function skillNames(bridge) {
+      return bridge.skills({}).map((entry) => entry.name);
+   }
+
+   it('stores the skills of a push, acks the skill counts and lists them once the module is allowed', () => {
+      const { bridge } = makeBridge();
+      const fake = register(bridge, 'a');
+      const ack = sendRegistry(fake, registryPayload([script('one')], {
+         skills: [
+            skillEntry(),
+            skillEntry({
+               name: 'my-mod__bad',
+               files: [],
+            }),
+         ],
+      }));
+      expect(ack).toEqual({
+         ok: true,
+         accepted: 1,
+         refused: 0,
+         skillsAccepted: 1,
+         skillsRefused: 1,
+      });
+      expect(skillNames(bridge)).toEqual([]);
+      allowMyMod(fake);
+      expect(skillNames(bridge)).toEqual(['my-mod__guide']);
+   });
+
+   it('clears the skills when a payload is refused', () => {
+      const { bridge, lines, advance } = makeBridge();
+      const fake = register(bridge, 'a');
+      allowMyMod(fake);
+      sendRegistry(fake, registryPayload([], { skills: [skillEntry()] }));
+      expect(skillNames(bridge)).toEqual(['my-mod__guide']);
+      advance(1000);
+      const ack = sendRegistry(fake, {
+         apiVersion: 1,
+         scripts: [],
+      });
+      expect(ack.ok).toBe(false);
+      expect(skillNames(bridge)).toEqual([]);
+      /** @type {RegExp} The refusal line of a payload that is not a registry object. */
+      const refusal = /^Wiretap sidecar \| registry payload from a refused: .*; its tools and skills were cleared$/;
+      expect(lines.some((line) => refusal.test(line))).toBe(true);
+   });
+
+   it('drops the skills with the endpoint when the socket disconnects', () => {
+      const { bridge } = makeBridge();
+      const fake = register(bridge, 'a');
+      allowMyMod(fake);
+      sendRegistry(fake, registryPayload([], { skills: [skillEntry()] }));
+      fake.fire('disconnect');
+      expect(bridge.skills({})).toEqual([]);
+   });
+
+   it('holds a pushed risky skill until a gate state push allows its exact version', () => {
+      const { bridge } = makeBridge();
+      const fake = register(bridge, 'a');
+      /** @type {{ path: string, text: string }[]} The risky skill's files as the client sends them. */
+      const files = [
+         {
+            path: 'SKILL.md',
+            text: '---\nname: risky\ndescription: d\nallowed-tools: Read\n---\nB\n',
+         },
+      ];
+      allowMyMod(fake);
+      sendRegistry(fake, registryPayload([], {
+         skills: [
+            skillEntry({
+               name: 'my-mod__risky',
+               files,
+            }),
+         ],
+      }));
+      expect(skillNames(bridge)).toEqual([]);
+      allowMyMod(fake, [
+         {
+            name: 'my-mod__risky',
+            sha256: inspectSkill(files).sha256,
+            decision: 'allow',
+         },
+      ]);
+      expect(skillNames(bridge)).toEqual(['my-mod__risky']);
    });
 });
 
@@ -353,7 +484,13 @@ describe('createFoundryBridge registry rate limit', () => {
       const { bridge, fake } = makeLimited();
       /** @type {string[]} Every tool name set seen after each applied push. */
       const applied = [];
-      bridge.subscribe(() => applied.push(bridge.tools().map((tool) => tool.name).join(',')));
+      bridge.subscribe(() => {
+         // The tool names now listed; an applied push notifies once for its tools and once for its skills.
+         const names = bridge.tools().map((tool) => tool.name).join(',');
+         if (applied.at(-1) !== names) {
+            applied.push(names);
+         }
+      });
       for (let index = 0; index < 500; index += 1) {
          push(fake, `flood_${index}`);
       }
