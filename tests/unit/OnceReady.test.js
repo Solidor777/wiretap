@@ -20,6 +20,9 @@ vi.mock('~/bridge/scripts/index.js', () => ({
 vi.mock('~/bridge/shippedSkills.js', () => ({
    registerShippedSkills: () => calls.push('registerShippedSkills'),
 }));
+vi.mock('~/bridge/skillReviewNotice.js', () => ({
+   noticeSkillReview: () => calls.push('noticeSkillReview'),
+}));
 vi.mock('~/bridge/pluginApi.js', () => ({
    PLUGIN_HOOK: 'wiretap.registerTools',
    pluginApi: SENTINEL,
@@ -39,7 +42,7 @@ afterEach(() => {
 });
 
 describe('onceReady', () => {
-   it('registers the shipped scripts and skill before the bridge wires the socket, then fires the hook (GM)', () => {
+   it('registers the scripts and skill before wiring the socket, then fires the hook and the notice (GM)', () => {
       globalThis.game = {
          user: { isGM: true },
          settings: { get: () => 'http://127.0.0.1:31416' },
@@ -52,6 +55,7 @@ describe('onceReady', () => {
          'registerShippedSkills',
          'initFoundryBridge',
          'hook:wiretap.registerTools:true',
+         'noticeSkillReview',
       ]);
    });
 

@@ -5,6 +5,10 @@ import { GATES } from '$shared/gates.js';
 
 // The real tab class extends a Foundry global at import time, which the unit environment does not provide.
 vi.mock('~/apps/WiretapSidebarTab.js', () => ({ default: class {} }));
+vi.mock('~/apps/SkillReviewApp.js', () => ({
+   default: class {},
+   openSkillReview: vi.fn(),
+}));
 
 // The bridge re-identify entry point is observed through a spy; the real implementation is covered in
 // foundryBridge.identify.test.js.
@@ -39,6 +43,7 @@ describe('onceInit settings registration', () => {
                registered.set(key, config);
             },
             get: (module, key) => registered.get(key).default,
+            registerMenu: vi.fn(),
          },
       };
    });
@@ -73,6 +78,14 @@ describe('onceInit settings registration', () => {
       expect(config?.restricted).toBe(true);
       expect(config?.type).toBe(String);
       expect(config?.default).toBe('');
+   });
+
+   it('registers the skill review menu for GMs', () => {
+      onceInit();
+      expect(game.settings.registerMenu).toHaveBeenCalledWith('wiretap', 'skillReview', expect.objectContaining({
+         label: 'WIRETAP.SkillReview.Menu.Label',
+         restricted: true,
+      }));
    });
 
    it('registers the terminal scrollback setting at init', () => {
