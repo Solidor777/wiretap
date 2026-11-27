@@ -681,7 +681,7 @@ describe('inspectSkill', () => {
             snippet: 'description: Use when writing React hooks.',
          },
       ]);
-      /** \type {SkillPower[]} The powers of a description that opens a YAML anchor naming hooks. */
+      /** @type {SkillPower[]} The powers of a description that opens a YAML anchor naming hooks. */
       const anchored = inspectSkill([
          {
             path: 'SKILL.md',
