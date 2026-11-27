@@ -1,13 +1,20 @@
 // @vitest-environment node
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
+   inspectSkill,
    isSafeSkillPath,
    parseSkillFrontmatter,
    rewriteSkillName,
+   sha256Hex,
    validateSkillEntry,
 } from '../../shared/skills.js';
+import { utf8Bytes } from '../../shared/utf8.js';
+
+/** @typedef {import('../../shared/skills.js').SkillFile} SkillFile */
+/** @typedef {import('../../shared/skills.js').SkillPower} SkillPower */
 
 /**
  * Build a SKILL.md text with the given frontmatter values and a one-line body.
@@ -36,6 +43,52 @@ function entry(overrides) {
       ],
       ...overrides,
    };
+}
+
+
+/**
+ * Build a skill whose SKILL.md is the plain test text followed by the given body lines; the first added line is line 6.
+ * @param {...string} lines - The body lines to add.
+ * @returns {SkillFile[]} The skill's one file.
+ */
+function body(...lines) {
+   return [
+      {
+         path: 'SKILL.md',
+         text: `${text('g', 'd')}${lines.join('\n')}\n`,
+      },
+   ];
+}
+
+/**
+ * Build a skill whose frontmatter holds the given lines after its name and description; the first added line is line 4.
+ * @param {...string} lines - The frontmatter lines to add.
+ * @returns {SkillFile[]} The skill's one file.
+ */
+function front(...lines) {
+   return [
+      {
+         path: 'SKILL.md',
+         text: `---\nname: g\ndescription: d\n${lines.join('\n')}\n---\nB\n`,
+      },
+   ];
+}
+
+/**
+ * List the kind and line of each power found in a one-file skill.
+ * @param {string} skillText - The SKILL.md text.
+ * @returns {Array<[string, number]>} The kind and line of each power, in order.
+ */
+function kinds(skillText) {
+   return inspectSkill([
+      {
+         path: 'SKILL.md',
+         text: skillText,
+      },
+   ]).powers.map((power) => [
+      power.kind,
+      power.line,
+   ]);
 }
 
 describe('isSafeSkillPath', () => {
@@ -259,5 +312,238 @@ describe('validateSkillEntry', () => {
          reason: 'the skill entry is unreadable',
       });
       expect(validateSkillEntry(Object.create(entry())).ok).toBe(false);
+   });
+});
+
+describe('sha256Hex', () => {
+   it('hashes the FIPS 180-4 test vectors', () => {
+      expect(sha256Hex('')).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+      expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+      expect(sha256Hex('abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq'))
+         .toBe('248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1');
+      expect(sha256Hex('a'.repeat(1_000_000)))
+         .toBe('cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0');
+   });
+
+   it('matches node:crypto on multi-byte text and on every length around the block boundaries', () => {
+      for (const value of [
+         'é漢🙂',
+         ...Array.from({ length: 130 }, (unused, length) => 'x'.repeat(length)),
+      ]) {
+         expect(sha256Hex(value), String(value.length)).toBe(createHash('sha256').update(value, 'utf8').digest('hex'));
+      }
+   });
+});
+
+describe('inspectSkill', () => {
+   /** @type {string} The reason given for a shell-command line. */
+   const shellReason = 'Runs a shell command on this computer when the skill loads';
+
+   /** @type {string} The reason given for frontmatter YAML the subset parser does not read. */
+   const yamlReason = 'Uses YAML syntax Wiretap does not read, which can hide allowed-tools or hooks';
+
+   it('hashes the files in path order with framed texts', () => {
+      /** @type {SkillFile} The SKILL.md file. */
+      const skill = {
+         path: 'SKILL.md',
+         text: text('g', 'd'),
+      };
+      /** @type {SkillFile} A supporting file with one-byte text. */
+      const a = {
+         path: 'refs/a.md',
+         text: 'A',
+      };
+      /** @type {SkillFile} A supporting file with multi-byte text. */
+      const b = {
+         path: 'refs/b.md',
+         text: 'é',
+      };
+      expect(inspectSkill([
+         skill,
+         a,
+      ]).sha256).toBe(sha256Hex(`SKILL.md\u0000${utf8Bytes(skill.text)}\u0000${skill.text}refs/a.md\u00001\u0000A`));
+      expect(inspectSkill([
+         skill,
+         b,
+         a,
+      ]).sha256).toBe(inspectSkill([
+         skill,
+         a,
+         b,
+      ]).sha256);
+      expect(inspectSkill([
+         skill,
+         {
+            ...a,
+            text: 'B',
+         },
+      ]).sha256).not.toBe(inspectSkill([
+         skill,
+         a,
+      ]).sha256);
+      expect(inspectSkill([skill]).sha256).not.toBe(inspectSkill([
+         skill,
+         a,
+      ]).sha256);
+   });
+
+   it('finds no power in a plain skill', () => {
+      expect(inspectSkill(entry().files).powers).toEqual([]);
+   });
+
+   it('detects every shell-line form on any SKILL.md line with its line and command', () => {
+      expect(inspectSkill(body('!`git status`')).powers).toEqual([
+         {
+            kind: 'shell',
+            line: 6,
+            reason: shellReason,
+            snippet: 'git status',
+         },
+      ]);
+      expect(inspectSkill(body('Now: !`date`')).powers[0].snippet).toBe('date');
+      expect(inspectSkill(body('```!', '  npm test  ', '```')).powers).toEqual([
+         {
+            kind: 'shell',
+            line: 6,
+            reason: shellReason,
+            snippet: 'npm test',
+         },
+      ]);
+      expect(inspectSkill(body('````!', 'ls', '````')).powers).toEqual([
+         {
+            kind: 'shell',
+            line: 6,
+            reason: shellReason,
+            snippet: 'ls',
+         },
+      ]);
+      expect(inspectSkill(body('~~~!', 'ls')).powers.map((power) => power.kind)).toEqual(['shell']);
+      expect(inspectSkill(body('KEY=!`cmd`', 'Wow! `code`', '```js')).powers).toEqual([]);
+      expect(inspectSkill([
+         ...body('ok'),
+         {
+            path: 'notes.md',
+            text: '!`ls`\n',
+         },
+      ]).powers).toEqual([]);
+      expect(inspectSkill([
+         {
+            path: 'SKILL.md',
+            text: '---\nname: g\ndescription: d\nx: !`ls`\n---\nB\n',
+         },
+      ]).powers).toEqual([
+         {
+            kind: 'shell',
+            line: 4,
+            reason: shellReason,
+            snippet: 'ls',
+         },
+      ]);
+   });
+
+   it('detects allowed-tools and hooks however the key is written', () => {
+      expect(inspectSkill(front('allowed-tools: Bash(*)')).powers).toEqual([
+         {
+            kind: 'allowed-tools',
+            line: 4,
+            reason: 'Pre-approves tools, so the agent can use them without asking',
+            snippet: 'allowed-tools: Bash(*)',
+         },
+      ]);
+      expect(inspectSkill(front('hooks:', '  PreToolUse:', '    - x')).powers).toEqual([
+         {
+            kind: 'hooks',
+            line: 4,
+            reason: 'Adds hooks that run commands for the rest of the session',
+            snippet: 'hooks: PreToolUse: - x',
+         },
+      ]);
+      for (const line of [
+         '"hooks": {}',
+         "'allowed-tools': Read",
+         '  hooks: x',
+         'meta: { hooks: x }',
+         'x: &a { hooks: y }',
+      ]) {
+         expect(inspectSkill(front(line)).powers, line).toHaveLength(1);
+      }
+      expect(inspectSkill(front('allowed-tools: Read # hooks')).powers.map((power) => power.kind)).toEqual([
+         'allowed-tools',
+         'hooks',
+      ]);
+      expect(inspectSkill(front('meta: hookshot', 'my-hooks: 1', 'allowed-tools-x: 1')).powers).toEqual([]);
+      expect(kinds('---\nname: hooks\ndescription: d\n---\nB\n')).toEqual([]);
+      expect(kinds('---\nname: g\ndescription: Uses hooks.\n---\nB\n')).toEqual([
+         [
+            'hooks',
+            3,
+         ],
+      ]);
+      for (const line of [
+         '"\\x68ooks": x',
+         '"ho\\u006fks": x',
+         '? h',
+         '*h : x',
+         'meta: { *h : x }',
+      ]) {
+         expect(inspectSkill(front(line)).powers, line).toEqual([
+            {
+               kind: 'yaml',
+               line: 4,
+               reason: yamlReason,
+               snippet: line,
+            },
+         ]);
+      }
+      expect(kinds('---\nname: g\ndescription: &h hooks\n*h : x\n---\nB\n')).toEqual([
+         [
+            'hooks',
+            3,
+         ],
+         [
+            'yaml',
+            3,
+         ],
+         [
+            'yaml',
+            4,
+         ],
+      ]);
+      for (const value of [
+         '!g',
+         '*g',
+         '&g g',
+         '{g}',
+         '[g]',
+         '%g',
+         '@g',
+         '`g`',
+      ]) {
+         expect(kinds(`---\nname: ${value}\ndescription: d\n---\nB\n`), value).toEqual([
+            [
+               'yaml',
+               2,
+            ],
+         ]);
+      }
+      expect(kinds('---\nname: g\ndescription: `d`\n---\nB\n')).toEqual([
+         [
+            'yaml',
+            3,
+         ],
+      ]);
+      expect(kinds('---\n{\nname: g,\ndescription: d,\nx: y\n}\n---\nB\n')).toEqual([
+         [
+            'yaml',
+            2,
+         ],
+      ]);
+   });
+
+   it('cuts a snippet to 120 bytes and turns control characters into spaces', () => {
+      /** @type {SkillPower} The power found for a 300-character command. */
+      const [long] = inspectSkill(body('!`' + 'c'.repeat(300) + '`')).powers;
+      expect(utf8Bytes(long.snippet)).toBeLessThanOrEqual(120);
+      expect(inspectSkill(body('!`a\x07b`')).powers[0].snippet).toBe('a b');
    });
 });
