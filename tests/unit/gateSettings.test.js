@@ -82,6 +82,12 @@ describe('gate localization', () => {
       },
    );
 
+   it('says in the allowedPluginModules hint that the gate covers plugin tools and skills', () => {
+      const hint = resolveLang(gateLangKey('allowedPluginModules', 'Hint'));
+      expect(hint).toMatch(/plugin tools and skills/);
+      expect(hint).toMatch(/arbitrary code/i);
+   });
+
    it('holds no localization entry for a gate that is not in GATES', () => {
       const gateLang = resolveLang('WIRETAP.Settings.Gates');
       const known = new Set(Object.keys(GATES).map((name) => gateLangKey(name, 'Name').split('.')[3]));
