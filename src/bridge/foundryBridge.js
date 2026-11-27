@@ -23,6 +23,7 @@ import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { ERROR_MESSAGE_MAX_BYTES } from '~/bridge/scripts/core.js';
 import { ScriptError, scriptRegistry } from '~/bridge/scripts/registry.js';
 import { buildRegistryPayload } from '~/bridge/scripts/registryPayload.js';
+import { skillRegistry } from '~/bridge/skillRegistry.js';
 
 /**
  * Live bridge state; `identified` is true only from an ok identify ack until the next disconnect, refusal or
@@ -78,7 +79,7 @@ export function reidentifyBridge() {
 }
 
 /**
- * The unsubscribe function of the registry listener currently wired; null until `initFoundryBridge` wires a socket.
+ * Removes the script and skill registry listeners currently wired; null until `initFoundryBridge` wires a socket.
  * @type {(() => void) | null}
  */
 let registryUnsubscribe = null;
@@ -152,18 +153,20 @@ function replyInvoke(ack, value) {
 
 /**
  * Wire the Foundry bridge onto the connection's socket: send the identify (with the gate snapshot and the bridge
- * settings) on each connect (acked by the sidecar), send the script registry after each ok identify ack and, once per
- * task, whenever it changes, push a fresh gate snapshot and bridge settings when a gate or bridge setting changes,
- * track the identified state, answer BRIDGE_INVOKE requests by dispatching through the op table with the socket's
- * piece channel, and ack BRIDGE_PING liveness probes with `{ ok: true }`.
+ * settings) on each connect (acked by the sidecar), send the script and skill registry after each ok identify ack and,
+ * once per task, whenever either changes, push a fresh gate snapshot and bridge settings when a gate or bridge
+ * setting changes, track the identified state, answer BRIDGE_INVOKE requests by dispatching through the op table with
+ * the socket's piece channel, and ack BRIDGE_PING liveness probes with `{ ok: true }`.
  * Reuses the single socket owned by the TerminalConnection (no second connection is opened).
  * @param {import('~/bridge/TerminalConnection.svelte.js').TerminalConnection} connection - The shared connection.
  * @param {object} [options] - Wiring options.
  * @param {import('~/bridge/scripts/registry.js').ScriptRegistry} [options.scripts] - The script registry to serve;
  * defaults to the client's own.
+ * @param {import('~/bridge/skillRegistry.js').SkillRegistry} [options.skills] - The skill registry to push; defaults to
+ * the client's own.
  * @returns {void}
  */
-export function initFoundryBridge(connection, { scripts = scriptRegistry } = {}) {
+export function initFoundryBridge(connection, { scripts = scriptRegistry, skills = skillRegistry } = {}) {
    /**
     * Op-name to handler table; new core ops add one entry. Each handler gets the request params and the invocation's
     * requestId and piece channel.
@@ -245,12 +248,12 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry } = {})
       let attempt = 0;
 
       /**
-       * Send the complete script list to the sidecar, which replaces this endpoint's previous list with it. Only an
-       * identified, connected endpoint sends: the sidecar refuses a registry from a socket it has not registered. The
-       * payload holds definitions only; handlers never leave the client, and plugin definitions are left out, largest
-       * listed definition first (the later registration first among equal sizes), while the payload would exceed the
-       * sidecar's message bound. The sidecar's ack reports how many entries
-       * it accepted and refused (the reasons are in the sidecar log).
+       * Send the complete script and skill lists to the sidecar, which replaces this endpoint's previous lists with
+       * them. Only an identified, connected endpoint sends: the sidecar refuses a registry from a socket it has not
+       * registered. The payload holds definitions and skill entries only; handlers never leave the client. While the
+       * payload would exceed the sidecar's message bound, plugin skills and then plugin definitions are left out,
+       * largest first (the later registration first among equal sizes). The sidecar's ack reports how many scripts and
+       * skills it accepted and refused (the reasons are in the sidecar log).
        * @returns {void}
        */
       const sendRegistry = () => {
@@ -259,13 +262,14 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry } = {})
          }
          socket.emit(
             BRIDGE_REGISTRY,
-            buildRegistryPayload(scripts.definitions(), scripts.log),
+            buildRegistryPayload(scripts.definitions(), skills.skills(), scripts.log),
             (ack) => {
                if (ack?.ok === true) {
-                  if (ack.refused > 0) {
+                  if (ack.refused > 0 || ack.skillsRefused > 0) {
                      console.warn(
                         `Wiretap | bridge registry: the sidecar accepted ${ack.accepted} and refused ${ack.refused} ` +
-                           'scripts; the sidecar log gives the reasons.',
+                           `scripts, accepted ${ack.skillsAccepted} and refused ${ack.skillsRefused} skills; the ` +
+                           'sidecar log gives the reasons.',
                      );
                   }
                   return;
@@ -282,8 +286,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry } = {})
       let registryPushQueued = false;
 
       /**
-       * Queue one registry push for the end of the current task, so scripts registered in the same task share one push:
-       * the sidecar applies only a few registry pushes per second per socket.
+       * Queue one registry push for the end of the current task, so scripts and skills registered in the same task
+       * share one push: the sidecar applies only a few registry pushes per second per socket.
        * @returns {void}
        */
       const queueRegistryPush = () => {
@@ -297,7 +301,14 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry } = {})
          });
       };
       registryUnsubscribe?.();
-      registryUnsubscribe = scripts.subscribe(queueRegistryPush);
+      /** @type {() => void} Removes the script registry listener. */
+      const scriptsUnsubscribe = scripts.subscribe(queueRegistryPush);
+      /** @type {() => void} Removes the skill registry listener. */
+      const skillsUnsubscribe = skills.subscribe(queueRegistryPush);
+      registryUnsubscribe = () => {
+         scriptsUnsubscribe();
+         skillsUnsubscribe();
+      };
       /** @type {string | undefined} The kind carried by the latest identify emit. */
       let sentKind;
 
