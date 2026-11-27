@@ -5,11 +5,13 @@
  * importer of the `trash` package (after `server/backups.ts`): a skill, file or folder that is no longer listed leaves
  * through the recycle bin, never by a permanent delete. Each sync recycles before it writes, so a name or path that
  * changed only in case lands correctly on Windows, where the two names share one folder entry.
- * Every directory and file a sync enters, writes or recycles is checked with `lstat` first, and a symbolic link (on
- * Windows a directory junction counts as one) is never followed, written through or recycled: it is left in place and
- * logged, and its skill is left as it is. Residual risk, as for the MCP config file: the check and the write are
- * separate calls (time-of-check to time-of-use), so a link swapped in between is not caught; no `O_NOFOLLOW` open is
- * used.
+ * Every directory and file a sync enters or writes is checked with `lstat` first, and a symbolic link (on Windows a
+ * directory junction counts as one) is never followed or written through. A link at a skill's own folder, or inside the
+ * folder of a listed skill, is left in place and logged, and that skill is left as it is. The folder of a skill that is
+ * no longer listed (a removed skill, or a held risky one) is recycled whole, any link inside it included, so the skill
+ * leaves the disk: the recycle bin takes the link itself, and what it points to outside the folder is never written,
+ * read or recycled. Residual risk, as for the MCP config file: the check and the write are separate calls
+ * (time-of-check to time-of-use), so a link swapped in between is not caught; no `O_NOFOLLOW` open is used.
  */
 
 import fs from 'node:fs';
@@ -362,6 +364,7 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
             ok = false;
             continue;
          }
+         // A real folder is recycled whole, links inside it included, without being walked.
          ok = (await recycle(target)) && ok;
       }
       for (const skill of skills) {
