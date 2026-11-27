@@ -112,10 +112,13 @@ describe('recycle bin only', () => {
       expect(offenders).toEqual([]);
    });
 
-   it('server/backups.ts is the one file that imports trash', () => {
+   it('server/backups.ts and server/skillFolder.ts are the files that import trash', () => {
       /** @type {string[]} Files that import the recycle-bin package. */
       const importers = SOURCES.filter(({ text }) => TRASH_IMPORT.test(text)).map(({ rel }) => rel);
-      expect(importers).toEqual(['server/backups.ts']);
+      expect(importers).toEqual([
+         'server/backups.ts',
+         'server/skillFolder.ts',
+      ]);
    });
 
    it('the patterns catch what they ban', () => {

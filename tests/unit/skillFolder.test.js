@@ -1,0 +1,420 @@
+// @vitest-environment node
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { createSkillFolder, ensureSkillsDir, startSkillMirror } from '../../server/skillFolder.ts';
+import { fakeTrash, scratchRoot } from './backupTestHelpers.js';
+
+/** @typedef {import('../../server/skillRegistry.ts').RegistrySkill} RegistrySkill */
+
+/** @type {number} The MCP port every folder of this file is named for. */
+const PORT = 31499;
+
+/**
+ * Build a sanitized registry skill with a placeholder hash and no powers.
+ * @param {string} name - The registered skill name.
+ * @param {Array<[string, string]>} files - The files as `[path, text]` pairs, `SKILL.md` first.
+ * @param {string} [moduleId] - The owning module's id.
+ * @returns {RegistrySkill} The skill, with a placeholder hash and no powers.
+ */
+function skill(name, files, moduleId) {
+   return {
+      ...(moduleId === undefined ? {} : { moduleId }),
+      name,
+      description: 'A test skill.',
+      files: files.map(([filePath, text]) => ({
+         path: filePath,
+         text,
+      })),
+      sha256: '0'.repeat(64),
+      powers: [],
+   };
+}
+
+/**
+ * Wait for the callbacks `setImmediate` queued before this call.
+ * @returns {Promise<void>} Resolves on the next check phase of the event loop.
+ */
+function nextTurn() {
+   return new Promise((resolve) => {
+      setImmediate(resolve);
+   });
+}
+
+/**
+ * @typedef {object} FolderSetup
+ * @property {string} root - The test's scratch root.
+ * @property {ReturnType<typeof fakeTrash>} trash - The recycle bin stand-in.
+ * @property {string[]} lines - The log lines written.
+ * @property {(line: string) => void} log - Collects a log line.
+ * @property {import('../../server/skillFolder.ts').SkillFolder} folder - The folder under test.
+ * @property {string} dir - The skills directory of the folder.
+ */
+
+/**
+ * Set up one test's scratch root, recycle bin stand-in, log sink and folder.
+ * @returns {FolderSetup} The parts.
+ */
+function setup() {
+   /** @type {string} The test's scratch root. */
+   const root = scratchRoot('skills');
+   /** @type {ReturnType<typeof fakeTrash>} The recycle bin stand-in. */
+   const trash = fakeTrash(path.join(root, 'bin'));
+   /** @type {string[]} The log lines written. */
+   const lines = [];
+   /**
+    * Collect a log line.
+    * @param {string} line - The line the folder logged.
+    * @returns {void}
+    */
+   const log = (line) => {
+      lines.push(line);
+   };
+   return {
+      root,
+      trash,
+      lines,
+      log,
+      folder: createSkillFolder(PORT, {
+         root,
+         trash,
+         log,
+      }),
+      dir: path.join(root, '.wiretap', `skills-${PORT}`, '.claude', 'skills'),
+   };
+}
+
+afterEach(() => {
+   vi.restoreAllMocks();
+});
+
+describe('skill folder', () => {
+   it('creates the skills directory and returns the add-dir path', () => {
+      const { root, folder, dir } = setup();
+      expect(ensureSkillsDir(PORT, root)).toBe(path.join(root, '.wiretap', `skills-${PORT}`));
+      expect(fs.statSync(dir).isDirectory()).toBe(true);
+      expect(ensureSkillsDir(PORT, root)).toBe(folder.addDir);
+   });
+
+   it('refuses a junction at the add-dir path', () => {
+      const { root } = setup();
+      fs.mkdirSync(path.join(root, '.wiretap'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'elsewhere'));
+      fs.symlinkSync(path.join(root, 'elsewhere'), path.join(root, '.wiretap', `skills-${PORT}`), 'junction');
+      expect(() => ensureSkillsDir(PORT, root)).toThrow(/refusing to use the skill folder: .* is a symbolic link/);
+      expect(fs.readdirSync(path.join(root, 'elsewhere'))).toEqual([]);
+   });
+
+   it('writes each skill file and rewrites nothing on an identical sync', async () => {
+      const { folder, dir } = setup();
+      const one = skill('my-mod__guide', [
+         ['SKILL.md', 'S'],
+         ['references/a.md', 'A'],
+      ], 'my-mod');
+      expect(await folder.sync([one])).toBe(true);
+      expect(fs.readFileSync(path.join(dir, 'my-mod__guide', 'references', 'a.md'), 'utf8')).toBe('A');
+      const write = vi.spyOn(fs, 'writeFileSync');
+      expect(await folder.sync([one])).toBe(true);
+      expect(write).not.toHaveBeenCalled();
+   });
+
+   it('overwrites a changed file and recycles removed files, folders and skills', async () => {
+      const { folder, dir, trash } = setup();
+      await folder.sync([
+         skill('a__s', [
+            ['SKILL.md', 'S'],
+            ['refs/x.md', 'X'],
+         ], 'a'),
+         skill('b__s', [['SKILL.md', 'S']], 'b'),
+      ]);
+      expect(await folder.sync([skill('a__s', [['SKILL.md', 'S2']], 'a')])).toBe(true);
+      expect(fs.readFileSync(path.join(dir, 'a__s', 'SKILL.md'), 'utf8')).toBe('S2');
+      expect(fs.existsSync(path.join(dir, 'a__s', 'refs'))).toBe(false);
+      expect(fs.existsSync(path.join(dir, 'b__s'))).toBe(false);
+      expect(trash.calls).toEqual([
+         [path.join(dir, 'b__s')],
+         [path.join(dir, 'a__s', 'refs', 'x.md')],
+         [path.join(dir, 'a__s', 'refs')],
+      ]);
+   });
+
+   it('leaves the folders of other ports alone', async () => {
+      const { root, folder } = setup();
+      /** @type {string} A skill folder of another port. */
+      const other = path.join(root, '.wiretap', 'skills-31498', '.claude', 'skills', 'x__s');
+      fs.mkdirSync(other, { recursive: true });
+      await folder.sync([]);
+      expect(fs.existsSync(other)).toBe(true);
+   });
+
+   it('recycles a skill left from an earlier run at the first sync', async () => {
+      const { folder, dir } = setup();
+      fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'stale__s', 'SKILL.md'), 'old');
+      expect(await folder.sync([])).toBe(true);
+      expect(fs.readdirSync(dir)).toEqual([]);
+   });
+
+   it('calls trash with one path and glob false', async () => {
+      const { root, dir, log } = setup();
+      fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
+      const spy = vi.fn(async () => {});
+      await createSkillFolder(PORT, {
+         root,
+         trash: spy,
+         log,
+      }).sync([]);
+      expect(spy).toHaveBeenCalledWith([path.join(dir, 'stale__s')], { glob: false });
+   });
+
+   it('leaves a junction at a skill folder in place and writes nothing through it', async () => {
+      const { root, folder, dir, lines, trash } = setup();
+      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(path.join(root, 'target'));
+      fs.symlinkSync(path.join(root, 'target'), path.join(dir, 'a__s'), 'junction');
+      expect(await folder.sync([
+         skill('a__s', [['SKILL.md', 'S']], 'a'),
+         skill('b__s', [['SKILL.md', 'S']], 'b'),
+      ])).toBe(false);
+      expect(fs.readdirSync(path.join(root, 'target'))).toEqual([]);
+      expect(fs.existsSync(path.join(dir, 'b__s', 'SKILL.md'))).toBe(true);
+      expect(lines.some((l) => /skill folder: .*a__s is a symbolic link; it is left in place and not followed/.test(l)))
+         .toBe(true);
+      expect(trash.calls).toEqual([]);
+   });
+
+   it('leaves an unlisted junction in place instead of recycling it', async () => {
+      const { root, folder, dir, lines, trash } = setup();
+      fs.mkdirSync(dir, { recursive: true });
+      fs.mkdirSync(path.join(root, 'target'));
+      fs.writeFileSync(path.join(root, 'target', 'keep.md'), 'K');
+      fs.symlinkSync(path.join(root, 'target'), path.join(dir, 'gone__s'), 'junction');
+      expect(await folder.sync([])).toBe(false);
+      expect(fs.readdirSync(path.join(root, 'target'))).toEqual(['keep.md']);
+      expect(lines.some((l) => /gone__s is a symbolic link; it is left in place and not followed/.test(l))).toBe(true);
+      expect(trash.calls).toEqual([]);
+   });
+
+   it('leaves a skill with a junction inside it as it is', async () => {
+      const { root, folder, dir, lines, trash } = setup();
+      fs.mkdirSync(path.join(dir, 'a__s'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'a__s', 'SKILL.md'), 'old');
+      fs.mkdirSync(path.join(root, 'target'));
+      fs.symlinkSync(path.join(root, 'target'), path.join(dir, 'a__s', 'refs'), 'junction');
+      expect(await folder.sync([skill('a__s', [
+         ['SKILL.md', 'S'],
+         ['refs/x.md', 'X'],
+      ], 'a')])).toBe(false);
+      expect(fs.readdirSync(path.join(root, 'target'))).toEqual([]);
+      expect(fs.readFileSync(path.join(dir, 'a__s', 'SKILL.md'), 'utf8')).toBe('old');
+      expect(lines.some((l) => /refs is a symbolic link; it is left in place and not followed/.test(l))).toBe(true);
+      expect(trash.calls).toEqual([]);
+   });
+
+   it('logs a failed recycle and goes on', async () => {
+      const { root, dir, lines, log } = setup();
+      const failing = createSkillFolder(PORT, {
+         root,
+         trash: async () => {
+            throw new Error('bin full');
+         },
+         log,
+      });
+      await failing.sync([
+         skill('a__s', [['SKILL.md', 'S']], 'a'),
+         skill('b__s', [['SKILL.md', 'S']], 'b'),
+      ]);
+      expect(await failing.sync([skill('b__s', [['SKILL.md', 'S3']], 'b')])).toBe(false);
+      expect(lines.some((l) => /could not recycle .*a__s: .*bin full/.test(l))).toBe(true);
+      expect(fs.readFileSync(path.join(dir, 'b__s', 'SKILL.md'), 'utf8')).toBe('S3');
+   });
+
+   it('logs a failed ensure and resolves false without throwing', async () => {
+      const { root, folder, lines } = setup();
+      fs.mkdirSync(path.join(root, '.wiretap'), { recursive: true });
+      fs.mkdirSync(path.join(root, 'elsewhere'));
+      fs.symlinkSync(path.join(root, 'elsewhere'), path.join(root, '.wiretap', `skills-${PORT}`), 'junction');
+      expect(await folder.sync([skill('a__s', [['SKILL.md', 'S']], 'a')])).toBe(false);
+      expect(fs.readdirSync(path.join(root, 'elsewhere'))).toEqual([]);
+      expect(lines.some((l) => /skill folder: could not create .*: refusing to use the skill folder/.test(l))).toBe(true);
+   });
+
+   it.skipIf(process.platform === 'win32')('creates folders 0o700 and files 0o600', async () => {
+      const { folder, dir } = setup();
+      await folder.sync([skill('a__s', [['SKILL.md', 'S']], 'a')]);
+      expect(fs.statSync(path.join(dir, 'a__s')).mode & 0o777).toBe(0o700);
+      expect(fs.statSync(path.join(dir, 'a__s', 'SKILL.md')).mode & 0o777).toBe(0o600);
+   });
+});
+
+/**
+ * @typedef {object} BridgeFake
+ * @property {{ current: RegistrySkill[], listener: (() => void) | undefined }} state - The list and the listener.
+ * @property {{ skills: import('vitest').Mock, subscribe: (listener: () => void) => () => void }} bridge - The fake the mirror reads.
+ */
+
+/**
+ * Build a fake bridge whose skill list a test sets through `state.current` and whose one listener it calls.
+ * @returns {BridgeFake} The parts.
+ */
+function fakeBridge() {
+   /** @type {{ current: RegistrySkill[], listener: (() => void) | undefined }} The list and the subscribed listener. */
+   const state = {
+      current: [],
+      listener: undefined,
+   };
+   return {
+      state,
+      bridge: {
+         skills: vi.fn(() => state.current),
+         subscribe: (listener) => {
+            state.listener = listener;
+            return () => {
+               state.listener = undefined;
+            };
+         },
+      },
+   };
+}
+
+/**
+ * @typedef {object} FolderFake
+ * @property {import('../../server/skillFolder.ts').SkillFolder} folder - The fake folder.
+ * @property {RegistrySkill[][]} calls - The skills of every sync, in order.
+ * @property {{ running: number, most: number }} stats - Syncs running now, and the most at once.
+ * @property {() => void} hold - Makes later syncs wait until `release`.
+ * @property {() => void} release - Lets held syncs resolve and later ones resolve at once.
+ */
+
+/**
+ * Build a fake skill folder whose syncs record their skills, count how many run at once, and wait while held.
+ * @returns {FolderFake} The parts.
+ */
+function fakeFolder() {
+   /** @type {RegistrySkill[][]} The skills of every sync, in order. */
+   const calls = [];
+   /** @type {{ running: number, most: number }} Syncs running now, and the most at once. */
+   const stats = {
+      running: 0,
+      most: 0,
+   };
+   /** @type {Promise<void> | null} The gate a held sync waits on, or null when syncs resolve at once. */
+   let gate = null;
+   /**
+    * Opens the gate.
+    * @type {() => void}
+    */
+   let open = () => {};
+   return {
+      calls,
+      stats,
+      hold: () => {
+         gate = new Promise((resolve) => {
+            open = resolve;
+         });
+      },
+      release: () => {
+         gate = null;
+         open();
+      },
+      folder: {
+         addDir: 'unused',
+         ensure: () => 'unused',
+         sync: async (skills) => {
+            calls.push(skills);
+            stats.running += 1;
+            stats.most = Math.max(stats.most, stats.running);
+            if (gate !== null) {
+               await gate;
+            }
+            stats.running -= 1;
+            return true;
+         },
+      },
+   };
+}
+
+describe('skill mirror', () => {
+   it('starts with one sync of the default-order skills', async () => {
+      const { bridge } = fakeBridge();
+      const fake = fakeFolder();
+      const mirror = startSkillMirror(bridge, fake.folder);
+      await mirror.idle();
+      expect(fake.calls).toEqual([[]]);
+      expect(bridge.skills).toHaveBeenCalledWith();
+      mirror.dispose();
+   });
+
+   it('runs one more sync with the latest set when changes arrive during a sync', async () => {
+      const { bridge, state } = fakeBridge();
+      const fake = fakeFolder();
+      fake.hold();
+      const mirror = startSkillMirror(bridge, fake.folder);
+      await nextTurn();
+      expect(fake.calls).toHaveLength(1);
+      /** @type {RegistrySkill[][]} Three different sets, sent while the first sync is held. */
+      const sets = [
+         [skill('a__s', [['SKILL.md', '1']], 'a')],
+         [skill('a__s', [['SKILL.md', '2']], 'a')],
+         [skill('a__s', [['SKILL.md', '3']], 'a')],
+      ];
+      for (const set of sets) {
+         state.current = set;
+         state.listener?.();
+         await nextTurn();
+      }
+      fake.release();
+      await mirror.idle();
+      expect(fake.calls).toEqual([
+         [],
+         sets[2],
+      ]);
+      expect(fake.stats.most).toBe(1);
+      mirror.dispose();
+   });
+
+   it('skips a sync whose skills did not change', async () => {
+      const { bridge, state } = fakeBridge();
+      const fake = fakeFolder();
+      const mirror = startSkillMirror(bridge, fake.folder);
+      await mirror.idle();
+      state.listener?.();
+      await mirror.idle();
+      expect(fake.calls).toHaveLength(1);
+      mirror.dispose();
+   });
+
+   it('stops following the bridge after dispose', async () => {
+      const { bridge, state } = fakeBridge();
+      const fake = fakeFolder();
+      const mirror = startSkillMirror(bridge, fake.folder);
+      await mirror.idle();
+      /** @type {(() => void) | undefined} The listener before dispose. */
+      const listener = state.listener;
+      mirror.dispose();
+      expect(state.listener).toBeUndefined();
+      state.current = [skill('a__s', [['SKILL.md', 'S']], 'a')];
+      listener?.();
+      await mirror.idle();
+      expect(fake.calls).toHaveLength(1);
+   });
+
+   it('syncs the same set again after a sync with a failure', async () => {
+      const { root, dir, log } = setup();
+      const { bridge, state } = fakeBridge();
+      fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
+      const failOnce = vi.fn().mockRejectedValueOnce(new Error('bin full')).mockResolvedValue(undefined);
+      const mirror = startSkillMirror(bridge, createSkillFolder(PORT, {
+         root,
+         trash: failOnce,
+         log,
+      }));
+      await mirror.idle();
+      state.listener?.();
+      await mirror.idle();
+      expect(failOnce).toHaveBeenCalledTimes(2);
+      expect(failOnce).toHaveBeenNthCalledWith(1, [path.join(dir, 'stale__s')], { glob: false });
+      expect(failOnce).toHaveBeenNthCalledWith(2, [path.join(dir, 'stale__s')], { glob: false });
+      mirror.dispose();
+   });
+});
