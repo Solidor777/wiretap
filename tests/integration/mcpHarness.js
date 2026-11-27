@@ -73,7 +73,7 @@ export function rawSocket(port, text, waitMs) {
 /**
  * Create a harness. Call `harness.cleanup()` after each test.
  * @returns {object} The harness: `start`, `connectGm`, `connectClient`, `toolNames`, `cleanup` and the live state
- * readers `server()`, `mcp()`, `store()` and `logs()`.
+ * readers `server()`, `mcp()`, `store()`, `logs()` and `sidecarMcpPort()`.
  */
 export function createHarness() {
    /** @type {ReturnType<typeof createWiretapServer> | undefined} The sidecar providing the Socket.IO bridge. */
@@ -88,12 +88,15 @@ export function createHarness() {
    let logs = [];
    /** @type {ReturnType<typeof createHandleStore> | undefined} The handle store the MCP server uses. */
    let store;
+   /** @type {number | undefined} The reserved MCP port passed to the sidecar, which names its skill folder. */
+   let sidecarMcpPort;
 
    return {
       server: () => server,
       mcp: () => mcp,
       store: () => store,
       logs: () => logs,
+      sidecarMcpPort: () => sidecarMcpPort,
 
       /**
        * Start the sidecar bridge and an MCP server.
@@ -102,10 +105,13 @@ export function createHarness() {
        * @param {object} [options.limits] - HTTP limits.
        * @param {object[]} [options.tools] - Extra test-local tools.
        * @param {object} [options.bridge] - A bridge replacing the sidecar's.
+       * @param {'full' | 'mcp-only'} [options.mode] - The sidecar's mode.
+       * @param {object} [options.serverOptions] - The sidecar's backup and skill folder options.
        * @returns {Promise<void>}
        */
-      async start({ sessions = {}, limits, tools = [], bridge } = {}) {
-         server = createWiretapServer(0, await reservePort(), 'mcp-only');
+      async start({ sessions = {}, limits, tools = [], bridge, mode = 'mcp-only', serverOptions = {} } = {}) {
+         sidecarMcpPort = await reservePort();
+         server = createWiretapServer(0, sidecarMcpPort, mode, serverOptions);
          await server.ready;
          store = createHandleStore();
          mcp = startMcpServer(bridge ?? server.bridge, 0, {
@@ -131,8 +137,9 @@ export function createHarness() {
        * @param {boolean} [options.dom] - Whether the endpoint identifies as DOM-capable.
        * @returns {Promise<{ socket: ReturnType<typeof ioClient>, invokes: object[], register: Function,
        * registerRaw: Function, pushGates: Function }>} The client, its received invocations and emit helpers:
-       * `register(scripts)` sends the definitions in a registry payload, `registerRaw(payload)` sends exactly what it
-       * is given.
+       * `register(scripts, skills)` sends the definitions and skill entries in a registry payload,
+       * `registerRaw(payload)` sends exactly what it is given, and `pushGates(state, settings)` sends a gate state
+       * and bridge settings (undefined settings, which the sidecar reads as the defaults, when not given).
        */
       async connectGm({ kind = 'human', dom = true, answer = () => ({ ok: true, result: 'done' }) } = {}) {
          const socket = ioClient(`http://127.0.0.1:${server.io.httpServer.address().port}`);
@@ -155,9 +162,12 @@ export function createHarness() {
          return {
             socket,
             invokes,
-            register: (scripts) => socket.emitWithAck(BRIDGE_REGISTRY, registryPayload(scripts)),
+            register: (scripts, skills = []) => socket.emitWithAck(BRIDGE_REGISTRY, registryPayload(scripts, { skills })),
             registerRaw: (payload) => socket.emitWithAck(BRIDGE_REGISTRY, payload),
-            pushGates: (state) => socket.emitWithAck(BRIDGE_GATE_STATE, { gateState: state }),
+            pushGates: (state, settings) => socket.emitWithAck(BRIDGE_GATE_STATE, {
+               gateState: state,
+               settings,
+            }),
          };
       },
 
