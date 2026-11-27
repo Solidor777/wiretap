@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { SCRIPT_API_VERSION } from '$shared/scripts.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { createPluginApi } from '~/bridge/pluginApi.js';
+import { createSkillRegistry } from '~/bridge/skillRegistry.js';
+import { skillText } from './scriptFixtures.js';
 
 /** @type {string[]} The registry's log lines. */
 let lines;
@@ -12,8 +14,34 @@ let active;
 /** @type {ReturnType<typeof createScriptRegistry>} The registry the API registers on. */
 let registry;
 
+/** @type {ReturnType<typeof createSkillRegistry>} The skill registry the API registers skills on. */
+let skills;
+
+/** @type {boolean} Whether the test client is a GM's. */
+let gm;
+
+/** @type {string[]} The paths the fake module reader was asked for, in call order. */
+let reads;
+
+/** @type {(path: string) => Promise<string>} The module reader the API is built with. */
+let readText;
+
 /** @type {ReturnType<typeof createPluginApi>} The API under test. */
 let api;
+
+/**
+ * Build a valid plugin skill input with the given fields replaced.
+ * @param {Record<string, unknown>} [overrides] - The fields to set or replace.
+ * @returns {Record<string, unknown>} A fresh input.
+ */
+function skillInput(overrides = {}) {
+   return {
+      moduleId: 'my-mod',
+      name: 'guide',
+      files: ['skills/guide/SKILL.md'],
+      ...overrides,
+   };
+}
 
 /**
  * Build a valid plugin tool input with the given fields replaced.
@@ -49,9 +77,19 @@ beforeEach(() => {
       'foo__bar',
    ]);
    registry = createScriptRegistry({ log: (line) => lines.push(line) });
+   skills = createSkillRegistry({ log: (line) => lines.push(line) });
+   gm = true;
+   reads = [];
+   readText = async (path) => {
+      reads.push(path);
+      return path.endsWith('/SKILL.md') ? skillText('guide') : `text of ${path}`;
+   };
    api = createPluginApi({
       registry,
+      skills,
       isModuleActive: (id) => active.has(id),
+      isGM: () => gm,
+      readText: (path) => readText(path),
    });
 });
 
@@ -192,5 +230,121 @@ describe('plugin API', () => {
    it('refuses a tool that leaves out requires or mutates', () => {
       expect(api.registerTool(tool({ mutates: undefined })).reason).toContain('mutates');
       expect(api.registerTool(tool({ requires: undefined })).reason).toContain('requires');
+   });
+});
+
+describe('plugin API registerSkill', () => {
+   it('is a function of the frozen API', () => {
+      expect(Object.isFrozen(api)).toBe(true);
+      expect(typeof api.registerSkill).toBe('function');
+   });
+
+   it('reads the files and registers <moduleId>__<name> with the raw SKILL.md on a GM client', async () => {
+      await expect(api.registerSkill(skillInput())).resolves.toEqual({
+         ok: true,
+         name: 'my-mod__guide',
+      });
+      expect(reads).toEqual(['modules/my-mod/skills/guide/SKILL.md']);
+      const [stored] = skills.skills();
+      expect(stored.name).toBe('my-mod__guide');
+      expect(stored.moduleId).toBe('my-mod');
+      expect(stored.files[0].text).toBe(skillText('guide'));
+   });
+
+   it('reads and registers nothing on a client that is not a GM', async () => {
+      gm = false;
+      await expect(api.registerSkill(skillInput())).resolves.toEqual({
+         ok: true,
+         name: 'my-mod__guide',
+      });
+      expect(reads).toEqual([]);
+      expect(skills.skills()).toEqual([]);
+   });
+
+   it('refuses an input that is not one object', async () => {
+      await expect(api.registerSkill(null)).resolves.toEqual({
+         ok: false,
+         reason: 'registerSkill takes one object: { moduleId, name, files }',
+      });
+      expect(lines.at(-1)).toBe('Wiretap | plugin skill refused "<unnamed>": registerSkill takes one object: '
+         + '{ moduleId, name, files }');
+   });
+
+   it('refuses a module that is not active in this world', async () => {
+      await expect(api.registerSkill(skillInput({ moduleId: 'sleeper' }))).resolves.toEqual({
+         ok: false,
+         reason: 'moduleId "sleeper" is not an active module in this world: pass your own module\'s id and enable '
+            + 'the module',
+      });
+      expect(lines.at(-1)).toContain('Wiretap | plugin skill refused "sleeper__guide": ');
+   });
+
+   it('refuses a short name that already carries the prefix and one that is not a short name', async () => {
+      await expect(api.registerSkill(skillInput({ name: 'my-mod__guide' }))).resolves.toEqual({
+         ok: false,
+         reason: 'name already starts with "my-mod__"; pass only the short name, Wiretap adds the prefix',
+      });
+      for (const name of [
+         'my guide',
+         '',
+         undefined,
+         42,
+      ]) {
+         await expect(api.registerSkill(skillInput({ name }))).resolves.toEqual({
+            ok: false,
+            reason: 'name is your skill\'s short name: one or more of A-Z, a-z, 0-9, _ and -; Wiretap adds '
+               + '"my-mod__" itself',
+         });
+      }
+      expect(reads).toEqual([]);
+      expect(skills.skills()).toEqual([]);
+   });
+
+   it('gives a malformed module id the registry\'s module-id reason', async () => {
+      expect((await api.registerSkill(skillInput({ moduleId: 'My.Mod' }))).reason).toBe(
+         'moduleId must be your module\'s id from module.json: one or more of A-Z, a-z, 0-9, _ and - (no dots or '
+            + 'spaces)',
+      );
+      expect(reads).toEqual([]);
+   });
+
+   it('refuses a file list the reader refuses', async () => {
+      expect((await api.registerSkill(skillInput({ files: ['skills/guide/README.md'] }))).reason)
+         .toContain('SKILL.md first');
+      expect(lines.at(-1)).toContain('Wiretap | plugin skill refused "my-mod__guide": files lists');
+   });
+
+   it('refuses a SKILL.md without frontmatter with the registry\'s reason', async () => {
+      readText = async () => 'No frontmatter.\n';
+      await expect(api.registerSkill(skillInput())).resolves.toEqual({
+         ok: false,
+         reason: 'SKILL.md must start with YAML frontmatter: a --- line, a name: line and a description: line, then '
+            + 'a --- line',
+      });
+      expect(skills.skills()).toEqual([]);
+   });
+
+   it('refuses a name repeated without case', async () => {
+      await api.registerSkill(skillInput());
+      expect((await api.registerSkill(skillInput({ name: 'Guide' }))).reason)
+         .toBe('name "my-mod__Guide" is already registered: choose another skill name');
+   });
+
+   it('never rejects', async () => {
+      const hostile = {
+         get moduleId() {
+            throw new Error('boom');
+         },
+      };
+      await expect(api.registerSkill(hostile)).resolves.toEqual({
+         ok: false,
+         reason: 'the registration could not be processed',
+      });
+   });
+
+   it('tracks its registration on the skill registry', async () => {
+      void api.registerSkill(skillInput());
+      await skills.settled();
+      expect(skills.skills().map((skill) => skill.name)).toEqual(['my-mod__guide']);
    });
 });
