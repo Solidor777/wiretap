@@ -3,7 +3,8 @@
  * skill folder and serves them through a tool). Plain JS with no dependencies beyond the other shared modules; every
  * function reads own properties only and never throws. The client checks an entry before it sends it, and the sidecar
  * runs the same checks again on every entry it receives, because any local process can claim a GM endpoint and send
- * its own entries.
+ * its own entries. Both sides also find the powers a skill holds over the host and pin its version with a hash
+ * (`inspectSkill`).
  *
  * A skill entry is `{ moduleId?, name, files }`:
  *
@@ -471,4 +472,367 @@ export function validateSkillEntry(entry) {
          reason: 'the skill entry is unreadable',
       };
    }
+}
+
+/**
+ * @typedef {'shell' | 'allowed-tools' | 'hooks' | 'yaml'} SkillPowerKind
+ * A kind of power a SKILL.md can hold over the computer it is installed on.
+ */
+
+/**
+ * @typedef {object} SkillPower
+ * One power found in a SKILL.md, with the text that holds it.
+ * @property {SkillPowerKind} kind - The kind of power.
+ * @property {number} line - The 1-based line of SKILL.md that holds it.
+ * @property {string} reason - What the power does, in plain words.
+ * @property {string} snippet - The text that holds it, cleaned and cut to `SKILL_SNIPPET_MAX_BYTES`.
+ */
+
+/**
+ * @typedef {object} SkillInspection
+ * The powers of a skill and the hash that pins its version.
+ * @property {SkillPower[]} powers - The powers found, by line, then in the order of the kinds.
+ * @property {string} sha256 - The SHA-256 of the skill's files, as 64 lowercase hex digits.
+ */
+
+/**
+ * What each power does, in plain words, by kind.
+ * @type {Readonly<Record<SkillPowerKind, string>>}
+ */
+export const SKILL_POWER_REASONS = Object.freeze({
+   'shell': 'Runs a shell command on this computer when the skill loads',
+   'allowed-tools': 'Pre-approves tools, so the agent can use them without asking',
+   'hooks': 'Adds hooks that run commands for the rest of the session',
+   'yaml': 'Uses YAML syntax Wiretap does not read, which can hide allowed-tools or hooks',
+});
+
+/**
+ * The longest power snippet, in UTF-8 bytes.
+ * @type {number}
+ */
+export const SKILL_SNIPPET_MAX_BYTES = 120;
+
+/**
+ * An inline shell command: `!`` at the line start or after whitespace. After another character, as in
+ * `` KEY=!`cmd` ``, it stays literal text (source: https://code.claude.com/docs/en/skills.md).
+ * @type {RegExp}
+ */
+const INLINE_SHELL_PATTERN = /(^|\s)!`/;
+
+/**
+ * A fence of three or more backticks or tildes opened with `!`. CommonMark treats a tilde fence as the same
+ * fence, so it counts too.
+ * @type {RegExp}
+ */
+const FENCE_SHELL_PATTERN = /^\s*(`{3,}|~{3,})!/;
+
+/**
+ * The frontmatter keys that grant powers, each matched as a word: a line start or end, or a character outside
+ * `[A-Za-z0-9_-]`, on each side. A word match, not a key parse, so a quoted, indented or flow-mapped key is
+ * found too.
+ * @type {ReadonlyArray<[SkillPowerKind, RegExp]>}
+ */
+const POWER_KEY_PATTERNS = Object.freeze([
+   [
+      'allowed-tools',
+      /(^|[^A-Za-z0-9_-])allowed-tools(?=[^A-Za-z0-9_-]|$)/,
+   ],
+   [
+      'hooks',
+      /(^|[^A-Za-z0-9_-])hooks(?=[^A-Za-z0-9_-]|$)/,
+   ],
+]);
+
+/**
+ * The first characters of a YAML value that open an anchor, alias, tag, flow collection, block scalar or reserved
+ * indicator.
+ * @type {string}
+ */
+const YAML_INDICATORS = '&*!{[|>%@`';
+
+/**
+ * An explicit YAML key line, which can span lines.
+ * @type {RegExp}
+ */
+const EXPLICIT_KEY_PATTERN = /^\s*\?/;
+
+/**
+ * A YAML alias used as a key.
+ * @type {RegExp}
+ */
+const ALIAS_KEY_PATTERN = /(^|[\s{,?])\*[^\s,[\]{}]+\s*:/;
+
+/**
+ * A frontmatter line that continues the line before it: one starting with a space, a tab or `-`.
+ * @type {RegExp}
+ */
+const CONTINUATION_PATTERN = /^[ \t-]/;
+
+/**
+ * The SHA-256 round constants: the first 32 bits of the fractional parts of the cube roots of the first 64 primes
+ * (FIPS 180-4, section 4.2.2).
+ * @type {Uint32Array}
+ */
+const SHA256_K = new Uint32Array([
+   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+   0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+   0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+   0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+   0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+   0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+   0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+   0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/**
+ * The SHA-256 initial hash value: the first 32 bits of the fractional parts of the square roots of the first 8 primes
+ * (FIPS 180-4, section 5.3.3).
+ * @type {Uint32Array}
+ */
+const SHA256_H0 = new Uint32Array([
+   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+]);
+
+/**
+ * Encodes the hashed text to UTF-8.
+ * @type {TextEncoder}
+ */
+const HASH_ENCODER = new TextEncoder();
+
+/**
+ * Rotate a 32-bit word right.
+ * @param {number} word - The 32-bit word.
+ * @param {number} count - The number of bits to rotate by, 1 to 31.
+ * @returns {number} The rotated word, unsigned.
+ */
+function rotateRight(word, count) {
+   return ((word >>> count) | (word << (32 - count))) >>> 0;
+}
+
+/**
+ * Hash text with SHA-256 as FIPS 180-4 defines it (NIST, "Secure Hash Standard", FIPS PUB 180-4, 2015: padding in
+ * section 5.1.1, the computation in section 6.2). Written by hand because both sides call it synchronously and the
+ * Foundry page may be served over plain HTTP from a LAN address, which is not a secure context, so `crypto.subtle` is
+ * missing there.
+ * @param {string} text - The text to hash; its UTF-8 bytes are hashed.
+ * @returns {string} The digest as 64 lowercase hex digits.
+ */
+export function sha256Hex(text) {
+   /** @type {Uint8Array} The message bytes. */
+   const bytes = HASH_ENCODER.encode(text);
+   // Padding: a 1 bit, zeros, then the message length in bits as a 64-bit big-endian number, to a multiple of 64 bytes.
+   /** @type {Uint8Array} The padded message. */
+   const padded = new Uint8Array(Math.ceil((bytes.length + 9) / 64) * 64);
+   padded.set(bytes);
+   padded[bytes.length] = 0x80;
+   /** @type {DataView} A big-endian view of the padded message. */
+   const view = new DataView(padded.buffer);
+   /** @type {number} The message length in bits. */
+   const bits = bytes.length * 8;
+   view.setUint32(padded.length - 8, Math.floor(bits / 0x100000000));
+   view.setUint32(padded.length - 4, bits >>> 0);
+   /** @type {Uint32Array} The running hash value. */
+   const hash = SHA256_H0.slice();
+   /** @type {Uint32Array} The message schedule of one block. */
+   const schedule = new Uint32Array(64);
+   for (let offset = 0; offset < padded.length; offset += 64) {
+      for (let t = 0; t < 16; t += 1) {
+         schedule[t] = view.getUint32(offset + t * 4);
+      }
+      for (let t = 16; t < 64; t += 1) {
+         /** @type {number} The word 15 back. */
+         const w15 = schedule[t - 15];
+         /** @type {number} The word 2 back. */
+         const w2 = schedule[t - 2];
+         /** @type {number} The small sigma 0 of the word 15 back. */
+         const sigma0 = rotateRight(w15, 7) ^ rotateRight(w15, 18) ^ (w15 >>> 3);
+         /** @type {number} The small sigma 1 of the word 2 back. */
+         const sigma1 = rotateRight(w2, 17) ^ rotateRight(w2, 19) ^ (w2 >>> 10);
+         schedule[t] = (sigma1 + schedule[t - 7] + sigma0 + schedule[t - 16]) >>> 0;
+      }
+      /** @type {number[]} The working variables a to h. */
+      let [a, b, c, d, e, f, g, h] = hash;
+      for (let t = 0; t < 64; t += 1) {
+         /** @type {number} The big sigma 1 of e. */
+         const bigSigma1 = rotateRight(e, 6) ^ rotateRight(e, 11) ^ rotateRight(e, 25);
+         /** @type {number} The choice of f or g by the bits of e. */
+         const choice = (e & f) ^ (~e & g);
+         /** @type {number} The first temporary word. */
+         const t1 = (h + bigSigma1 + choice + SHA256_K[t] + schedule[t]) >>> 0;
+         /** @type {number} The big sigma 0 of a. */
+         const bigSigma0 = rotateRight(a, 2) ^ rotateRight(a, 13) ^ rotateRight(a, 22);
+         /** @type {number} The majority of the bits of a, b and c. */
+         const majority = (a & b) ^ (a & c) ^ (b & c);
+         /** @type {number} The second temporary word. */
+         const t2 = (bigSigma0 + majority) >>> 0;
+         h = g;
+         g = f;
+         f = e;
+         e = (d + t1) >>> 0;
+         d = c;
+         c = b;
+         b = a;
+         a = (t1 + t2) >>> 0;
+      }
+      hash[0] += a;
+      hash[1] += b;
+      hash[2] += c;
+      hash[3] += d;
+      hash[4] += e;
+      hash[5] += f;
+      hash[6] += g;
+      hash[7] += h;
+   }
+   return Array.from(hash, (word) => word.toString(16).padStart(8, '0')).join('');
+}
+
+/**
+ * Build one power with its reason and a cleaned, bounded snippet.
+ * @param {SkillPowerKind} kind - What the line can do on the host.
+ * @param {number} index - The 0-based index of the line that holds it.
+ * @param {string} snippet - The raw text that holds it.
+ * @returns {SkillPower} The power, with its 1-based line and its reason.
+ */
+function power(kind, index, snippet) {
+   return {
+      kind,
+      line: index + 1,
+      reason: SKILL_POWER_REASONS[kind],
+      snippet: cleanForLog(snippet, SKILL_SNIPPET_MAX_BYTES),
+   };
+}
+
+/**
+ * Find the shell command a line runs when the skill loads.
+ * @param {string[]} lines - The SKILL.md lines.
+ * @param {number} index - The index of the line to judge.
+ * @returns {string | null} The command snippet, or null when the line runs none.
+ */
+function shellSnippet(lines, index) {
+   /** @type {string} The line to judge. */
+   const line = lines[index];
+   if (FENCE_SHELL_PATTERN.test(line)) {
+      /** @type {string | undefined} The first non-empty line after the opener. */
+      const command = lines.slice(index + 1).find((next) => next.trim() !== '');
+      return command === undefined ? '' : command.trim();
+   }
+   /** @type {RegExpExecArray | null} The inline form, when the line holds it. */
+   const inline = INLINE_SHELL_PATTERN.exec(line);
+   if (inline === null) {
+      return null;
+   }
+   /** @type {number} Where the command starts, after its opening backtick. */
+   const start = inline.index + inline[0].length;
+   /** @type {number} The closing backtick, or -1. */
+   const close = line.indexOf('`', start);
+   return close === -1 ? line.slice(start) : line.slice(start, close);
+}
+
+/**
+ * Check whether a frontmatter line uses YAML the subset parser does not read, which can spell a key or point at one
+ * the word match cannot see.
+ * @param {string} line - The frontmatter line.
+ * @param {boolean} isName - Whether it is the `name:` line `parseSkillFrontmatter` read.
+ * @param {boolean} isDescription - Whether it is the `description:` line `parseSkillFrontmatter` read.
+ * @param {boolean} isFirst - Whether it is the first non-blank frontmatter line.
+ * @returns {boolean} Whether the line uses such YAML.
+ */
+function hidesYaml(line, isName, isDescription, isFirst) {
+   // A double-quoted escape such as "\x68ooks" spells a key the word match cannot see.
+   if (!isName && line.includes('\\')) {
+      return true;
+   }
+   /** @type {string} The first character of the value after the colon; empty when there is none. */
+   const opener = line.slice(line.indexOf(':') + 1).trim().charAt(0);
+   if ((isName || isDescription) && opener !== '' && YAML_INDICATORS.includes(opener)) {
+      return true;
+   }
+   return EXPLICIT_KEY_PATTERN.test(line) || ALIAS_KEY_PATTERN.test(line) || (isFirst && line.trim().startsWith('{'));
+}
+
+/**
+ * Find the powers a skill holds over the computer it is installed on, and pin its version with a hash. A delivered
+ * skill is a local Claude Code skill, so on the host (source: https://code.claude.com/docs/en/skills.md): a shell-command
+ * line (`!`cmd`` or a fence opened with `!`) runs a command when the skill loads, frontmatter `allowed-tools`
+ * pre-approves tools so the agent uses them without asking, and frontmatter `hooks` registers hooks that run commands
+ * for the rest of the session; YAML the subset parser does not read can hide either key. Only SKILL.md is judged:
+ * supporting files are read by the agent on demand, not run when the skill loads. Every file is hashed. This function
+ * judges nothing itself: whether a skill is held is decided from its result by the caller.
+ * @param {SkillFile[]} files - The files of an entry `validateSkillEntry` accepted, SKILL.md first.
+ * @returns {SkillInspection} The powers, by line and then kind, and the SHA-256 of the files.
+ */
+export function inspectSkill(files) {
+   /** @type {string[]} The SKILL.md lines, each without one trailing carriage return. */
+   const lines = files[0].text.split('\n').map((line) => (line.endsWith('\r') ? line.slice(0, -1) : line));
+   /** @type {number} The index of the closing frontmatter fence. */
+   const end = lines.indexOf(FRONTMATTER_FENCE, 1);
+   /** @type {string[]} The frontmatter lines between the fences. */
+   const block = lines.slice(1, end);
+   /** @type {number} The index in the lines of the name line parseSkillFrontmatter read. */
+   const nameAt = block.findIndex((line) => line.startsWith('name:')) + 1;
+   /** @type {number} The index in the lines of the description line parseSkillFrontmatter read. */
+   const descriptionAt = block.findIndex((line) => line.startsWith('description:')) + 1;
+   /** @type {number} The index in the lines of the first non-blank frontmatter line. */
+   const firstAt = block.findIndex((line) => line.trim() !== '') + 1;
+   /** @type {SkillPower[]} The powers found, in order. */
+   const powers = [];
+   for (let index = 0; index < lines.length; index += 1) {
+      /** @type {string | null} The shell command the line runs, or null. */
+      const shell = shellSnippet(lines, index);
+      if (shell !== null) {
+         powers.push(power('shell', index, shell));
+      }
+      if (index < 1 || index >= end) {
+         continue;
+      }
+      if (index !== nameAt) {
+         for (const [kind, pattern] of POWER_KEY_PATTERNS) {
+            if (pattern.test(lines[index])) {
+               powers.push(power(kind, index, keySnippet(lines, index, end)));
+            }
+         }
+      }
+      if (hidesYaml(lines[index], index === nameAt, index === descriptionAt, index === firstAt)) {
+         powers.push(power('yaml', index, lines[index].trim()));
+      }
+   }
+   return {
+      powers,
+      sha256: hashSkillFiles(files),
+   };
+}
+
+/**
+ * Build the snippet of a power key: its line trimmed, then each following frontmatter line that continues it, trimmed,
+ * joined with one space.
+ * @param {string[]} lines - The SKILL.md lines.
+ * @param {number} index - The index of the line that holds the key.
+ * @param {number} end - The index of the closing frontmatter fence.
+ * @returns {string} The key line and its continuation lines, trimmed and joined with one space.
+ */
+function keySnippet(lines, index, end) {
+   /** @type {string[]} The trimmed key line and its continuation lines. */
+   const parts = [lines[index].trim()];
+   for (let next = index + 1; next < end && CONTINUATION_PATTERN.test(lines[next]); next += 1) {
+      parts.push(lines[next].trim());
+   }
+   return parts.join(' ');
+}
+
+/**
+ * Hash a skill's files: for each file in order of its path compared by code unit, the path, a NUL, the text's UTF-8
+ * byte count in decimal, a NUL and the text. A safe path holds no NUL and the byte count frames the text, so two
+ * different file sets never give the same input; the sort makes the hash independent of the listed order.
+ * @param {SkillFile[]} files - The skill's files, as the add-on ships them.
+ * @returns {string} The SHA-256 as 64 lowercase hex digits.
+ */
+function hashSkillFiles(files) {
+   /** @type {SkillFile[]} The files in path order. */
+   const sorted = [...files].sort((left, right) => {
+      if (left.path < right.path) {
+         return -1;
+      }
+      return left.path > right.path ? 1 : 0;
+   });
+   return sha256Hex(sorted.map((file) => `${file.path}\u0000${utf8Bytes(file.text)}\u0000${file.text}`).join(''));
 }
