@@ -317,34 +317,120 @@ describe('terminal manager MCP auto-wiring', () => {
     * Launch a command through a manager with a fake spawner and return the spies.
     * @param {unknown} command - The launch command (undefined uses the default).
     * @param {object} [options] - The manager options.
-    * @returns {{ spawn: Function, writeConfig: Function, commandLine: () => string }} The spies and a getter.
+    * @returns {{ spawn: Function, writeConfig: Function, ensureSkillsDir: Function, commandLine: Function }} The spies
+    * and the spawned command line getter.
     */
    function launchWith(command, options) {
       const writeConfig = vi.fn(() => '/tmp/mcp-31417.json');
-      const { spawn, handlers } = createManager({ writeConfig, ...options });
+      const ensureSkillsDir = vi.fn(() => '/tmp/.wiretap/skills-31417');
+      const { spawn, handlers } = createManager({
+         writeConfig,
+         ensureSkillsDir,
+         ...options,
+      });
       handlers[TERMINAL_LAUNCH]({ command, cols: 80, rows: 24 });
       const commandLine = () => {
          const [, args] = spawn.mock.calls[0];
          return Array.isArray(args) ? args.join(' ') : args;
       };
-      return { spawn, writeConfig, commandLine };
+      return {
+         spawn,
+         writeConfig,
+         ensureSkillsDir,
+         commandLine,
+      };
    }
 
-   it('spawns the wired command as a verbatim string on win32', () => {
+   it('spawns the wired command with both flags as a verbatim string on win32', () => {
       usePlatform('win32');
       const cfg = String.raw`C:\Users\Some User\wiretap\.wiretap\mcp-31417.json`;
+      const dir = String.raw`C:\Users\Some User\wiretap\.wiretap\skills-31417`;
       const writeConfig = vi.fn(() => cfg);
-      const { spawn } = launchWith('claude', { mcpPort: 31417, writeConfig });
+      const ensureSkillsDir = vi.fn(() => dir);
+      const { spawn } = launchWith('claude', {
+         mcpPort: 31417,
+         writeConfig,
+         ensureSkillsDir,
+      });
       expect(writeConfig).toHaveBeenCalledWith(31417, root);
-      expect(spawn.mock.calls[0][1]).toBe(`/c claude --mcp-config "${cfg}"`);
+      expect(ensureSkillsDir).toHaveBeenCalledWith(31417, root);
+      expect(spawn.mock.calls[0][1]).toBe(`/c claude --mcp-config "${cfg}" --add-dir "${dir}"`);
    });
 
-   it('spawns the wired command as an sh -c argument array on POSIX', () => {
+   it('spawns the wired command with both flags as an sh -c argument array on POSIX', () => {
       usePlatform('linux');
       const cfg = '/tmp/some user/.wiretap/mcp-31417.json';
-      const { spawn } = launchWith('claude', { mcpPort: 31417, writeConfig: vi.fn(() => cfg) });
+      const dir = '/tmp/some user/.wiretap/skills-31417';
+      const { spawn } = launchWith('claude', {
+         mcpPort: 31417,
+         writeConfig: vi.fn(() => cfg),
+         ensureSkillsDir: vi.fn(() => dir),
+      });
       expect(spawn.mock.calls[0][0]).toBe('/bin/sh');
-      expect(spawn.mock.calls[0][1]).toEqual(['-c', `claude --mcp-config "${cfg}"`]);
+      expect(spawn.mock.calls[0][1]).toEqual([
+         '-c',
+         `claude --mcp-config "${cfg}" --add-dir "${dir}"`,
+      ]);
+   });
+
+   it('wires a command that passes its own --add-dir, appending both flags after it', () => {
+      const { commandLine } = launchWith('claude --add-dir ../mine', { mcpPort: 31417 });
+      expect(commandLine()).toMatch(/claude --add-dir \.\.\/mine --mcp-config "\/tmp\/mcp-31417\.json" --add-dir /);
+      expect(commandLine()).toMatch(/--add-dir "\/tmp\/\.wiretap\/skills-31417"$/);
+   });
+
+   it('spawns only --mcp-config and logs when the skill folder path cannot be quoted safely', () => {
+      const { commandLine } = launchWith('claude', {
+         mcpPort: 31417,
+         ensureSkillsDir: vi.fn(() => '/tmp/50%/.wiretap/skills-31417'),
+      });
+      expect(commandLine()).toMatch(/claude --mcp-config "\/tmp\/mcp-31417\.json"$/);
+      expect(warnSpy).toHaveBeenCalledWith(
+         'Wiretap sidecar | --add-dir skipped: the skill folder path cannot be safely quoted',
+      );
+   });
+
+   it('spawns only --mcp-config and logs the error when the skill folder cannot be created', () => {
+      /** @type {Error} The failure the folder creator throws. */
+      const failure = new Error('junction at .wiretap');
+      const { commandLine } = launchWith('claude', {
+         mcpPort: 31417,
+         ensureSkillsDir: vi.fn(() => {
+            throw failure;
+         }),
+      });
+      expect(commandLine()).toMatch(/claude --mcp-config "\/tmp\/mcp-31417\.json"$/);
+      expect(errorSpy).toHaveBeenCalledWith(
+         'Wiretap sidecar | could not create the skill folder; launching claude without --add-dir:',
+         failure,
+      );
+   });
+
+   it('spawns claude unchanged and does not create the skill folder when the config write throws', () => {
+      const { commandLine, ensureSkillsDir } = launchWith('claude', {
+         mcpPort: 31417,
+         writeConfig: () => {
+            throw new Error('disk full');
+         },
+      });
+      expect(commandLine()).toMatch(/claude$/);
+      expect(ensureSkillsDir).not.toHaveBeenCalled();
+   });
+
+   it('does not create the skill folder when the config path cannot be quoted safely', () => {
+      const { commandLine, ensureSkillsDir } = launchWith('claude', {
+         mcpPort: 31417,
+         writeConfig: () => '/tmp/50%/wiretap.json',
+      });
+      expect(commandLine()).toMatch(/claude$/);
+      expect(ensureSkillsDir).not.toHaveBeenCalled();
+   });
+
+   it('gives a command with a quoted argument neither flag', () => {
+      const { commandLine, ensureSkillsDir } = launchWith('claude --append-system-prompt "hi"', { mcpPort: 31417 });
+      expect(commandLine()).not.toContain('--mcp-config');
+      expect(commandLine()).not.toContain('--add-dir');
+      expect(ensureSkillsDir).not.toHaveBeenCalled();
    });
 
    it('wires the default command (claude) when no command is given', () => {
