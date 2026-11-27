@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe('onceReady', () => {
-   it('registers the shipped scripts and skill before wiring the socket, then fires the hook and the notice (GM)', () => {
+   it('registers the scripts and skill before wiring the socket, then fires the hook and the notice (GM)', () => {
       globalThis.game = {
          user: { isGM: true },
          settings: { get: () => 'http://127.0.0.1:31416' },
