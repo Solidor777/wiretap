@@ -3,6 +3,8 @@ import { isModuleId } from '$shared/gates.js';
 import { cleanForLog } from '$shared/logText.js';
 import { PLUGIN_NAME_PATTERN, SCRIPT_API_VERSION } from '$shared/scripts.js';
 import { scriptRegistry } from '~/bridge/scripts/registry.js';
+import { fetchModuleText, readSkillFiles } from '~/bridge/skillFiles.js';
+import { skillRegistry } from '~/bridge/skillRegistry.js';
 
 /**
  * @typedef {import('~/bridge/scripts/registry.js').ScriptRegistry} ScriptRegistry
@@ -10,6 +12,10 @@ import { scriptRegistry } from '~/bridge/scripts/registry.js';
 
 /**
  * @typedef {import('~/bridge/scripts/registry.js').RegistrationOutcome} RegistrationOutcome
+ */
+
+/**
+ * @typedef {import('~/bridge/skillRegistry.js').SkillRegistry} SkillRegistry
  */
 
 /**
@@ -32,9 +38,20 @@ import { scriptRegistry } from '~/bridge/scripts/registry.js';
  */
 
 /**
+ * @typedef {object} PluginSkillInput
+ * @property {string} moduleId - The registering module's id from its `module.json`; the module must be active.
+ * @property {string} name - The short skill name, one or more of `A-Z`, `a-z`, `0-9`, `_` and `-`, without the
+ * `<moduleId>__` prefix; Wiretap registers `<moduleId>__<name>`.
+ * @property {string[]} files - The skill's files relative to the module folder, `SKILL.md` first, every other file
+ * below the folder of `SKILL.md`.
+ */
+
+/**
  * @typedef {object} PluginApi
  * @property {number} apiVersion - The plugin API version, `SCRIPT_API_VERSION`.
  * @property {(input: unknown) => RegistrationOutcome} registerTool - Register one plugin tool; never throws.
+ * @property {(input: unknown) => Promise<RegistrationOutcome>} registerSkill - Register one plugin skill; never
+ * rejects.
  */
 
 /**
@@ -75,6 +92,12 @@ const NOT_AN_OBJECT = 'registerTool takes one object: { moduleId, name, version,
    'mutates, requires }';
 
 /**
+ * The refusal reason for a skill input that is not one object.
+ * @type {string}
+ */
+const SKILL_NOT_AN_OBJECT = 'registerSkill takes one object: { moduleId, name, files }';
+
+/**
  * The refusal reason for an input that could not be read, for example a getter that throws.
  * @type {string}
  */
@@ -91,14 +114,18 @@ function ownValue(source, key) {
 }
 
 /**
- * Create the public plugin API on a registry. The object is frozen, so a module cannot replace `registerTool` for the
- * modules that run after it.
+ * Create the public plugin API on the script and skill registries. The object is frozen, so a module cannot replace
+ * `registerTool` or `registerSkill` for the modules that run after it.
  * @param {object} options - The API's collaborators.
  * @param {ScriptRegistry} options.registry - The registry plugin tools register on.
+ * @param {SkillRegistry} options.skills - The registry plugin skills register on.
  * @param {(id: string) => boolean} options.isModuleActive - Whether a module id names a module active in this world.
+ * @param {() => boolean} options.isGM - Whether this client is a GM's, the only kind that connects to the sidecar.
+ * @param {(path: string) => Promise<string>} options.readText - Reads one module file by its path below the Foundry
+ * route.
  * @returns {Readonly<PluginApi>} The frozen API.
  */
-export function createPluginApi({ registry, isModuleActive }) {
+export function createPluginApi({ registry, skills, isModuleActive, isGM, readText }) {
    /**
     * Refuse a registration before it reaches the registry: log the reason and build the outcome.
     * @param {string} label - The tool's label for the log line.
@@ -191,9 +218,122 @@ export function createPluginApi({ registry, isModuleActive }) {
       }
    }
 
+   /**
+    * Refuse a skill registration before it reaches the skill registry: log the reason and build the outcome.
+    * @param {string} label - The skill's label for the log line.
+    * @param {string} reason - The reason given to the author.
+    * @returns {{ ok: false, reason: string }} The refusal.
+    */
+   function refuseSkill(label, reason) {
+      skills.log(`Wiretap | plugin skill refused ${JSON.stringify(label)}: ${reason}`);
+      return {
+         ok: false,
+         reason,
+      };
+   }
+
+   /**
+    * Check, read and register one plugin skill; the body of `registerSkill`.
+    * @param {unknown} input - The untrusted `PluginSkillInput`.
+    * @returns {Promise<RegistrationOutcome>} The outcome; never rejects.
+    */
+   async function processSkill(input) {
+      /** @type {string} The label used in log lines. */
+      let label = '<unnamed>';
+      try {
+         if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+            return refuseSkill(label, SKILL_NOT_AN_OBJECT);
+         }
+         /** @type {unknown} The untrusted module id. */
+         const moduleId = ownValue(input, 'moduleId');
+         /** @type {unknown} The untrusted short skill name. */
+         const name = ownValue(input, 'name');
+         /** @type {boolean} Whether the module id is well formed; a malformed one is refused by the skill registry. */
+         const wellFormed = isModuleId(moduleId);
+         /** @type {unknown} The name to register: the built name when both parts are strings, else the raw name. */
+         const fullName = wellFormed && typeof name === 'string' ? `${moduleId}__${name}` : name;
+         if (typeof fullName === 'string') {
+            label = cleanForLog(fullName, LOG_LABEL_BYTES);
+         }
+         if (!wellFormed) {
+            // No file is read for a malformed id: the registry refuses it on its name before it looks at the files.
+            return skills.register(
+               {
+                  moduleId,
+                  name: fullName,
+                  files: [],
+               },
+               'plugin',
+            );
+         }
+         if (!isModuleActive(/** @type {string} */ (moduleId))) {
+            return refuseSkill(
+               label,
+               `moduleId "${cleanForLog(moduleId, ID_ECHO_BYTES)}" is not an active module in this world: pass your ` +
+                  'own module\'s id and enable the module',
+            );
+         }
+         /** @type {string} The prefix Wiretap puts before the short name. */
+         const prefix = `${moduleId}__`;
+         if (typeof name === 'string' && name.startsWith(prefix)) {
+            return refuseSkill(
+               label,
+               `name already starts with "${prefix}"; pass only the short name, Wiretap adds the prefix`,
+            );
+         }
+         if (typeof name !== 'string' || !PLUGIN_NAME_PATTERN.test(name)) {
+            return refuseSkill(
+               label,
+               `name is your skill's short name: one or more of A-Z, a-z, 0-9, _ and -; Wiretap adds "${prefix}" ` +
+                  'itself',
+            );
+         }
+         // Only a GM client connects to the sidecar, so another client's skill would reach no agent.
+         if (!isGM()) {
+            return {
+               ok: true,
+               name: /** @type {string} */ (fullName),
+            };
+         }
+         /** @type {Awaited<ReturnType<typeof readSkillFiles>>} The skill's files, or the reason they are refused. */
+         const read = await readSkillFiles(moduleId, ownValue(input, 'files'), readText);
+         if (!read.ok) {
+            return refuseSkill(label, read.reason);
+         }
+         return skills.register(
+            {
+               moduleId,
+               name: fullName,
+               files: read.files,
+            },
+            'plugin',
+         );
+      } catch {
+         return refuseSkill(label, UNREADABLE);
+      }
+   }
+
+   /**
+    * Register one plugin skill from another module. The author passes the short `name` and the paths of the skill's
+    * files in the module folder; on a GM client Wiretap reads the files from the Foundry server and registers
+    * `<moduleId>__<name>` with the raw `SKILL.md` (the sidecar writes the registered name into it). On any other
+    * client it checks the input and resolves the name without reading or registering. The outcome promise is tracked
+    * on the skill registry before it is returned, so Wiretap can wait for every add-on's registrations.
+    * @param {unknown} input - The untrusted `PluginSkillInput`.
+    * @returns {Promise<RegistrationOutcome>} `{ ok: true, name }` with the registered name, or `{ ok: false, reason }`;
+    * never rejects.
+    */
+   function registerSkill(input) {
+      /** @type {Promise<RegistrationOutcome>} The registration's outcome. */
+      const outcome = processSkill(input);
+      skills.track(outcome);
+      return outcome;
+   }
+
    return Object.freeze({
       apiVersion: SCRIPT_API_VERSION,
       registerTool,
+      registerSkill,
    });
 }
 
@@ -205,5 +345,8 @@ export function createPluginApi({ registry, isModuleActive }) {
  */
 export const pluginApi = createPluginApi({
    registry: scriptRegistry,
+   skills: skillRegistry,
    isModuleActive: (id) => game.modules?.get(id)?.active === true,
+   isGM: () => game.user?.isGM === true,
+   readText: fetchModuleText,
 });
