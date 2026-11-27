@@ -12,7 +12,8 @@ import {
 } from '$shared/protocol.js';
 import { SCRIPT_API_VERSION, parseRegistryPayload } from '$shared/scripts.js';
 import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js';
-import { script } from './scriptFixtures.js';
+import { createSkillRegistry } from '~/bridge/skillRegistry.js';
+import { script, skillEntry } from './scriptFixtures.js';
 
 /**
  * Build a controllable fake Socket.IO socket that records emits and their ack callbacks.
@@ -45,15 +46,21 @@ function makeFakeSocket(connected) {
 /** @type {ReturnType<typeof createScriptRegistry>} The registry the bridge serves in a test. */
 let registry;
 
+/** @type {ReturnType<typeof createSkillRegistry>} The skill registry the bridge pushes in a test. */
+let skills;
+
 /**
- * Wire the bridge onto a fake socket with the test registry.
+ * Wire the bridge onto a fake socket with the test script and skill registries.
  * @param {object} socket - The fake socket.
  * @returns {void}
  */
 function wire(socket) {
    initFoundryBridge(
       { onSocket: (listener) => listener(socket) },
-      { scripts: registry },
+      {
+         scripts: registry,
+         skills,
+      },
    );
 }
 
@@ -74,6 +81,7 @@ beforeEach(() => {
    stored = {};
    bridgeState.identified = false;
    registry = createScriptRegistry({ log: () => {} });
+   skills = createSkillRegistry({ log: () => {} });
    globalThis.game = {
       user: {
          id: 'u1',
@@ -99,7 +107,7 @@ afterEach(() => {
 });
 
 describe('bridge:registry push', () => {
-   it('sends the registry after an ok identify ack, as { apiVersion, scripts } with an ack callback', () => {
+   it('sends the registry after an ok identify ack, as { apiVersion, scripts, skills } with an ack callback', () => {
       registry.register(script('alpha'), async () => 'a');
       registry.register(script('beta', { mutates: true }), async () => 'b');
       const socket = makeFakeSocket(true);
@@ -114,6 +122,7 @@ describe('bridge:registry push', () => {
             script('alpha'),
             script('beta', { mutates: true }),
          ],
+         skills: [],
       });
       expect(typeof sent.ack).toBe('function');
       expect(parseRegistryPayload(sent.payload).ok).toBe(true);
@@ -134,6 +143,7 @@ describe('bridge:registry push', () => {
       expect(socket.registries[0].payload).toEqual({
          apiVersion: SCRIPT_API_VERSION,
          scripts: [],
+         skills: [],
       });
    });
 
@@ -289,6 +299,7 @@ describe('bridge:registry push', () => {
       expect(socket.registries[0].payload).toEqual({
          apiVersion: SCRIPT_API_VERSION,
          scripts: [script('alpha')],
+         skills: [],
       });
    });
 
@@ -362,6 +373,29 @@ describe('bridge:registry push', () => {
       expect(log.mock.calls.flat().join('\n')).toContain('left out plugin tool "mod-b__tool"');
    });
 
+   it('sends the full list again when a skill registers while identified', async () => {
+      const socket = makeFakeSocket(true);
+      wire(socket);
+      acceptIdentify(socket);
+      expect(skills.register(skillEntry(), 'plugin').ok).toBe(true);
+      expect(socket.registries).toHaveLength(1);
+      await Promise.resolve();
+      expect(socket.registries).toHaveLength(2);
+      expect(socket.registries[1].payload.skills).toEqual([skillEntry()]);
+   });
+
+   it('sends one registry for a script and a skill registered in the same task', async () => {
+      const socket = makeFakeSocket(true);
+      wire(socket);
+      acceptIdentify(socket);
+      registry.register(script('alpha'), async () => 'a');
+      expect(skills.register(skillEntry(), 'plugin').ok).toBe(true);
+      await Promise.resolve();
+      expect(socket.registries).toHaveLength(2);
+      expect(socket.registries[1].payload.scripts.map((definition) => definition.name)).toEqual(['alpha']);
+      expect(socket.registries[1].payload.skills.map((entry) => entry.name)).toEqual(['my-mod__guide']);
+   });
+
    it('pushes a change once per wiring when the bridge is wired twice', async () => {
       const socket = makeFakeSocket(true);
       wire(socket);
@@ -399,6 +433,22 @@ describe('bridge:registry ack', () => {
       const logged = console.warn.mock.calls.flat().join(' ');
       expect(logged).toContain('refused 1');
       expect(logged).toContain('accepted 0');
+   });
+
+   it('logs the script and skill counts when the sidecar refused a skill', () => {
+      answerRegistry({
+         ok: true,
+         accepted: 2,
+         refused: 0,
+         skillsAccepted: 1,
+         skillsRefused: 1,
+      });
+      expect(console.warn.mock.calls).toEqual([
+         [
+            'Wiretap | bridge registry: the sidecar accepted 2 and refused 0 scripts, accepted 1 and refused 1 '
+               + 'skills; the sidecar log gives the reasons.',
+         ],
+      ]);
    });
 
    it('logs the code and message of a failed registry', () => {
