@@ -27,6 +27,7 @@ import {
 } from '../shared/schemaValidate.js';
 import type { RequiredGate } from './endpoints.ts';
 import { cleanForLog } from './logText.ts';
+import { sanitizeSkills, type RegistrySkill } from './skillRegistry.ts';
 
 /** Where a registered script runs; `none` scripts run on the sidecar and are never registered by a client. */
 export type RegistryRequires = 'api' | 'dom';
@@ -77,11 +78,15 @@ export interface RegistryTool {
 /** The outcome of sanitizing a registry payload. */
 export type RegistryOutcome =
    | {
-        /** The payload was a registry object; `tools` holds the accepted entries. */
+        /** The payload was a registry object; `tools` holds the accepted script entries. */
         ok: true;
         tools: RegistryTool[];
-        /** Entries that were refused. */
+        /** Script entries that were refused. */
         refused: number;
+        /** The accepted skill entries. */
+        skills: RegistrySkill[];
+        /** Skill entries that were refused. */
+        skillsRefused: number;
      }
    | {
         /** The payload was not a registry object of the current api version; no tool is accepted. */
@@ -623,15 +628,16 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
 }
 
 /**
- * Reduce an untrusted `bridge:registry` payload to the scripts that pass their checks. The payload must be
- * `{ apiVersion, scripts }`; every entry is judged, one by one: a refused entry is logged with its reason and dropped,
- * an accepted entry's warnings are logged, and the accepted entries are kept. There is no bound on the number of tools
- * or on their total size: the payload is bounded by the Socket.IO `maxHttpBufferSize` (1,000,000 bytes), and the
- * caller's throttled logger bounds the log output.
+ * Reduce an untrusted `bridge:registry` payload to the scripts and skills that pass their checks. The payload must be
+ * `{ apiVersion, scripts, skills }`; every script entry is judged, one by one: a refused entry is logged with its
+ * reason and dropped, an accepted entry's warnings are logged, and the accepted entries are kept. The skill entries are judged
+ * by `sanitizeSkills` with the same `log`. There is no bound on the number of tools or skills or on their total size:
+ * the payload is bounded by the Socket.IO `maxHttpBufferSize` (1,000,000 bytes), and the caller's throttled logger
+ * bounds the log output.
  * @param {unknown} payload - The untrusted payload.
  * @param {(line: string) => void} log - Receives one line per refusal or warning; callers pass a throttled logger.
- * @returns {RegistryOutcome} The accepted tools and the number of refused entries, or a failure when the payload is
- *          not a registry object of the current api version.
+ * @returns {RegistryOutcome} The accepted tools and skills and the number of refused entries of each, or a failure when
+ *          the payload is not a registry object of the current api version.
  */
 export function sanitizeRegistry(payload: unknown, log: (line: string) => void): RegistryOutcome {
    // The payload opened to its raw entries.
@@ -678,9 +684,13 @@ export function sanitizeRegistry(payload: unknown, log: (line: string) => void):
          log(`Wiretap sidecar | registry refused tool ${JSON.stringify(label)}: the entry is unreadable`);
       }
    }
+   // The accepted skills and the number refused.
+   const sanitized: ReturnType<typeof sanitizeSkills> = sanitizeSkills(opened.skills, log);
    return {
       ok: true,
       tools,
       refused,
+      skills: sanitized.skills,
+      skillsRefused: sanitized.refused,
    };
 }

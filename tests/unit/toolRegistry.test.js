@@ -5,7 +5,7 @@ import { getBudget } from '../../shared/budgets.js';
 import { compileSchema } from '../../shared/schemaValidate.js';
 import { RESERVED_SCRIPT_NAMES, SCRIPT_API_VERSION, definitionBytes } from '../../shared/scripts.js';
 import { jsonSchemaToZodShape, sanitizeRegistry } from '../../server/toolRegistry.ts';
-import { paddedSchema, registryPayload, script } from './scriptFixtures.js';
+import { paddedSchema, registryPayload, script, skillEntry } from './scriptFixtures.js';
 
 /**
  * Build a valid script definition named `mock_tool`; fields in `overrides` replace the defaults.
@@ -121,6 +121,8 @@ describe('sanitizeRegistry: accepted tools', () => {
          ok: true,
          tools: [],
          refused: 0,
+         skills: [],
+         skillsRefused: 0,
       });
    });
 
@@ -173,6 +175,15 @@ describe('sanitizeRegistry: refused tools', () => {
 
    it('names the shape a plain array of definitions should have', () => {
       expect(runRaw([entry()]).outcome.reason).toContain('apiVersion');
+   });
+
+   it('refuses a payload without a skills array', () => {
+      const { outcome } = runRaw({
+         apiVersion: SCRIPT_API_VERSION,
+         scripts: [entry()],
+      });
+      expect(outcome.ok).toBe(false);
+      expect(outcome.reason).toContain('skills must be an array');
    });
 
    it.each([
@@ -337,6 +348,8 @@ describe('sanitizeRegistry: refused tools', () => {
          ok: true,
          tools: [],
          refused: 1,
+         skills: [],
+         skillsRefused: 0,
       });
       expect(lines).toHaveLength(1);
       expect(lines[0].startsWith('Wiretap sidecar | registry refused tool ')).toBe(true);
@@ -1185,5 +1198,32 @@ describe('jsonSchemaToZodShape: refused constructs', () => {
       };
       loop.properties.again = loop;
       expect(jsonSchemaToZodShape(loop).ok).toBe(false);
+   });
+});
+
+describe('sanitizeRegistry: skills', () => {
+   it('returns the sanitized skills beside the tools', () => {
+      const { outcome } = runRaw(registryPayload([entry()], { skills: [skillEntry()] }));
+      expect(outcome.ok).toBe(true);
+      expect(outcome.tools).toHaveLength(1);
+      expect(outcome.skills).toHaveLength(1);
+      expect(outcome.skills[0].name).toBe('my-mod__guide');
+      expect(outcome.skillsRefused).toBe(0);
+   });
+
+   it('counts a refused skill in skillsRefused and leaves the tools as they are', () => {
+      const { outcome, lines } = runRaw(registryPayload([entry()], {
+         skills: [
+            skillEntry({ name: 'other__guide' }),
+            skillEntry(),
+         ],
+      }));
+      expect(outcome.ok).toBe(true);
+      expect(outcome.tools.map((tool) => tool.name)).toEqual(['mock_tool']);
+      expect(outcome.refused).toBe(0);
+      expect(outcome.skills.map((skill) => skill.name)).toEqual(['my-mod__guide']);
+      expect(outcome.skillsRefused).toBe(1);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain('registry refused skill "other__guide"');
    });
 });

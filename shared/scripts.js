@@ -101,6 +101,7 @@ import { CONTROL_PATTERN } from './logText.js';
  * @typedef {object} ScriptRegistryPayload
  * @property {number} apiVersion - Must equal `SCRIPT_API_VERSION`.
  * @property {ScriptDefinition[]} scripts - The endpoint's complete script list.
+ * @property {import('./skills.js').SkillEntry[]} skills - The endpoint's complete skill list.
  */
 
 /**
@@ -543,26 +544,36 @@ export function validateScriptDefinition(input, source) {
 }
 
 /**
- * Open a `bridge:registry` payload: an object with the current `apiVersion` and a `scripts` array. Entries are not
- * judged here; callers validate each with `validateScriptDefinition`.
+ * Open a `bridge:registry` payload: an object with the current `apiVersion`, a `scripts` array and a `skills` array.
+ * Entries are not judged here; callers validate each script with `validateScriptDefinition` and each skill with
+ * `validateSkillEntry` (`shared/skills.js`).
  * @param {unknown} payload - The untrusted payload.
- * @returns {{ ok: true, scripts: unknown[] } | { ok: false, reason: string }} The raw entries or the refusal reason.
+ * @returns {{ ok: true, scripts: unknown[], skills: unknown[] } | { ok: false, reason: string }} The raw entries or the
+ * refusal reason.
  */
 export function parseRegistryPayload(payload) {
    try {
       if (!isRecord(payload)) {
-         return refuse(`the registry payload must be an object { apiVersion: ${SCRIPT_API_VERSION}, scripts: [...] }`);
+         return refuse(`the registry payload must be an object { apiVersion: ${SCRIPT_API_VERSION}, scripts: [...], `
+            + 'skills: [...] }');
       }
       if (ownValue(payload, 'apiVersion') !== SCRIPT_API_VERSION) {
          return refuse(`apiVersion must be ${SCRIPT_API_VERSION}`);
       }
+      /** @type {unknown} The payload's own script list. */
       const scripts = ownValue(payload, 'scripts');
       if (!Array.isArray(scripts)) {
          return refuse('scripts must be an array of script definitions');
       }
+      /** @type {unknown} The payload's own skill list. */
+      const skills = ownValue(payload, 'skills');
+      if (!Array.isArray(skills)) {
+         return refuse('skills must be an array of skill entries');
+      }
       return {
          ok: true,
          scripts,
+         skills,
       };
    } catch {
       return refuse('the registry payload is unreadable');
