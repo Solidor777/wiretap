@@ -1,8 +1,9 @@
 import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { inspectSkill, SKILL_POWER_REASONS } from '$shared/skills.js';
 import { createSkillRegistry } from '~/bridge/skillRegistry.js';
+import { createDecisionStore } from '~/bridge/skillReview.js';
 import SkillReview from '~/components/SkillReview.svelte';
 import { skillEntry } from './scriptFixtures.js';
 
@@ -34,6 +35,15 @@ function sha(entry) {
 }
 
 /**
+ * Tell the open review windows that the skill decisions changed, as Foundry's client backend does by calling the
+ * Setting update hook once the world collection holds a written value.
+ * @returns {void}
+ */
+function announceDecisions() {
+   Hooks.call('updateSetting', { key: 'wiretap.skillDecisions' }, {}, {}, 'gm-id');
+}
+
+/**
  * Render the review window over a registry holding the given skills and an in-memory decision store.
  * @param {object[]} entries - The plugin skill entries to register.
  * @returns {{ skills: object, write: import('vitest').Mock }} The registry and the write spy.
@@ -48,14 +58,9 @@ function renderReview(entries) {
    const read = () => stored;
    const write = vi.fn(async (next) => {
       stored = next;
+      announceDecisions();
    });
-   render(SkillReview, {
-      props: {
-         skills,
-         read,
-         write,
-      },
-   });
+   render(SkillReview, { props: reviewProps(skills, read, write) });
    return {
       skills,
       write,
@@ -70,6 +75,25 @@ function renderReview(entries) {
 function row(name) {
    return document.querySelector(`[data-skill="${name}"]`);
 }
+
+/**
+ * Build the review window's props over one decision store made from a reader and a writer; windows rendered with the
+ * same props share the store, as every window of one client does.
+ * @param {object} skills - The skill registry.
+ * @param {() => object[]} read - Reads the stored decisions.
+ * @param {(next: object[]) => Promise<void>} write - Stores the decisions.
+ * @returns {{ skills: object, store: import('~/bridge/skillReview.js').DecisionStore }} The window's props.
+ */
+function reviewProps(skills, read, write) {
+   return {
+      skills,
+      store: createDecisionStore(read, write),
+   };
+}
+
+afterEach(() => {
+   vi.unstubAllGlobals();
+});
 
 describe('SkillReview.svelte', () => {
    it('shows each risky skill with its module, reasons and snippet', () => {
@@ -124,13 +148,10 @@ describe('SkillReview.svelte', () => {
       /** @type {object[]} The decisions both windows share. */
       let stored = [];
       /** @type {object} The props both windows are rendered with. */
-      const props = {
-         skills,
-         read: () => stored,
-         write: async (next) => {
-            stored = next;
-         },
-      };
+      const props = reviewProps(skills, () => stored, async (next) => {
+         stored = next;
+         announceDecisions();
+      });
       const first = render(SkillReview, { props }).container;
       const second = render(SkillReview, { props }).container;
       const firstRow = first.querySelector('[data-skill="my-mod__a"]');
@@ -159,5 +180,91 @@ describe('SkillReview.svelte', () => {
       const item = row('my-mod__a');
       expect(item.querySelector('img')).toBeNull();
       expect([...item.querySelectorAll('code')].some((code) => code.textContent.includes('<img'))).toBe(true);
+   });
+
+   it('keeps both decisions when two windows click within one save round trip', async () => {
+      const skills = createSkillRegistry();
+      skills.register(risky('a'), 'plugin');
+      skills.register(risky('b'), 'plugin');
+      /** @type {object[]} The decisions both windows share. */
+      let stored = [];
+      /** @type {(() => void)[]} The writes not yet landed, in the order they were sent. */
+      const unlanded = [];
+      /** @type {object} The props both windows are rendered with; a write lands only when the test lets it. */
+      const props = reviewProps(skills, () => stored, (next) => new Promise((resolve) => {
+         unlanded.push(() => {
+            stored = next;
+            announceDecisions();
+            resolve();
+         });
+      }));
+      const first = render(SkillReview, { props }).container;
+      const second = render(SkillReview, { props }).container;
+      const firstRow = first.querySelector('[data-skill="my-mod__a"]');
+      const secondRow = second.querySelector('[data-skill="my-mod__b"]');
+      await fireEvent.click(within(firstRow).getByRole('button', { name: 'WIRETAP.SkillReview.Block' }));
+      await fireEvent.click(within(secondRow).getByRole('button', { name: 'WIRETAP.SkillReview.Allow' }));
+      // Land each write, then let the queued write after it start, until none is left.
+      while (unlanded.length > 0) {
+         unlanded.shift()();
+         await new Promise((resolve) => {
+            setTimeout(resolve, 0);
+         });
+      }
+      expect(stored).toEqual([
+         {
+            name: 'my-mod__a',
+            sha256: sha(risky('a')),
+            decision: 'block',
+         },
+         {
+            name: 'my-mod__b',
+            sha256: sha(risky('b')),
+            decision: 'allow',
+         },
+      ]);
+   });
+
+   it('shows a decision stored elsewhere once the wiretap.skillDecisions setting changes', async () => {
+      const skills = createSkillRegistry();
+      skills.register(risky('a'), 'plugin');
+      /** @type {object[]} The stored decisions. */
+      let stored = [];
+      render(SkillReview, {
+         props: reviewProps(skills, () => stored, async (next) => {
+            stored = next;
+            announceDecisions();
+         }),
+      });
+      stored = [
+         {
+            name: 'my-mod__a',
+            sha256: sha(risky('a')),
+            decision: 'allow',
+         },
+      ];
+      Hooks.call('updateSetting', { key: 'wiretap.skillDecisions' }, {}, {}, 'gm-id');
+      await tick();
+      expect(within(row('my-mod__a')).getByText('WIRETAP.SkillReview.State.Allowed')).toBeTruthy();
+   });
+
+   it('tells the GM when the decisions cannot be stored', async () => {
+      const error = vi.fn();
+      vi.stubGlobal('ui', { notifications: { error } });
+      const skills = createSkillRegistry();
+      skills.register(risky('a'), 'plugin');
+      render(SkillReview, {
+         props: reviewProps(skills, () => [], async () => {
+            throw new Error('denied');
+         }),
+      });
+      const item = row('my-mod__a');
+      await fireEvent.click(within(item).getByRole('button', { name: 'WIRETAP.SkillReview.Allow' }));
+      await vi.waitFor(() => {
+         expect(error).toHaveBeenCalledWith('WIRETAP.SkillReview.WriteFailed');
+      }, { timeout: 1000 });
+      await tick();
+      expect(within(item).getByText('WIRETAP.SkillReview.State.Review')).toBeTruthy();
+      expect(within(item).getByRole('button', { name: 'WIRETAP.SkillReview.Allow' }).disabled).toBe(false);
    });
 });

@@ -1,6 +1,6 @@
 <script>
    import { untrack } from 'svelte';
-   import { reviewRows, withDecision } from '~/bridge/skillReview.js';
+   import { reviewRows } from '~/bridge/skillReview.js';
 
    /**
     * @typedef {import('~/bridge/skillReview.js').ReviewRow} ReviewRow
@@ -13,12 +13,12 @@
    /**
     * @typedef {object} SkillReviewProps
     * @property {import('~/bridge/skillRegistry.js').SkillRegistry} skills - The registry whose skills are reviewed.
-    * @property {() => SkillDecision[]} read - Reads the stored decisions.
-    * @property {(decisions: SkillDecision[]) => Promise<void>} write - Stores the decisions.
+    * @property {import('~/bridge/skillReview.js').DecisionStore} store - The stored decisions, shared by every
+    * window of this client.
     */
 
    /** @type {SkillReviewProps} The window's collaborators. */
-   let { skills, read, write } = $props();
+   let { skills, store } = $props();
 
    /**
     * The lang key of each row state.
@@ -35,8 +35,8 @@
    /** @type {import('$shared/skills.js').SkillEntry[]} The registered skills, refreshed on every registration. */
    let entries = $state(untrack(() => skills.skills()));
 
-   /** @type {SkillDecision[]} The stored decisions, read again after every write. */
-   let decisions = $state(untrack(() => read()));
+   /** @type {SkillDecision[]} The stored decisions, read again on every change of the setting. */
+   let decisions = $state(untrack(() => store.read()));
 
    /** @type {boolean} Whether a decision write is running; both buttons of every row are disabled meanwhile. */
    let writing = $state(false);
@@ -49,19 +49,26 @@
       entries = skills.skills();
    }));
 
+   // Show a decision stored by another window or GM; the returned unsubscribe runs on unmount.
+   $effect(() => store.subscribe(() => {
+      decisions = store.read();
+   }));
+
    /**
-    * Store the GM's choice for one skill's exact version, then show the stored decisions. The new list is built from
-    * the decisions stored at click time, not this window's copy, so a decision another window or GM stored since this
-    * window last read is kept.
+    * Store the GM's choice for one skill's exact version. The store queues the write behind every write of this client
+    * and builds it from the decisions stored when it starts, so no other decision is lost. A landed write fires the
+    * Setting hook the store subscription listens to, which shows the new decisions; a failed write changes no stored
+    * decision, so the rows keep their states, and it is shown to the GM as an error notification.
     * @param {ReviewRow} row - The row whose button was clicked.
     * @param {'allow' | 'block'} choice - The button the GM clicked.
-    * @returns {Promise<void>} Resolves once the decisions are stored and read back.
+    * @returns {Promise<void>} Resolves once the write has landed or failed.
     */
    async function decide(row, choice) {
       writing = true;
       try {
-         await write(withDecision(read(), row.name, row.sha256, choice));
-         decisions = read();
+         await store.decide(row.name, row.sha256, choice);
+      } catch {
+         ui.notifications.error(game.i18n.localize('WIRETAP.SkillReview.WriteFailed'));
       } finally {
          writing = false;
       }
