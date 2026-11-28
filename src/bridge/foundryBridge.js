@@ -79,6 +79,36 @@ export function reidentifyBridge() {
 }
 
 /**
+ * Whether registry pushes are held back; set by `holdRegistryPushes` until its release is called.
+ * @type {boolean}
+ */
+let registryPushesHeld = false;
+
+/**
+ * Sends the one registry push held back on the wired socket, when one was wanted; null until `initFoundryBridge`
+ * wires a socket.
+ * @type {(() => void) | null}
+ */
+let sendHeldRegistry = null;
+
+/**
+ * Hold back every registry push until the returned release is called, then send one push carrying the full script and
+ * skill lists, when an identified, connected endpoint wanted a push meanwhile (an identify ack or a registry change).
+ * `OnceReady` holds the pushes while the `wiretap.registerTools` hook's registrations and their skill file reads
+ * settle, so they reach the sidecar in one push: the sidecar applies at most two pushes per socket per second
+ * (`REGISTRY_PUSHES_PER_SECOND_MAX` in `server/foundryBridge.ts`) and delays a later one by up to a second. A push
+ * after the release is sent as usual.
+ * @returns {() => void} The release, which ends the hold and sends the held push.
+ */
+export function holdRegistryPushes() {
+   registryPushesHeld = true;
+   return () => {
+      registryPushesHeld = false;
+      sendHeldRegistry?.();
+   };
+}
+
+/**
  * Removes the script and skill registry listeners currently wired; null until `initFoundryBridge` wires a socket.
  * @type {(() => void) | null}
  */
@@ -154,8 +184,8 @@ function replyInvoke(ack, value) {
 /**
  * Wire the Foundry bridge onto the connection's socket: send the identify (with the gate snapshot and the bridge
  * settings) on each connect (acked by the sidecar), send the script and skill registry after each ok identify ack and,
- * once per task, whenever either changes, push a fresh gate snapshot and bridge settings when a gate or bridge
- * setting changes, track the identified state, answer BRIDGE_INVOKE requests by dispatching through the op table with
+ * once per task, whenever either changes (one push at the release while `holdRegistryPushes` holds them), push a
+ * fresh gate snapshot and bridge settings when a gate or bridge setting changes, track the identified state, answer BRIDGE_INVOKE requests by dispatching through the op table with
  * the socket's piece channel, and ack BRIDGE_PING liveness probes with `{ ok: true }`.
  * Reuses the single socket owned by the TerminalConnection (no second connection is opened).
  * @param {import('~/bridge/TerminalConnection.svelte.js').TerminalConnection} connection - The shared connection.
@@ -247,19 +277,28 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
       /** @type {number} Token of the latest identify attempt or disconnect; an ack for any other token is stale. */
       let attempt = 0;
 
+      /** @type {boolean} Whether a registry push was wanted while pushes were held. */
+      let registryPushWanted = false;
+
       /**
        * Send the complete script and skill lists to the sidecar, which replaces this endpoint's previous lists with
        * them. Only an identified, connected endpoint sends: the sidecar refuses a registry from a socket it has not
        * registered. The payload holds definitions and skill entries only; handlers never leave the client. While the
        * payload would exceed the sidecar's message bound, plugin skills and then plugin definitions are left out,
        * largest first (the later registration first among equal sizes). The sidecar's ack reports how many scripts and
-       * skills it accepted and refused (the reasons are in the sidecar log).
+       * skills it accepted and refused (the reasons are in the sidecar log). While pushes are held
+       * (`holdRegistryPushes`) it only records that a push is wanted.
        * @returns {void}
        */
       const sendRegistry = () => {
          if (!bridgeState.identified || !socket.connected) {
             return;
          }
+         if (registryPushesHeld) {
+            registryPushWanted = true;
+            return;
+         }
+         registryPushWanted = false;
          socket.emit(
             BRIDGE_REGISTRY,
             buildRegistryPayload(scripts.definitions(), skills.skills(), scripts.log),
@@ -299,6 +338,11 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
             registryPushQueued = false;
             sendRegistry();
          });
+      };
+      sendHeldRegistry = () => {
+         if (registryPushWanted) {
+            sendRegistry();
+         }
       };
       registryUnsubscribe?.();
       /** @type {() => void} Removes the script registry listener. */
