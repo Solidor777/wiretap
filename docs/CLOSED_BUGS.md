@@ -417,3 +417,13 @@
 - **Closed by owner ruling (2026-11-28):** not a defect. A run under high CPU load, as in these runs, is outside the
   1,000 ms wait rule, and the rule is waived for it. No Wiretap change can bound how long Foundry's own setting save
   takes. Options not taken: the test waiting in two steps, and the sync writing changed skills first.
+
+## Skill review: two GM clients deciding within one save round trip can lose one decision
+
+- **Seen (by review, read from the code):** each client writes the whole `wiretap.skillDecisions` list, and the
+  server keeps the last write. The shared decision store runs one client's writes one at a time, but two GM clients on
+  different computers that save within one round trip can each write a list without the other's decision.
+- **Closed by owner ruling (2026-11-28):** a known limit, not fixed. The case needs two GMs on different computers
+  choosing within a fraction of a second, and a lost Allow leaves the skill held, so nothing unsafe runs. `README.md`
+  ("Skills that can run commands") states it. Options not taken: sending every decision write to one GM through a
+  Foundry user query, and one setting per skill.
