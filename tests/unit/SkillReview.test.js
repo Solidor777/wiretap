@@ -1,6 +1,6 @@
 import { render, screen, fireEvent, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
 import { inspectSkill, SKILL_POWER_REASONS } from '$shared/skills.js';
 import { createSkillRegistry } from '~/bridge/skillRegistry.js';
 import { createDecisionStore } from '~/bridge/skillReview.js';
@@ -35,6 +35,15 @@ function sha(entry) {
 }
 
 /**
+ * Tell the open review windows that the skill decisions changed, as Foundry's client backend does by calling the
+ * Setting update hook once the world collection holds a written value.
+ * @returns {void}
+ */
+function announceDecisions() {
+   Hooks.call('updateSetting', { key: 'wiretap.skillDecisions' }, {}, {}, 'gm-id');
+}
+
+/**
  * Render the review window over a registry holding the given skills and an in-memory decision store.
  * @param {object[]} entries - The plugin skill entries to register.
  * @returns {{ skills: object, write: import('vitest').Mock }} The registry and the write spy.
@@ -49,6 +58,7 @@ function renderReview(entries) {
    const read = () => stored;
    const write = vi.fn(async (next) => {
       stored = next;
+      announceDecisions();
    });
    render(SkillReview, { props: reviewProps(skills, read, write) });
    return {
@@ -66,7 +76,6 @@ function row(name) {
    return document.querySelector(`[data-skill="${name}"]`);
 }
 
-
 /**
  * Build the review window's props over one decision store made from a reader and a writer; windows rendered with the
  * same props share the store, as every window of one client does.
@@ -81,6 +90,10 @@ function reviewProps(skills, read, write) {
       store: createDecisionStore(read, write),
    };
 }
+
+afterEach(() => {
+   vi.unstubAllGlobals();
+});
 
 describe('SkillReview.svelte', () => {
    it('shows each risky skill with its module, reasons and snippet', () => {
@@ -137,6 +150,7 @@ describe('SkillReview.svelte', () => {
       /** @type {object} The props both windows are rendered with. */
       const props = reviewProps(skills, () => stored, async (next) => {
          stored = next;
+         announceDecisions();
       });
       const first = render(SkillReview, { props }).container;
       const second = render(SkillReview, { props }).container;
@@ -180,6 +194,7 @@ describe('SkillReview.svelte', () => {
       const props = reviewProps(skills, () => stored, (next) => new Promise((resolve) => {
          unlanded.push(() => {
             stored = next;
+            announceDecisions();
             resolve();
          });
       }));
@@ -218,6 +233,7 @@ describe('SkillReview.svelte', () => {
       render(SkillReview, {
          props: reviewProps(skills, () => stored, async (next) => {
             stored = next;
+            announceDecisions();
          }),
       });
       stored = [
@@ -244,12 +260,11 @@ describe('SkillReview.svelte', () => {
       });
       const item = row('my-mod__a');
       await fireEvent.click(within(item).getByRole('button', { name: 'WIRETAP.SkillReview.Allow' }));
+      await vi.waitFor(() => {
+         expect(error).toHaveBeenCalledWith('WIRETAP.SkillReview.WriteFailed');
+      }, { timeout: 1000 });
       await tick();
-      await Promise.resolve();
-      await tick();
-      expect(error).toHaveBeenCalledWith('WIRETAP.SkillReview.WriteFailed');
       expect(within(item).getByText('WIRETAP.SkillReview.State.Review')).toBeTruthy();
       expect(within(item).getByRole('button', { name: 'WIRETAP.SkillReview.Allow' }).disabled).toBe(false);
-      vi.unstubAllGlobals();
    });
 });
