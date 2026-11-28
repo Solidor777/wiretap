@@ -480,7 +480,33 @@ describe('inspectSkill', () => {
          },
       ]);
       expect(inspectSkill(body('~~~!', 'ls')).powers.map((power) => power.kind)).toEqual(['shell']);
+      expect(inspectSkill(body('``` !', 'ls', '```')).powers).toEqual([
+         {
+            kind: 'shell',
+            line: 6,
+            reason: shellReason,
+            snippet: 'ls',
+         },
+      ]);
+      expect(inspectSkill(body('~~~\t!', 'ls')).powers.map((power) => power.kind)).toEqual(['shell']);
       expect(inspectSkill(body('KEY=!`cmd`', 'Wow! `code`', '```js')).powers).toEqual([]);
+      expect(inspectSkill(body('```!', '', '   ', '```!', '', 'pwd', '~~~!')).powers.map((found) => [
+         found.line,
+         found.snippet,
+      ])).toEqual([
+         [
+            6,
+            '```!',
+         ],
+         [
+            9,
+            'pwd',
+         ],
+         [
+            12,
+            '',
+         ],
+      ]);
       expect(inspectSkill([
          ...body('ok'),
          {
