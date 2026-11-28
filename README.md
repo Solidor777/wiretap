@@ -677,7 +677,8 @@ files) in **Review add-on skills**. When a skill waits for a choice, a notice at
 so does the button in Wiretap's module settings. Each row shows the skill, its module, every reason with the line that
 caused it, and Allow and Block. A changed skill has a new version and is asked again; Block keeps it held. If two GMs on
 different computers choose at the same moment, one choice may be lost and need to be made again; a lost Allow leaves
-the skill held. The decisions live in the hidden GM-only world setting `wiretap.skillDecisions`. Wiretap's write tools refuse every write to
+the skill held. The decisions live in the hidden GM-only world setting `wiretap.skillDecisions`. Wiretap's write
+tools refuse every write to
 a `wiretap.` setting, this one included. But any code that runs in a GM's browser can still set it: an active
 module's code, or a macro an agent runs through `execute_macro` while `allowMacroExecution` is open. Wiretap's own
 `wiretap` skill is never held.
