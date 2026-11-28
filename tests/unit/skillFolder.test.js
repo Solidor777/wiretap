@@ -42,6 +42,33 @@ function nextTurn() {
 }
 
 /**
+ * @typedef {object} ManualTrash
+ * @property {import('vitest').Mock} trash - The recycle bin stand-in; each call returns a promise that stays pending.
+ * @property {Array<{ resolve: () => void, reject: (cause: Error) => void }>} pending - The settlers of each call.
+ */
+
+/**
+ * Build a recycle bin stand-in whose calls stay pending until the test settles them by hand, so a test shows that a
+ * sync does not wait on the recycle bin.
+ * @returns {ManualTrash} The stand-in and the settlers of its calls.
+ */
+function manualTrash() {
+   /** @type {Array<{ resolve: () => void, reject: (cause: Error) => void }>} The settlers of each call, in order. */
+   const pending = [];
+   return {
+      pending,
+      trash: vi.fn(() => {
+         return new Promise((resolve, reject) => {
+            pending.push({
+               resolve,
+               reject,
+            });
+         });
+      }),
+   };
+}
+
+/**
  * @typedef {object} FolderSetup
  * @property {string} root - The test's scratch root.
  * @property {ReturnType<typeof fakeTrash>} trash - The recycle bin stand-in.
@@ -49,6 +76,7 @@ function nextTurn() {
  * @property {(line: string) => void} log - Collects a log line.
  * @property {import('../../server/skillFolder.ts').SkillFolder} folder - The folder under test.
  * @property {string} dir - The skills directory of the folder.
+ * @property {string} holding - The holding area of the folder.
  */
 
 /**
@@ -81,6 +109,7 @@ function setup() {
          log,
       }),
       dir: path.join(root, '.wiretap', `skills-${PORT}`, '.claude', 'skills'),
+      holding: path.join(root, '.wiretap', `skills-${PORT}-holding`),
    };
 }
 
@@ -118,8 +147,8 @@ describe('skill folder', () => {
       expect(write).not.toHaveBeenCalled();
    });
 
-   it('overwrites a changed file and recycles removed files, folders and skills', async () => {
-      const { folder, dir, trash } = setup();
+   it('overwrites a changed file and recycles removed files, folders and skills through the holding area', async () => {
+      const { folder, dir, trash, holding, root } = setup();
       await folder.sync([
          skill('a__s', [
             ['SKILL.md', 'S'],
@@ -131,11 +160,106 @@ describe('skill folder', () => {
       expect(fs.readFileSync(path.join(dir, 'a__s', 'SKILL.md'), 'utf8')).toBe('S2');
       expect(fs.existsSync(path.join(dir, 'a__s', 'refs'))).toBe(false);
       expect(fs.existsSync(path.join(dir, 'b__s'))).toBe(false);
-      expect(trash.calls).toEqual([
-         [path.join(dir, 'b__s')],
-         [path.join(dir, 'a__s', 'refs', 'x.md')],
-         [path.join(dir, 'a__s', 'refs')],
+      expect(trash.calls).toHaveLength(3);
+      expect(trash.calls.map(([held]) => path.dirname(held))).toEqual([
+         holding,
+         holding,
+         holding,
       ]);
+      expect(trash.calls.map(([held]) => fs.readdirSync(path.join(root, 'bin', path.basename(held))))).toEqual([
+         ['b__s'],
+         ['x.md'],
+         ['refs'],
+      ]);
+      expect(fs.readdirSync(holding)).toEqual([]);
+   });
+
+   it('takes a removed skill off the add-dir path at once and hands its held folder to the recycle bin', async () => {
+      const { root, dir, holding, log } = setup();
+      const bin = manualTrash();
+      const folder = createSkillFolder(PORT, {
+         root,
+         trash: bin.trash,
+         log,
+      });
+      await folder.sync([skill('a__s', [['SKILL.md', 'S']], 'a')]);
+      expect(await folder.sync([])).toBe(true);
+      expect(fs.readdirSync(dir)).toEqual([]);
+      expect(bin.trash).toHaveBeenCalledTimes(1);
+      /** @type {string} The held folder handed to the recycle bin. */
+      const held = bin.trash.mock.calls[0][0][0];
+      expect(bin.trash.mock.calls[0]).toEqual([
+         [held],
+         { glob: false },
+      ]);
+      expect(path.dirname(held)).toBe(holding);
+      expect(fs.readFileSync(path.join(held, 'a__s', 'SKILL.md'), 'utf8')).toBe('S');
+   });
+
+   it('holds two removals of the same skill name apart', async () => {
+      const { root, holding, log } = setup();
+      const bin = manualTrash();
+      const folder = createSkillFolder(PORT, {
+         root,
+         trash: bin.trash,
+         log,
+      });
+      await folder.sync([skill('a__s', [['SKILL.md', 'first']], 'a')]);
+      await folder.sync([]);
+      await folder.sync([skill('a__s', [['SKILL.md', 'second']], 'a')]);
+      await folder.sync([]);
+      /** @type {string[]} The held folders handed to the recycle bin. */
+      const held = bin.trash.mock.calls.map(([paths]) => paths[0]);
+      expect(held).toHaveLength(2);
+      expect(held[0]).not.toBe(held[1]);
+      expect(held.map((dir) => path.dirname(dir))).toEqual([
+         holding,
+         holding,
+      ]);
+      expect(held.map((dir) => fs.readFileSync(path.join(dir, 'a__s', 'SKILL.md'), 'utf8'))).toEqual([
+         'first',
+         'second',
+      ]);
+   });
+
+   it('recycles what an earlier run left in the holding area at the first sync only', async () => {
+      const { root, holding, log } = setup();
+      fs.mkdirSync(path.join(holding, 'old__s-abc123', 'old__s'), { recursive: true });
+      fs.writeFileSync(path.join(holding, 'old__s-abc123', 'old__s', 'SKILL.md'), 'old');
+      const bin = manualTrash();
+      const folder = createSkillFolder(PORT, {
+         root,
+         trash: bin.trash,
+         log,
+      });
+      expect(await folder.sync([])).toBe(true);
+      expect(bin.trash.mock.calls).toEqual([[
+         [path.join(holding, 'old__s-abc123')],
+         { glob: false },
+      ]]);
+      expect(await folder.sync([skill('a__s', [['SKILL.md', 'S']], 'a')])).toBe(true);
+      expect(bin.trash).toHaveBeenCalledTimes(1);
+   });
+
+   it('refuses a junction at the holding area and moves nothing through it', async () => {
+      const { root, dir, holding, lines, trash } = setup();
+      fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'stale__s', 'SKILL.md'), 'old');
+      fs.mkdirSync(path.join(root, 'elsewhere'));
+      fs.symlinkSync(path.join(root, 'elsewhere'), holding, 'junction');
+      const folder = createSkillFolder(PORT, {
+         root,
+         trash,
+         log: (line) => {
+            lines.push(line);
+         },
+      });
+      expect(await folder.sync([])).toBe(false);
+      expect(fs.readdirSync(path.join(root, 'elsewhere'))).toEqual([]);
+      expect(fs.readFileSync(path.join(dir, 'stale__s', 'SKILL.md'), 'utf8')).toBe('old');
+      expect(trash.calls).toEqual([]);
+      expect(lines.some((l) => /could not recycle .*stale__s: refusing to use the skill holding area: .* is a symbolic link/
+         .test(l))).toBe(true);
    });
 
    it('leaves the folders of other ports alone', async () => {
@@ -155,8 +279,8 @@ describe('skill folder', () => {
       expect(fs.readdirSync(dir)).toEqual([]);
    });
 
-   it('calls trash with one path and glob false', async () => {
-      const { root, dir, log } = setup();
+   it('calls trash with one held path and glob false', async () => {
+      const { root, dir, holding, log } = setup();
       fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
       const spy = vi.fn(async () => {});
       await createSkillFolder(PORT, {
@@ -164,7 +288,12 @@ describe('skill folder', () => {
          trash: spy,
          log,
       }).sync([]);
-      expect(spy).toHaveBeenCalledWith([path.join(dir, 'stale__s')], { glob: false });
+      expect(spy).toHaveBeenCalledTimes(1);
+      /** @type {string[]} The paths of the one call. */
+      const paths = spy.mock.calls[0][0];
+      expect(paths).toHaveLength(1);
+      expect(path.dirname(paths[0])).toBe(holding);
+      expect(spy).toHaveBeenCalledWith(paths, { glob: false });
    });
 
    it('leaves a junction at a skill folder in place and writes nothing through it', async () => {
@@ -213,7 +342,7 @@ describe('skill folder', () => {
 
    it('recycles an unlisted skill whole, a junction inside it included, and leaves the link target intact',
       async () => {
-         const { root, dir, lines, log } = setup();
+         const { root, dir, holding, lines, log } = setup();
          /** @type {string} The folder outside the skill folder that the junction points to. */
          const outside = path.join(root, 'outside');
          fs.mkdirSync(outside);
@@ -230,25 +359,50 @@ describe('skill folder', () => {
          expect(fs.readdirSync(dir)).toEqual([]);
          expect(fs.readdirSync(outside)).toEqual(['keep.md']);
          expect(fs.readFileSync(path.join(outside, 'keep.md'), 'utf8')).toBe('K');
+         await vi.waitFor(() => {
+            expect(fs.readdirSync(holding)).toEqual([]);
+         }, {
+            timeout: 30_000,
+            interval: 50,
+         });
+         expect(fs.readdirSync(outside)).toEqual(['keep.md']);
          expect(lines).toEqual([]);
-      });
+      }, 60_000);
 
-   it('logs a failed recycle and goes on', async () => {
-      const { root, dir, lines, log } = setup();
+   it('logs a failed background recycle and leaves the held folder for the next start', async () => {
+      const { root, dir, holding, lines, log } = setup();
+      const bin = manualTrash();
       const failing = createSkillFolder(PORT, {
          root,
-         trash: async () => {
-            throw new Error('bin full');
-         },
+         trash: bin.trash,
          log,
       });
       await failing.sync([
          skill('a__s', [['SKILL.md', 'S']], 'a'),
          skill('b__s', [['SKILL.md', 'S']], 'b'),
       ]);
-      expect(await failing.sync([skill('b__s', [['SKILL.md', 'S3']], 'b')])).toBe(false);
-      expect(lines.some((l) => /could not recycle .*a__s: .*bin full/.test(l))).toBe(true);
+      expect(await failing.sync([skill('b__s', [['SKILL.md', 'S3']], 'b')])).toBe(true);
       expect(fs.readFileSync(path.join(dir, 'b__s', 'SKILL.md'), 'utf8')).toBe('S3');
+      bin.pending[0].reject(new Error('bin full'));
+      await nextTurn();
+      expect(lines.some((l) => /could not recycle .*a__s-.*: .*bin full/.test(l))).toBe(true);
+      expect(fs.readdirSync(holding).map((name) => fs.readdirSync(path.join(holding, name)))).toEqual([['a__s']]);
+   });
+
+   it('logs a failed move and leaves the skill in place', async () => {
+      const { root, dir, lines, log, trash } = setup();
+      const folder = createSkillFolder(PORT, {
+         root,
+         trash,
+         log,
+      });
+      await folder.sync([skill('a__s', [['SKILL.md', 'S']], 'a')]);
+      vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+         throw new Error('busy');
+      });
+      expect(await folder.sync([])).toBe(false);
+      expect(fs.readFileSync(path.join(dir, 'a__s', 'SKILL.md'), 'utf8')).toBe('S');
+      expect(lines.some((l) => /could not recycle .*a__s: busy/.test(l))).toBe(true);
    });
 
    it('logs a failed ensure and resolves false without throwing', async () => {
@@ -271,8 +425,15 @@ describe('skill folder', () => {
 
 /**
  * @typedef {object} BridgeFake
- * @property {{ current: RegistrySkill[], listener: (() => void) | undefined }} state - The list and the listener.
- * @property {{ skills: import('vitest').Mock, subscribe: (listener: () => void) => () => void }} bridge - The fake the mirror reads.
+ * @property {{ current: RegistrySkill[], listener: (() => void) | undefined, connected: boolean }} state - The skills.
+ * @property {MirrorBridgeFake} bridge - The fake the mirror reads; `state.connected` decides its snapshot.
+ */
+
+/**
+ * @typedef {object} MirrorBridgeFake
+ * @property {import('vitest').Mock} skills - Returns the list.
+ * @property {() => object | undefined} snapshot - Returns an endpoint snapshot while connected, else undefined.
+ * @property {(listener: () => void) => () => void} subscribe - Stores the listener; returns its remover.
  */
 
 /**
@@ -280,15 +441,17 @@ describe('skill folder', () => {
  * @returns {BridgeFake} The parts.
  */
 function fakeBridge() {
-   /** @type {{ current: RegistrySkill[], listener: (() => void) | undefined }} The list and the subscribed listener. */
+   /** @type {{ current: RegistrySkill[], listener: (() => void) | undefined, connected: boolean }} The fake's state. */
    const state = {
       current: [],
       listener: undefined,
+      connected: true,
    };
    return {
       state,
       bridge: {
          skills: vi.fn(() => state.current),
+         snapshot: () => (state.connected ? { socketId: 'gm' } : undefined),
          subscribe: (listener) => {
             state.listener = listener;
             return () => {
@@ -422,21 +585,93 @@ describe('skill mirror', () => {
    });
 
    it('syncs the same set again after a sync with a failure', async () => {
-      const { root, dir, log } = setup();
+      const { root, dir, log, trash } = setup();
       const { bridge, state } = fakeBridge();
       fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
-      const failOnce = vi.fn().mockRejectedValueOnce(new Error('bin full')).mockResolvedValue(undefined);
+      /** @type {import('vitest').MockInstance} The move, failing once. */
+      const move = vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => {
+         throw new Error('busy');
+      });
       const mirror = startSkillMirror(bridge, createSkillFolder(PORT, {
          root,
-         trash: failOnce,
+         trash,
          log,
       }));
       await mirror.idle();
+      expect(fs.existsSync(path.join(dir, 'stale__s'))).toBe(true);
       state.listener?.();
       await mirror.idle();
-      expect(failOnce).toHaveBeenCalledTimes(2);
-      expect(failOnce).toHaveBeenNthCalledWith(1, [path.join(dir, 'stale__s')], { glob: false });
-      expect(failOnce).toHaveBeenNthCalledWith(2, [path.join(dir, 'stale__s')], { glob: false });
+      expect(move.mock.calls.map(([from]) => from).filter((from) => from.startsWith(dir))).toEqual([
+         path.join(dir, 'stale__s'),
+         path.join(dir, 'stale__s'),
+      ]);
+      expect(fs.readdirSync(dir)).toEqual([]);
       mirror.dispose();
    });
+
+   it('ends a sync whose recycle is still pending and writes the next set before it resolves', async () => {
+      const { root, dir, log } = setup();
+      const { bridge, state } = fakeBridge();
+      fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
+      const bin = manualTrash();
+      const mirror = startSkillMirror(bridge, createSkillFolder(PORT, {
+         root,
+         trash: bin.trash,
+         log,
+      }));
+      await mirror.idle();
+      expect(bin.trash).toHaveBeenCalledTimes(1);
+      state.current = [skill('b__s', [['SKILL.md', 'B']], 'b')];
+      state.listener?.();
+      await mirror.idle();
+      expect(fs.readdirSync(dir)).toEqual(['b__s']);
+      expect(fs.readFileSync(path.join(dir, 'b__s', 'SKILL.md'), 'utf8')).toBe('B');
+      expect(bin.pending).toHaveLength(1);
+      mirror.dispose();
+   });
+
+   it('empties the folder at start even with no endpoint', async () => {
+      const { root, dir, log, trash } = setup();
+      const { bridge, state } = fakeBridge();
+      state.connected = false;
+      fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
+      const mirror = startSkillMirror(bridge, createSkillFolder(PORT, {
+         root,
+         trash,
+         log,
+      }));
+      await mirror.idle();
+      expect(fs.readdirSync(dir)).toEqual([]);
+      mirror.dispose();
+   });
+
+   it('keeps the last set while no endpoint is reachable and empties it for an endpoint that lists nothing',
+      async () => {
+         const { bridge, state } = fakeBridge();
+         const fake = fakeFolder();
+         const mirror = startSkillMirror(bridge, fake.folder);
+         await mirror.idle();
+         /** @type {RegistrySkill[]} The set the connected endpoint lists. */
+         const listed = [skill('a__s', [['SKILL.md', 'S']], 'a')];
+         state.current = listed;
+         state.listener?.();
+         await mirror.idle();
+         state.connected = false;
+         state.current = [];
+         state.listener?.();
+         await mirror.idle();
+         expect(fake.calls).toEqual([
+            [],
+            listed,
+         ]);
+         state.connected = true;
+         state.listener?.();
+         await mirror.idle();
+         expect(fake.calls).toEqual([
+            [],
+            listed,
+            [],
+         ]);
+         mirror.dispose();
+      });
 });

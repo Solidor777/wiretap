@@ -29,8 +29,10 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
 /**
  * Create and start a Wiretap sidecar Socket.IO server with the MCP bridge attached and, in `full` mode, the terminal
  * relay and the skill folder. In `full` mode with a positive MCP port the skill folder is created before this function
- * returns (a failure is logged and the sidecar still starts), a mirror keeps it equal to the bridge's listed skills,
- * and the terminal manager wires the same root's MCP config and skill folder into a launched `claude`. In `mcp-only`
+ * returns (a failure is logged and the sidecar still starts), a mirror keeps it equal to the bridge's listed skills
+ * (its start sync empties it and recycles what an earlier run left in its holding area; while no GM endpoint is
+ * reachable it keeps the last set; an unwanted skill moves at once to the holding area outside the add-dir path and is
+ * recycled in the background), and the terminal manager wires the same root's MCP config and skill folder into a launched `claude`. In `mcp-only`
  * mode no terminal manager, skill folder or mirror is created and terminal events are not handled.
  * @param {number} port - The TCP port the Socket.IO server listens on, on 127.0.0.1 only (0 selects an ephemeral port,
  *        used by tests).
@@ -107,7 +109,8 @@ export function createWiretapServer(
          : undefined;
    // The Foundry bridge that routes MCP operations to an identified GM client.
    const bridge: ReturnType<typeof createFoundryBridge> = createFoundryBridge();
-   // The mirror keeping the skill folder equal to the bridge's listed skills; absent in `mcp-only` mode or on port 0.
+   // The mirror keeping the skill folder equal to the bridge's listed skills, kept as it is while no endpoint is
+   // reachable; absent in `mcp-only` mode or on port 0.
    let mirror: SkillMirror | undefined;
    if (mode === 'full' && mcpPort > 0) {
       // The skill folder a terminal-launched `claude` receives with `--add-dir`.
