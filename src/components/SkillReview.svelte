@@ -35,7 +35,7 @@
    /** @type {import('$shared/skills.js').SkillEntry[]} The registered skills, refreshed on every registration. */
    let entries = $state(untrack(() => skills.skills()));
 
-   /** @type {SkillDecision[]} The stored decisions, read again on every change of the setting and after every write. */
+   /** @type {SkillDecision[]} The stored decisions, read again on every change of the setting. */
    let decisions = $state(untrack(() => store.read()));
 
    /** @type {boolean} Whether a decision write is running; both buttons of every row are disabled meanwhile. */
@@ -55,12 +55,13 @@
    }));
 
    /**
-    * Store the GM's choice for one skill's exact version, then show the stored decisions. The store queues the write
-    * behind every write of this client and builds it from the decisions stored when it starts, so no other decision
-    * is lost. A failed write is shown to the GM as an error notification, and the row keeps its stored state.
+    * Store the GM's choice for one skill's exact version. The store queues the write behind every write of this client
+    * and builds it from the decisions stored when it starts, so no other decision is lost. A landed write fires the
+    * Setting hook the store subscription listens to, which shows the new decisions; a failed write changes no stored
+    * decision, so the rows keep their states, and it is shown to the GM as an error notification.
     * @param {ReviewRow} row - The row whose button was clicked.
     * @param {'allow' | 'block'} choice - The button the GM clicked.
-    * @returns {Promise<void>} Resolves once the write has landed or failed and the decisions are read back.
+    * @returns {Promise<void>} Resolves once the write has landed or failed.
     */
    async function decide(row, choice) {
       writing = true;
@@ -69,7 +70,6 @@
       } catch {
          ui.notifications.error(game.i18n.localize('WIRETAP.SkillReview.WriteFailed'));
       } finally {
-         decisions = store.read();
          writing = false;
       }
    }
