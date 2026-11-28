@@ -2,11 +2,17 @@ import { spawn, execSync } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { E2E_MCP_PORT, GATE_OBSERVER_PORT, SIDECAR_PORT } from './ports.js';
+import { E2E_MCP_PORT, GATE_OBSERVER_PORT, SIDECAR_MCP_PORT, SIDECAR_PORT } from './ports.js';
 
 // The repo root, derived from this file's location (tests/e2e/sidecar.js).
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
+/**
+ * The ports each launched sidecar listens on, so stopping it waits until every one is free and the next spec's sidecar
+ * can bind them all.
+ * @type {WeakMap<import('node:child_process').ChildProcess, number[]>}
+ */
+const launchedPorts = new WeakMap();
 
 /**
  * Poll a TCP port until it accepts a connection or the timeout elapses. Each attempt is itself capped so a
@@ -108,6 +114,7 @@ async function launch(command, ports) {
       shell: true,
       detached: process.platform !== 'win32',
    });
+   launchedPorts.set(child, ports);
    try {
       for (const port of ports) {
          await probePort(port, 30_000);
@@ -120,11 +127,14 @@ async function launch(command, ports) {
 }
 
 /**
- * Start a fresh Wiretap sidecar for one spec file and wait until it is listening.
+ * Start a fresh Wiretap sidecar for one spec file and wait until its Socket.IO and MCP ports are listening.
  * @returns {Promise<import('node:child_process').ChildProcess>} The spawned sidecar process.
  */
 export async function startSidecar() {
-   return launch('npm run server:start', [SIDECAR_PORT]);
+   return launch('npm run server:start', [
+      SIDECAR_PORT,
+      SIDECAR_MCP_PORT,
+   ]);
 }
 
 /**
@@ -141,9 +151,10 @@ export async function startGateSidecar() {
 }
 
 /**
- * Stop a sidecar started by startSidecar and wait until its port is released so the next file can bind.
+ * Stop a sidecar started by `startSidecar` or `startGateSidecar` and wait until every port it listened on is released,
+ * so the next file's sidecar can bind them.
  * @param {import('node:child_process').ChildProcess | null} child - The sidecar process, or null.
- * @returns {Promise<void>} Resolves once the sidecar is gone and the port is free.
+ * @returns {Promise<void>} Resolves once the sidecar is gone and its ports are free.
  */
 export async function stopSidecar(child) {
    if (!child) {
@@ -162,5 +173,7 @@ export async function stopSidecar(child) {
          // Already gone.
       }
    }
-   await waitForPortFree(SIDECAR_PORT, 10_000);
+   for (const port of launchedPorts.get(child)) {
+      await waitForPortFree(port, 10_000);
+   }
 }
