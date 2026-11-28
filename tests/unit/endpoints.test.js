@@ -76,6 +76,7 @@ describe('createEndpointRegistry', () => {
             settings: defaultBridgeSettings(),
             tools: [],
             skills: [],
+            skillsPushed: false,
             health: 'healthy',
             registeredAt: 1234,
          },
@@ -1569,6 +1570,24 @@ describe('endpoint skills', () => {
       expect(names(router.skills())).toEqual(['wiretap']);
    });
 
+   it('marks an endpoint\'s skills pushed only once setSkills stores a list, an empty one included', () => {
+      const { registry, router } = setup();
+      add(registry, 'a', 'agent');
+      expect(registry.get('a').skillsPushed).toBe(false);
+      expect(router.snapshot().skillsPushed).toBe(false);
+      registry.setSkills('a', []);
+      expect(registry.get('a').skillsPushed).toBe(true);
+      expect(router.snapshot().skillsPushed).toBe(true);
+   });
+
+   it('keeps the pushed mark when the same socket identifies again', () => {
+      const { registry } = setup();
+      add(registry, 'a', 'agent');
+      registry.setSkills('a', [skill('wiretap')]);
+      add(registry, 'a', 'human');
+      expect(registry.get('a').skillsPushed).toBe(true);
+   });
+
    it('keeps the skills when the same socket identifies again', () => {
       const { registry } = setup();
       add(registry, 'a', 'agent');
@@ -2401,6 +2420,7 @@ describe('router invoke hooks', () => {
             allowDelete: true,
          },
          settings: { backupFolder: 'C:/agent' },
+         skillsPushed: false,
       });
       snapshot.settings.backupFolder = 'changed';
       snapshot.gateState.allowDelete = false;
@@ -2410,6 +2430,7 @@ describe('router invoke hooks', () => {
          socketId: 'h',
          gateState: closedGateState(),
          settings: defaultBridgeSettings(),
+         skillsPushed: false,
       });
       registry.setHealth('a', 'unresponsive');
       registry.remove('h');

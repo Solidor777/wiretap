@@ -276,6 +276,7 @@ describe('createFoundryBridge gate state', () => {
             backupFolder: 'C:/backups',
             skillDecisions: [],
          },
+         skillsPushed: false,
       });
       fake.fire(BRIDGE_GATE_STATE, { gateState: {} }, () => undefined);
       expect(bridge.snapshot().settings).toEqual(defaultBridgeSettings());
@@ -306,6 +307,7 @@ describe('createFoundryBridge gate state', () => {
          socketId: 'a',
          gateState: closedGateState(),
          settings: defaultBridgeSettings(),
+         skillsPushed: false,
       });
    });
 

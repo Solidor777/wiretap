@@ -54,6 +54,9 @@ export interface Endpoint extends EndpointIdentity {
    tools: RegistryTool[];
    // The skills the endpoint registered with `bridge:registry` (sanitized); empty until it registers any.
    skills: RegistrySkill[];
+   // Whether `skills` was stored from a `bridge:registry` push (an empty or refused one included); false until the
+   // first one, so an endpoint that has identified but not pushed is told apart from one that lists no skills.
+   skillsPushed: boolean;
 }
 
 /** The result of validating an identify payload. */
@@ -91,6 +94,8 @@ export interface EndpointSnapshot {
    socketId: string;
    gateState: GateState;
    settings: BridgeSettings;
+   // Whether the endpoint's skill list was stored from a `bridge:registry` push.
+   skillsPushed: boolean;
 }
 
 /** Options of a routed call to a registry tool. */
@@ -151,8 +156,8 @@ export interface Router {
    // option would reach now, every gate closed when none is eligible. It is not a gate check, because a later `invoke`
    // may pick a different endpoint; enforcement uses the `requireGate` option of `invoke`.
    gateState: (options?: InvokeOptions) => GateState;
-   // Copies the socket id, gate snapshot and settings of the endpoint a plain `invoke` with the same `endpoint` option
-   // would pick now; undefined when none is healthy. Like `gateState` it is not a gate check.
+   // Copies the socket id, gate snapshot, settings and pushed-skills mark of the endpoint a plain `invoke` with the
+   // same `endpoint` option would pick now; undefined when none is healthy. Like `gateState` it is not a gate check.
    snapshot: (options?: InvokeOptions) => EndpointSnapshot | undefined;
    // Copies the tool list of the endpoint a call with the same `endpoint` option would reach now, without the plugin
    // tools whose module that endpoint's snapshot does not allow; empty when none is eligible. Like `gateState` it is a
@@ -433,6 +438,7 @@ export function createEndpointRegistry(
             socketId,
             tools: existing?.tools ?? [],
             skills: existing?.skills ?? [],
+            skillsPushed: existing?.skillsPushed ?? false,
             health: existing?.health ?? 'healthy',
             registeredAt: existing?.registeredAt ?? now(),
          });
@@ -558,7 +564,7 @@ export function createEndpointRegistry(
       },
 
       /**
-       * Replace a registered endpoint's skills.
+       * Replace a registered endpoint's skills and mark them pushed.
        * @param {string} socketId - The socket id; an unregistered socket is ignored.
        * @param {RegistrySkill[]} skills - The new skills, already sanitized.
        * @returns {void}
@@ -567,6 +573,7 @@ export function createEndpointRegistry(
          const existing: Endpoint | undefined = endpoints.get(socketId);
          if (existing) {
             existing.skills = skills;
+            existing.skillsPushed = true;
             notify();
          }
       },
@@ -1064,8 +1071,8 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
        * Copy the routing state of the endpoint a plain `invoke` with the same options would pick now. Not a gate
        * check: a later `invoke` picks its endpoint again.
        * @param {InvokeOptions} [options] - `endpoint` restricts the choice to one kind with no fallback.
-       * @returns {EndpointSnapshot | undefined} Copies of the endpoint's socket id, gate snapshot and settings;
-       *          undefined when no healthy endpoint is eligible.
+       * @returns {EndpointSnapshot | undefined} Copies of the endpoint's socket id, gate snapshot, settings and
+       *          pushed-skills mark; undefined when no healthy endpoint is eligible.
        */
       snapshot(options: InvokeOptions = {}): EndpointSnapshot | undefined {
          const { endpoint } = pick(options);
@@ -1076,6 +1083,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             socketId: endpoint.socketId,
             gateState: sanitizeGateState(endpoint.gateState),
             settings: { ...endpoint.settings },
+            skillsPushed: endpoint.skillsPushed,
          };
       },
 

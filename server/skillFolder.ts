@@ -84,8 +84,11 @@ export interface SkillMirror {
 export interface SkillMirrorBridge {
    /** The listed skills; with no options, in the router's default order (agent then human). */
    skills: (options?: object) => RegistrySkill[];
-   /** The endpoint a call with no options would reach, or undefined when none is: the same pick `skills` makes. */
-   snapshot: (options?: object) => object | undefined;
+   /**
+    * The endpoint a call with no options would reach, or undefined when none is: the same pick `skills` makes.
+    * `skillsPushed` is false until that endpoint's first `bridge:registry` push is applied.
+    */
+   snapshot: (options?: object) => { skillsPushed: boolean } | undefined;
    /** Call the listener whenever the listed skills may have changed; returns the unsubscribe function. */
    subscribe: (listener: () => void) => () => void;
 }
@@ -476,12 +479,14 @@ function skillsKey(skills: RegistrySkill[]): string {
 /**
  * Keep a skill folder equal to the bridge's listed skills. One sync runs at start, which also recycles skills left from
  * an earlier run and empties the folder when no endpoint is connected yet. After it, a sync while no endpoint is
- * reachable (`bridge.snapshot()` is undefined, as after a page reload drops the GM client) writes nothing and the folder
- * keeps the last set it synced; the next endpoint's skills bring it up to date. An endpoint that lists no skills still
- * empties it. Each bridge notification schedules one sync with `setImmediate`, so notifications in one turn
- * coalesce. At most one sync runs at a time; a change during a sync runs exactly one more sync afterwards, with the
- * skills read when it starts. A set equal to that of the last sync that resolved `true` is skipped; after a sync
- * that resolved `false` nothing is skipped, so the next notification syncs the same set again.
+ * reachable (`bridge.snapshot()` is undefined, as after a page reload drops the GM client) or while the reachable one
+ * has not pushed its skills yet (`skillsPushed` false: a reconnecting GM client identifies before its first
+ * `bridge:registry` push) writes nothing and the folder keeps the last set it synced; that endpoint's first push brings
+ * it up to date. An endpoint whose push lists no skills still empties it. Each bridge notification schedules one sync
+ * with `setImmediate`, so notifications in one turn coalesce. At most one sync runs at a time; a change during a sync
+ * runs exactly one more sync afterwards, with the skills read when it starts. A set equal to that of the last sync that
+ * resolved `true` is skipped; after a sync that resolved `false` nothing is skipped, so the next notification syncs
+ * the same set again.
  * @param {SkillMirrorBridge} bridge - The listed skills and their change notifications.
  * @param {SkillFolder} folder - The folder to keep equal to them.
  * @returns {SkillMirror} The mirror.
@@ -531,7 +536,9 @@ export function startSkillMirror(bridge: SkillMirrorBridge, folder: SkillFolder)
             if (disposed) {
                break;
             }
-            if (started && bridge.snapshot() === undefined) {
+            // The endpoint the skills are read from, or undefined when none is reachable.
+            const reached: { skillsPushed: boolean } | undefined = bridge.snapshot();
+            if (started && (reached === undefined || !reached.skillsPushed)) {
                continue;
             }
             started = true;
