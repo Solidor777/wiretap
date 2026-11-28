@@ -209,11 +209,11 @@ export interface FoundryBridgeOptions {
  *          tool call that resolves the tool by name on the picked endpoint), the router's `gateState({ endpoint? })`
  *          (a copy of the risk-gate snapshot of the endpoint such a call would reach, every gate closed when none is
  *          eligible; never part of a tool result), the router's `snapshot({ endpoint? })` (copies of that endpoint's
- *          socket id, gate snapshot and settings, or undefined), the router's `tools({ endpoint? })` (the registered
- *          tools of that endpoint), the router's `skills({ endpoint? })` (that endpoint's skills the module gate and
- *          its skill decisions let through), `subscribe` (listener for endpoint-set, health, tool, skill, allowed
- *          module and skill decision changes; returns its unsubscribe function), `expectPieces` (routes one socket's
- *          backup pieces of one requestId to a sink),
+ *          socket id, gate snapshot, settings and pushed-skills mark, or undefined), the router's
+ *          `tools({ endpoint? })` (the registered tools of that endpoint), the router's `skills({ endpoint? })`
+ *          (that endpoint's skills the module gate and its skill decisions let through), `subscribe` (listener for
+ *          endpoint-set, health, tool, skill, allowed module and skill decision changes; returns its unsubscribe
+ *          function), `expectPieces` (routes one socket's backup pieces of one requestId to a sink),
  *          `sendPiece` (sends one restore piece and awaits its ack), and `dispose`, which stops every endpoint health
  *          probe.
  */
