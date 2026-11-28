@@ -16,7 +16,7 @@ import { cleanForLog, describeCause } from '$shared/logText.js';
 import { truncateUtf8 } from '$shared/utf8.js';
 import { exportBackup } from '~/bridge/backup/exportBackup.js';
 import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
-import { isBridgeSettingKey, readBridgeSettings } from '~/bridge/bridgeSettings.js';
+import { isBridgeSettingKey, readBridgeSettings, SETTING_HOOKS } from '~/bridge/bridgeSettings.js';
 import { gateNameFromSettingKey, readGateState } from '~/bridge/gates.js';
 import { createPieceChannel } from '~/bridge/pieces.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
@@ -31,13 +31,6 @@ import { skillRegistry } from '~/bridge/skillRegistry.js';
  * @type {{ identified: boolean }}
  */
 export const bridgeState = { identified: false };
-
-/** @type {string[]} The hooks for a created (first change), updated or deleted (reset to default) Setting document. */
-const SETTING_HOOKS = [
-   'createSetting',
-   'updateSetting',
-   'deleteSetting',
-];
 
 /**
  * The gate-change listener currently registered on `SETTING_HOOKS`; null until `initFoundryBridge` wires a socket.

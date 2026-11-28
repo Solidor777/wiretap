@@ -113,6 +113,7 @@
          },
          "Allow": "Allow",
          "Block": "Block",
+         "WriteFailed": "Wiretap could not save your skill choice. Try again.",
          "Menu": {
             "Name": "Add-on skills that can run commands",
             "Label": "Review add-on skills",

@@ -1,4 +1,5 @@
 import { inspectSkill } from '$shared/skills.js';
+import { readBridgeSettings, SETTING_HOOKS } from '~/bridge/bridgeSettings.js';
 
 /**
  * @typedef {import('$shared/skills.js').SkillEntry} SkillEntry
@@ -10,6 +11,19 @@ import { inspectSkill } from '$shared/skills.js';
 
 /**
  * @typedef {import('$shared/bridgeSettings.js').SkillDecision} SkillDecision
+ */
+
+/** @type {string} The Setting document key of the skill decisions. */
+const SKILL_DECISIONS_KEY = 'wiretap.skillDecisions';
+
+/**
+ * @typedef {object} DecisionStore
+ * The stored skill decisions as the review windows of one client share them.
+ * @property {() => SkillDecision[]} read - Reads the stored decisions.
+ * @property {(name: string, sha256: string, decision: 'allow' | 'block') => Promise<void>} decide - Stores one
+ * decision into the decisions stored when the write starts; rejects when the write fails.
+ * @property {(listener: () => void) => () => void} subscribe - Calls the listener after each change of the stored
+ * decisions, from any client; returns the unsubscribe.
  */
 
 /**
@@ -107,3 +121,56 @@ export function withDecision(decisions, name, sha256, decision) {
 export async function writeSkillDecisions(decisions) {
    await game.settings.set('wiretap', 'skillDecisions', decisions);
 }
+
+/**
+ * Build a decision store over a reader and a writer. Writes run one at a time, in call order, and each builds its list
+ * from the decisions stored when it starts, after the write before it has landed. So two decisions made within one
+ * save round trip, in one window or two, are both kept. A failed write rejects its own call only; the next one still
+ * runs.
+ * @param {() => SkillDecision[]} read - Reads the stored decisions.
+ * @param {(decisions: SkillDecision[]) => Promise<void>} write - Stores the decisions; resolves once a read sees them.
+ * @returns {DecisionStore} A store whose writes queue behind one another.
+ */
+export function createDecisionStore(read, write) {
+   /** @type {Promise<void>} The last queued write, settled either way, which the next write waits for. */
+   let last = Promise.resolve();
+   return {
+      read,
+      decide(name, sha256, decision) {
+         /** @type {Promise<void>} This decision's write. */
+         const run = last.then(() => write(withDecision(read(), name, sha256, decision)));
+         last = run.catch(() => {});
+         return run;
+      },
+      subscribe(listener) {
+         /**
+          * Call the listener when the changed Setting document is the skill decisions.
+          * @param {{ key?: unknown } | null} document - The created, updated or deleted Setting document.
+          * @returns {void}
+          */
+         const onSetting = (document) => {
+            if (document?.key === SKILL_DECISIONS_KEY) {
+               listener();
+            }
+         };
+         for (const hook of SETTING_HOOKS) {
+            Hooks.on(hook, onSetting);
+         }
+         return () => {
+            for (const hook of SETTING_HOOKS) {
+               Hooks.off(hook, onSetting);
+            }
+         };
+      },
+   };
+}
+
+/**
+ * The client's one decision store, shared by every review window so their writes queue together. `game.settings.set`
+ * resolves after this client's world collection holds the new value, so the next write reads it.
+ * @type {DecisionStore}
+ */
+export const skillDecisionStore = createDecisionStore(
+   () => readBridgeSettings().skillDecisions,
+   writeSkillDecisions,
+);
