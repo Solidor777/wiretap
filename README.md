@@ -676,8 +676,10 @@ Such a skill is held, not refused: it reaches no agent until the GM allows that 
 files) in **Review add-on skills**. When a skill waits for a choice, a notice at startup opens the window on a click, and
 so does the button in Wiretap's module settings. Each row shows the skill, its module, every reason with the line that
 caused it, and Allow and Block. A changed skill has a new version and is asked again; Block keeps it held. The
-decisions live in the hidden GM-only world setting `wiretap.skillDecisions`, which no Wiretap tool can write. Wiretap's
-own `wiretap` skill is never held.
+decisions live in the hidden GM-only world setting `wiretap.skillDecisions`. Wiretap's write tools refuse every write to
+a `wiretap.` setting, this one included. But any code that runs in a GM's browser can still set it: an active
+module's code, or a macro an agent runs through `execute_macro` while `allowMacroExecution` is open. Wiretap's own
+`wiretap` skill is never held.
 
 Known limits:
 
@@ -688,10 +690,17 @@ Known limits:
 - An active module's browser code runs with GM authority: it can write the decisions setting, and it can also connect
   to the sidecar itself and push entries, a replacement for the shipped `wiretap` skill's text included. The review
   guards against skill text, not against a module's own code.
-- The terminal agent can write to the skill folder within its normal edit permissions, and edits there load live
-  until the next sync rewrites the folder. In the measured session such an edit was made with no permission prompt
+- While `allowMacroExecution` is open, an agent can allow its own risky skill. A macro it runs through
+  `execute_macro` runs in the GM's browser and can write the decisions setting. Keep that gate closed while a skill
+  waits for review.
+- The terminal agent can write to the skill folder within its normal edit permissions, and edits there load live.
+  In the measured session such an edit was made with no permission prompt
   ([`docs/experiments/2026-11-26-m20-add-dir-results.md`](docs/experiments/2026-11-26-m20-add-dir-results.md), check
-  (e)), so a misled agent can plant a skill, hooks included, that skips the review until the next sync.
+  (e)), so a misled agent can plant a skill, hooks included, that skips the review. Wiretap rewrites the folder only
+  when the set of skills it delivers changes (a skill is added, changed, removed, allowed or blocked, or a module gate
+  changes), when the sidecar restarts, or on the next change after a sync that failed. A GM page reload, a reconnect,
+  or a push of the same skills does not rewrite it. Until then, a planted skill folder and an edit to a delivered
+  skill's files stay in place.
 - Two modules can produce one registered name through `__` (`a` with skill `b__c`, and `a__b` with skill `c`): the
   second is refused and nothing is overwritten.
 - Reported, not refused: a lone carriage return, U+2028 or U+2029 inside a header line followed by `name: other` is
