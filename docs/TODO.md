@@ -76,9 +76,10 @@
       when that is judged right: one sentence within `INSTRUCTIONS_MAX_CHARS` (600; the current text leaves room to
       check against the constant), and the cost is paid by every session at start (the 531-character text measured about
       221 tokens, `docs/experiments/2026-10-m3-results.md`), so measure the sentence before keeping it
-- [ ] `bridge:registry` acks carry counts only (`{ ok, accepted, refused }`), so the client logs how many scripts the
-      sidecar refused but not which or why (the reasons are only in the sidecar log). Return `{ name, reason }` for each
-      refused entry (sidecar change, bounded) so the client log can name them
+- [ ] `bridge:registry` acks carry counts only (`{ ok, accepted, refused, skillsAccepted, skillsRefused }`), so the
+      client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
+      sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
+      name them
 - [ ] `ctx.dom` is `{ document }` only. Define the DOM surface (layout measurement, region capture) with the first
       `requires: 'dom'` script (docs/PLAN.md M15b); the client always identifies with `dom: true`
 - [ ] The executing client's own gate check is covered by unit tests only: through the sidecar a closed gate is denied
@@ -204,3 +205,12 @@ Wiretap is done.
       basis (`_stats.modifiedTime`) is unverified
 
 - [ ] Settings menu beyond serverUrl/terminalCommand, keybindings, fonts, compendium packs
+
+## Add-on skills (optional later work)
+
+- [ ] Optional (owner: not needed now): a sidecar watcher that restores the skill folder when anything but Wiretap
+      changes it, so an agent edit inside `.wiretap/skills-<mcpPort>/` cannot load a skill that skipped the review
+      until the next sync (the README states this limit today)
+- [ ] Translate the power reasons and snippets shown in Review add-on skills: they show as the English text of
+      `SKILL_POWER_REASONS` in `shared/skills.js`, which the sidecar shares, while the window's own labels come from
+      `lang/en.json`

@@ -103,10 +103,11 @@ method `405`.
 - **Instructions.** Every session receives a short server `instructions` text that names the tools and explains handles
   and tool-list changes; it does not point to the Wiretap skill (see below). An earlier, longer text (531 characters)
   cost about 221 tokens of context (measured, same results file); the current text is shorter and was not re-measured.
-- **Registered scripts.** Every tool except the sidecar's built-ins (`read_handle` and the four backup tools, see
-  [Document backups](#document-backups)) is a script a GM client registers. A registered GM client pushes its complete
-  script list with the Socket.IO event `bridge:registry`, whose payload is `{ apiVersion: 1, scripts: [...] }` (a plain
-  array is refused); each event replaces the endpoint's previous list. A script definition is `{ name, version,
+- **Registered scripts.** Every tool except the sidecar's built-ins (`read_handle`, `read_skill` (see [Wiretap skill for
+  Claude Code](#wiretap-skill-for-claude-code)) and the four backup tools, see [Document backups](#document-backups)) is a
+  script a GM client registers. A registered GM client pushes its complete script and skill lists with the Socket.IO
+  event `bridge:registry`, whose payload is `{ apiVersion: 1, scripts: [...], skills: [...] }` (a plain array, or a
+  payload without a `skills` array, is refused whole); each event replaces the endpoint's previous lists. A script definition is `{ name, version,
   description, inputSchema, result: { budgetBytes }, requires, mutates, gate?, handleArgs?, strictNested?,
   requiresUserInteraction?, moduleId? }`, documented field by field in `shared/scripts.js`: `version` is a non-empty
   string (semver-like and at most 32 characters for Wiretap's own tools), `requires` is `'api'` (any client endpoint) or
@@ -132,7 +133,8 @@ method `405`.
   schema (today only `execute_macro` does, 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar
   waits 2 s longer): a call that sets it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that
   call's reply instead of its usual 10 s. A client runs at most 8 scripts at once; a call beyond that fails at once with
-  `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in it; the sidecar applies at
+  `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in it, and one push for
+  everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at
   most 2 `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the
   latest is applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is
   no cap on the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`,
@@ -396,11 +398,21 @@ SYSTEM account (or another service account) sends files to that account's recycl
 `mcp__wiretap__describe_schema`, `mcp__wiretap__create_documents`, `mcp__wiretap__update_documents`,
 `mcp__wiretap__delete_documents`, `mcp__wiretap__replace_document`, `mcp__wiretap__batch`,
 `mcp__wiretap__open_sheet`, `mcp__wiretap__close_sheet`, `mcp__wiretap__roll`, `mcp__wiretap__draw_table`,
-`mcp__wiretap__execute_macro`, `mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`, `mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`,
-`mcp__wiretap__restore_backup`, `mcp__wiretap__delete_backup`, `mcp__wiretap__read_handle`) and how to use them,
-including when to make or offer a backup. It is not installed automatically:
-copy the `skills/wiretap` directory into the `.claude/skills/` directory of the project that runs `claude` (a skill for
-one project), or into `~/.claude/skills/` (a skill for every project), so that the file is
+`mcp__wiretap__execute_macro`, `mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`,
+`mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`,
+`mcp__wiretap__delete_backup`, `mcp__wiretap__read_handle`, `mcp__wiretap__read_skill`) and how to use them,
+including when to make or offer a backup. Wiretap delivers it to agents itself, the same way as the guide skills of
+add-on modules (see [Guide skills](#guide-skills)):
+
+- **A `claude` that Wiretap's terminal launches** gets the skill as a file. When Wiretap wires its MCP config into the
+  launch, it also adds `--add-dir "<module root>/.wiretap/skills-<mcpPort>"`, and Claude Code loads every skill under
+  that folder's `.claude/skills/`. The folder exists only while the sidecar runs in `full` mode with an MCP port.
+- **Every MCP agent** can read it with `mcp__wiretap__read_skill`: with no arguments the tool lists the skills by name
+  and description; `name` reads one skill's `SKILL.md`, and `name` with `file` reads another of its files.
+
+A `claude` that Wiretap does not launch and that cannot use the tool can still get the skill by hand: copy the
+`skills/wiretap` directory into the `.claude/skills/` directory of the project that runs `claude` (a skill for one
+project), or into `~/.claude/skills/` (a skill for every project), so that the file is
 `.claude/skills/wiretap/SKILL.md`, then start a new `claude` session. A symbolic link to the directory works the same
 way where your system allows one (`ln -s <module>/skills/wiretap <target>/wiretap`; on Windows `mklink /D` needs a
 console with symbolic-link rights). The skill names only tools that exist; a test (`tests/unit/shippedSkill.test.js`
@@ -578,13 +590,6 @@ alone: say what the tool does, what to pass and what it returns, in one line wit
 arguments names that say what they hold. The example's `create_spell` reads "Create a spell Item from parsed spell
 text. Required: name, itemType (the spell Item type), text."
 
-**An optional guide skill.** For workflows that need more than a description, ship a Claude Code skill folder with your
-module, for example `skills/<moduleId>/SKILL.md`, that names your tools as `mcp__wiretap__<moduleId>__<tool>` and
-gives the steps. Write the descriptions first: the skill only helps the users who install it. A user installs it the
-same way as Wiretap's own skill (see [Wiretap skill for Claude Code](#wiretap-skill-for-claude-code)): copy the folder
-into `.claude/skills/` of a project or into `~/.claude/skills/`, then start a new `claude` session. Wiretap does not
-deliver the guide to the agent.
-
 **Context cost.** Every listed tool costs context in every session. Claude Code defers MCP tools and lists only their
 names at first, about 13 tokens per name (`docs/PLAN.md` §2.6); a client that does not defer tools sends every full
 definition (up to about 800 bytes each) with every request. Wiretap sets no cap on the number of tools or their total
@@ -597,9 +602,105 @@ between modules. A module listed there runs arbitrary code with GM authority, li
 **Example.** `examples/spell-text-plugin/` (not shipped with Wiretap) is a complete module: it registers
 `wiretap-example-spells__create_spell` (listed as `mcp__wiretap__wiretap-example-spells__create_spell`), which maps
 parsed spell text to Item data through one field table, previews the create with `dryRun` and then creates the Item, and
-it ships the guide skill `skills/wiretap-example-spells/SKILL.md`. To try it, copy the folder into Foundry's
+it registers its guide skill `skills/wiretap-example-spells/SKILL.md` as `wiretap-example-spells__spells` with
+`registerSkill`. To try it, copy the folder into Foundry's
 `Data/modules/` as `wiretap-example-spells`, enable it in the world and add `wiretap-example-spells` to
 `allowedPluginModules`.
+
+### Guide skills
+
+For workflows that need more than a description, your module can ship Claude Code skill folders and register them
+from the same hook with `api.registerSkill`. Wiretap delivers each skill the GM allows to every agent the same two ways
+as its own skill (see [Wiretap skill for Claude Code](#wiretap-skill-for-claude-code)): as a file for a `claude` its
+terminal launches, and through `mcp__wiretap__read_skill` for any MCP agent. A skill names your tools as
+`mcp__wiretap__<moduleId>__<tool>` and gives the steps. Write the descriptions first: a tool must still work from its
+name and description alone.
+
+```js
+Hooks.once('wiretap.registerTools', async (api) => {
+   const outcome = await api.registerSkill({
+      moduleId: 'my-module',
+      name: 'actors',
+      files: [
+         'skills/actors/SKILL.md',
+         'skills/actors/references/fields.md',
+      ],
+   });
+   if (!outcome.ok) {
+      console.warn('my-module | Wiretap refused the actors skill:', outcome.reason);
+   }
+});
+```
+
+- **The outcome.** `registerSkill` returns a Promise that never rejects. It resolves `{ ok: true, name }` with the
+  registered name `<moduleId>__<name>` (here `my-module__actors`), or `{ ok: false, reason }` with a reason that says
+  what to change; each refusal is also written to the browser console. On a GM client Wiretap first reads the files
+  from the Foundry server, so the Promise settles after that read. On a client that is not a GM's the module and name are
+  checked and the Promise resolves `{ ok: true, name }` with nothing read, because only GM clients connect to the sidecar.
+- **Names.** `moduleId` and the short `name` follow the same rules and texts as `registerTool` (an active module, no
+  `<moduleId>__` prefix, `A-Z`, `a-z`, `0-9`, `_` and `-`). The whole name may be at most 64 characters. A name
+  already registered, compared without case, is refused, so the first registration wins.
+- **Files.** `files` lists 1 to 32 paths relative to your module folder, `SKILL.md` first. The skill folder is the
+  folder of that `SKILL.md`, and every other path must be under it; agents see the paths relative to the skill folder.
+  A path is 1 to 8 segments of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-` joined by `/`, at most 160 characters in all
+  and 64 a segment, with no segment starting or ending with `.` and no Windows device name. No two paths may be the
+  same without case, and no path may be the folder of another. Each file holds at most 262,144 UTF-8 bytes.
+- **Frontmatter.** `SKILL.md` starts with a `---` line and ends its frontmatter with a later `---` line. Between them
+  it needs exactly one top-level `name:` line and exactly one `description:` line. The description is one non-empty
+  line without control characters, at most 1,536 characters (the most Claude Code shows). Neither may open a `>` or
+  `|` block or go on to an indented line. Wiretap rewrites the `name:` line to the registered name. Other keys
+  are kept as they are.
+- **The gate.** `allowedPluginModules` covers skills as it covers tools: a skill of a module the GM has not listed
+  reaches no agent, by file or by tool. A change of the setting updates the skill folder and `read_skill` at once.
+- **Server checks.** The sidecar checks every skill again with the same rules and logs each refusal
+  (`Wiretap sidecar | registry refused skill "<name>": <reason>`). Skills travel in the same Socket.IO message as
+  tools; past 900,000 bytes, plugin skills are left out first, largest first, each with the console line
+  `Wiretap | registry push left out plugin skill "<name>": ...`. The registrations made during the
+  `wiretap.registerTools` hook reach the sidecar in one push.
+
+### Skills that can run commands
+
+A delivered skill is a local Claude Code skill, so it can act on the computer that runs `claude`. Wiretap reads each
+add-on skill's `SKILL.md` and holds back every skill that can:
+
+- **Run a shell command when it loads:** a line, frontmatter included, holding `` !`command` `` (at the line start or
+  after a space), or opening a fence of three or more backticks or tildes with `!`. Lines are split at every line
+  break, a lone carriage return, U+2028 and U+2029 included.
+- **Pre-approve tools:** `allowed-tools` in the frontmatter.
+- **Add hooks that run commands:** `hooks` in the frontmatter (a description that only mentions hooks counts too, with
+  a gentler reason).
+- **Hide those keys:** frontmatter YAML syntax Wiretap does not read (a backslash escape, an anchor, alias or tag, a
+  flow collection, an explicit `?` key, and the like).
+
+Such a skill is held, not refused: it reaches no agent until the GM allows that exact version (a SHA-256 over its
+files) in **Review add-on skills**. When a skill waits for a choice, a notice at startup opens the window on a click, and
+so does the button in Wiretap's module settings. Each row shows the skill, its module, every reason with the line that
+caused it, and Allow and Block. A changed skill has a new version and is asked again; Block keeps it held. The
+decisions live in the hidden GM-only world setting `wiretap.skillDecisions`, which no Wiretap tool can write. Wiretap's
+own `wiretap` skill is never held.
+
+Known limits:
+
+- `@` file references in a skill are not checked. How Claude Code attaches them for a local skill is not described on
+  its skills page (Unverified).
+- A shipped-route entry (one with no `moduleId`) is not held. The hold does not defend against a local process that
+  claims a GM endpoint: it can send its own gate state and decisions, and replace the shipped `wiretap` skill's text.
+- An active module's browser code runs with GM authority: it can write the decisions setting, and it can also connect
+  to the sidecar itself and push entries, a replacement for the shipped `wiretap` skill's text included. The review
+  guards against skill text, not against a module's own code.
+- The terminal agent can write to the skill folder within its normal edit permissions, and edits there load live
+  until the next sync rewrites the folder. In the measured session such an edit was made with no permission prompt
+  ([`docs/experiments/2026-11-26-m20-add-dir-results.md`](docs/experiments/2026-11-26-m20-add-dir-results.md), check
+  (e)), so a misled agent can plant a skill, hooks included, that skips the review until the next sync.
+- Two modules can produce one registered name through `__` (`a` with skill `b__c`, and `a__b` with skill `c`): the
+  second is refused and nothing is overwritten.
+- Reported, not refused: a lone carriage return, U+2028 or U+2029 inside a header line followed by `name: other` is
+  not read as a second name (risky keys after such a break are still caught); an escaped, explicit (`? name`) or alias
+  key holds the skill as unread YAML instead of refusing it.
+- A skill folder that is itself a symbolic link or junction is left in place and logged, so a held or removed skill
+  reached that way stays loadable. Only something outside Wiretap can put one there.
+- A removed or held skill goes to the recycle bin inside a folder named `<name>-<random>`; restoring it from there puts
+  it back in Wiretap's holding folder (`.wiretap/skills-<mcpPort>-holding/`), not in the skill folder.
 
 ## Large results and handles
 
@@ -811,11 +912,12 @@ settings, all off by default; each unlocks a class of dangerous operation for ag
 | `allowAgentScripts` | Saving, disabling and running agent-saved scripts (arbitrary code) |
 | `allowedPluginModules` | Plugin tools of the module ids listed (comma-separated; empty by default; see [Plugin tools](#plugin-tools-for-module-authors)) |
 
-Two more world-scope, GM-only settings are not gates:
+Three more world-scope, GM-only settings are not gates:
 
 | Setting | Holds |
 |---|---|
 | `backupFolder` | The absolute path of the folder backups are written to; empty (the default) uses `.wiretap/backups` in the module folder. A GM client sends it to the sidecar with its gate snapshot. |
+| `skillDecisions` | Hidden (not in the settings window). The GM's Allow and Block choices for add-on skills that can run commands, one per skill name with the exact version; written by Review add-on skills (see [Skills that can run commands](#skills-that-can-run-commands)). A GM client sends it to the sidecar with its gate snapshot. |
 | `terminalScrollback` | The terminal's scrollback size in characters, default 65,536. The browser's buffer follows a change at once; the sidecar's replay buffer takes the value at the next terminal launch, and logs one warning line for a value past 1,048,576. |
 
 The gate definitions live in `shared/gates.js`; the settings are registered from that table. A GM client sends its

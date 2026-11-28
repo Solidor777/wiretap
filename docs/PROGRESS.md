@@ -26,17 +26,17 @@ document, so none are stated here; the count at the time this file was written i
 | M15a Copy by uuid and content versions | Done | 2026-11-21 to 2026-11-22 | `f883eb8`, `d42de9f` (design and plan); `bbea2d4`, `2c58019`, `6a9fcd2`, `1bed934`, `64c9b78`, `f88bb0c`, `db6e6a2`, `d5d897b`, `786c5a6` (features and fixes); `9595303`, `b54fb70`, `0abefeb`, `c7a7e58`, `c5de351`, `f549e95`, `0ae7ff5`, `2865459` (tests); `144ca8a`, `cb2adf2`, `31643e4`, `6eec27c`, `d27bf23` and `docs: close M15a; progress, README and skills` (docs); `c102166`, `9a23dc6`, `d38825c` and `docs: M15a final-review progress` (final-review fixes) | [`plans/2026-11-21-wiretap-m15a-design.md`](plans/2026-11-21-wiretap-m15a-design.md), [`plans/2026-11-21-wiretap-m15a-plan.md`](plans/2026-11-21-wiretap-m15a-plan.md); as-built notes below; `fromUuids` on `create_documents`, `version` and `ifChanged` on `get_document`, the copy, actor and change-only recipes in `skills/wiretap/SKILL.md`; D35; 21 tools, 11,393 B of definitions |
 | M7 Plugin tools | Done 2026-11-25 | 2026-11-23 to 2026-11-25 | `b4020a8`, `245f56b`, `608ef8a` (spec and plan edits); `4472d8b`, `cb42e50`, `74c54bf`, `506e55d`, `647cc81`, `07fa66e`, `29beb90`, `e6cfad7`, `cdebcc1`, `031f0b4`, `2475596`, `0b1a4e4`, `92243f3`, `b4f2136`, `59f74c6`, `9928f2d` (plugin route, gates, API, no tool cap); `91d7639`, `f036fc5`, `ebbdd92`, `39a0846`, `5b69b12`, `14a8545`, `88d7db7`, `aed3d38` (no limits on the GM's choices); `802d0e2`, `36fa963`, `189b1f7`, `76bfb28` (no silent cuts); `d60adf1`, `7586c54`, `c5a82a7` (fixes); `27ae471`, `4edad93` (tests); `5c5593c` (example); `3f0a2b0`, `2e980bb`, `db6ebb8`, `2657996`, `39a8a74` (docs, skills and comments); `b93a747`, `f65190a`, `abd7cfc`, `b51dfa2`, `eb89741` (final review fixes); `a270248` (shared resources) | [`specs/2026-11-23-wiretap-m7-plugin-tools-design.md`](specs/2026-11-23-wiretap-m7-plugin-tools-design.md), [`plans/2026-11-23-wiretap-m7-plugin-tools.md`](plans/2026-11-23-wiretap-m7-plugin-tools.md); as-built notes below; `api.registerTool` and the `wiretap.registerTools` hook in `src/bridge/pluginApi.js`; `examples/spell-text-plugin/`; 21 tools, 10,918 B of definitions |
 | Titan split | Done 2026-11-26 | 2026-11-25 to 2026-11-26 | `bda5b6f`, `f97aedb`, `736a718` (design and plan); `ec06fc6` (the compact view uses the default key-name pattern only; `keyFields.js` and `keyFields.json` recycled); `docs: Wiretap ships no Titan key-field lists`; add-on `wiretap-titan-vttrpg` `09f6109` (the lists stored at `data/keyFields.json`, unread) | [`specs/2026-11-25-wiretap-titan-split-design.md`](specs/2026-11-25-wiretap-titan-split-design.md), [`plans/2026-11-25-wiretap-titan-split.md`](plans/2026-11-25-wiretap-titan-split.md); shipped code references no game system; measured: `npm test` 141 files, 3207 passed, 2 skipped; e2e `readTools.spec.js` and `everyType.spec.js` 7 passed (largest compact view 954 B) |
+| M20 Add-on skills | Built 2026-11-27; closes once `OPEN_BUGS.md` is cleared | 2026-11-26 to 2026-11-27 | `39be0b0`, `f7cd47b`, `ad1d089`, `c1bd628` (Task 1 experiment and plan note); `e1a6108`, `45df718`, `1a0303c`, `940063b`, `4c6e6e5`, `5922ab3`, `0783b4f`, `d37b8ee`, `d92e50d`, `8abf0b9`, `9b384a1`, `3783c46`, `0635b52`, `1e030ce`, `2888499` (features and fixes); `aa6dae8`, `142c097`, `acd2e65`, `1e58df3` (tests); `41bd3ef`, `5e566bd`, `79d265f`, `164966c`, `a7734fd`, `ed66751`, `4484b91` (owner-ruling fixes and comments); merges `44eeda5`, `e4acc24`, `c03ecac`, `ea50237`, `eb17279`, `e3c3700`, `7e780a7`, `0a3010b`, `7763d6b`, `389272f`, `0565a08`, `17d7591`, `d1d3acf`, `de08efb`, `4eb8c3b`, `57f2b38`, `99a2d20`, `37780fd`, `15cfc8c`, `ce650fa`; `docs: M20 add-on skills in the plan, progress, README and skills table` | [`specs/2026-11-26-wiretap-m20-addon-skills-design.md`](specs/2026-11-26-wiretap-m20-addon-skills-design.md), [`plans/2026-11-26-wiretap-m20-addon-skills.md`](plans/2026-11-26-wiretap-m20-addon-skills.md), [`experiments/2026-11-26-m20-add-dir-results.md`](experiments/2026-11-26-m20-add-dir-results.md); as-built notes below; `api.registerSkill`, the skill folder and `--add-dir`, `read_skill`, the review window; 22 tools, 11,402 B of definitions |
 
-Current suite (MEASURED by the controller on 2026-11-26, `npm test` on `titan-split` at `ec06fc6`): 141 test files, 3207
-tests passed, 2 skipped; `OPEN_BUGS.md` is empty. Headless e2e: the last full run (before
-M6) was 56 passed, 1 skipped (`keyFields.measure.spec.js`, skipped unless `WIRETAP_MEASURE_KEYFIELDS=1`); the three
-M6 specs, the M21 specs `backupTools.spec.js` and `gates.spec.js`, the M18 spec `packTools.spec.js`, the M15a specs
-`readTools.spec.js`, `copyTools.spec.js` and `writeTools.spec.js` and the M7 spec `pluginTools.spec.js` were run on
-their own (see M6, M21, M18, M15a and M7 below). A full e2e run after M6 has not been made.
+Current suite (MEASURED on 2026-11-27, `npm test` on `m20-addon-skills` at `ce650fa` plus the M20 docs edits): 152 test
+files, 3385 tests passed, 3 skipped. Headless e2e: the last full run (MEASURED, `npx playwright test` at `ce650fa`)
+was 93 passed, 1 skipped (`keyFields.measure.spec.js`, skipped unless `WIRETAP_MEASURE_KEYFIELDS=1`). `OPEN_BUGS.md`
+lists the bugs open at the end of M20.
 
-The Titan split is done (2026-11-26): Wiretap's shipped code references no game system. The next milestone is the
-owner's choice; PLAN.md section 5 lists M16 next. In the order of PLAN.md section 5, M17 was dropped by D29 (revision
-7), and M21 (added by D33, revision 8), M18 and M15a are done.
+M20 is built (2026-11-27) and closes once the bugs in `OPEN_BUGS.md` are fixed. The next milestone is the owner's
+choice; PLAN.md section 5 lists M16 next (D21 chose
+option (b)). In the order of PLAN.md section 5, M17 was dropped by D29 (revision 7), and M21 (added by D33, revision
+8), M18, M15a and M7 are done.
 
 ## M0 status and deviations
 
@@ -167,6 +167,12 @@ on `get_document`; the composite tools `build_actor`, `copy_document`, `add_embe
 `import_from_handle` were dropped in favour of skill recipes, and `diff_since` was not built (mode 2 logged in
 `TODO.md`). PLAN.md section 2.9, rows 5 and 9 of section 2.2, section 4.4 and the M15a section were rewritten to that
 scope.
+
+**Revision 10 (2026-11-26):** the owner redefined M20 as add-on skills (design
+`specs/2026-11-26-wiretap-m20-addon-skills-design.md`): add-ons are Foundry modules that register tools and guide
+skills from the browser, and no add-on Node code runs in the sidecar. D9, D10 and D31 were rewritten, the
+`allowSidecarPlugins` gate was removed, section 4.6 gained the `skillDecisions` row and the rule for capabilities
+that run outside the browser, and sections 2.7, 2.9 and the M7 and M20 sections were rewritten to that scope.
 
 ## As-built notes (moved from PLAN.md)
 
@@ -767,6 +773,36 @@ notice at every silent cut):**
 - Final suite (MEASURED by the controller, `npx vitest run` on `b51dfa2`): 141 test files, 3205 passed, 2 skipped;
   `npm run typecheck` and `npm run eslint` exit 0. The plugin e2e spec passed again after the gate start-state change,
   and `npm run check:release` exited 0 (MEASURED by the builder).
+
+### As-built notes: M20
+
+**As built (2026-11-26 to 2026-11-27; `registerSkill`, the skills in the registry push, the sidecar check, the
+skill folder and `--add-dir`, `read_skill`, power detection and the GM's decisions, the review window):**
+
+- Task 1 (MEASURED with Claude Code 2.1.332 on Windows 11,
+  [`experiments/2026-11-26-m20-add-dir-results.md`](experiments/2026-11-26-m20-add-dir-results.md)): a skill under
+  `.claude/skills/` of an `--add-dir` folder loads at launch, and additions, changes and removals are picked up in
+  the running session without a restart (a new folder can take some seconds to appear, not measured). An agent edit
+  inside the folder was made with no permission prompt (check (e); the session's permission mode was not recorded).
+- Owner rulings in the plan (2026-11-26): a risky add-on skill is held, not refused, until the GM allows that exact
+  version, and Block keeps it held; `@` file references are a stated README limit, with no rule built;
+  `registerSkill` returns a Promise that never rejects; the skill folder exists only in the sidecar's `full` mode
+  with an MCP port above 0. Later rulings (2026-11-27): agent edits in the skill folder are a stated README limit, a
+  folder watcher only an optional later feature (`TODO.md`); a removed or held skill folder is recycled whole, links
+  inside included; a skill folder that is itself a link is left and logged (README limit); a second `name` or
+  `description` header is refused; risky-skill lines split at every line break; one shared skill-name length limit;
+  a gentler reason for a description that only mentions hooks; a colliding `__` name is a stated limit (the second is
+  refused); unwanted skill paths move at once to a holding folder recycled in the background; the folder is not
+  emptied when the GM disconnects or before a reconnecting GM's first registry push; the `wiretap.registerTools`
+  hook's registrations go to the sidecar in one push.
+- Definition size (MEASURED, `npx tsx tests/measure/measureContext.mjs`): `read_skill` lists 484 B (about 242
+  tokens by the bytes / 2 estimate), its no-argument fixture result 429 B; 22 tools, 11,402 B of definitions.
+- e2e (MEASURED, headless, at `ce650fa`): `npx playwright test` 93 passed, 1 skipped;
+  `npx playwright test tests/e2e/addonSkills.spec.js tests/e2e/pluginTools.spec.js` 4 passed in each of 3 runs; the
+  same two specs under an 82% CPU load from a looping `npx vitest run` 3 passed, 1 failed (`OPEN_BUGS.md`).
+- Suite: `npm test` on the merged tree (MEASURED by the controller): 152 files, 3384 passed, 3 skipped, 1 failed (the
+  hostile-registries session test, `OPEN_BUGS.md`). At the docs commit (MEASURED, `npm test`): 152 files, 3385
+  passed, 3 skipped, 0 failed; `npm run typecheck` and `npm run eslint` exit 0.
 
 ## Decision provenance (moved from PLAN.md section 3)
 
