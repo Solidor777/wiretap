@@ -153,9 +153,12 @@ test.describe('wiretap add-on skills', () => {
          await expect.poll(skillNames, { timeout: POLL_MS }).toContain('wiretap');
          await expect.poll(() => fs.existsSync(path.join(skillsDir, 'wiretap', 'SKILL.md')), { timeout: POLL_MS })
             .toBe(true);
-         // The closed module gate hides the guide from the agent, so its absence alone also holds before the push
-         // that carries it lands. Opening the gate shows the guide only once the sidecar holds it; closing the gate
-         // again must then take it out of the listing and the folder.
+         // The shipped skill in the listing does not prove the reloaded page's push has landed: before the reload in
+         // `enableFixturePlugin`, this page's old socket pushed the shipped skill without the fixture's, and the
+         // sidecar routes to that endpoint (the first registered of its kind) until it handles the disconnect, so an
+         // absence check here passes either way. The guide is listed only once the new endpoint, whose push carries
+         // it, is the one routed to with the gate open; closing the gate must then take it out of the listing and the
+         // folder.
          await page.evaluate((id) => game.settings.set('wiretap', 'allowedPluginModules', id), FIXTURE_MODULE_ID);
          await expect.poll(skillNames, { timeout: POLL_MS }).toContain(GUIDE_NAME);
          await page.evaluate(() => game.settings.set('wiretap', 'allowedPluginModules', ''));
