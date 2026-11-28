@@ -649,7 +649,7 @@ describe('stateful MCP sessions', () => {
          /**
           * Build the ack of a payload whose script entries are all refused one by one.
           * @param {number} count - The number of refused entries.
-          * @returns {object} The ack: accepted, with no tool and `count` refused entries.
+          * @returns {object} The ack of an applied payload that accepted no tool and refused `count` entries.
           */
          const entriesRefused = (count) => ({
             ok: true,
@@ -735,7 +735,7 @@ describe('stateful MCP sessions', () => {
             const sender = await connectGm({ transports: ['websocket'] });
             expect(await sender.registerRaw(Array.isArray(payload) ? registryPayload(payload) : payload)).toEqual(ack);
          }
-         // The previous plain-array shape is refused whole.
+         // A bare array of definitions, not wrapped in a registry payload, is refused whole.
          const plain = await connectGm({ transports: ['websocket'] });
          expect(await plain.registerRaw([entry('wrapped')])).toEqual(payloadRefused);
          // The 2,000-entry payload is valid, so all of it is accepted. Its sender is the only agent endpoint, so the
