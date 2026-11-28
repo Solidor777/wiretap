@@ -28,12 +28,15 @@ document, so none are stated here; the count at the time this file was written i
 | Titan split | Done 2026-11-26 | 2026-11-25 to 2026-11-26 | `bda5b6f`, `f97aedb`, `736a718` (design and plan); `ec06fc6` (the compact view uses the default key-name pattern only; `keyFields.js` and `keyFields.json` recycled); `docs: Wiretap ships no Titan key-field lists`; add-on `wiretap-titan-vttrpg` `09f6109` (the lists stored at `data/keyFields.json`, unread) | [`specs/2026-11-25-wiretap-titan-split-design.md`](specs/2026-11-25-wiretap-titan-split-design.md), [`plans/2026-11-25-wiretap-titan-split.md`](plans/2026-11-25-wiretap-titan-split.md); shipped code references no game system; measured: `npm test` 141 files, 3207 passed, 2 skipped; e2e `readTools.spec.js` and `everyType.spec.js` 7 passed (largest compact view 954 B) |
 | M20 Add-on skills | Built 2026-11-27; closes once `OPEN_BUGS.md` is cleared | 2026-11-26 to 2026-11-27 | `39be0b0`, `f7cd47b`, `ad1d089`, `c1bd628` (Task 1 experiment and plan note); `e1a6108`, `45df718`, `1a0303c`, `940063b`, `4c6e6e5`, `5922ab3`, `0783b4f`, `d37b8ee`, `d92e50d`, `8abf0b9`, `9b384a1`, `3783c46`, `0635b52`, `1e030ce`, `2888499` (features and fixes); `aa6dae8`, `142c097`, `acd2e65`, `1e58df3` (tests); `41bd3ef`, `5e566bd`, `79d265f`, `164966c`, `a7734fd`, `ed66751`, `4484b91` (owner-ruling fixes and comments); merges `44eeda5`, `e4acc24`, `c03ecac`, `ea50237`, `eb17279`, `e3c3700`, `7e780a7`, `0a3010b`, `7763d6b`, `389272f`, `0565a08`, `17d7591`, `d1d3acf`, `de08efb`, `4eb8c3b`, `57f2b38`, `99a2d20`, `37780fd`, `15cfc8c`, `ce650fa`; `docs: M20 add-on skills in the plan, progress, README and skills table` | [`specs/2026-11-26-wiretap-m20-addon-skills-design.md`](specs/2026-11-26-wiretap-m20-addon-skills-design.md), [`plans/2026-11-26-wiretap-m20-addon-skills.md`](plans/2026-11-26-wiretap-m20-addon-skills.md), [`experiments/2026-11-26-m20-add-dir-results.md`](experiments/2026-11-26-m20-add-dir-results.md); as-built notes below; `api.registerSkill`, the skill folder and `--add-dir`, `read_skill`, the review window; 22 tools, 11,402 B of definitions |
 
-Current suite (MEASURED on 2026-11-27, `npm test` on `m20-addon-skills` at `ce650fa` plus the M20 docs edits): 152 test
-files, 3385 tests passed, 3 skipped. Headless e2e: the last full run (MEASURED, `npx playwright test` at `ce650fa`)
-was 93 passed, 1 skipped (`keyFields.measure.spec.js`, skipped unless `WIRETAP_MEASURE_KEYFIELDS=1`). `OPEN_BUGS.md`
-lists the bugs open at the end of M20.
+Current suite (MEASURED on 2026-11-28, `npm test` on `m20-addon-skills` at `27c4f70` plus the bug docs edits): 152
+test files, 3389 tests passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED,
+`npm run test:e2e` at `27c4f70`) had one failure, the backup delete test (`OPEN_BUGS.md`); its spec passed 7 of 7
+when rerun alone, and the three add-on skills tests passed. `OPEN_BUGS.md` lists the bugs still open.
 
-M20 is built (2026-11-27) and closes once the bugs in `OPEN_BUGS.md` are fixed. The next milestone is the owner's
+M20 is built (2026-11-27). The end-of-milestone bug fixes (2026-11-28: `47a1493`, `ab0f231`, `75e7a68`, `d7b14fd`,
+`254e13c`, `cf1586b`, `72c8880`, `c3053bd`, `7ffa495`, `08b2238`, `27c4f70` and their merges) closed six bugs, and the
+owner closed the add-on skills e2e load miss as not a defect (`CLOSED_BUGS.md`). M20 closes once the bugs left in
+`OPEN_BUGS.md` are fixed or ruled on. The next milestone is the owner's
 choice; PLAN.md section 5 lists M16 next (D21 chose
 option (b)). In the order of PLAN.md section 5, M17 was dropped by D29 (revision 7), and M21 (added by D33, revision
 8), M18, M15a and M7 are done.

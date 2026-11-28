@@ -323,3 +323,97 @@
 - **Verified:** both comments read against the code (`2657996`): the `sendRegistry` JSDoc says plugin definitions are
   left out largest listed definition first, the later registration first among equal sizes, as
   `buildRegistryPayload` does; the `denyWiretapSettingWrite` JSDoc says no Wiretap tool can change a gate.
+
+## Hostile-registries session test timed out in full runs
+
+- **Was:** `tests/integration/mcpSessions.test.js` "keeps the session and its tools working when the endpoint sends
+  hostile registries" passed alone but timed out at the 5,000 ms per-test limit in several full `npm test` runs.
+- **Cause (measured with temporary laps):** the test opened 16 sender sockets plus `gm` one after another over
+  engine.io long polling, and sent the 458 KB bulk payload before the WebSocket upgrade. Alone, one connect took about
+  31 ms and the test 852 to 1,536 ms; in a loaded full run one connect took 50 to 110 ms, the bulk push 1,068 ms and
+  the test 2,733 ms. A fixed 150 ms sleep waited on time, not on an event. The product's sanitize of the bulk payload
+  takes 71 to 80 ms over a WebSocket, so no product code changed.
+- **Also found:** the test could not fail on a hostile payload: the session listed only `gm`'s tools, and the acks
+  were discarded. Measured: making the `apiVersion: 2` payload valid still passed.
+- **Fix:** `connectGm` takes an optional `transports` setting; the senders use `['websocket']`. The sleep is gone.
+  Each sender's ack is compared whole (refused, or accepted 0); the 2,000-entry sender is the only `agent` endpoint and
+  its tools are read through `server.bridge.tools({ endpoint: 'agent' })`; the session connects with
+  `?endpoint=human` (`cf1586b`, `72c8880`, `c3053bd`).
+- **Verified:** the test takes 276 to 289 ms alone and 305 and 449 ms in two full `npm test` runs (152 files passed).
+  Three payload mutations (the `apiVersion: 2` payload made valid, a bad name made good, the plain array wrapped in a
+  valid payload) each fail the test.
+
+## Skill review window: lost click, stale states, silent write failure
+
+- **Was:** each click wrote a list built from the decisions stored at click time, so a second click before the first
+  write landed lost the first (`game.settings.set` resolves only after the Setting update round trip); an open window
+  did not refresh when a decision was made elsewhere; a failed write of `wiretap.skillDecisions` showed nothing.
+- **Fix:** `createDecisionStore(read, write)` in `src/bridge/skillReview.js` and the client's shared
+  `skillDecisionStore`, which every review window uses: writes run one at a time, each built from the stored list when
+  it starts, and a failed write rejects only its own call. The window re-reads the decisions on the
+  `createSetting`, `updateSetting` and `deleteSetting` hooks for `wiretap.skillDecisions` (`SETTING_HOOKS`, now
+  exported by `src/bridge/bridgeSettings.js`). A failed write shows the error notice `WIRETAP.SkillReview.WriteFailed`
+  (`d7b14fd`, `254e13c`).
+- **Verified:** the new tests in `tests/unit/SkillReview.test.js` (two windows sharing storage, refresh on the setting
+  hook, the failure notice) failed before the fix (3 failed plus an unhandled rejection) and pass; "runs the next queued
+  write after a failed one" (`tests/unit/skillReviewRows.test.js`) fails when the queue does not catch a failure.
+- **Not covered:** two GM clients on different computers deciding within one round trip (see `OPEN_BUGS.md`).
+
+## Risky-skill detection gaps
+
+- **Was:** a fence opened with three backticks or tildes, then a space, then `!` was not detected as a shell power;
+  `shellSnippet` (`shared/skills.js`) copied the rest of the file for each fence line opened with `!`, so its cost
+  grew with the square of such lines.
+- **Fix:** `FENCE_SHELL_PATTERN` is `/^\s*(`{3,}|~{3,})\s*!/`. Claude Code's documentation shows only the form with no
+  space and does not rule the spaced form out; whether it runs the spaced form is not measured (the probe run was
+  refused by the permission check), and a false hold only asks the GM. `shellSnippet` scans forward from the fence
+  line without copying (`47a1493`, `ab0f231`).
+- **Verified:** the new `tests/unit/skills.test.js` cases (```` !` and `~~~\t!`) failed before the fix and pass.
+  Measured once with a scratch script, 52,000 fence lines: 1,036 ms before, 69 ms after.
+
+## Test defects in the add-on skills tests
+
+- **Was:** `tests/integration/addonSkills.test.js` checked the wrong landing paths for a `../x.md` write and did not
+  assert the trash calls of the "recycles" test; two keep-the-folder tests relied on one extra HTTP round trip;
+  `tests/e2e/addonSkills.spec.js` test 1 asserted the guide's absence, which also passed before the guide arrived;
+  `tests/unit/foundryBridge.scripts.test.js` did not release the registry push hold in a `finally`; untyped locals.
+- **Fix:** the `../x.md` test checks that the skill folder holds only `wiretap` (measured: such a write lands at
+  `<skillsDir>/x.md`); the recycle test polls the trash calls; `watchMirror()` spies on the mirror's no-argument
+  `snapshot()` and `skills()` reads, so the keep tests wait on the keep branch running; e2e test 1 opens the module
+  gate, waits for the guide to be listed (a sign only the reloaded page's endpoint can give), then closes the gate and
+  waits for it to go; the hold is released in `finally`; every local is typed (`7ffa495`, `08b2238`, `27c4f70`).
+- **Verified:** each fix was shown by a mutation the old test missed and the new one caught (recycle skipped; a forced
+  throw inside the hold, which failed 6 tests before and 1 after; the mirror's keep condition removed), and the
+  `../x.md` landing path was measured. Test 1 no longer checks the state where the gate was never opened: that needs
+  a sign that the pre-reload endpoint is gone, which no e2e tool gives.
+
+## Code style violations in M20 code
+
+- **Was:** lines over 120 columns in `src/bridge/scripts/registryPayload.js`, `server/toolRegistry.ts`,
+  `tests/unit/skillFolder.test.js`, `src/bridge/foundryBridge.js` and `src/hooks/OnceReady.js`; a mid-sentence line
+  break in the `OnceReady.js` doc comment; untyped locals in `tests/integration/addonSkills.test.js`; the example's
+  `registerSpellTool` also registered the guide skill.
+- **Fix:** the lines are rewrapped, the comment reflowed, the locals typed, and the function renamed
+  `registerSpellToolAndSkill` (`75e7a68`, `7ffa495`).
+- **Verified:** a line-length check finds no line over 120 columns in the changed files; eslint is clean.
+
+## e2e sidecar stop waited for one port only
+
+- **Was:** `stopSidecar` in `tests/e2e/sidecar.js` waited only for port 31416, not the MCP port 31417.
+- **Fix:** `launch` records each child's ports and `stopSidecar` waits for every one; `startSidecar` launches with
+  both ports, so it also waits for 31417 to be free and probes it (`7ffa495`).
+- **Verified:** by reading: every `stopSidecar` caller passes a child from `launch` or `null`.
+
+## Add-on skills e2e: an allowed risky skill missed the 1,000 ms poll under CPU load (not a defect)
+
+- **Seen:** `tests/e2e/addonSkills.spec.js` test 3 "holds the risky fixture skill until the GM allows it in the
+  review window, and holds it again once it changes": after a click on Allow, the skill's `SKILL.md` is not in the
+  skill folder within the 1,000 ms poll, only while a looping `npx vitest run` loads the CPU.
+- **Measured (temporary hop timestamps, 3 quiet runs and 11 loaded runs of that test):** quiet, 3 of 3 passed, click
+  to file 33 to 80 ms. Loaded, 4 of 11 failed. Every hop ran once and in order on the reloaded page's endpoint, with
+  the expected hash; no logic difference. Two hops grew: Foundry's own setting save (`game.settings.set` to the
+  Setting hook) took up to 903 ms, and the sidecar's skill folder sync took up to 1,240 ms, most of it re-checking
+  skills that had not changed. Failing runs took 1,244 to 1,387 ms from click to file.
+- **Closed by owner ruling (2026-11-28):** not a defect. A run under high CPU load, as in these runs, is outside the
+  1,000 ms wait rule, and the rule is waived for it. No Wiretap change can bound how long Foundry's own setting save
+  takes. Options not taken: the test waiting in two steps, and the sync writing changed skills first.
