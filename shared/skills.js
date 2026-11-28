@@ -787,7 +787,7 @@ function shellSnippet(lines, index) {
    /** @type {string} The line to judge. */
    const line = lines[index];
    if (FENCE_SHELL_PATTERN.test(line)) {
-      // The scan walks the lines in place instead of copying the rest of the file, so a file of many openers
+      // The scan reads forward from the opener without copying the rest of the file, so a file of many openers
       // costs time linear in its length.
       for (let next = index + 1; next < lines.length; next += 1) {
          /** @type {string} The candidate line, trimmed. */
@@ -834,12 +834,12 @@ function hidesYaml(line, isName, isDescription, isFirst) {
 
 /**
  * Find the powers a skill holds over the computer it is installed on, and pin its version with a hash. A delivered
- * skill is a local Claude Code skill, so on the host (source: https://code.claude.com/docs/en/skills.md): a shell-command
- * line (`!`cmd`` or a fence opened with `!`) runs a command when the skill loads, frontmatter `allowed-tools`
- * pre-approves tools so the agent uses them without asking, and frontmatter `hooks` registers hooks that run commands
- * for the rest of the session; YAML the subset parser does not read can hide either key. Only SKILL.md is judged:
- * supporting files are read by the agent on demand, not run when the skill loads. Every file is hashed. This function
- * judges nothing itself: whether a skill is held is decided from its result by the caller.
+ * skill is a local Claude Code skill, so on the host (source: https://code.claude.com/docs/en/skills.md): a
+ * shell-command line (`!`cmd`` or a fence opened with `!`) runs a command when the skill loads, frontmatter
+ * `allowed-tools` pre-approves tools so the agent uses them without asking, and frontmatter `hooks` registers hooks
+ * that run commands for the rest of the session; YAML the subset parser does not read can hide either key. Only
+ * SKILL.md is judged: supporting files are read by the agent on demand, not run when the skill loads. Every file is
+ * hashed. This function judges nothing itself: whether a skill is held is decided from its result by the caller.
  * @param {SkillFile[]} files - The files of an entry `validateSkillEntry` accepted, SKILL.md first.
  * @returns {SkillInspection} The powers, by line and then kind, and the SHA-256 of the files.
  */
