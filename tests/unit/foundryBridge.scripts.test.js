@@ -456,29 +456,33 @@ describe('bridge:registry pushes held for the registerTools hook', () => {
       wire(socket);
       /** @type {() => void} Ends the hold. */
       const release = holdRegistryPushes();
-      expect(
-         api.registerTool({
-            ...script('tool'),
+      // The hold is shared module state: a failure inside it must still end it, or the next test's pushes stay held.
+      try {
+         expect(
+            api.registerTool({
+               ...script('tool'),
+               moduleId: 'my-mod',
+               handler: async () => 't',
+            }).ok,
+         ).toBe(true);
+         void api.registerSkill({
             moduleId: 'my-mod',
-            handler: async () => 't',
-         }).ok,
-      ).toBe(true);
-      void api.registerSkill({
-         moduleId: 'my-mod',
-         name: 'guide',
-         files: ['skills/guide/SKILL.md'],
-      });
-      void api.registerSkill({
-         moduleId: 'my-mod',
-         name: 'second',
-         files: ['skills/second/SKILL.md'],
-      });
-      acceptIdentify(socket);
-      await Promise.allSettled([
-         shipped,
-         skills.settled(),
-      ]);
-      release();
+            name: 'guide',
+            files: ['skills/guide/SKILL.md'],
+         });
+         void api.registerSkill({
+            moduleId: 'my-mod',
+            name: 'second',
+            files: ['skills/second/SKILL.md'],
+         });
+         acceptIdentify(socket);
+         await Promise.allSettled([
+            shipped,
+            skills.settled(),
+         ]);
+      } finally {
+         release();
+      }
    }
 
    it('sends one push carrying every tool and skill after a reload', async () => {
@@ -500,9 +504,13 @@ describe('bridge:registry pushes held for the registerTools hook', () => {
    it('sends nothing on release when no identified endpoint wanted a push, and the identify ack pushes', () => {
       const socket = makeFakeSocket(true);
       wire(socket);
+      /** @type {() => void} Ends the hold. */
       const release = holdRegistryPushes();
-      registry.register(script('alpha'), async () => 'a');
-      release();
+      try {
+         registry.register(script('alpha'), async () => 'a');
+      } finally {
+         release();
+      }
       expect(socket.registries).toHaveLength(0);
       acceptIdentify(socket);
       expect(socket.registries).toHaveLength(1);
