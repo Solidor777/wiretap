@@ -6,10 +6,10 @@
  *
  * Only plugin entries (those with an own `moduleId`) are left out: plugin skills first, then plugin tools, each the
  * largest first. Plugin tools and skills are unbounded in number and size, while the shipped tools are each held to
- * `DEFINITION_MAX_BYTES` and the shipped skills are Wiretap's own guides, so the shipped entries always reach the sidecar.
- * Skills go before tools because a tool left out cannot be called at all, while a skill left out only loses its
- * guidance. Leaving out the largest first keeps one very large plugin entry from pushing out the small entries of every
- * module registered after it.
+ * `DEFINITION_MAX_BYTES` and the shipped skills are Wiretap's own guides, so the shipped entries always reach the
+ * sidecar. Skills go before tools because a tool left out cannot be called at all, while a skill left out only loses
+ * its guidance. Leaving out the largest first keeps one very large plugin entry from pushing out the small entries of
+ * every module registered after it.
  */
 import { SCRIPT_API_VERSION } from '$shared/scripts.js';
 import { utf8Bytes } from '$shared/utf8.js';
