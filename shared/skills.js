@@ -585,11 +585,13 @@ export const SKILL_SNIPPET_MAX_BYTES = 120;
 const INLINE_SHELL_PATTERN = /(^|\s)!`/;
 
 /**
- * A fence of three or more backticks or tildes opened with `!`. CommonMark treats a tilde fence as the same
- * fence, so it counts too.
+ * A fence of three or more backticks or tildes opened with `!`, with or without whitespace between the fence and the
+ * `!`. CommonMark treats a tilde fence as the same fence, so it counts too. The docs show only the form with no
+ * whitespace and do not rule the spaced form out (source: https://code.claude.com/docs/en/skills.md), so the spaced
+ * form counts as a shell power too: a missed command runs unreviewed, while a false hold only asks the GM.
  * @type {RegExp}
  */
-const FENCE_SHELL_PATTERN = /^\s*(`{3,}|~{3,})!/;
+const FENCE_SHELL_PATTERN = /^\s*(`{3,}|~{3,})\s*!/;
 
 /**
  * The frontmatter keys that grant powers, each matched as a word: a line start or end, or a character outside
@@ -785,9 +787,16 @@ function shellSnippet(lines, index) {
    /** @type {string} The line to judge. */
    const line = lines[index];
    if (FENCE_SHELL_PATTERN.test(line)) {
-      /** @type {string | undefined} The first non-empty line after the opener. */
-      const command = lines.slice(index + 1).find((next) => next.trim() !== '');
-      return command === undefined ? '' : command.trim();
+      // The scan walks the lines in place instead of copying the rest of the file, so a file of many openers
+      // costs time linear in its length.
+      for (let next = index + 1; next < lines.length; next += 1) {
+         /** @type {string} The candidate line, trimmed. */
+         const command = lines[next].trim();
+         if (command !== '') {
+            return command;
+         }
+      }
+      return '';
    }
    /** @type {RegExpExecArray | null} The inline form, when the line holds it. */
    const inline = INLINE_SHELL_PATTERN.exec(line);
