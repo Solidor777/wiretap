@@ -11,14 +11,39 @@ vi.mock('~/bridge/TerminalConnection.svelte.js', () => ({
       connect: (url) => calls.push(`connect:${url}`),
    },
 }));
+/**
+ * The resolvers of the shipped skill's registration and of the skill registry's `settled`, set by the mocks.
+ * @type {{ shipped?: () => void, settled?: () => void }}
+ */
+const resolvers = {};
+
 vi.mock('~/bridge/foundryBridge.js', () => ({
    initFoundryBridge: () => calls.push('initFoundryBridge'),
+   holdRegistryPushes: () => {
+      calls.push('holdRegistryPushes');
+      return () => calls.push('releaseRegistryPushes');
+   },
+}));
+vi.mock('~/bridge/skillRegistry.js', () => ({
+   skillRegistry: {
+      settled: () => {
+         calls.push('settled');
+         return new Promise((resolve) => {
+            resolvers.settled = resolve;
+         });
+      },
+   },
 }));
 vi.mock('~/bridge/scripts/index.js', () => ({
    registerShippedScripts: () => calls.push('registerShippedScripts'),
 }));
 vi.mock('~/bridge/shippedSkills.js', () => ({
-   registerShippedSkills: () => calls.push('registerShippedSkills'),
+   registerShippedSkills: () => {
+      calls.push('registerShippedSkills');
+      return new Promise((resolve) => {
+         resolvers.shipped = resolve;
+      });
+   },
 }));
 vi.mock('~/bridge/skillReviewNotice.js', () => ({
    noticeSkillReview: () => calls.push('noticeSkillReview'),
@@ -42,7 +67,8 @@ afterEach(() => {
 });
 
 describe('onceReady', () => {
-   it('registers the scripts and skill before wiring the socket, then fires the hook and the notice (GM)', () => {
+   it('registers the scripts and skill before wiring the socket, holds the pushes, then fires the hook and the notice'
+      + ' (GM)', () => {
       globalThis.game = {
          user: { isGM: true },
          settings: { get: () => 'http://127.0.0.1:31416' },
@@ -54,9 +80,29 @@ describe('onceReady', () => {
          'registerShippedScripts',
          'registerShippedSkills',
          'initFoundryBridge',
+         'holdRegistryPushes',
          'hook:wiretap.registerTools:true',
+         'settled',
          'noticeSkillReview',
       ]);
+   });
+
+   it('releases the registry pushes once the shipped skill and the hook\'s registrations have settled', async () => {
+      globalThis.game = {
+         user: { isGM: true },
+         settings: { get: () => 'http://127.0.0.1:31416' },
+      };
+      onceReady();
+      resolvers.settled();
+      await new Promise((resolve) => {
+         setTimeout(resolve, 0);
+      });
+      expect(calls).not.toContain('releaseRegistryPushes');
+      resolvers.shipped();
+      await new Promise((resolve) => {
+         setTimeout(resolve, 0);
+      });
+      expect(calls.at(-1)).toBe('releaseRegistryPushes');
    });
 
    it('fires the hook but connects and registers nothing for a user who is not a GM', () => {
