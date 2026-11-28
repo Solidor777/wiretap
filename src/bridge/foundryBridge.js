@@ -185,8 +185,9 @@ function replyInvoke(ack, value) {
  * Wire the Foundry bridge onto the connection's socket: send the identify (with the gate snapshot and the bridge
  * settings) on each connect (acked by the sidecar), send the script and skill registry after each ok identify ack and,
  * once per task, whenever either changes (one push at the release while `holdRegistryPushes` holds them), push a
- * fresh gate snapshot and bridge settings when a gate or bridge setting changes, track the identified state, answer BRIDGE_INVOKE requests by dispatching through the op table with
- * the socket's piece channel, and ack BRIDGE_PING liveness probes with `{ ok: true }`.
+ * fresh gate snapshot and bridge settings when a gate or bridge setting changes, track the identified state, answer
+ * BRIDGE_INVOKE requests by dispatching through the op table with the socket's piece channel, and ack BRIDGE_PING
+ * liveness probes with `{ ok: true }`.
  * Reuses the single socket owned by the TerminalConnection (no second connection is opened).
  * @param {import('~/bridge/TerminalConnection.svelte.js').TerminalConnection} connection - The shared connection.
  * @param {object} [options] - Wiring options.
