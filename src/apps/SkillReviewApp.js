@@ -1,8 +1,7 @@
 import { mount, unmount } from 'svelte';
 import SkillReview from '~/components/SkillReview.svelte';
-import { readBridgeSettings } from '~/bridge/bridgeSettings.js';
 import { skillRegistry } from '~/bridge/skillRegistry.js';
-import { writeSkillDecisions } from '~/bridge/skillReview.js';
+import { skillDecisionStore } from '~/bridge/skillReview.js';
 
 /**
  * The window where the GM allows or blocks each version of a plugin skill that can run commands or tools on this
@@ -36,17 +35,16 @@ export default class SkillReviewApp extends foundry.applications.api.Application
    };
 
    /**
-    * Build the props handed verbatim to _replaceHTML: the client's skill registry and the decision setting's reader
-    * and writer.
+    * Build the props handed verbatim to _replaceHTML: the client's skill registry and its decision store, which every
+    * review window shares.
     * @param {object} context - The render context (unused).
     * @param {object} options - The render options bag.
-    * @returns {Promise<object>} The props for the Svelte component: `skills`, `read` and `write`.
+    * @returns {Promise<object>} The props for the Svelte component: `skills` and `store`.
     */
    async _renderHTML(context, options) {
       return {
          skills: skillRegistry,
-         read: () => readBridgeSettings().skillDecisions,
-         write: writeSkillDecisions,
+         store: skillDecisionStore,
       };
    }
 
