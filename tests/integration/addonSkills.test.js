@@ -5,14 +5,35 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHarness } from './mcpHarness.js';
 import { registryPayload, skillEntry, skillText } from '../unit/scriptFixtures.js';
 import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { closedGateState } from '../../shared/gates.js';
 import { inspectSkill } from '../../shared/skills.js';
 
-/** @type {ReturnType<typeof createHarness>} The harness of the running test. */
+/** @typedef {ReturnType<typeof createHarness>} Harness The integration harness. */
+
+/** @typedef {Awaited<ReturnType<Harness['connectGm']>>} FakeGm A fake GM client connected to the sidecar. */
+
+/**
+ * @typedef {import('@modelcontextprotocol/sdk/client/index.js').Client} McpClient The MCP SDK client.
+ */
+
+/**
+ * @typedef {object} FullSidecar A started full-mode sidecar and its skill folder.
+ * @property {string} root - The scratch root that holds `.wiretap/`.
+ * @property {ReturnType<typeof fakeTrash>} trash - The recycle bin stand-in.
+ * @property {string} skillsDir - The directory holding one folder per skill.
+ */
+
+/**
+ * @typedef {object} MirrorWatch Spies on the two bridge reads the skill mirror makes on each run.
+ * @property {(match: (snapshot: object | undefined) => boolean) => boolean} kept - Whether, since the spies were
+ * installed, a mirror run read an endpoint pick that `match` accepts and the mirror read no skills after it.
+ */
+
+/** @type {Harness | undefined} The harness of the running test. */
 let harness;
 
 /** @type {object} A gate state that allows the plugin module `my-mod` and keeps every other gate closed. */
@@ -37,8 +58,7 @@ const POLL = { timeout: 1000 };
 
 /**
  * Start a full-mode sidecar whose skill folder lives under a fresh scratch root, with a fake recycle bin.
- * @returns {Promise<{ root: string, trash: ReturnType<typeof fakeTrash>, skillsDir: string }>} The scratch root, the
- * recycle bin and the directory holding one folder per skill.
+ * @returns {Promise<FullSidecar>} The scratch root, the recycle bin and the directory holding one folder per skill.
  */
 async function startFull() {
    /** @type {string} The scratch root that holds `.wiretap/`. */
@@ -75,6 +95,36 @@ function recycled(root, trash) {
       expect(path.basename(path.dirname(held))).toBe(`skills-${harness.sidecarMcpPort()}-holding`);
       return fs.readdirSync(path.join(root, 'bin', path.basename(held)));
    });
+}
+
+/**
+ * Spy on the sidecar bridge's endpoint pick (`snapshot()`) and skill listing (`skills()`), both read with no options
+ * only by the skill mirror. A run that finds no endpoint, or one that has not pushed its skills, returns after the pick
+ * without listing the skills, so a pick the test expects with no listing after it shows that the mirror has processed
+ * the input and kept the folder.
+ * @returns {MirrorWatch} The spies' reader.
+ */
+function watchMirror() {
+   /** @type {ReturnType<typeof import('../../server/server.ts').createWiretapServer>} The running sidecar. */
+   const server = harness.server();
+   /** @type {import('vitest').MockInstance} The spy on the endpoint pick. */
+   const snapshot = vi.spyOn(server.bridge, 'snapshot');
+   /** @type {import('vitest').MockInstance} The spy on the skill listing. */
+   const skills = vi.spyOn(server.bridge, 'skills');
+   return {
+      kept(match) {
+         /** @type {number} The index of the first mirror pick that `match` accepts, or -1. */
+         const index = snapshot.mock.calls.findIndex((args, call) => args.length === 0
+            && snapshot.mock.results[call].type === 'return' && match(snapshot.mock.results[call].value));
+         if (index < 0) {
+            return false;
+         }
+         /** @type {number} The global order of that pick among every spy call. */
+         const order = snapshot.mock.invocationCallOrder[index];
+         return !skills.mock.calls.some((args, call) => args.length === 0
+            && skills.mock.invocationCallOrder[call] > order);
+      },
+   };
 }
 
 /**
@@ -126,14 +176,18 @@ afterEach(async () => {
 
 describe('add-on skills over real sockets', () => {
    it('creates the empty skills folder at start', async () => {
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
       const { skillsDir } = await startFull();
       expect(fs.statSync(skillsDir).isDirectory()).toBe(true);
       expect(entries(skillsDir)).toEqual([]);
    });
 
    it('delivers an allowed plugin skill to the folder and to read_skill', async () => {
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
       const { skillsDir } = await startFull();
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.pushGates(allow);
       await gm.register([], [
@@ -159,6 +213,7 @@ describe('add-on skills over real sockets', () => {
          'my-mod__guide',
          'wiretap',
       ]);
+      /** @type {{ content: { text: string }[] }} The supporting file read through `read_skill`. */
       const result = await readSkill(client, {
          name: 'my-mod__guide',
          file: 'references/a.md',
@@ -167,8 +222,11 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('keeps a plugin skill out while its module is not allowed, and recycles it when the gate closes', async () => {
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.pushGates(closedGateState());
       await gm.register([], [
@@ -196,8 +254,11 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('keeps the folder when the GM endpoint leaves, and the next endpoint brings it up to date', async () => {
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.pushGates(allow);
       await gm.register([], [
@@ -209,16 +270,19 @@ describe('add-on skills over real sockets', () => {
          'wiretap',
       ]);
 
+      /** @type {MirrorWatch} The mirror's reads from the disconnect on. */
+      const mirror = watchMirror();
       gm.socket.disconnect();
       await expect.poll(() => listed(client), POLL).toEqual([]);
-      // One more HTTP round trip spans several event-loop turns, so a sync scheduled by the disconnect has run.
-      expect(await listed(client)).toEqual([]);
+      // A mirror run that found no endpoint and listed no skills has processed the disconnect.
+      await expect.poll(() => mirror.kept((snapshot) => snapshot === undefined), POLL).toBe(true);
       expect(trash.calls).toEqual([]);
       expect(entries(skillsDir)).toEqual([
          'my-mod__guide',
          'wiretap',
       ]);
 
+      /** @type {FakeGm} The GM client that connects after the first one left. */
       const next = await harness.connectGm();
       await next.pushGates(closedGateState());
       await next.register([], [
@@ -230,8 +294,11 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('keeps the folder while a new GM endpoint has pushed no registry, and syncs its first push', async () => {
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.pushGates(allow);
       await gm.register([], [
@@ -245,9 +312,15 @@ describe('add-on skills over real sockets', () => {
       gm.socket.disconnect();
       await expect.poll(() => listed(client), POLL).toEqual([]);
 
+      /** @type {MirrorWatch} The mirror's reads from the new endpoint's identify on. */
+      const mirror = watchMirror();
+      /** @type {FakeGm} The GM client that connects after the first one left. */
       const next = await harness.connectGm();
       await next.pushGates(allow);
-      // One more HTTP round trip spans several event-loop turns, so a sync scheduled by the identify has run.
+      // A mirror run that read the new endpoint with the pushed gate and no skill push, and listed no skills, has
+      // processed the identify and the gate push.
+      await expect.poll(() => mirror.kept((snapshot) => snapshot?.skillsPushed === false
+         && snapshot.gateState.allowedPluginModules.includes('my-mod')), POLL).toBe(true);
       expect(await listed(client)).toEqual([]);
       expect(trash.calls).toEqual([]);
       expect(entries(skillsDir)).toEqual([
@@ -261,14 +334,18 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('empties the folder when a new GM endpoint\'s first push lists no skills', async () => {
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.register([], [shipped]);
       await expect.poll(() => entries(skillsDir), POLL).toEqual(['wiretap']);
       gm.socket.disconnect();
       await expect.poll(() => listed(client), POLL).toEqual([]);
 
+      /** @type {FakeGm} The GM client that connects after the first one left. */
       const next = await harness.connectGm();
       await next.register([], []);
       await expect.poll(() => entries(skillsDir), POLL).toEqual([]);
@@ -276,8 +353,11 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('does not write a skill the sidecar refuses', async () => {
-      const { root, skillsDir } = await startFull();
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      const { skillsDir } = await startFull();
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.pushGates(allow);
       await gm.registerRaw(registryPayload([], {
@@ -300,14 +380,17 @@ describe('add-on skills over real sockets', () => {
       await expect.poll(() => fs.existsSync(path.join(skillsDir, 'wiretap', 'SKILL.md')), POLL).toBe(true);
       expect(entries(skillsDir)).not.toContain('my-mod__guide');
       expect(await listed(client)).not.toContain('my-mod__guide');
-      expect(fs.existsSync(path.join(root, '.wiretap', 'x.md'))).toBe(false);
-      expect(fs.existsSync(path.join(root, 'x.md'))).toBe(false);
+      // A write of `../x.md` from the skill's own folder would land beside the skill folders.
+      expect(fs.existsSync(path.resolve(skillsDir, 'my-mod__guide', '..', 'x.md'))).toBe(false);
+      expect(entries(skillsDir)).toEqual(['wiretap']);
    });
 
    it("holds a risky skill until the endpoint's decisions allow its exact version", async () => {
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
       /** @type {string} A SKILL.md whose frontmatter grants a tool, which makes the skill risky. */
       const riskyText = '---\nname: risky\ndescription: A risky guide.\nallowed-tools: Read\n---\nBody.\n';
+      /** @type {{ moduleId: string, name: string, files: { path: string, text: string }[] }} The risky skill entry. */
       const risky = skillEntry({
          name: 'my-mod__risky',
          files: [
@@ -335,7 +418,9 @@ describe('add-on skills over real sockets', () => {
             },
          ],
       });
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.pushGates(allow);
       await gm.register([], [
@@ -368,7 +453,9 @@ describe('add-on skills over real sockets', () => {
 
    it('returns a handle for a skill file over the result cap', async () => {
       await startFull();
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
+      /** @type {{ client: McpClient }} The MCP SDK client. */
       const { client } = await harness.connectClient();
       await gm.pushGates(allow);
       await gm.register([], [
@@ -387,6 +474,7 @@ describe('add-on skills over real sockets', () => {
          }),
       ]);
       await expect.poll(() => listed(client), POLL).toContain('my-mod__guide');
+      /** @type {{ isError?: boolean, content: { text: string }[] }} The over-cap file read through `read_skill`. */
       const result = await readSkill(client, {
          name: 'my-mod__guide',
          file: 'big.md',
@@ -396,16 +484,19 @@ describe('add-on skills over real sockets', () => {
    });
 
    it("leaves another port's folder alone and recycles a stale skill of its own port", async () => {
-      const { root, skillsDir } = await startFull();
+      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      const { root, skillsDir, trash } = await startFull();
       /** @type {string} A skill file in the folder of another port. */
       const otherPort = path.join(root, '.wiretap', 'skills-1', '.claude', 'skills', 'x__s', 'SKILL.md');
       fs.mkdirSync(path.dirname(otherPort), { recursive: true });
       fs.writeFileSync(otherPort, skillText('x__s'));
       fs.mkdirSync(path.join(skillsDir, 'stale__s'));
       fs.writeFileSync(path.join(skillsDir, 'stale__s', 'SKILL.md'), skillText('stale__s'));
+      /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
       await gm.register([], [shipped]);
       await expect.poll(() => entries(skillsDir), POLL).not.toContain('stale__s');
+      await expect.poll(() => recycled(root, trash), POLL).toEqual([['stale__s']]);
       expect(fs.existsSync(otherPort)).toBe(true);
    });
 });

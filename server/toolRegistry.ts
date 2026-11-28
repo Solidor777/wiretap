@@ -630,10 +630,10 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
 /**
  * Reduce an untrusted `bridge:registry` payload to the scripts and skills that pass their checks. The payload must be
  * `{ apiVersion, scripts, skills }`; every script entry is judged, one by one: a refused entry is logged with its
- * reason and dropped, an accepted entry's warnings are logged, and the accepted entries are kept. The skill entries are judged
- * by `sanitizeSkills` with the same `log`. There is no bound on the number of tools or skills or on their total size:
- * the payload is bounded by the Socket.IO `maxHttpBufferSize` (1,000,000 bytes), and the caller's throttled logger
- * bounds the log output.
+ * reason and dropped, an accepted entry's warnings are logged, and the accepted entries are kept. The skill entries are
+ * judged by `sanitizeSkills` with the same `log`. There is no bound on the number of tools or skills or on their total
+ * size: the payload is bounded by the Socket.IO `maxHttpBufferSize` (1,000,000 bytes), and the caller's throttled
+ * logger bounds the log output.
  * @param {unknown} payload - The untrusted payload.
  * @param {(line: string) => void} log - Receives one line per refusal or warning; callers pass a throttled logger.
  * @returns {RegistryOutcome} The accepted tools and skills and the number of refused entries of each, or a failure when

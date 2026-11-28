@@ -153,8 +153,15 @@ test.describe('wiretap add-on skills', () => {
          await expect.poll(skillNames, { timeout: POLL_MS }).toContain('wiretap');
          await expect.poll(() => fs.existsSync(path.join(skillsDir, 'wiretap', 'SKILL.md')), { timeout: POLL_MS })
             .toBe(true);
-         expect(await skillNames()).not.toContain(GUIDE_NAME);
-         expect(fs.existsSync(path.join(skillsDir, GUIDE_NAME))).toBe(false);
+         // The closed module gate hides the guide from the agent, so its absence alone also holds before the push
+         // that carries it lands. Opening the gate shows the guide only once the sidecar holds it; closing the gate
+         // again must then take it out of the listing and the folder.
+         await page.evaluate((id) => game.settings.set('wiretap', 'allowedPluginModules', id), FIXTURE_MODULE_ID);
+         await expect.poll(skillNames, { timeout: POLL_MS }).toContain(GUIDE_NAME);
+         await page.evaluate(() => game.settings.set('wiretap', 'allowedPluginModules', ''));
+         await expect.poll(skillNames, { timeout: POLL_MS }).not.toContain(GUIDE_NAME);
+         await expect.poll(() => fs.existsSync(path.join(skillsDir, GUIDE_NAME)), { timeout: POLL_MS }).toBe(false);
+         expect(await skillNames()).toEqual(['wiretap']);
       });
 
    test('delivers the fixture skill once the GM allows the module, and recycles it when the GM removes it',

@@ -258,8 +258,9 @@ describe('skill folder', () => {
       expect(fs.readdirSync(path.join(root, 'elsewhere'))).toEqual([]);
       expect(fs.readFileSync(path.join(dir, 'stale__s', 'SKILL.md'), 'utf8')).toBe('old');
       expect(trash.calls).toEqual([]);
-      expect(lines.some((l) => /could not recycle .*stale__s: refusing to use the skill holding area: .* is a symbolic link/
-         .test(l))).toBe(true);
+      expect(lines.some((l) => (
+         /could not recycle .*stale__s: refusing to use the skill holding area: .* is a symbolic link/.test(l)
+      ))).toBe(true);
    });
 
    it('leaves the folders of other ports alone', async () => {
@@ -412,7 +413,8 @@ describe('skill folder', () => {
       fs.symlinkSync(path.join(root, 'elsewhere'), path.join(root, '.wiretap', `skills-${PORT}`), 'junction');
       expect(await folder.sync([skill('a__s', [['SKILL.md', 'S']], 'a')])).toBe(false);
       expect(fs.readdirSync(path.join(root, 'elsewhere'))).toEqual([]);
-      expect(lines.some((l) => /skill folder: could not create .*: refusing to use the skill folder/.test(l))).toBe(true);
+      expect(lines.some((l) => /skill folder: could not create .*: refusing to use the skill folder/.test(l)))
+         .toBe(true);
    });
 
    it.skipIf(process.platform === 'win32')('creates folders 0o700 and files 0o600', async () => {
