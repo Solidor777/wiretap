@@ -229,6 +229,52 @@ describe('add-on skills over real sockets', () => {
       expect(recycled(root, trash)).toContainEqual(['my-mod__guide']);
    });
 
+   it('keeps the folder while a new GM endpoint has pushed no registry, and syncs its first push', async () => {
+      const { root, skillsDir, trash } = await startFull();
+      const gm = await harness.connectGm();
+      const { client } = await harness.connectClient();
+      await gm.pushGates(allow);
+      await gm.register([], [
+         shipped,
+         skillEntry(),
+      ]);
+      await expect.poll(() => entries(skillsDir), POLL).toEqual([
+         'my-mod__guide',
+         'wiretap',
+      ]);
+      gm.socket.disconnect();
+      await expect.poll(() => listed(client), POLL).toEqual([]);
+
+      const next = await harness.connectGm();
+      await next.pushGates(allow);
+      // One more HTTP round trip spans several event-loop turns, so a sync scheduled by the identify has run.
+      expect(await listed(client)).toEqual([]);
+      expect(trash.calls).toEqual([]);
+      expect(entries(skillsDir)).toEqual([
+         'my-mod__guide',
+         'wiretap',
+      ]);
+
+      await next.register([], [shipped]);
+      await expect.poll(() => entries(skillsDir), POLL).toEqual(['wiretap']);
+      expect(recycled(root, trash)).toEqual([['my-mod__guide']]);
+   });
+
+   it('empties the folder when a new GM endpoint\'s first push lists no skills', async () => {
+      const { root, skillsDir, trash } = await startFull();
+      const gm = await harness.connectGm();
+      const { client } = await harness.connectClient();
+      await gm.register([], [shipped]);
+      await expect.poll(() => entries(skillsDir), POLL).toEqual(['wiretap']);
+      gm.socket.disconnect();
+      await expect.poll(() => listed(client), POLL).toEqual([]);
+
+      const next = await harness.connectGm();
+      await next.register([], []);
+      await expect.poll(() => entries(skillsDir), POLL).toEqual([]);
+      expect(recycled(root, trash)).toEqual([['wiretap']]);
+   });
+
    it('does not write a skill the sidecar refuses', async () => {
       const { root, skillsDir } = await startFull();
       const gm = await harness.connectGm();

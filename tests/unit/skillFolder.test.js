@@ -424,15 +424,23 @@ describe('skill folder', () => {
 });
 
 /**
+ * @typedef {object} BridgeFakeState
+ * @property {RegistrySkill[]} current - The listed skills.
+ * @property {(() => void) | undefined} listener - The mirror's listener.
+ * @property {boolean} connected - Whether an endpoint is reachable.
+ * @property {boolean} pushed - Whether the reachable endpoint has pushed its skills.
+ */
+
+/**
  * @typedef {object} BridgeFake
- * @property {{ current: RegistrySkill[], listener: (() => void) | undefined, connected: boolean }} state - The skills.
- * @property {MirrorBridgeFake} bridge - The fake the mirror reads; `state.connected` decides its snapshot.
+ * @property {BridgeFakeState} state - The fake's state.
+ * @property {MirrorBridgeFake} bridge - The fake the mirror reads; `connected` and `pushed` decide its snapshot.
  */
 
 /**
  * @typedef {object} MirrorBridgeFake
  * @property {import('vitest').Mock} skills - Returns the list.
- * @property {() => object | undefined} snapshot - Returns an endpoint snapshot while connected, else undefined.
+ * @property {() => { skillsPushed: boolean } | undefined} snapshot - Returns an endpoint snapshot while connected.
  * @property {(listener: () => void) => () => void} subscribe - Stores the listener; returns its remover.
  */
 
@@ -441,17 +449,23 @@ describe('skill folder', () => {
  * @returns {BridgeFake} The parts.
  */
 function fakeBridge() {
-   /** @type {{ current: RegistrySkill[], listener: (() => void) | undefined, connected: boolean }} The fake's state. */
+   /** @type {BridgeFakeState} The fake's state. */
    const state = {
       current: [],
       listener: undefined,
       connected: true,
+      pushed: true,
    };
    return {
       state,
       bridge: {
          skills: vi.fn(() => state.current),
-         snapshot: () => (state.connected ? { socketId: 'gm' } : undefined),
+         snapshot: () => (state.connected
+            ? {
+               socketId: 'gm',
+               skillsPushed: state.pushed,
+            }
+            : undefined),
          subscribe: (listener) => {
             state.listener = listener;
             return () => {
@@ -674,4 +688,61 @@ describe('skill mirror', () => {
          ]);
          mirror.dispose();
       });
+
+   it('keeps the last set while the reachable endpoint has pushed no skills, and syncs its first push', async () => {
+      const { bridge, state } = fakeBridge();
+      const fake = fakeFolder();
+      const mirror = startSkillMirror(bridge, fake.folder);
+      await mirror.idle();
+      /** @type {RegistrySkill[]} The set the first endpoint lists. */
+      const listed = [skill('a__s', [['SKILL.md', 'S']], 'a')];
+      state.current = listed;
+      state.listener?.();
+      await mirror.idle();
+      state.pushed = false;
+      state.current = [];
+      state.listener?.();
+      await mirror.idle();
+      expect(fake.calls).toEqual([
+         [],
+         listed,
+      ]);
+      /** @type {RegistrySkill[]} The set the reconnected endpoint pushes. */
+      const pushed = [skill('b__s', [['SKILL.md', 'T']], 'b')];
+      state.pushed = true;
+      state.current = pushed;
+      state.listener?.();
+      await mirror.idle();
+      expect(fake.calls).toEqual([
+         [],
+         listed,
+         pushed,
+      ]);
+      mirror.dispose();
+   });
+
+   it('empties the folder for a first push that lists no skills', async () => {
+      const { bridge, state } = fakeBridge();
+      const fake = fakeFolder();
+      const mirror = startSkillMirror(bridge, fake.folder);
+      await mirror.idle();
+      /** @type {RegistrySkill[]} The set the first endpoint lists. */
+      const listed = [skill('a__s', [['SKILL.md', 'S']], 'a')];
+      state.current = listed;
+      state.listener?.();
+      await mirror.idle();
+      state.pushed = false;
+      state.current = [];
+      state.listener?.();
+      await mirror.idle();
+      state.pushed = true;
+      state.listener?.();
+      await mirror.idle();
+      expect(fake.calls).toEqual([
+         [],
+         listed,
+         [],
+      ]);
+      mirror.dispose();
+   });
 });
