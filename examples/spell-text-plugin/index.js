@@ -19,7 +19,7 @@ const SUPPORTED_API_VERSION = 1;
  * @param {{ apiVersion: number, registerTool: Function, registerSkill: Function }} api - The hook's Wiretap API.
  * @returns {Promise<void>} Settles once the skill registration has resolved.
  */
-async function registerSpellTool(api) {
+async function registerSpellToolAndSkill(api) {
    if (api.apiVersion !== SUPPORTED_API_VERSION) {
       console.warn(
          `${MODULE_ID} | Wiretap plugin API version ${api.apiVersion} is not supported; this module supports version `
@@ -47,4 +47,4 @@ async function registerSpellTool(api) {
    }
 }
 
-Hooks.once('wiretap.registerTools', registerSpellTool);
+Hooks.once('wiretap.registerTools', registerSpellToolAndSkill);
