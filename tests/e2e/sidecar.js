@@ -14,7 +14,6 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
  */
 const launchedPorts = new WeakMap();
 
-
 /**
  * Poll a TCP port until it accepts a connection or the timeout elapses. Each attempt is itself capped so a
  * hung connect (no response) cannot stall past the deadline.

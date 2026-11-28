@@ -380,8 +380,7 @@ describe('add-on skills over real sockets', () => {
       await expect.poll(() => fs.existsSync(path.join(skillsDir, 'wiretap', 'SKILL.md')), POLL).toBe(true);
       expect(entries(skillsDir)).not.toContain('my-mod__guide');
       expect(await listed(client)).not.toContain('my-mod__guide');
-      // A write of `../x.md` from the skill's own folder would land beside the skill folders.
-      expect(fs.existsSync(path.resolve(skillsDir, 'my-mod__guide', '..', 'x.md'))).toBe(false);
+      // A write of `../x.md` from the skill's own folder would land beside the skill folders, as `x.md`.
       expect(entries(skillsDir)).toEqual(['wiretap']);
    });
 
