@@ -65,6 +65,19 @@ async function startFull() {
 }
 
 /**
+ * List what each recycle bin call took: the entries of each held directory the fake bin moved into `<root>/bin`.
+ * @param {string} root - The scratch root.
+ * @param {ReturnType<typeof fakeTrash>} trash - The recycle bin stand-in.
+ * @returns {string[][]} The entry names of each held directory, in call order.
+ */
+function recycled(root, trash) {
+   return trash.calls.map(([held]) => {
+      expect(path.basename(path.dirname(held))).toBe(`skills-${harness.sidecarMcpPort()}-holding`);
+      return fs.readdirSync(path.join(root, 'bin', path.basename(held)));
+   });
+}
+
+/**
  * List the entries of a directory, sorted.
  * @param {string} dir - The directory to read.
  * @returns {string[]} The entry names.
@@ -154,7 +167,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('keeps a plugin skill out while its module is not allowed, and recycles it when the gate closes', async () => {
-      const { skillsDir, trash } = await startFull();
+      const { root, skillsDir, trash } = await startFull();
       const gm = await harness.connectGm();
       const { client } = await harness.connectClient();
       await gm.pushGates(closedGateState());
@@ -179,11 +192,11 @@ describe('add-on skills over real sockets', () => {
       await gm.pushGates(closedGateState());
       await expect.poll(() => entries(skillsDir), POLL).toEqual(['wiretap']);
       expect(await listed(client)).toEqual(['wiretap']);
-      expect(trash.calls).toEqual([[path.join(skillsDir, 'my-mod__guide')]]);
+      expect(recycled(root, trash)).toEqual([['my-mod__guide']]);
    });
 
-   it('empties the folder when the GM endpoint leaves', async () => {
-      const { skillsDir } = await startFull();
+   it('keeps the folder when the GM endpoint leaves, and the next endpoint brings it up to date', async () => {
+      const { root, skillsDir, trash } = await startFull();
       const gm = await harness.connectGm();
       const { client } = await harness.connectClient();
       await gm.pushGates(allow);
@@ -197,8 +210,23 @@ describe('add-on skills over real sockets', () => {
       ]);
 
       gm.socket.disconnect();
-      await expect.poll(() => entries(skillsDir), POLL).toEqual([]);
+      await expect.poll(() => listed(client), POLL).toEqual([]);
+      // One more HTTP round trip spans several event-loop turns, so a sync scheduled by the disconnect has run.
       expect(await listed(client)).toEqual([]);
+      expect(trash.calls).toEqual([]);
+      expect(entries(skillsDir)).toEqual([
+         'my-mod__guide',
+         'wiretap',
+      ]);
+
+      const next = await harness.connectGm();
+      await next.pushGates(closedGateState());
+      await next.register([], [
+         shipped,
+         skillEntry(),
+      ]);
+      await expect.poll(() => entries(skillsDir), POLL).toEqual(['wiretap']);
+      expect(recycled(root, trash)).toContainEqual(['my-mod__guide']);
    });
 
    it('does not write a skill the sidecar refuses', async () => {
@@ -231,7 +259,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it("holds a risky skill until the endpoint's decisions allow its exact version", async () => {
-      const { skillsDir, trash } = await startFull();
+      const { root, skillsDir, trash } = await startFull();
       /** @type {string} A SKILL.md whose frontmatter grants a tool, which makes the skill risky. */
       const riskyText = '---\nname: risky\ndescription: A risky guide.\nallowed-tools: Read\n---\nBody.\n';
       const risky = skillEntry({
@@ -279,7 +307,7 @@ describe('add-on skills over real sockets', () => {
       await gm.pushGates(allow, decide('block'));
       await expect.poll(() => entries(skillsDir), POLL).not.toContain('my-mod__risky');
       expect(await listed(client)).not.toContain('my-mod__risky');
-      expect(trash.calls).toEqual([[path.join(skillsDir, 'my-mod__risky')]]);
+      expect(recycled(root, trash)).toEqual([['my-mod__risky']]);
 
       await gm.pushGates(allow, decide('allow', '0'.repeat(64)));
       await gm.register([], [

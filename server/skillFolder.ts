@@ -3,8 +3,13 @@
  * `<root>/.wiretap/skills-<mcpPort>/.claude/skills/<name>/`, the directory a terminal-launched `claude` receives with
  * `--add-dir`, and the mirror that keeps it equal to the skills the router's default order lists. This is the second
  * importer of the `trash` package (after `server/backups.ts`): a skill, file or folder that is no longer listed leaves
- * through the recycle bin, never by a permanent delete. Each sync recycles before it writes, so a name or path that
- * changed only in case lands correctly on Windows, where the two names share one folder entry.
+ * through the recycle bin, never by a permanent delete. A sync does not wait on the recycle bin, whose every call on
+ * Windows starts a helper process that takes hundreds of milliseconds: it moves each unwanted path at once into a new
+ * directory of its own (`fs.mkdtempSync`, so a move never overwrites or merges) in the port's holding area
+ * `<root>/.wiretap/skills-<mcpPort>-holding/`, outside the add-dir path, and hands that directory to the recycle bin
+ * without awaiting it. A recycle that fails is logged and its directory stays in the holding area; the first sync of a
+ * folder (the sync at sidecar start) recycles whatever the holding area holds. Each sync moves before it writes, so a
+ * name or path that changed only in case lands correctly on Windows, where the two names share one folder entry.
  * Every directory and file a sync enters or writes is checked with `lstat` first, and a symbolic link (on Windows a
  * directory junction counts as one) is never followed or written through. A link at a skill's own folder, or inside the
  * folder of a listed skill, is left in place and logged, and that skill is left as it is. The folder of a skill that is
@@ -25,6 +30,9 @@ import type { RegistrySkill } from './skillRegistry.ts';
 
 // Name of the module-local directory holding every Wiretap file, relative to the root.
 const WIRETAP_DIR_NAME: string = '.wiretap';
+
+// Suffix of the holding area's directory name, after `skills-<mcpPort>`.
+const HOLDING_SUFFIX: string = '-holding';
 
 // The directories below the add-dir path that Claude Code reads skills from.
 const SKILLS_SUBPATH: string[] = [
@@ -57,7 +65,10 @@ export interface SkillFolder {
    addDir: string;
    /** Create the skills directory when missing and return the add-dir path; throws on a symbolic link. */
    ensure(): string;
-   /** Make the skills directory hold exactly the given skills; resolves `false` when any failure was logged. */
+   /**
+    * Make the skills directory hold exactly the given skills; resolves `false` when a step of this sync failed. The
+    * recycle bin calls it starts are not awaited: their failures are logged later and do not change the result.
+    */
    sync(skills: RegistrySkill[]): Promise<boolean>;
 }
 
@@ -73,6 +84,8 @@ export interface SkillMirror {
 export interface SkillMirrorBridge {
    /** The listed skills; with no options, in the router's default order (agent then human). */
    skills: (options?: object) => RegistrySkill[];
+   /** The endpoint a call with no options would reach, or undefined when none is: the same pick `skills` makes. */
+   snapshot: (options?: object) => object | undefined;
    /** Call the listener whenever the listed skills may have changed; returns the unsubscribe function. */
    subscribe: (listener: () => void) => () => void;
 }
@@ -156,6 +169,12 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
    const addDir: string = skillsAddDir(mcpPort, root);
    // The directory holding one folder per skill.
    const skillsDir: string = path.join(addDir, ...SKILLS_SUBPATH);
+   // The `.wiretap` directory.
+   const wiretapDir: string = path.join(root, WIRETAP_DIR_NAME);
+   // The holding area: unwanted paths wait here, outside the add-dir path, for the recycle bin.
+   const holdingDir: string = `${addDir}${HOLDING_SUFFIX}`;
+   // Whether the holding area's leftovers from an earlier run were handed to the recycle bin.
+   let leftoversRecycled: boolean = false;
 
    /**
     * Log a symbolic link that is left in place.
@@ -178,16 +197,77 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
    }
 
    /**
-    * Recycle one path; a failure is logged.
-    * @param {string} target - The path to recycle.
-    * @returns {Promise<boolean>} Whether the recycle bin took it.
+    * Create the holding area when missing (mode 0o700 on creation only), refusing `.wiretap` and the holding area
+    * itself when either is a symbolic link before anything is created inside it.
+    * @returns {void}
+    * @throws {Error} When either directory is a symbolic link or cannot be created.
     */
-   async function recycle(target: string): Promise<boolean> {
+   function ensureHoldingDir(): void {
+      for (const dir of [
+         wiretapDir,
+         holdingDir,
+      ]) {
+         refuseSymbolicLink(dir, 'use the skill holding area');
+         fs.mkdirSync(dir, {
+            recursive: true,
+            mode: 0o700,
+         });
+      }
+   }
+
+   /**
+    * Hand one directory of the holding area to the recycle bin without awaiting it; a failure is logged and the
+    * directory stays for the next start.
+    * @param {string} held - The directory inside the holding area.
+    * @returns {void}
+    */
+   function recycleHeld(held: string): void {
+      moveToTrash([held], { glob: false }).catch((cause: unknown) => {
+         logFailure('recycle', held, cause);
+      });
+   }
+
+   /**
+    * Move one path at once into a new directory of the holding area and hand that directory to the recycle bin. A
+    * failure is logged and the path stays where it is; a directory created for a failed move is recycled too.
+    * @param {string} target - The path to recycle.
+    * @returns {boolean} Whether the path left its place.
+    */
+   function recycle(target: string): boolean {
+      // The new directory the path moves into.
+      let held: string;
       try {
-         await moveToTrash([target], { glob: false });
-         return true;
+         ensureHoldingDir();
+         held = fs.mkdtempSync(path.join(holdingDir, `${path.basename(target)}-`));
       } catch (cause) {
          logFailure('recycle', target, cause);
+         return false;
+      }
+      try {
+         fs.renameSync(target, path.join(held, path.basename(target)));
+      } catch (cause) {
+         logFailure('recycle', target, cause);
+         recycleHeld(held);
+         return false;
+      }
+      recycleHeld(held);
+      return true;
+   }
+
+   /**
+    * Hand every entry of the holding area to the recycle bin, once per folder: what an earlier run left behind.
+    * @returns {boolean} Whether the holding area could be read; a failure is logged.
+    */
+   function recycleLeftovers(): boolean {
+      leftoversRecycled = true;
+      try {
+         ensureHoldingDir();
+         for (const name of fs.readdirSync(holdingDir)) {
+            recycleHeld(path.join(holdingDir, name));
+         }
+         return true;
+      } catch (cause) {
+         logFailure('recycle', holdingDir, cause);
          return false;
       }
    }
@@ -276,7 +356,7 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
       const wanted: Set<string> = new Set(skill.files.map((file) => file.path));
       for (const rel of tree.files) {
          if (!wanted.has(rel)) {
-            ok = (await recycle(path.join(skillDir, rel))) && ok;
+            ok = recycle(path.join(skillDir, rel)) && ok;
          }
       }
       // The unwanted directories: those that hold no wanted path.
@@ -287,7 +367,7 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
          // Whether an enclosing directory is recycled too, which takes this one with it.
          const enclosed: boolean = unwantedDirs.some((other) => dir.startsWith(`${other}/`));
          if (!enclosed) {
-            ok = (await recycle(path.join(skillDir, dir))) && ok;
+            ok = recycle(path.join(skillDir, dir)) && ok;
          }
       }
       for (const file of skill.files) {
@@ -336,7 +416,7 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
          return false;
       }
       // Whether every step succeeded.
-      let ok: boolean = true;
+      let ok: boolean = leftoversRecycled || recycleLeftovers();
       // The wanted skill names, compared exactly.
       const names: Set<string> = new Set(skills.map((skill) => skill.name));
       // The entries of the skills directory, or null when it could not be read.
@@ -365,7 +445,7 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
             continue;
          }
          // A real folder is recycled whole, links inside it included, without being walked.
-         ok = (await recycle(target)) && ok;
+         ok = recycle(target) && ok;
       }
       for (const skill of skills) {
          ok = (await syncSkill(skill)) && ok;
@@ -395,7 +475,10 @@ function skillsKey(skills: RegistrySkill[]): string {
 
 /**
  * Keep a skill folder equal to the bridge's listed skills. One sync runs at start, which also recycles skills left from
- * an earlier run; each bridge notification schedules one sync with `setImmediate`, so notifications in one turn
+ * an earlier run and empties the folder when no endpoint is connected yet. After it, a sync while no endpoint is
+ * reachable (`bridge.snapshot()` is undefined, as after a page reload drops the GM client) writes nothing and the folder
+ * keeps the last set it synced; the next endpoint's skills bring it up to date. An endpoint that lists no skills still
+ * empties it. Each bridge notification schedules one sync with `setImmediate`, so notifications in one turn
  * coalesce. At most one sync runs at a time; a change during a sync runs exactly one more sync afterwards, with the
  * skills read when it starts. A set equal to that of the last sync that resolved `true` is skipped; after a sync
  * that resolved `false` nothing is skipped, so the next notification syncs the same set again.
@@ -416,6 +499,8 @@ export function startSkillMirror(bridge: SkillMirrorBridge, folder: SkillFolder)
    let lastSynced: string | null = null;
    // The resolvers of pending `idle()` calls.
    let waiters: Array<() => void> = [];
+   // Whether the start sync has run.
+   let started: boolean = false;
 
    /**
     * Resolve every pending `idle()` call when no sync runs or is scheduled.
@@ -446,6 +531,10 @@ export function startSkillMirror(bridge: SkillMirrorBridge, folder: SkillFolder)
             if (disposed) {
                break;
             }
+            if (started && bridge.snapshot() === undefined) {
+               continue;
+            }
+            started = true;
             // The skills listed now, in the router's default order.
             const skills: RegistrySkill[] = bridge.skills();
             // Their serialized form.
