@@ -1,6 +1,12 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { inspectSkill } from '$shared/skills.js';
-import { countNeedingReview, reviewRows, withDecision, writeSkillDecisions } from '~/bridge/skillReview.js';
+import {
+   countNeedingReview,
+   createDecisionStore,
+   reviewRows,
+   withDecision,
+   writeSkillDecisions,
+} from '~/bridge/skillReview.js';
 import { skillEntry } from './scriptFixtures.js';
 
 /**
@@ -76,5 +82,28 @@ describe('skill decisions', () => {
       const set = vi.spyOn(game.settings, 'set');
       await writeSkillDecisions([]);
       expect(set).toHaveBeenCalledWith('wiretap', 'skillDecisions', []);
+   });
+
+   it('runs the next queued write after a failed one', async () => {
+      /** @type {object[]} The stored decisions. */
+      let stored = [];
+      const write = vi.fn()
+         .mockRejectedValueOnce(new Error('denied'))
+         .mockImplementationOnce(async (next) => {
+            stored = next;
+         });
+      const store = createDecisionStore(() => stored, write);
+      const failed = store.decide('my-mod__a', '1'.repeat(64), 'allow');
+      const queued = store.decide('my-mod__b', '2'.repeat(64), 'block');
+      await expect(failed).rejects.toThrow('denied');
+      await expect(queued).resolves.toBeUndefined();
+      expect(write).toHaveBeenCalledTimes(2);
+      expect(stored).toEqual([
+         {
+            name: 'my-mod__b',
+            sha256: '2'.repeat(64),
+            decision: 'block',
+         },
+      ]);
    });
 });

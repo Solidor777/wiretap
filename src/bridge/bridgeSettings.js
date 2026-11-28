@@ -13,6 +13,19 @@ import {
 const BRIDGE_SETTING_DOCUMENT_KEYS = new Set(BRIDGE_SETTING_KEYS.map((name) => `wiretap.${name}`));
 
 /**
+ * The hooks for a created (first change), updated or deleted (reset to default) Setting document. Foundry's client
+ * backend (client/data/client-backend.mjs, #handleCreateDocuments, #handleUpdateDocuments and
+ * #handleDeleteDocuments) sets or deletes the document in its world collection before it calls each hook, and
+ * game.settings.get reads that collection, so a read in a listener sees the new value, and the default after a delete.
+ * @type {string[]}
+ */
+export const SETTING_HOOKS = [
+   'createSetting',
+   'updateSetting',
+   'deleteSetting',
+];
+
+/**
  * The notice text of each reason the Backup folder setting is treated as unset.
  * @type {Readonly<Record<import('$shared/bridgeSettings.js').BackupFolderProblem, string>>}
  */
