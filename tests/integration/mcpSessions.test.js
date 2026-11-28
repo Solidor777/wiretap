@@ -111,14 +111,26 @@ describe('stateful MCP sessions', () => {
     * @param {object} [options] - Settings.
     * @param {string} [options.kind] - The endpoint kind.
     * @param {(request: object) => object} [options.answer] - Builds the ack of an invocation.
+    * @param {string[]} [options.transports] - The Socket.IO client transports; absent means the client default, HTTP
+    * long-polling first and then an upgrade to a WebSocket.
     * @returns {Promise<{ socket: ReturnType<typeof ioClient>, invokes: object[], register: Function,
     * registerRaw: Function, pushGates: Function }>} The fake client, the invocations it received, and helpers that
     * emit a registry (`register` wraps script definitions in the payload, `registerRaw` sends what it is given) and
     * a gate state.
     */
-   async function connectGm({ kind = 'human', answer = () => ({ ok: true, result: 'done' }) } = {}) {
+   async function connectGm({
+      kind = 'human',
+      answer = () => ({
+         ok: true,
+         result: 'done',
+      }),
+      transports,
+   } = {}) {
       /** @type {ReturnType<typeof ioClient>} The fake GM client. */
-      const socket = ioClient(`http://127.0.0.1:${server.io.httpServer.address().port}`);
+      const socket = ioClient(
+         `http://127.0.0.1:${server.io.httpServer.address().port}`,
+         transports ? { transports } : {},
+      );
       gms.push(socket);
       /** @type {object[]} The invocations this client received. */
       const invokes = [];
@@ -679,23 +691,18 @@ describe('stateful MCP sessions', () => {
             registryPayload([entry('wrapped')], { apiVersion: 2 }),
          ];
          // A list of definitions travels in a registry payload; every other value is sent as it is. Each payload comes
-         // from an endpoint of its own, because one endpoint may push only a few registries per second.
+         // from an endpoint of its own, because one endpoint may push only a few registries per second. The senders
+         // connect over a WebSocket at once: the default long-polling handshake costs several HTTP round trips per
+         // sender, and the 458 KB payload would travel over polling before the upgrade. Each ack is sent after the
+         // sidecar applied the push.
          for (const payload of hostile) {
-            const sender = await connectGm();
+            const sender = await connectGm({ transports: ['websocket'] });
             await sender
                .registerRaw(Array.isArray(payload) ? registryPayload(payload) : payload)
                .catch(() => undefined);
          }
          // The previous plain-array shape is refused whole.
-         await (await connectGm()).registerRaw([entry('wrapped')]).catch(() => undefined);
-         await new Promise((resolve) => setTimeout(resolve, 150));
-         const names = await toolNames(client);
-         expect(names).not.toContain('__proto__');
-         expect(names).not.toContain('constructor');
-         expect(names).not.toContain('ok_name');
-         expect(names).not.toContain('wrapped');
-         expect(names.filter((name) => name === 'read_handle')).toHaveLength(1);
-         expect({}.polluted).toBeUndefined();
+         await (await connectGm({ transports: ['websocket'] })).registerRaw([entry('wrapped')]).catch(() => undefined);
          // A valid registry still works afterwards.
          expect(await gm.register([entry('fine_tool')])).toEqual({
             ok: true,
@@ -704,9 +711,22 @@ describe('stateful MCP sessions', () => {
             skillsAccepted: 0,
             skillsRefused: 0,
          });
+         /** @type {string[]} The listed names once the session lists the valid tool. */
+         let names = [];
          await expect
-            .poll(() => toolNames(client).then((list) => list.includes('fine_tool')), { timeout: 1000 })
+            .poll(async () => {
+               names = await toolNames(client);
+               return names.includes('fine_tool');
+            }, { timeout: 1000 })
             .toBe(true);
+         // The session lists the tools of the first endpoint of its kind, `gm`, so these checks hold that no hostile
+         // push from another endpoint reached its listing.
+         expect(names).not.toContain('__proto__');
+         expect(names).not.toContain('constructor');
+         expect(names).not.toContain('ok_name');
+         expect(names).not.toContain('wrapped');
+         expect(names.filter((name) => name === 'read_handle')).toHaveLength(1);
+         expect({}.polluted).toBeUndefined();
       });
 
       it('refuses a registry from a socket that never identified', async () => {
