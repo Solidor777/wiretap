@@ -50,7 +50,9 @@ const NAME_LOG_BYTES: number = 64;
 
 /** The slice of the Foundry bridge the agent script tools use. */
 export interface AgentScriptBridge {
+   /** Send one op to the GM endpoint the options route to and answer what its client acked. */
    invoke(op: string, params: object, options?: InvokeOptions): Promise<unknown>;
+   /** The snapshot of the GM endpoint the options route to, or undefined when none can be reached. */
    snapshot(options?: InvokeOptions): EndpointSnapshot | undefined;
 }
 
