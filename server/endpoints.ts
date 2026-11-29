@@ -80,6 +80,8 @@ export interface InvokeOptions {
    requireGate?: RequiredGate;
    // How long to wait for the endpoint's reply, in milliseconds (default: `DEFAULT_REPLY_WAIT_MS`).
    replyWaitMs?: number;
+   // When true, the call needs a DOM-capable endpoint: of the agent kind unless `endpoint` restricts the kind.
+   dom?: boolean;
    // Runs synchronously after the pick and the `requireGate` check and before the send, with the picked endpoint and
    // the invocation's requestId. An object it returns replaces `params`; a throw aborts the call with that error and
    // sends nothing. The pick, the gate check, `prepare` and the send are one synchronous step on one endpoint, so what
@@ -305,7 +307,7 @@ function timeoutMessage(waitMs: number): string {
  * @param {Record<string, unknown>} args - The validated tool arguments.
  * @returns {number} The reply wait in milliseconds.
  */
-function toolReplyWaitMs(listed: RegistryTool, args: Record<string, unknown>): number {
+export function toolReplyWaitMs(listed: RegistryTool, args: Record<string, unknown>): number {
    // The call's own script limit, present only when the caller set it.
    const timeoutMs: unknown = args[TIMEOUT_ARG];
    if (Object.hasOwn(listed.shape, TIMEOUT_ARG) && typeof timeoutMs === 'number') {
@@ -744,7 +746,7 @@ export function formatBridgeError(error: BridgeError): string {
  *        and the kind that was looked for (the agent kind unless the session restricted it).
  * @returns {BridgeError} The error, its message bounded to 256 bytes.
  */
-function noEndpoint(kind?: EndpointKind, dom: boolean = false): BridgeError {
+export function noEndpoint(kind?: EndpointKind, dom: boolean = false): BridgeError {
    if (dom) {
       // The kind the DOM script was routed to.
       const wanted: EndpointKind = kind ?? 'agent';
@@ -912,13 +914,13 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
     * Choose the endpoint a call with these options would reach: the first healthy endpoint of the first eligible
     * kind. A call that needs the DOM considers the agent kind only (unless restricted) and only DOM-capable endpoints.
     * @param {InvokeOptions} options - `endpoint` restricts the choice to one kind with no fallback.
-    * @param {boolean} [dom] - Whether the call needs a DOM-capable endpoint.
+    * @param {boolean} [dom] - Whether the call needs a DOM-capable endpoint (default: `options.dom === true`).
     * @returns {{ endpoint: Endpoint | undefined, kinds: readonly EndpointKind[] }} The endpoint (undefined when none
     *          is healthy) and the eligible kinds.
     */
    function pick(
       options: InvokeOptions,
-      dom: boolean = false,
+      dom: boolean = options.dom === true,
    ): { endpoint: Endpoint | undefined; kinds: readonly EndpointKind[] } {
       // The kinds to try: the restricted kind alone, else the route order of this kind of call.
       const kinds: readonly EndpointKind[] =
@@ -954,8 +956,9 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
       waitMs: number,
       listed?: RegistryTool,
    ): Promise<{ result: unknown; tool?: RegistryTool }> {
-      // Whether the call is a registry tool call for a script that needs the DOM.
-      const dom: boolean = listed?.requires === 'dom';
+      // Whether the call needs the DOM: a registry tool call for a script that requires it, or a plain call that sets
+      // `dom`.
+      const dom: boolean = listed?.requires === 'dom' || options.dom === true;
       const { endpoint, kinds } = pick(options, dom);
       if (!endpoint) {
          // No healthy matching endpoint of an eligible kind: unresponsive ones that are still connected and could have
@@ -1070,7 +1073,8 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
       /**
        * Copy the routing state of the endpoint a plain `invoke` with the same options would pick now. Not a gate
        * check: a later `invoke` picks its endpoint again.
-       * @param {InvokeOptions} [options] - `endpoint` restricts the choice to one kind with no fallback.
+       * @param {InvokeOptions} [options] - `endpoint` restricts the choice to one kind with no fallback; `dom` asks for
+       *        a DOM-capable endpoint.
        * @returns {EndpointSnapshot | undefined} Copies of the endpoint's socket id, gate snapshot, settings and
        *          pushed-skills mark; undefined when no healthy endpoint is eligible.
        */

@@ -68,6 +68,8 @@ export interface ToolRegistration {
    handler: ToolHandler<never>;
    /** The tool's own result budget in bytes; the hard cap applies when it is larger or absent. */
    budgetBytes?: number;
+   /** Set when the MCP client must ask the human before each call. */
+   requiresUserInteraction?: true;
 }
 
 /** Injectable settings of the MCP sessions. */
