@@ -55,6 +55,7 @@ describe('script constants', () => {
       expect(SCRIPT_API_VERSION).toBe(1);
       expect(RESERVED_SCRIPT_NAMES).toEqual([
          'read_handle',
+         'read_skill',
          'backup_documents',
          'list_backups',
          'restore_backup',
@@ -782,24 +783,48 @@ describe('validateScriptDefinition: plugin route', () => {
 });
 
 describe('parseRegistryPayload', () => {
-   it('returns the scripts of a payload with the current api version', () => {
+   it('returns the scripts and skills of a payload with the current api version', () => {
       const scripts = [script('one')];
+      /** @type {object[]} One raw skill entry; the parser does not judge it. */
+      const skills = [{ name: 'wiretap' }];
       expect(parseRegistryPayload({
          apiVersion: SCRIPT_API_VERSION,
          scripts,
+         skills,
       })).toEqual({
          ok: true,
          scripts,
+         skills,
       });
    });
 
-   it('accepts an empty script list', () => {
+   it('accepts an empty script list and an empty skill list', () => {
       expect(parseRegistryPayload({
-         apiVersion: SCRIPT_API_VERSION,
+         apiVersion: 1,
          scripts: [],
+         skills: [],
       })).toEqual({
          ok: true,
          scripts: [],
+         skills: [],
+      });
+   });
+
+   it('refuses a payload without a skills array', () => {
+      expect(parseRegistryPayload({
+         apiVersion: 1,
+         scripts: [],
+      })).toEqual({
+         ok: false,
+         reason: 'skills must be an array of skill entries',
+      });
+   });
+
+   it('names the whole payload shape when the payload is not an object', () => {
+      expect(parseRegistryPayload([script('one')])).toEqual({
+         ok: false,
+         reason: `the registry payload must be an object { apiVersion: ${SCRIPT_API_VERSION}, scripts: [...], `
+            + 'skills: [...] }',
       });
    });
 
@@ -855,7 +880,18 @@ describe('parseRegistryPayload', () => {
       ],
       [
          'no scripts',
-         { apiVersion: SCRIPT_API_VERSION },
+         {
+            apiVersion: SCRIPT_API_VERSION,
+            skills: [],
+         },
+      ],
+      [
+         'skills that is not an array',
+         {
+            apiVersion: SCRIPT_API_VERSION,
+            scripts: [],
+            skills: {},
+         },
       ],
    ])('refuses %s', (_label, payload) => {
       const outcome = parseRegistryPayload(payload);
@@ -867,8 +903,15 @@ describe('parseRegistryPayload', () => {
       const inherited = Object.create({
          apiVersion: SCRIPT_API_VERSION,
          scripts: [],
+         skills: [],
       });
       expect(parseRegistryPayload(inherited).ok).toBe(false);
+      /** @type {object} A payload whose skills list is inherited, not own. */
+      const inheritedSkills = Object.assign(Object.create({ skills: [] }), {
+         apiVersion: SCRIPT_API_VERSION,
+         scripts: [],
+      });
+      expect(parseRegistryPayload(inheritedSkills).ok).toBe(false);
    });
 
    it('names apiVersion in the reason for a wrong version', () => {

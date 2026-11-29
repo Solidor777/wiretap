@@ -13,6 +13,19 @@ import {
 const BRIDGE_SETTING_DOCUMENT_KEYS = new Set(BRIDGE_SETTING_KEYS.map((name) => `wiretap.${name}`));
 
 /**
+ * The hooks for a created (first change), updated or deleted (reset to default) Setting document. Foundry's client
+ * backend (client/data/client-backend.mjs, #handleCreateDocuments, #handleUpdateDocuments and
+ * #handleDeleteDocuments) sets or deletes the document in its world collection before it calls each hook, and
+ * game.settings.get reads that collection, so a read in a listener sees the new value, and the default after a delete.
+ * @type {string[]}
+ */
+export const SETTING_HOOKS = [
+   'createSetting',
+   'updateSetting',
+   'deleteSetting',
+];
+
+/**
  * The notice text of each reason the Backup folder setting is treated as unset.
  * @type {Readonly<Record<import('$shared/bridgeSettings.js').BackupFolderProblem, string>>}
  */
@@ -49,8 +62,9 @@ function noticeUnusableFolder(folder) {
 }
 
 /**
- * Read the bridge settings from this client's world settings into a sanitized snapshot for the sidecar. A Backup
- * folder value the sanitizer treats as unset is logged (see `noticeUnusableFolder`).
+ * Read the bridge settings (the Backup folder and the skill decisions) from this client's world settings into a
+ * sanitized snapshot for the sidecar. A Backup folder value the sanitizer treats as unset is logged (see
+ * `noticeUnusableFolder`).
  * @returns {import('$shared/bridgeSettings.js').BridgeSettings} A fresh, complete settings object; the defaults when
  * a read throws.
  */
@@ -58,8 +72,13 @@ export function readBridgeSettings() {
    try {
       /** @type {unknown} The stored Backup folder value. */
       const folder = game.settings.get('wiretap', 'backupFolder');
+      /** @type {unknown} The stored skill decisions. */
+      const skillDecisions = game.settings.get('wiretap', 'skillDecisions');
       noticeUnusableFolder(folder);
-      return sanitizeBridgeSettings({ backupFolder: folder });
+      return sanitizeBridgeSettings({
+         backupFolder: folder,
+         skillDecisions,
+      });
    } catch {
       return defaultBridgeSettings();
    }

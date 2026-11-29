@@ -28,26 +28,30 @@ import { describeCause } from './logText.ts';
 import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
 import { failureResult, withResultBudget, type ResultBudgetOptions, type ToolHandler } from './resultBudget.ts';
 import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
+import { createSkillTool, type SkillBridge } from './skillTool.ts';
 import { argumentSchema, type RegistryTool } from './toolRegistry.ts';
 
-/** The slice of the Foundry bridge the MCP layer needs, the backup tools' slice included. */
-interface FoundryBridge extends BackupBridge {
+/** The slice of the Foundry bridge the MCP layer needs, with the slices of the backup tools and the guide reader. */
+interface FoundryBridge extends BackupBridge, SkillBridge {
    // Runs a registry tool on the picked endpoint, resolving it by name there (see `Router.invokeTool`).
    invokeTool: Router['invokeTool'];
    // The tools the endpoint a call with the same `endpoint` option would reach has registered.
    tools: (options?: InvokeOptions) => RegistryTool[];
-   // Calls the listener after each endpoint-set, health or tool change; returns the unsubscribe function.
+   // Calls the listener after each endpoint-set, health, tool, skill, allowed-module or skill-decision change; returns
+   // the unsubscribe function.
    subscribe: (listener: () => void) => () => void;
 }
 
 // The server `instructions` every session receives at initialize: a short orientation, not documentation. Constraint:
 // at most `INSTRUCTIONS_MAX_CHARS` characters, and every `mcp__wiretap__<tool>` it names must be a tool the server
-// lists (the context-budget test checks both), so it names only `read_handle`. It names no skill.
+// lists (the context-budget test checks both), so it names only `read_handle`. It says the backup tools and the guide
+// reader run in the sidecar, and it holds no "skill".
 export const WIRETAP_INSTRUCTIONS: string =
    'Wiretap connects this session to the live Foundry VTT world through a GM browser. ' +
    'A result over the size cap comes back as a handle: page it with mcp__wiretap__read_handle (offset and length, ' +
-   'or paths into the stored JSON). The backup tools run in this sidecar; every other tool is a script the GM ' +
-   'client registers, and those can appear or vanish while the session runs (the server sends tools/list_changed).';
+   'or paths into the stored JSON). The backup tools and the guide reader run in this sidecar; every other tool is a ' +
+   'script the GM client registers, and those can appear or vanish while the session runs (the server sends ' +
+   'tools/list_changed).';
 
 /** A tool the server registers behind the result enforcer. */
 export interface ToolRegistration {
@@ -391,10 +395,12 @@ function makeRegistryToolHandler(
 
 /**
  * Construct an MCP server for one session with the built-in tools and the given extra tools registered, each behind
- * the result enforcer: `read_handle`, then the session's backup tools, then the extra tools. The enforcer and
- * `read_handle` use the session id as the handle owner, so a session reads only the handles its own calls stored.
+ * the result enforcer: `read_handle`, `read_skill`, then the session's backup tools, then the extra tools. The
+ * enforcer and `read_handle` use the session id as the handle owner, so a session reads only the handles its own calls
+ * stored.
  * @param {FoundryBridge} bridge - The Foundry bridge passed to the tool handler.
  * @param {HandleStore} store - The store receiving results over the limit.
+ * @param {ToolRegistration} skillTool - The `read_skill` tool built for the session's endpoint kind.
  * @param {ToolRegistration[]} backupTools - The backup tools built for the session's endpoint kind.
  * @param {ToolRegistration[]} extraTools - Tools registered after the built-in ones.
  * @param {string} instructions - The server instructions text.
@@ -409,6 +415,7 @@ function makeRegistryToolHandler(
 function buildServer(
    bridge: FoundryBridge,
    store: HandleStore,
+   skillTool: ToolRegistration,
    backupTools: ToolRegistration[],
    extraTools: ToolRegistration[],
    instructions: string,
@@ -425,7 +432,7 @@ function buildServer(
       },
       { instructions },
    );
-   // The tools to register: `read_handle`, the backup tools, then the caller's.
+   // The tools to register: `read_handle`, `read_skill`, the backup tools, then the caller's.
    const tools: ToolRegistration[] = [
       {
          name: 'read_handle',
@@ -445,6 +452,7 @@ function buildServer(
          },
          handler: makeReadHandleHandler(store, ownerKey, logPaths),
       },
+      skillTool,
       ...backupTools,
       ...extraTools,
    ];
@@ -737,6 +745,8 @@ export function startMcpServer(
       }),
       log,
    });
+   // Builds a session's `read_skill` for its endpoint kind; it reads the skills from the bridge at call time.
+   const skillTool: (endpoint?: EndpointKind) => ToolRegistration = createSkillTool(bridge);
    // The names of the tools every session has, which a registered tool may not reuse.
    const fixedNames: Set<string> = new Set([
       ...RESERVED_SCRIPT_NAMES,
@@ -895,6 +905,7 @@ export function startMcpServer(
       const server: SessionMcpServer = buildServer(
          bridge,
          store,
+         skillTool(endpoint),
          backupTools(endpoint),
          extraTools,
          instructions,

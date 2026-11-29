@@ -73,6 +73,7 @@ describe('the core read tools over the bridge', () => {
          'list_document_types',
          'open_sheet',
          'read_handle',
+         'read_skill',
          'replace_document',
          'restore_backup',
          'roll',

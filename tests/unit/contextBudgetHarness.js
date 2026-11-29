@@ -1172,6 +1172,16 @@ export const FIXTURES = {
          },
       },
    ],
+   read_skill: [
+      {
+         label: 'the skill list',
+         budget: 'RESULT_HARD_CAP_DEFAULT_BYTES',
+         run: ({ client }) => client.callTool({
+            name: 'read_skill',
+            arguments: {},
+         }),
+      },
+   ],
    [HELPER_TOOL_NAME]: [
       {
          label: 'result over the cap becomes a handle',
@@ -1215,10 +1225,28 @@ function defaultBackupOptions() {
 }
 
 /**
+ * Build the skill entries the production client sends: the shipped `wiretap` skill, its SKILL.md read from disk.
+ * @returns {Array<{ name: string, files: Array<{ path: string, text: string }> }>} The shipped skill entries.
+ */
+function shippedSkills() {
+   return [
+      {
+         name: 'wiretap',
+         files: [
+            {
+               path: 'SKILL.md',
+               text: fs.readFileSync(path.join(DEFAULT_SKILLS_ROOT, 'wiretap', 'SKILL.md'), 'utf8'),
+            },
+         ],
+      },
+   ];
+}
+
+/**
  * Start the sidecar bridge with a fake GM client, an MCP server and a connected SDK client. The server lists the
- * sidecar built-ins (`read_handle` and the four backup tools), the test-local helper tool, `extraTools`, and the
- * scripts the fake GM client registers: the shipped scripts and those in `registry` before the session starts, and
- * later ones through the returned `registerTools`.
+ * sidecar built-ins (`read_handle`, `read_skill` and the four backup tools), the test-local helper tool, `extraTools`,
+ * and the scripts the fake GM client registers: the shipped scripts and those in `registry` before the session starts,
+ * and later ones through the returned `registerTools`. Every registry it sends carries the shipped `wiretap` skill.
  * @param {object} [options] - What to register.
  * @param {import('../../server/mcp.ts').ToolRegistration[]} [options.tools] - Tools registered after the helper tool.
  * @param {string} [options.instructions] - The server instructions text; the production text when absent.
@@ -1293,7 +1321,7 @@ export async function startHarness({ tools = [], instructions, registry, backups
       await gm.emitWithAck(BRIDGE_REGISTRY, registryPayload([
          ...shippedScripts(),
          ...(registry ?? []),
-      ]));
+      ], { skills: shippedSkills() }));
       /** @type {ReturnType<typeof startMcpServer>} The MCP server under test. */
       const mcp = startMcpServer(server.bridge, 0, {
          tools: [
@@ -1338,7 +1366,7 @@ export async function startHarness({ tools = [], instructions, registry, backups
             registryPayload([
                ...shippedScripts(),
                ...entries,
-            ]),
+            ], { skills: shippedSkills() }),
          ),
          nextToolListChange: () => new Promise((resolve, reject) => {
             waiters.push(resolve);

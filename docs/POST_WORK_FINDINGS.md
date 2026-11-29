@@ -246,3 +246,28 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
 - Title: One Node stack trace in a passing full run. Summary: one `npx vitest run` on 2026-11-25 printed a Node stack
   trace (`Module._load`, Node.js v26.11.1) and still exited 0 with every test passed; two reruns on the same tree
   printed none. Status: Needs review if it recurs.
+
+- Title: `read_skill` with no GM connected. Summary: with no GM endpoint connected, `read_skill` with no arguments
+  answers `{"skills": []}`, the same as a world with no skills; an agent cannot tell the two apart from the result.
+  Status: Informational.
+
+- Title: Two sidecars on one MCP port. Summary: two sidecars started with the same MCP port share one skill folder
+  (`.wiretap/skills-<mcpPort>`) and could race each other's mirror (INFERRED, low confidence; reported by review, not
+  measured). Status: Needs review.
+
+- Title: A line with two shell forms shows one snippet. Summary: on a `SKILL.md` line that holds both an inline
+  `!` command and a `!` fence opener, the review window's snippet is the fence's first non-empty line only.
+  The skill is held either way. Status: Informational.
+
+- Title: An example skill registers even when its tool is refused. Summary: `examples/spell-text-plugin/index.js`
+  calls `registerSkill` after a refused `registerTool` too, so the guide can name a tool the agent does not have.
+  Status: Informational.
+
+- Title: Add-on skills e2e: the guide not on disk within 1,000 ms. Summary: `tests/e2e/addonSkills.spec.js` missed the
+  guide `SKILL.md` once (1 of 6 runs at the time). A later trace of the same symptom showed the third registry push
+  held by the sidecar's two-pushes-per-second limit; the hook's registrations now go in one push. The first miss's own
+  cause was not measured, and it has not been seen since in the measured runs. Status: Needs review if it recurs.
+
+- Title: A recycled link keeps its target, measured on Windows only. Summary: the skill folder recycles a link as a
+  link; that its target is never read, written or recycled was measured on Windows only. Unverified on Linux, where
+  `trash` may copy across devices. Status: Needs review on a Linux host.

@@ -75,6 +75,8 @@ describe('createEndpointRegistry', () => {
             gateState: closedGateState(),
             settings: defaultBridgeSettings(),
             tools: [],
+            skills: [],
+            skillsPushed: false,
             health: 'healthy',
             registeredAt: 1234,
          },
@@ -1435,6 +1437,265 @@ describe('createRouter tools', () => {
    });
 });
 
+describe('endpoint skills', () => {
+   /**
+    * Build a plain registry skill with one SKILL.md file and no powers.
+    * @param {string} name - The registered skill name.
+    * @param {string} [moduleId] - The owning module's id; omitted for a shipped skill.
+    * @returns {object} A skill in the shape the registry stores.
+    */
+   function skill(name, moduleId) {
+      return {
+         ...(moduleId === undefined ? {} : { moduleId }),
+         name,
+         description: 'A synthetic guide.',
+         files: [
+            {
+               path: 'SKILL.md',
+               text: `---\nname: ${name}\ndescription: A synthetic guide.\n---\nBody.\n`,
+            },
+         ],
+         sha256: '0'.repeat(64),
+         powers: [],
+      };
+   }
+
+   /**
+    * Build a registry skill with one `allowed-tools` power.
+    * @param {string} name - The registered skill name.
+    * @param {string} [moduleId] - The owning module's id; omitted for a shipped skill.
+    * @param {string} sha256 - The version hash the skill carries.
+    * @returns {object} A risky skill in the shape the registry stores.
+    */
+   function risky(name, moduleId, sha256) {
+      return {
+         ...skill(name, moduleId),
+         sha256,
+         powers: [
+            {
+               kind: 'allowed-tools',
+               line: 4,
+               reason: 'the frontmatter grants tools without a permission prompt',
+               snippet: 'allowed-tools: Read',
+            },
+         ],
+      };
+   }
+
+   /**
+    * Build a registry, a counting listener and a router over it.
+    * @returns {{ registry: ReturnType<typeof createEndpointRegistry>, router: ReturnType<typeof createRouter>,
+    * listener: import('vitest').Mock }} The pieces.
+    */
+   function setup() {
+      const registry = createEndpointRegistry();
+      const listener = vi.fn();
+      registry.subscribe(listener);
+      const router = createRouter(registry, {
+         send: async () => ({ ok: true }),
+         ping: async () => undefined,
+         log: () => undefined,
+      });
+      return {
+         registry,
+         router,
+         listener,
+      };
+   }
+
+   /**
+    * List the names of the skills a router call returns.
+    * @param {object[]} skills - The listed skills.
+    * @returns {string[]} Their names in order.
+    */
+   function names(skills) {
+      return skills.map((entry) => entry.name);
+   }
+
+   it('setSkills stores a registered socket\'s skills and notifies once, and ignores an unregistered one', () => {
+      const { registry, router, listener } = setup();
+      add(registry, 'a', 'agent');
+      listener.mockClear();
+      registry.setSkills('a', [skill('wiretap')]);
+      expect(listener).toHaveBeenCalledTimes(1);
+      expect(names(router.skills())).toEqual(['wiretap']);
+      listener.mockClear();
+      registry.setSkills('ghost', [skill('other')]);
+      expect(listener).not.toHaveBeenCalled();
+      expect(registry.get('ghost')).toBeUndefined();
+      expect(names(router.skills())).toEqual(['wiretap']);
+   });
+
+   it('registers an endpoint with no skills', () => {
+      const { registry, router } = setup();
+      add(registry, 'a', 'agent');
+      expect(registry.get('a').skills).toEqual([]);
+      expect(router.skills()).toEqual([]);
+   });
+
+   it('leaves out the plugin skills of a module the endpoint does not allow', () => {
+      const { registry, router } = setup();
+      add(registry, 'a', 'agent');
+      registry.setGateState('a', {
+         ...closedGateState(),
+         allowedPluginModules: ['a'],
+      });
+      registry.setSkills('a', [
+         skill('wiretap'),
+         skill('a__g', 'a'),
+         skill('b__g', 'b'),
+      ]);
+      expect(names(router.skills())).toEqual([
+         'wiretap',
+         'a__g',
+      ]);
+   });
+
+   it('lists the skills of the endpoint a call would reach, agents first, and none without an endpoint', () => {
+      const { registry, router } = setup();
+      expect(router.skills()).toEqual([]);
+      add(registry, 'h', 'human');
+      add(registry, 'a', 'agent');
+      registry.setSkills('h', [skill('human_skill')]);
+      registry.setSkills('a', [skill('agent_skill')]);
+      expect(names(router.skills())).toEqual(['agent_skill']);
+      expect(names(router.skills({ endpoint: 'human' }))).toEqual(['human_skill']);
+   });
+
+   it('returns a copy, so the caller cannot change the registered skills', () => {
+      const { registry, router } = setup();
+      add(registry, 'a', 'agent');
+      registry.setSkills('a', [skill('wiretap')]);
+      router.skills().push(skill('extra'));
+      expect(names(router.skills())).toEqual(['wiretap']);
+   });
+
+   it('marks an endpoint\'s skills pushed only once setSkills stores a list, an empty one included', () => {
+      const { registry, router } = setup();
+      add(registry, 'a', 'agent');
+      expect(registry.get('a').skillsPushed).toBe(false);
+      expect(router.snapshot().skillsPushed).toBe(false);
+      registry.setSkills('a', []);
+      expect(registry.get('a').skillsPushed).toBe(true);
+      expect(router.snapshot().skillsPushed).toBe(true);
+   });
+
+   it('keeps the pushed mark when the same socket identifies again', () => {
+      const { registry } = setup();
+      add(registry, 'a', 'agent');
+      registry.setSkills('a', [skill('wiretap')]);
+      add(registry, 'a', 'human');
+      expect(registry.get('a').skillsPushed).toBe(true);
+   });
+
+   it('keeps the skills when the same socket identifies again', () => {
+      const { registry } = setup();
+      add(registry, 'a', 'agent');
+      registry.setSkills('a', [skill('wiretap')]);
+      add(registry, 'a', 'human');
+      expect(names(registry.get('a').skills)).toEqual(['wiretap']);
+   });
+
+   it('holds a risky plugin skill until the endpoint allows its exact version', () => {
+      const { registry, router } = setup();
+      add(registry, 'a', 'agent');
+      registry.setGateState('a', {
+         ...closedGateState(),
+         allowedPluginModules: ['a'],
+      });
+      registry.setSkills('a', [
+         skill('wiretap'),
+         risky('a__r', 'a', 'a'.repeat(64)),
+         skill('a__g', 'a'),
+      ]);
+      /**
+       * Store skill decisions on the endpoint.
+       * @param {object[]} skillDecisions - The sanitized decisions.
+       * @returns {void}
+       */
+      const decide = (skillDecisions) => {
+         registry.setSettings('a', {
+            backupFolder: '',
+            skillDecisions,
+         });
+      };
+      decide([]);
+      expect(names(router.skills())).toEqual([
+         'wiretap',
+         'a__g',
+      ]);
+      decide([
+         {
+            name: 'a__r',
+            sha256: 'b'.repeat(64),
+            decision: 'allow',
+         },
+      ]);
+      expect(names(router.skills())).toEqual([
+         'wiretap',
+         'a__g',
+      ]);
+      decide([
+         {
+            name: 'a__r',
+            sha256: 'a'.repeat(64),
+            decision: 'block',
+         },
+      ]);
+      expect(names(router.skills())).toEqual([
+         'wiretap',
+         'a__g',
+      ]);
+      decide([
+         {
+            name: 'a__r',
+            sha256: 'a'.repeat(64),
+            decision: 'allow',
+         },
+      ]);
+      expect(names(router.skills())).toEqual([
+         'wiretap',
+         'a__r',
+         'a__g',
+      ]);
+   });
+
+   it('lists a shipped skill with a power and no decision', () => {
+      const { registry, router } = setup();
+      add(registry, 'a', 'agent');
+      registry.setSkills('a', [risky('wiretap', undefined, 'c'.repeat(64))]);
+      expect(names(router.skills())).toEqual(['wiretap']);
+   });
+
+   it('notifies when the skill decisions change and not for the Backup folder', () => {
+      const { registry, listener } = setup();
+      add(registry, 'a', 'agent');
+      listener.mockClear();
+      /** @type {object[]} A decision list. */
+      const skillDecisions = [
+         {
+            name: 'a__r',
+            sha256: 'a'.repeat(64),
+            decision: 'allow',
+         },
+      ];
+      registry.setSettings('a', {
+         backupFolder: '',
+         skillDecisions,
+      });
+      expect(listener).toHaveBeenCalledTimes(1);
+      registry.setSettings('a', {
+         backupFolder: '',
+         skillDecisions: skillDecisions.map((entry) => ({ ...entry })),
+      });
+      registry.setSettings('a', {
+         backupFolder: 'D:/elsewhere',
+         skillDecisions,
+      });
+      expect(listener).toHaveBeenCalledTimes(1);
+   });
+});
+
 describe('router invokeTool', () => {
    /**
     * Build the registry tool a client would register.
@@ -1944,7 +2205,10 @@ describe('createEndpointRegistry settings', () => {
          's1',
          validateIdentify(identify({ settings: { backupFolder: 'C:/backups', extra: 1 } })).identity,
       );
-      expect(registry.get('s1').settings).toEqual({ backupFolder: 'C:/backups' });
+      expect(registry.get('s1').settings).toEqual({
+         backupFolder: 'C:/backups',
+         skillDecisions: [],
+      });
       add(registry, 's2', 'human');
       expect(registry.get('s2').settings).toEqual(defaultBridgeSettings());
       for (const settings of ['C:/backups', 5, null, { backupFolder: 7 }, { backupFolder: 'a\u0000b' }]) {
@@ -1962,9 +2226,18 @@ describe('createEndpointRegistry settings', () => {
       registry.subscribe(() => {
          notified++;
       });
-      registry.setSettings('s1', { backupFolder: 'D:/elsewhere' });
-      expect(registry.get('s1').settings).toEqual({ backupFolder: 'D:/elsewhere' });
-      registry.setSettings('ghost', { backupFolder: 'D:/elsewhere' });
+      registry.setSettings('s1', {
+         backupFolder: 'D:/elsewhere',
+         skillDecisions: [],
+      });
+      expect(registry.get('s1').settings).toEqual({
+         backupFolder: 'D:/elsewhere',
+         skillDecisions: [],
+      });
+      registry.setSettings('ghost', {
+         backupFolder: 'D:/elsewhere',
+         skillDecisions: [],
+      });
       expect(registry.get('ghost')).toBeUndefined();
       expect(registry.list()).toHaveLength(1);
       expect(notified).toBe(0);
@@ -2147,6 +2420,7 @@ describe('router invoke hooks', () => {
             allowDelete: true,
          },
          settings: { backupFolder: 'C:/agent' },
+         skillsPushed: false,
       });
       snapshot.settings.backupFolder = 'changed';
       snapshot.gateState.allowDelete = false;
@@ -2156,6 +2430,7 @@ describe('router invoke hooks', () => {
          socketId: 'h',
          gateState: closedGateState(),
          settings: defaultBridgeSettings(),
+         skillsPushed: false,
       });
       registry.setHealth('a', 'unresponsive');
       registry.remove('h');

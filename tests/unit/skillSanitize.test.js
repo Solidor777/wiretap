@@ -1,0 +1,113 @@
+// @vitest-environment node
+import { beforeEach, describe, expect, it } from 'vitest';
+import { inspectSkill } from '../../shared/skills.js';
+import { sanitizeSkills } from '../../server/skillRegistry.ts';
+import { skillEntry, skillText } from './scriptFixtures.js';
+
+/** @type {string[]} The log lines written during the current test. */
+let lines = [];
+
+beforeEach(() => {
+   lines = [];
+});
+
+describe('sanitizeSkills', () => {
+   it('accepts a plugin and a shipped skill and rewrites the frontmatter name', () => {
+      const out = sanitizeSkills([
+         skillEntry(),
+         {
+            name: 'wiretap',
+            files: [
+               {
+                  path: 'SKILL.md',
+                  text: skillText('x'),
+               },
+            ],
+         },
+      ], (l) => lines.push(l));
+      expect(out.refused).toBe(0);
+      expect(out.skills.map((s) => s.name)).toEqual([
+         'my-mod__guide',
+         'wiretap',
+      ]);
+      expect(out.skills[0]).toEqual({
+         moduleId: 'my-mod',
+         name: 'my-mod__guide',
+         description: 'A test guide.',
+         files: [
+            {
+               path: 'SKILL.md',
+               text: skillText('my-mod__guide'),
+            },
+         ],
+         sha256: inspectSkill(skillEntry().files).sha256,
+         powers: [],
+      });
+      expect(Object.hasOwn(out.skills[1], 'moduleId')).toBe(false);
+   });
+
+   it('refuses a skill whose name repeats an earlier one without case', () => {
+      const out = sanitizeSkills([
+         skillEntry({
+            moduleId: 'Mod',
+            name: 'Mod__guide',
+         }),
+         skillEntry({
+            moduleId: 'mod',
+            name: 'mod__guide',
+         }),
+      ], (l) => lines.push(l));
+      expect(out.skills.map((s) => s.name)).toEqual(['Mod__guide']);
+      expect(out.refused).toBe(1);
+      expect(lines).toEqual(['Wiretap sidecar | registry refused skill "mod__guide": duplicate name in this registry '
+         + '(skill names are compared without case)']);
+   });
+
+   it('carries the powers and the hash of the files as the client sent them', () => {
+      /** @type {{ path: string, text: string }[]} A SKILL.md that pre-approves a tool. */
+      const files = [
+         {
+            path: 'SKILL.md',
+            text: '---\nname: risky\ndescription: d\nallowed-tools: Read\n---\nB\n',
+         },
+      ];
+      const [risky] = sanitizeSkills([
+         skillEntry({
+            name: 'my-mod__risky',
+            files,
+         }),
+      ], (l) => lines.push(l)).skills;
+      expect(risky.powers).toEqual(inspectSkill(files).powers);
+      expect(risky.powers.map((p) => p.kind)).toEqual(['allowed-tools']);
+      expect(risky.sha256).toBe(inspectSkill(files).sha256);
+      expect(risky.sha256).not.toBe(inspectSkill(risky.files).sha256);
+   });
+
+   it('refuses hostile entries one by one, logs each, and never throws', () => {
+      /** @type {object} An entry whose name getter throws. */
+      const hostile = {
+         get name() {
+            throw new Error('boom');
+         },
+      };
+      const out = sanitizeSkills([
+         null,
+         7,
+         hostile,
+         skillEntry({
+            files: [
+               {
+                  path: '../x.md',
+                  text: 'x',
+               },
+            ],
+         }),
+         skillEntry(),
+      ], (l) => lines.push(l));
+      expect(out.skills.map((s) => s.name)).toEqual(['my-mod__guide']);
+      expect(out.refused).toBe(4);
+      expect(lines[0]).toBe('Wiretap sidecar | registry refused skill "#0": a skill entry must be an object '
+         + '{ moduleId?, name, files }');
+      expect(lines[2]).toBe('Wiretap sidecar | registry refused skill "#2": the skill entry is unreadable');
+   });
+});

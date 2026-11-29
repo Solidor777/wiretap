@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { initFoundryBridge, bridgeState } from '~/bridge/foundryBridge.js';
+import { holdRegistryPushes, initFoundryBridge, bridgeState } from '~/bridge/foundryBridge.js';
 import {
    BRIDGE_IDENTIFY,
    BRIDGE_INVOKE,
@@ -12,7 +12,10 @@ import {
 } from '$shared/protocol.js';
 import { SCRIPT_API_VERSION, parseRegistryPayload } from '$shared/scripts.js';
 import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js';
-import { script } from './scriptFixtures.js';
+import { createPluginApi } from '~/bridge/pluginApi.js';
+import { registerShippedSkills } from '~/bridge/shippedSkills.js';
+import { createSkillRegistry } from '~/bridge/skillRegistry.js';
+import { script, skillEntry, skillText } from './scriptFixtures.js';
 
 /**
  * Build a controllable fake Socket.IO socket that records emits and their ack callbacks.
@@ -45,15 +48,21 @@ function makeFakeSocket(connected) {
 /** @type {ReturnType<typeof createScriptRegistry>} The registry the bridge serves in a test. */
 let registry;
 
+/** @type {ReturnType<typeof createSkillRegistry>} The skill registry the bridge pushes in a test. */
+let skills;
+
 /**
- * Wire the bridge onto a fake socket with the test registry.
+ * Wire the bridge onto a fake socket with the test script and skill registries.
  * @param {object} socket - The fake socket.
  * @returns {void}
  */
 function wire(socket) {
    initFoundryBridge(
       { onSocket: (listener) => listener(socket) },
-      { scripts: registry },
+      {
+         scripts: registry,
+         skills,
+      },
    );
 }
 
@@ -74,6 +83,7 @@ beforeEach(() => {
    stored = {};
    bridgeState.identified = false;
    registry = createScriptRegistry({ log: () => {} });
+   skills = createSkillRegistry({ log: () => {} });
    globalThis.game = {
       user: {
          id: 'u1',
@@ -99,7 +109,7 @@ afterEach(() => {
 });
 
 describe('bridge:registry push', () => {
-   it('sends the registry after an ok identify ack, as { apiVersion, scripts } with an ack callback', () => {
+   it('sends the registry after an ok identify ack, as { apiVersion, scripts, skills } with an ack callback', () => {
       registry.register(script('alpha'), async () => 'a');
       registry.register(script('beta', { mutates: true }), async () => 'b');
       const socket = makeFakeSocket(true);
@@ -114,6 +124,7 @@ describe('bridge:registry push', () => {
             script('alpha'),
             script('beta', { mutates: true }),
          ],
+         skills: [],
       });
       expect(typeof sent.ack).toBe('function');
       expect(parseRegistryPayload(sent.payload).ok).toBe(true);
@@ -134,6 +145,7 @@ describe('bridge:registry push', () => {
       expect(socket.registries[0].payload).toEqual({
          apiVersion: SCRIPT_API_VERSION,
          scripts: [],
+         skills: [],
       });
    });
 
@@ -289,6 +301,7 @@ describe('bridge:registry push', () => {
       expect(socket.registries[0].payload).toEqual({
          apiVersion: SCRIPT_API_VERSION,
          scripts: [script('alpha')],
+         skills: [],
       });
    });
 
@@ -362,6 +375,29 @@ describe('bridge:registry push', () => {
       expect(log.mock.calls.flat().join('\n')).toContain('left out plugin tool "mod-b__tool"');
    });
 
+   it('sends the full list again when a skill registers while identified', async () => {
+      const socket = makeFakeSocket(true);
+      wire(socket);
+      acceptIdentify(socket);
+      expect(skills.register(skillEntry(), 'plugin').ok).toBe(true);
+      expect(socket.registries).toHaveLength(1);
+      await Promise.resolve();
+      expect(socket.registries).toHaveLength(2);
+      expect(socket.registries[1].payload.skills).toEqual([skillEntry()]);
+   });
+
+   it('sends one registry for a script and a skill registered in the same task', async () => {
+      const socket = makeFakeSocket(true);
+      wire(socket);
+      acceptIdentify(socket);
+      registry.register(script('alpha'), async () => 'a');
+      expect(skills.register(skillEntry(), 'plugin').ok).toBe(true);
+      await Promise.resolve();
+      expect(socket.registries).toHaveLength(2);
+      expect(socket.registries[1].payload.scripts.map((definition) => definition.name)).toEqual(['alpha']);
+      expect(socket.registries[1].payload.skills.map((entry) => entry.name)).toEqual(['my-mod__guide']);
+   });
+
    it('pushes a change once per wiring when the bridge is wired twice', async () => {
       const socket = makeFakeSocket(true);
       wire(socket);
@@ -371,6 +407,124 @@ describe('bridge:registry push', () => {
       registry.register(script('alpha'), async () => 'a');
       await Promise.resolve();
       expect(socket.registries.length - before).toBe(1);
+   });
+});
+
+describe('bridge:registry pushes held for the registerTools hook', () => {
+   /**
+    * Build a file reader that answers each read in its own timer callback, the way the Foundry server's replies
+    * arrive one by one: each `SKILL.md` is read as a skill named by its folder.
+    * @returns {(path: string) => Promise<string>} Resolves a path's `SKILL.md` text after a delay one step longer than
+    * the last read's.
+    */
+   function separateReplyReader() {
+      /** @type {number} The delay of the next read in milliseconds, so the reads resolve one after another. */
+      let delay = 0;
+      return (path) => {
+         delay += 1;
+         /** @type {string} The skill folder's name. */
+         const name = /([^/]+)\/SKILL\.md$/.exec(path)[1];
+         return new Promise((resolve) => {
+            setTimeout(() => resolve(skillText(name)), delay);
+         });
+      };
+   }
+
+   /**
+    * Run the GM ready sequence on a connected fake socket: register a shipped script, start reading the shipped
+    * skill, wire the bridge, hold the pushes, register one plugin tool and two plugin skills as a hook would, answer
+    * the identify, and release the hold once the shipped skill and the hook's registrations have settled.
+    * @param {object} socket - The fake socket.
+    * @returns {Promise<void>} Resolves once the hold is released.
+    */
+   async function reloadSequence(socket) {
+      /** @type {(path: string) => Promise<string>} The reader of the shipped and plugin skill files. */
+      const readText = separateReplyReader();
+      const api = createPluginApi({
+         registry,
+         skills,
+         isModuleActive: () => true,
+         isGM: () => true,
+         readText,
+      });
+      registry.register(script('alpha'), async () => 'a');
+      /** @type {Promise<unknown>} The shipped skill's registration. */
+      const shipped = registerShippedSkills({
+         skills,
+         readText,
+      });
+      wire(socket);
+      /** @type {() => void} Ends the hold. */
+      const release = holdRegistryPushes();
+      // The hold is shared module state: a failure inside it must still end it, or the next test's pushes stay held.
+      try {
+         expect(
+            api.registerTool({
+               ...script('tool'),
+               moduleId: 'my-mod',
+               handler: async () => 't',
+            }).ok,
+         ).toBe(true);
+         void api.registerSkill({
+            moduleId: 'my-mod',
+            name: 'guide',
+            files: ['skills/guide/SKILL.md'],
+         });
+         void api.registerSkill({
+            moduleId: 'my-mod',
+            name: 'second',
+            files: ['skills/second/SKILL.md'],
+         });
+         acceptIdentify(socket);
+         await Promise.allSettled([
+            shipped,
+            skills.settled(),
+         ]);
+      } finally {
+         release();
+      }
+   }
+
+   it('sends one push carrying every tool and skill after a reload', async () => {
+      const socket = makeFakeSocket(true);
+      await reloadSequence(socket);
+      await Promise.resolve();
+      expect(socket.registries).toHaveLength(1);
+      expect(socket.registries[0].payload.scripts.map((definition) => definition.name)).toEqual([
+         'alpha',
+         'my-mod__tool',
+      ]);
+      expect(socket.registries[0].payload.skills.map((entry) => entry.name)).toEqual([
+         'wiretap',
+         'my-mod__guide',
+         'my-mod__second',
+      ]);
+   });
+
+   it('sends nothing on release when no identified endpoint wanted a push, and the identify ack pushes', () => {
+      const socket = makeFakeSocket(true);
+      wire(socket);
+      /** @type {() => void} Ends the hold. */
+      const release = holdRegistryPushes();
+      try {
+         registry.register(script('alpha'), async () => 'a');
+      } finally {
+         release();
+      }
+      expect(socket.registries).toHaveLength(0);
+      acceptIdentify(socket);
+      expect(socket.registries).toHaveLength(1);
+   });
+
+   it('pushes a registration made after the release on its own', async () => {
+      const socket = makeFakeSocket(true);
+      await reloadSequence(socket);
+      await Promise.resolve();
+      registry.register(script('later'), async () => 'l');
+      expect(socket.registries).toHaveLength(1);
+      await Promise.resolve();
+      expect(socket.registries).toHaveLength(2);
+      expect(socket.registries[1].payload.scripts.map((definition) => definition.name)).toContain('later');
    });
 });
 
@@ -399,6 +553,22 @@ describe('bridge:registry ack', () => {
       const logged = console.warn.mock.calls.flat().join(' ');
       expect(logged).toContain('refused 1');
       expect(logged).toContain('accepted 0');
+   });
+
+   it('logs the script and skill counts when the sidecar refused a skill', () => {
+      answerRegistry({
+         ok: true,
+         accepted: 2,
+         refused: 0,
+         skillsAccepted: 1,
+         skillsRefused: 1,
+      });
+      expect(console.warn.mock.calls).toEqual([
+         [
+            'Wiretap | bridge registry: the sidecar accepted 2 and refused 0 scripts, accepted 1 and refused 1 '
+               + 'skills; the sidecar log gives the reasons.',
+         ],
+      ]);
    });
 
    it('logs the code and message of a failed registry', () => {

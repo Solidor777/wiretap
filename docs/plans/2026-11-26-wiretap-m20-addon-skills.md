@@ -2228,11 +2228,15 @@ code to the skills.
   active module's browser code runs with GM authority: it can write the decisions setting, and it can also connect to
   the sidecar itself and push entries, including a replacement for the shipped `wiretap` skill's text; the terminal
   agent can write to the skill folder within its normal edit permissions, and edits there load live until the next
-  sync rewrites the folder (Task 1 check (e), when it was run, records whether such an edit asks for permission).
+  sync rewrites the folder; in the measured session such an edit was made with no permission prompt (Task 1 check (e)),
+  so a misled agent can plant a skill, hooks included, that skips the review until the next sync. Owner ruling: state
+  this limit in the README; a folder watcher that restores the folder is an optional later feature (Step 5 logs it in
+  `docs/TODO.md`).
 - [ ] **Step 4: `docs/README.md`.** Add the experiments file `2026-11-26-m20-add-dir-results.md` to the
   `experiments/` row.
 - [ ] **Step 5: `docs/TODO.md`, `docs/OPEN_BUGS.md`, `docs/POST_WORK_FINDINGS.md`.** Remove TODO items M20 completed
-  (search for `M20`, `sidecar plugin` and `guide`); add every deferral a task reported; log every bug found to
+  (search for `M20`, `sidecar plugin` and `guide`); add every deferral a task reported, and the owner's optional later
+  feature: a sidecar watcher that restores the skill folder when anything but Wiretap changes it; log every bug found to
   `OPEN_BUGS.md` (project rule: every bug there is fixed before the next milestone starts, or raised with the owner);
   log anomalies to `POST_WORK_FINDINGS.md`.
 - [ ] **Step 6: New skill `wiretap-addon-skills`** (project growth rule: the change adds a subsystem). Frontmatter

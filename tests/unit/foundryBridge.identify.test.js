@@ -84,7 +84,10 @@ describe('bridge identify', () => {
          kind: 'human',
          dom: true,
          gateState: closedGateState(),
-         settings: { backupFolder: '' },
+         settings: {
+            backupFolder: '',
+            skillDecisions: [],
+         },
       });
       expect(typeof socket.identifies[0].ack).toBe('function');
    });
@@ -98,7 +101,10 @@ describe('bridge identify', () => {
       };
       const socket = makeFakeSocket(true);
       wire(socket);
-      expect(socket.identifies[0].payload.settings).toEqual({ backupFolder: 'C:\\x' });
+      expect(socket.identifies[0].payload.settings).toEqual({
+         backupFolder: 'C:\\x',
+         skillDecisions: [],
+      });
    });
 
    it('identifies immediately when the socket is already connected', () => {

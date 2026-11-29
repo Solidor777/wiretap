@@ -222,11 +222,14 @@ Wiretap skills reference the MCP tools to point agents to them.
   pointer to the skill and the tool families.
 - **Not used by default:** `_meta["anthropic/alwaysLoad"]` (READ docs) would load a tool's schema upfront; it trades
   ≈150–195 tokens always against one ToolSearch round trip when needed.
-- **Delivery of the user-facing skill:** the repo directory `skills/wiretap/` plus README install instructions. A test
-  checks that every tool name a shipped skill mentions exists.
-- **Plugin tools (M7):** a plugin tool must work from its name and description alone; a plugin may also ship an
-  optional guide skill folder that names its tools as `mcp__wiretap__<moduleId>__<tool>`, installed by the user like
-  `skills/wiretap`. The README author guide covers both, descriptions first; Wiretap delivers no guide text itself.
+- **Delivery of the user-facing skill:** automatic (M20). `skills/wiretap/` travels as the shipped skill `wiretap`: a
+  `claude` that Wiretap's terminal launches gets it as a file through `--add-dir`, and every MCP agent can read it with
+  `read_skill`. The README's manual copy is only for a `claude` Wiretap does not launch. A test checks that every tool
+  name a shipped skill mentions exists.
+- **Plugin tools and add-on guide skills (M7, M20):** a plugin tool must work from its name and description alone; a
+  module may also register guide skills with `api.registerSkill` that name its tools as
+  `mcp__wiretap__<moduleId>__<tool>`. Wiretap delivers them automatically, the same two ways as its own skill, behind
+  `allowedPluginModules` and the held-skill rule (§4.6). The README author guide covers both, descriptions first.
 
 ### 2.8 Path-scoped reads and writes (D26)
 
@@ -297,6 +300,7 @@ Budgets are the result cap in serialized bytes. "Replaces" counts the calls a ge
 | `screenshot(uuid, selector?, maxSide=800)` | PNG, explicit last resort; default ≤ 800×600; the result enforcer logs a warning line past 1280 px longest side | dom + runner | 1 image | — | — |
 | `roll(formula, toChat=false)` | `{total, formula, dice}` | api | 512 B | — | — |
 | `read_handle(handle, paths? , offset?, length?)` | Slice a stored result (§2.8 grammar) | none | hard cap | — | — |
+| `read_skill(name?, file?)` | List the guide skills the GM allows (Wiretap's and add-on modules'), or read one's `SKILL.md` or another of its files | none | hard cap | — | a manual skill install |
 | `inspect_sheet(uuid, selectors[])` | Composite: open, measure k selectors plus a layout summary, close | dom | 2 KB | — | 2 + k |
 | `save_script(...)` / `disable_script(name)` | §2.5, only if D21 builds it | none | 256 B | `allowAgentScripts` | — |
 
@@ -316,8 +320,8 @@ entries of the same registry with the budgets of §2.6.
 | D6 | Trust: loopback unauthenticated (same machine is trusted). External access is an opt-in bind that requires a bearer token on `/mcp` and a token on socket identify, plus TLS/reverse-proxy guidance. Reopens the loopback-only rule when enabled | DECIDED |
 | D7 | Acting user: optional advisory `actAs` pre-check (`testUserPermission` / `canUserModify`); the write runs as the endpoint user | DECIDED |
 | D8 | Every risky operation has a GM-only world setting (a gate), default OFF; gate settings can never be changed by any skill. Risky = irreversible, overwriting, arbitrary code, privilege or ownership escalation, file removal, external exposure or data at rest (rule in §4.6) | DECIDED |
-| D9 | Plugin handlers run client-side by default. Opt-in sidecar plugins (Node handlers) are allowed per plugin id behind the `allowSidecarPlugins` gate (D31) | DECIDED |
-| D10 | Plugin surface: `Hooks.callAll('wiretap.registerTools', api)` + `api.registerTool`, integer `apiVersion`, tool names `<moduleId>__<tool>`, no dots; one registration call, with no separate skill or script call | DECIDED |
+| D9 | Plugin handlers run client-side only, in the GM's browser; no Node plugin code runs in the sidecar. An add-on module ships its tools as browser code and its skills as text files | DECIDED |
+| D10 | Plugin surface: `Hooks.callAll('wiretap.registerTools', api)`, integer `apiVersion`, names `<moduleId>__<name>`, no dots; `api.registerTool` for tools and `api.registerSkill` for guide skills (M20) | DECIDED |
 | D11 | MCP transport moves to stateful Streamable HTTP sessions with `notifications/tools/list_changed`; no sampling | DECIDED |
 | D12 | Deletion: the ban is on deleting **files**. Foundry documents may be created, updated and deleted through Foundry document calls | DECIDED |
 | D12a | Deletion is risky and gated: `delete_documents` needs `allowDelete` (default OFF); `User` deletion additionally needs `allowUserWrites`, `Setting` deletion `allowSettingWrites`; `dryRun` previews; Claude Code `ask` rules remain a second layer (README shows `"ask": ["mcp__wiretap__delete_documents"]`); compendium **pack** deletion is D30 | DECIDED |
@@ -339,7 +343,7 @@ entries of the same registry with the budgets of §2.6.
 | D28 | Screenshot default expressed as pixel area (≤ 480,000 px, the 800×600 area, aspect kept) instead of an 800×600 box ( in §2.6) | DECIDED |
 | D29 | No undo history (M17 is not built; it is logged in `docs/TODO.md`). Write previews (`dryRun`), the default-closed `allowDelete` and `allowReplace` gates, Claude Code `ask` rules and Foundry's world backups cover the risk; the gap is ordinary updates, which are ungated. An undo would need a pre-write copy of every touched document, turn boundaries the MCP connection does not carry, drift checks, and still could not reverse macros, chat messages or system side effects | DROPPED |
 | D30 | Compendium pack tools `create_pack` and `delete_pack` for any unlocked world pack, behind `allowCompendiumWrites` (creation) and `allowPackDeletion` (deletion), with `dryRun`; `delete_pack` carries `_meta["anthropic/requiresUserInteraction"]: true` so Claude Code prompts on every call at every permission level; the Foundry server, not Wiretap code, removes pack files (M18) | DECIDED |
-| D31 | Node-side plugin handlers run in the sidecar only for plugin ids the GM enables behind `allowSidecarPlugins` (default OFF); they reach Foundry only through the same scripts, gates and validation as client plugins (M20) | DECIDED |
+| D31 | Add-on skills reach agents as files in the folder a terminal-launched `claude` receives with `--add-dir`, and through the sidecar tool `read_skill`, behind `allowedPluginModules`; a risky skill (one that can run commands, §4.6) reaches them only once the GM allows its exact version (M20) | DECIDED |
 | D32 | Handle persistence is opt-in (`persistHandles`, default OFF): a protected file under `.wiretap/`, overwrite-only, with the same size and idle bounds; the at-rest protection is specified at the M19 start (M19) | DECIDED |
 | D33 | Document backups instead of undo: `backup_documents`, `list_backups`, `restore_backup`, `delete_backup`; the GM client exports and applies, the sidecar writes JSON Lines files to `<module root>/.wiretap/backups/` (changeable by the `backupFolder` world setting) or any folder the call names behind `allowBackupAnyFolder`; new files only; the user-facing skill tells the agent to make or offer a backup before bulk or risky changes. Design: [`specs/2026-11-21-wiretap-backups-design.md`](specs/2026-11-21-wiretap-backups-design.md) (M21) | DECIDED |
 | D34 | Wiretap code removes a file only by moving it to the recycle bin through the `trash` npm package; no permanent-delete API appears in product code or tests | DECIDED |
@@ -444,7 +448,8 @@ A mismatched `protocolVersion` is refused, not translated (no-backwards-compatib
 
 ### 4.6 Risk gates (D8)
 
-World-scope settings, `restricted: true` (GM only), `config: true`, all default `false`:
+World-scope settings, `restricted: true` (GM only), `config: true`, default off (`false`, or an empty list), except
+`skillDecisions`, which is `config: false` (hidden from the settings window) and empty by default:
 
 | Gate | Unlocks | Notes |
 |---|---|---|
@@ -460,11 +465,11 @@ World-scope settings, `restricted: true` (GM only), `config: true`, all default 
 | `allowCompendiumWrites` | Writes into compendium packs | Escalation-capable |
 | `allowModuleConfigWrites` | `core.moduleConfiguration` | Escalation-capable |
 | `allowedPluginModules` | Plugin tools per module id | Default: none enabled |
-| `allowSidecarPlugins` | Sidecar (Node) handlers of plugins the GM enables by id | Arbitrary Node code outside the browser; default OFF; see the known limit below |
+| `skillDecisions` | A risky add-on skill (shell-command line, `allowed-tools`, `hooks`, or YAML that can hide them), per skill and exact version | `config: false`, written by Review add-on skills; judged by the sidecar, not by `requireGate` |
 | `allowAgentScripts` |, `disable_script`, running agent-saved scripts | Only with D21 option (b); arbitrary-code caveat |
 
 
-**Risky-operation rule (D8).** Any tool, option or capability that is irreversible, overwrites data, runs arbitrary code, escalates privilege or ownership, removes files, exposes the sidecar externally or stores world data at rest has a world-scope `restricted` setting, default OFF, with a label and hint in `lang/en.json`, enforced on the executing client by `requireGate`. A milestone that adds such an operation adds its gate in the same milestone, and a test fails when a mutating script of a risky class declares no gate. Operations that only read, or write ordinary document data that a later `update_documents` can restore, need no gate.
+**Risky-operation rule (D8).** Any tool, option or capability that is irreversible, overwrites data, runs arbitrary code, escalates privilege or ownership, removes files, exposes the sidecar externally or stores world data at rest has a world-scope `restricted` setting, default OFF, with a label and hint in `lang/en.json`, enforced on the executing client by `requireGate`. A milestone that adds such an operation adds its gate in the same milestone, and a test fails when a mutating script of a risky class declares no gate. Operations that only read, or write ordinary document data that a later `update_documents` can restore, need no gate. A capability that runs outside the browser, as a delivered skill's shell lines, `allowed-tools` and `hooks` do, is held by the sidecar until the GM allows that exact version, because no Foundry client runs it.
 
 **Hard rule.** No skill can change a gate. Enforcement:
 
@@ -475,8 +480,10 @@ World-scope settings, `restricted: true` (GM only), `config: true`, all default 
 3. Tests assert each path refuses `wiretap.*`.
 
 **Known limit (INFERRED, stated in the UI hint).** Any arbitrary-code capability (`allowMacroExecution`,
-`allowAgentScripts`, `allowSidecarPlugins`, any enabled plugin module) can call `game.settings.set` directly. When a GM enables one, the
-guarantee is reduced to "no tool of Wiretap's own can change a gate".
+`allowAgentScripts`, any enabled plugin module) can call `game.settings.set` directly. When a GM enables one, the
+guarantee is reduced to "no tool of Wiretap's own can change a gate". Any active module's browser code runs with GM
+authority and can write `skillDecisions` as it can any setting, so the skill review guards against skill text, not
+against a module's own code.
 
 ### 4.7 Trust boundaries
 
@@ -740,8 +747,8 @@ modules' tools the agent sees. Design:
 - No limits on the GM's choices (design section of that name): per-call and setup limits become best-practice sizes
   with one warning line past them, protections stay, reply budgets stay, and every silent cut gets a notice.
 
-**Out:** Node-side plugin handlers (D9, M20); an unregister call; a Wiretap tool or MCP resource that serves a plugin's
-guide text; proof of which module is calling. **Tests:**
+**Out:** Node-side plugin handlers (D9: none are planned); an unregister call; a Wiretap tool that serves a plugin's
+guide text (M20, `read_skill`); an MCP resource for it; proof of which module is calling. **Tests:**
 
 - Unit: the plugin route of the shared validator (each best practice warns for a plugin and refuses for a shipped tool;
   each needed-to-work rule refuses both); the name builder; `apiVersion`; collision; the active-module check; the gate;
@@ -899,19 +906,51 @@ external mode exposes the sidecar, not Foundry; Foundry's exposure is the GM's o
 handle readable by its owner only). **Acceptance:** behaviour is unchanged with the setting OFF. **Context budget:**
 unchanged (handles ≤ 256 B). **Risks:** world data at rest; documented in the README.
 
-### M20 — Sidecar plugins
+### M20 — Add-on skills
 
-**Goal:** D31. **Depends on:** M7, M2. **In:**
+**Goal:** D9, D10, D31: a Foundry module that requires Wiretap ships guide skills (Claude Code skill folders) beside its
+tools, registers them at startup, and every agent can read the ones the GM allows. Design:
+[`specs/2026-11-26-wiretap-m20-addon-skills-design.md`](specs/2026-11-26-wiretap-m20-addon-skills-design.md).
+**Depends on:** M7, M3. **In:**
 
-- A sidecar plugin directory; each plugin id is enabled by the GM through `allowSidecarPlugins` (a list, default empty).
-- Node handlers register scripts into the same registry (`requires: 'none'`, or calling `ctx.core.*` through the client
-  path); definitions obey the §2.6 budgets; names are `<pluginId>__<script>`.
-- Handlers never receive gate values; gated categories still pass the client write guard.
+- `api.registerSkill({ moduleId, name, files })` on the plugin API: a Promise that never rejects and resolves
+  `{ ok: true, name }` or `{ ok: false, reason }`. The registered name is `<moduleId>__<name>`; `files` are paths
+  relative to the module folder, `SKILL.md` first, all under its folder; the GM client reads them from the Foundry
+  server. The `SKILL.md` frontmatter needs one `name` and one one-line `description`.
+- The `skills` list in `bridge:registry` (`{ apiVersion, scripts, skills }`). The sidecar checks every skill again
+  (paths, frontmatter, names, sizes from `shared/skills.js`), because any local process can claim a GM endpoint.
+- The `allowedPluginModules` gate covers skills as it covers tools: a skill of a module the GM has not listed reaches
+  no agent, by file or by tool.
+- The skill folder `<module root>/.wiretap/skills-<mcpPort>/.claude/skills/`, kept equal to the allowed skills, and
+  `--add-dir` on a `claude` launched from Wiretap's terminal. The folder exists only in the sidecar's `full` mode with
+  an MCP port above 0 (owner ruling). A removed skill goes to the recycle bin (D34); a symbolic link is never followed.
+- `read_skill`, a sidecar tool in every MCP session: lists the allowed skills, or reads one's `SKILL.md` or another
+  file.
+- The shipped `wiretap` skill (`skills/wiretap/SKILL.md`) delivered the same way, never held.
+- Power detection: a skill whose `SKILL.md` holds a shell-command line, `allowed-tools`, `hooks`, or frontmatter YAML
+  that can hide them is risky, with one reason per kind. A risky skill is held until the GM allows that exact version
+  (a sha256 over its files) in `skillDecisions` (§4.6); Block keeps it held, and a changed skill is held again.
+- The review window "Review add-on skills" (a settings menu button, and a startup notice when a skill waits for a
+  choice), with Allow and Block per skill.
 
-**Tests:** unit (enablement, budget refusal, name rules); integration (a fixture plugin end to end, a disabled plugin
-absent); the §4.6 hard-rule test for the new gate. **Acceptance:** disabling a plugin removes its tools without
-restarting Foundry. **Context budget:** plugin definitions and results obey §2.6. **Risks:** arbitrary Node code (the
-known limit of §4.6); the gate hint says so.
+**Out:** Node handlers in the sidecar (D9); Claude Code "skills over MCP" (it can later replace the skill folder);
+an unregister call for skills; any change to how tools register; checks of `@` file references in a skill (owner
+ruling: a stated README limit). **Tests:**
+
+- Unit: the entry, path and frontmatter rules and their texts; power detection and the hash; the client and sidecar
+  registries; the push's leave-out order; the module and held-skill filters; the skill folder's sync, recycling and
+  link handling; the mirror; `read_skill`; the review rows, window, menu and notice; the `wiretap.skillDecisions`
+  write refusal.
+- Integration: a fake GM client's push reaches the folder and `read_skill`; a skill of a module not allowed, a refused
+  skill and a held skill reach neither until allowed; the folder keeps its skills while no GM endpoint has pushed.
+- e2e: the fixture module's two skills (one plain, one risky) on disk, through `read_skill` and through the review
+  window.
+
+**Acceptance:** an allowed add-on skill loads in a terminal-launched `claude` without a restart and is readable by any
+MCP agent; a risky skill reaches neither until the GM allows its exact version. **Context budget:** one more built-in
+tool definition (`read_skill`, within §2.6). **Risks:** a delivered skill is a local Claude Code skill and can act on
+the host → the held-skill rule and the README's stated limits; agent edits inside the skill folder load live until the
+next sync → a stated README limit, with a folder watcher as an optional later feature (`docs/TODO.md`).
 
 ### M12 — Live e2e matrix and documentation
 

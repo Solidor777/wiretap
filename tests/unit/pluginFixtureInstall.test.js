@@ -50,6 +50,9 @@ describe('installFixturePlugin', () => {
       expect(FIXTURE_FILES).toEqual([
          'module.json',
          'index.js',
+         'skills/guide/SKILL.md',
+         'skills/guide/references/note.md',
+         'skills/risky/SKILL.md',
       ]);
       for (const name of FIXTURE_FILES) {
          expect(fs.readFileSync(path.join(installed, name)).equals(fs.readFileSync(path.join(SOURCE_DIR, name))))

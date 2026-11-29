@@ -590,4 +590,84 @@ describe('trashFile and trashPath', () => {
       expect(error.message.endsWith('.')).toBe(true);
       expect(Buffer.byteLength(error.message.slice(prefix.length, -1))).toBeLessThanOrEqual(120);
    });
+
+   it('answers once the file is gone while the recycle bin has not answered yet', async () => {
+      /** @type {Fixture} A store over a fresh scratch root. */
+      const fixture = setup();
+      /** @type {ResolvedFolder} A named folder. */
+      const folder = namedFolder(fixture, 'named');
+      /** @type {string} A valid backup file. */
+      const filePath = await writeBackup(fixture.store, folder);
+      /** @type {(() => void) | undefined} Lets the slow recycle bin answer, after the store has. */
+      let finish;
+      /** @type {BackupStore} A store whose recycle bin moves the file at once and answers only when told. */
+      const store = createBackupStore({
+         root: fixture.root,
+         trash: async (paths) => {
+            await fixture.trash(paths);
+            await new Promise((resolve) => {
+               finish = resolve;
+            });
+         },
+      });
+      await store.trashFile(folder, path.basename(filePath));
+      expect(fs.existsSync(filePath)).toBe(false);
+      finish?.();
+   });
+
+   it('fails TRASH_FAILED when a slow recycle bin rejects while the file is still there', async () => {
+      /** @type {Fixture} A store over a fresh scratch root. */
+      const fixture = setup();
+      /** @type {ResolvedFolder} A named folder. */
+      const folder = namedFolder(fixture, 'named');
+      /** @type {string} A valid backup file. */
+      const filePath = await writeBackup(fixture.store, folder);
+      /** @type {string} The backup's file name. */
+      const name = path.basename(filePath);
+      /** @type {BackupStore} A store whose recycle bin rejects after several of the store's checks. */
+      const store = createBackupStore({
+         root: fixture.root,
+         trash: async () => {
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            throw new Error('no bin');
+         },
+      });
+      await expect(store.trashFile(folder, name)).rejects.toMatchObject({
+         code: 'TRASH_FAILED',
+         message: `Could not move ${name} to the recycle bin: no bin.`,
+      });
+      expect(fs.existsSync(filePath)).toBe(true);
+   });
+
+   it('logs a recycle bin failure that arrives after the file is gone and the call has answered', async () => {
+      /** @type {Fixture} A store over a fresh scratch root. */
+      const fixture = setup();
+      /** @type {ResolvedFolder} A named folder. */
+      const folder = namedFolder(fixture, 'named');
+      /** @type {string} A valid backup file. */
+      const filePath = await writeBackup(fixture.store, folder);
+      /** @type {string} The backup's file name. */
+      const name = path.basename(filePath);
+      /** @type {((error: Error) => void) | undefined} Makes the slow recycle bin fail after the store answered. */
+      let fail;
+      /** @type {string[]} The sidecar log lines. */
+      const lines = [];
+      /** @type {BackupStore} A store whose recycle bin moves the file at once and fails only when told. */
+      const store = createBackupStore({
+         root: fixture.root,
+         log: (line) => lines.push(line),
+         trash: async (paths) => {
+            await fixture.trash(paths);
+            await new Promise((resolve, reject) => {
+               fail = reject;
+            });
+         },
+      });
+      await store.trashFile(folder, name);
+      expect(lines).toEqual([]);
+      fail?.(new Error('late failure'));
+      await expect.poll(() => lines).toEqual([
+         `Wiretap sidecar | ${name} left its folder, then the recycle bin reported: late failure`,
+      ]);
+   });
 });
