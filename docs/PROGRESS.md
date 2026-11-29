@@ -850,9 +850,11 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
   13. The e2e gate sidecar passes a new scratch store root per launch.
 - Controller rulings during the build: an enabled entry carrying `handleArgs` or `requiresUserInteraction` is left
   unlisted with one log line; a save over a store file that changed on disk is refused (two stores on one module root
-  never erase each other's entries); the full-mode e2e sidecar may read the real store read-only, and no test saves
-  into it; a run-time engine message of saved code passes through as for any script, since it can name an identifier of
-  the code but never returns the stored code.
+  never erase each other's entries); the full-mode e2e sidecar runs on a scratch store like the gate sidecar (owner
+  decision after the build: `startSidecar` runs `tests/e2e/fullSidecar.mjs`, the shipping entry's composition with a
+  `scratchRoot` store root, and `tests/unit/e2eSidecarStore.test.js` fails on a launcher without one); a run-time
+  engine message of saved code passes through as for any script, since it can name an identifier of the code but never
+  returns the stored code.
 - Definition sizes (MEASURED, `npx tsx tests/measure/measureContext.mjs`): `save_script` lists 795 B (description 154
   characters), `disable_script` 396 B (description 126 characters); the save ack fixture 52 B and the disable ack 53 B
   (budget 256 B); 24 tools, 12,593 B of definitions.
