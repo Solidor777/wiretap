@@ -91,7 +91,7 @@ async function setAgentGate(page, value) {
 test.describe('wiretap agent-saved scripts', () => {
    test.beforeEach(async ({ page }) => {
       await login(page);
-      // A run that died mid-test left its prior values and documents recorded; restore them first.
+      // A run that died mid-test may have left its prior values and documents recorded; restore them first.
       await restoreGateSettings(page);
       await teardownRecorded(page);
       await recordGateSettings(page);
@@ -118,10 +118,12 @@ test.describe('wiretap agent-saved scripts', () => {
       const refused = await callText('save_script', SAVE);
       expect(refused.isError).toBe(true);
       expect(refused.text.startsWith('GATE_DENIED: '), refused.text).toBe(true);
+      expect(refused.text).not.toContain(SAVE.code);
 
       await setAgentGate(page, true);
       /** @type {{ _meta?: object } | undefined} The listed `save_script` definition. */
       const listedSave = (await client.listTools()).tools.find((tool) => tool.name === 'save_script');
+      expect(listedSave).toBeDefined();
       expect(listedSave._meta).toEqual({ 'anthropic/requiresUserInteraction': true });
       /** @type {{ isError: boolean, text: string }} The save made while the gate is on. */
       const saved = await callText('save_script', SAVE);
@@ -147,6 +149,7 @@ test.describe('wiretap agent-saved scripts', () => {
       const blocked = await callText('agent__e2e_echo', { text: 'hello' });
       expect(blocked.isError).toBe(true);
       expect(blocked.text.startsWith('GATE_DENIED: '), blocked.text).toBe(true);
+      expect(blocked.text).not.toContain(SAVE.code);
 
       /** @type {{ isError: boolean, text: string }} The disable made while the gate is off. */
       const disabled = await callText('disable_script', { name: 'e2e_echo' });
