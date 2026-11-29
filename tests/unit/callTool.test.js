@@ -484,8 +484,8 @@ describe('callTool: timeout', () => {
    /**
     * Start a call and record when it settles.
     * @param {object} params - The op params.
-    * @returns {{ settled: () => Error | null | undefined }} Reads the call's rejection (null when it resolved, undefined
-    * while it is pending).
+    * @returns {{ settled: () => Error | null | undefined }} Reads the call's rejection (null when it resolved,
+    * undefined while it is pending).
     */
    function track(params) {
       /** @type {Error | null | undefined} The call's outcome once it settles. */

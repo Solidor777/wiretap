@@ -1,6 +1,8 @@
 # M16 Agent-saved scripts: design
 
-Status: design for the owner's approval. Source requirement: `docs/PLAN.md` M16 and section 2.5 (D21 option (b)).
+Status: approved by the owner 2026-11-29; built in M16 (see docs/PROGRESS.md).
+
+Source requirement: `docs/PLAN.md` M16 and section 2.5 (D21 option (b)).
 
 ## Intent
 
