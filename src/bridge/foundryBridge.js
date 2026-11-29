@@ -8,6 +8,7 @@ import {
    OP_BACKUP_RESTORE,
    OP_CALL_TOOL,
    OP_FAILED,
+   OP_RUN_AGENT_SCRIPT,
    PROTOCOL_MISMATCH,
    PROTOCOL_VERSION,
 } from '$shared/protocol.js';
@@ -19,6 +20,7 @@ import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
 import { isBridgeSettingKey, readBridgeSettings, SETTING_HOOKS } from '~/bridge/bridgeSettings.js';
 import { gateNameFromSettingKey, readGateState } from '~/bridge/gates.js';
 import { createPieceChannel } from '~/bridge/pieces.js';
+import { createRunAgentScript } from '~/bridge/scripts/agentScript.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { ERROR_MESSAGE_MAX_BYTES } from '~/bridge/scripts/core.js';
 import { ScriptError, scriptRegistry } from '~/bridge/scripts/registry.js';
@@ -179,8 +181,8 @@ function replyInvoke(ack, value) {
  * settings) on each connect (acked by the sidecar), send the script and skill registry after each ok identify ack and,
  * once per task, whenever either changes (one push at the release while `holdRegistryPushes` holds them), push a
  * fresh gate snapshot and bridge settings when a gate or bridge setting changes, track the identified state, answer
- * BRIDGE_INVOKE requests by dispatching through the op table with the socket's piece channel, and ack BRIDGE_PING
- * liveness probes with `{ ok: true }`.
+ * BRIDGE_INVOKE requests by dispatching through the op table (`callTool`, `runAgentScript`, `backupExport` and
+ * `backupRestore`) with the socket's piece channel, and ack BRIDGE_PING liveness probes with `{ ok: true }`.
  * Reuses the single socket owned by the TerminalConnection (no second connection is opened).
  * @param {import('~/bridge/TerminalConnection.svelte.js').TerminalConnection} connection - The shared connection.
  * @param {object} [options] - Wiring options.
@@ -192,13 +194,27 @@ function replyInvoke(ack, value) {
  */
 export function initFoundryBridge(connection, { scripts = scriptRegistry, skills = skillRegistry } = {}) {
    /**
+    * The running count the `callTool` and `runAgentScript` ops share, so `SCRIPT_CONCURRENCY_MAX` counts both.
+    * @type {import('~/bridge/scripts/callTool.js').CallSlots}
+    */
+   const slots = { running: 0 };
+   /**
     * Op-name to handler table; new core ops add one entry. Each handler gets the request params and the invocation's
     * requestId and piece channel.
     * @type {Record<string, (params: unknown, invocation: import('~/bridge/pieces.js').OpInvocation) =>
     * Promise<unknown>>}
     */
    const opHandlers = {
-      [OP_CALL_TOOL]: createCallTool({ registry: scripts }),
+      // Runs a script of the registry.
+      [OP_CALL_TOOL]: createCallTool({
+         registry: scripts,
+         slots,
+      }),
+      // Runs an agent-saved script whose code and definition arrive with the call.
+      [OP_RUN_AGENT_SCRIPT]: createRunAgentScript({
+         log: scripts.log,
+         slots,
+      }),
       // Exports the selected documents and streams the backup lines to the sidecar as backup pieces.
       [OP_BACKUP_EXPORT]: exportBackup,
       // Reads the backup file from the sidecar as restore pieces and writes the chosen documents back.
