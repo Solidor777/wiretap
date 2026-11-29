@@ -618,8 +618,8 @@ describe('createAgentScriptStore', () => {
       expect(high.save(input())).toEqual({
          ok: false,
          code: 'AGENT_SCRIPT_INVALID',
-         message: 'agent__double already has version 999999999, the highest a saved script may have; save it under '
-            + 'another name.',
+         message: 'agent__double already has version 999999999; a saved script\'s version may be at most 999999999; '
+            + 'save it under another name.',
       });
       expect(high.save(input({ name: 'agent__near' }))).toEqual({
          ok: true,
@@ -627,6 +627,22 @@ describe('createAgentScriptStore', () => {
          version: 999_999_999,
       });
       expect(high.save(input({ name: 'agent__other' })).ok).toBe(true);
+   });
+
+   it('names the stored version when a hand-edited entry holds a version above 999,999,999', () => {
+      writeFile(root, formatAgentScriptsFile({
+         version: 1,
+         entries: [entryOf(input(), 1_500_000_000, false)],
+      }));
+      /** @type {AgentScriptStore} The store over the file with a version past the bound. */
+      const high = createAgentScriptStore(options);
+      expect(high.usable()).toBe(true);
+      expect(high.save(input())).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPT_INVALID',
+         message: 'agent__double already has version 1500000000; a saved script\'s version may be at most 999999999; '
+            + 'save it under another name.',
+      });
    });
 
    it('keeps every refusal within 256 bytes and never quotes the code', () => {
