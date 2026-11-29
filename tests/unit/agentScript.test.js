@@ -115,7 +115,14 @@ describe('runAgentScript', () => {
 
    it('refuses every call while allowAgentScripts is off in this client, before anything else is checked', async () => {
       stored.allowAgentScripts = false;
-      const error = await failure(run(params({ sha256: '0'.repeat(64) })));
+      /** @type {Record<string, unknown>} A request that fails the hash, compile, definition and argument checks. */
+      const request = params({
+         code: 'return 1 +;',
+         sha256: '0'.repeat(64),
+         definition: script('agent__double', { requires: 'none' }),
+         args: { n: 'two' },
+      });
+      const error = await failure(run(request));
       expect(error).toBeInstanceOf(ScriptError);
       expect(error.code).toBe(GATE_DENIED);
       expect(error.message).toBe(gateDenial(closedGateState(), 'allowAgentScripts').message);
@@ -246,12 +253,16 @@ describe('runAgentScript', () => {
    it('never puts the code in an error message', async () => {
       /** @type {string} Text that appears only in the code. */
       const marker = 'MARKER_CODE_TEXT';
-      /** @type {Record<string, unknown>[]} Calls that fail at compile, hash and argument checks. */
+      /** @type {Record<string, unknown>[]} Calls that fail at compile, hash, definition and argument checks. */
       const cases = [
          params({ code: marker + ' +;' }),
          params({
             code: '// ' + marker,
             sha256: '0'.repeat(64),
+         }),
+         params({
+            code: '// ' + marker,
+            definition: script('agent__double', { requires: 'none' }),
          }),
          params({
             code: '// ' + marker,
