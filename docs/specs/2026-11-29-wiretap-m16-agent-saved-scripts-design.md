@@ -168,7 +168,8 @@ the store-full procedure, and example Claude Code rules such as an `ask` rule fo
 
 ## Builder's calls (made by the designer; the owner may override)
 
-- Total file cap 1 MB: at least 128 full-size versions before the file is full, small next to the 64 MB handle store.
+- Total file cap 1 MB (1,000,000 bytes, as PLAN counts a KB as 1,000 bytes): about 120 full-size versions before the
+  file is full, small next to the 64 MB handle store.
 - `disable_script` is not prompted.
 - The saved tools merge into the existing registry sync of `server/mcp.ts`; the client run reuses `callTool`.
 - An entry that fails the current validator is skipped, not fatal to the store; a call in flight finishes after a
