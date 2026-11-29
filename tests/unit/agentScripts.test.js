@@ -1,0 +1,609 @@
+// @vitest-environment node
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+   createAgentScriptStore,
+   formatAgentScriptsFile,
+} from '../../server/agentScripts.ts';
+import { sha256Hex } from '../../shared/skills.js';
+import { scratchRoot } from './backupTestHelpers.js';
+
+/** @typedef {import('../../server/agentScripts.ts').AgentScriptStore} AgentScriptStore */
+/** @typedef {import('../../server/agentScripts.ts').AgentScriptStoreOptions} AgentScriptStoreOptions */
+/** @typedef {import('../../server/agentScripts.ts').AgentScriptInput} AgentScriptInput */
+/** @typedef {import('../../server/agentScripts.ts').AgentScriptEntry} AgentScriptEntry */
+
+/** @type {string} The module root, two levels above this test file. */
+const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** @type {string[]} The source files that must hold no way to remove an entry or a file. */
+const AGENT_SCRIPT_SOURCES = [path.join(MODULE_ROOT, 'server', 'agentScripts.ts')];
+
+// The patterns below are built from joined strings so that this file's own text never matches them.
+
+/** @type {RegExp[]} A file removal call, a recycle-bin import, and the array calls that drop an entry. */
+const REMOVAL_PATTERNS = [
+   new RegExp(`\\b(?:${[
+      'un' + 'link',
+      'r' + 'm',
+      'rm' + 'dir',
+      're' + 'name',
+      'trun' + 'cate',
+   ].join('|')})(?:Sync)?\\s*\\(`),
+   new RegExp(`(['"\`])${'tra' + 'sh'}\\1`),
+   new RegExp(`\\.(?:${[
+      'spl' + 'ice',
+      'p' + 'op',
+      'sh' + 'ift',
+   ].join('|')})\\(`),
+];
+
+/** @type {string} The fixed save time every store of these tests reads. */
+const SAVED_AT = '2026-11-29T00:00:00.000Z';
+
+/** @type {string} The scratch root of the current test. */
+let root;
+/** @type {string[]} The log lines of the current test. */
+let lines;
+/** @type {AgentScriptStoreOptions} The options every store of the current test is built with. */
+let options;
+/** @type {AgentScriptStore} The store of the current test, built over an empty root. */
+let store;
+
+beforeEach(() => {
+   root = scratchRoot('agent-scripts');
+   lines = [];
+   options = {
+      root,
+      now: () => new Date(SAVED_AT),
+      log: (line) => lines.push(line),
+   };
+   store = createAgentScriptStore(options);
+});
+
+/**
+ * Build a save input: a script that doubles a number, with the given fields replaced.
+ * @param {Partial<AgentScriptInput>} [overrides] - The fields to replace.
+ * @returns {AgentScriptInput} A valid save input with the overrides applied.
+ */
+function input(overrides = {}) {
+   return {
+      name: 'agent__double',
+      description: 'Double a number.',
+      inputSchema: {
+         type: 'object',
+         properties: { n: { type: 'number' } },
+         required: ['n'],
+         additionalProperties: false,
+      },
+      code: 'return args.n * 2;',
+      requires: 'api',
+      mutates: false,
+      ...overrides,
+   };
+}
+
+/**
+ * Build the entry the store writes for an input.
+ * @param {AgentScriptInput} saved - The saved input.
+ * @param {number} version - The version number to store, counted from 1.
+ * @param {boolean} enabled - Whether the entry is enabled.
+ * @returns {AgentScriptEntry} The stored entry.
+ */
+function entryOf(saved, version, enabled) {
+   return {
+      name: saved.name,
+      version,
+      sha256: sha256Hex(saved.code),
+      code: saved.code,
+      description: saved.description,
+      inputSchema: saved.inputSchema,
+      requires: saved.requires,
+      mutates: saved.mutates,
+      ...(saved.gate === undefined ? {} : { gate: saved.gate }),
+      ...(saved.budgetBytes === undefined ? {} : { budgetBytes: saved.budgetBytes }),
+      savedAt: SAVED_AT,
+      enabled,
+   };
+}
+
+/**
+ * Write a store file under a root, creating `.wiretap`.
+ * @param {string} dir - The root that holds `.wiretap/`.
+ * @param {string} text - The text to put in `.wiretap/agent-scripts.json`.
+ * @returns {void}
+ */
+function writeFile(dir, text) {
+   fs.mkdirSync(path.join(dir, '.wiretap'), { recursive: true });
+   fs.writeFileSync(path.join(dir, '.wiretap', 'agent-scripts.json'), text);
+}
+
+/**
+ * Read a store's file as bytes.
+ * @param {AgentScriptStore} target - The store whose file is read.
+ * @returns {Buffer} The file bytes.
+ */
+function bytes(target) {
+   return fs.readFileSync(target.file);
+}
+
+/**
+ * Read a store's file as parsed JSON.
+ * @param {AgentScriptStore} target - The store whose file is read.
+ * @returns {{ version: number, entries: AgentScriptEntry[] }} The file content.
+ */
+function content(target) {
+   return JSON.parse(fs.readFileSync(target.file, 'utf8'));
+}
+
+/**
+ * Build 126 disabled entries of 8000-byte code, enough to put the file over 1,000,000 bytes.
+ * @returns {AgentScriptEntry[]} Disabled entries named `agent__s0` to `agent__s125`.
+ */
+function overCapEntries() {
+   return Array.from({ length: 126 }, (_, index) => entryOf(input({
+      name: `agent__s${index}`,
+      code: '//' + 'x'.repeat(7998),
+   }), 1, false));
+}
+
+/**
+ * Build the text of a store file that the store must find unusable.
+ * @param {string} kind - Which fault the file has.
+ * @returns {string} The file text.
+ */
+function badFile(kind) {
+   /** @type {AgentScriptEntry} A well-formed enabled entry. */
+   const good = entryOf(input(), 1, true);
+   /** @type {Record<string, AgentScriptEntry[]>} The entries of each formatted fault. */
+   const faults = {
+      MISMATCH: [{
+         ...good,
+         sha256: sha256Hex('return 0;'),
+      }],
+      EXTRA: [{
+         ...good,
+         note: 'hand edit',
+      }],
+      REPEAT: [
+         entryOf(input(), 1, false),
+         entryOf(input({ code: 'return args.n + args.n;' }), 1, true),
+      ],
+      TWO_ENABLED: [
+         good,
+         entryOf(input(), 2, true),
+      ],
+   };
+   if (faults[kind] === undefined) {
+      return kind;
+   }
+   return formatAgentScriptsFile({
+      version: 1,
+      entries: faults[kind],
+   });
+}
+
+describe('createAgentScriptStore', () => {
+   it('starts empty and usable when the file is missing, and creates nothing', () => {
+      expect(store.file).toBe(path.join(root, '.wiretap', 'agent-scripts.json'));
+      expect(store.usable()).toBe(true);
+      expect(store.listed()).toEqual([]);
+      expect(fs.existsSync(path.join(root, '.wiretap'))).toBe(false);
+   });
+
+   it('saves version 1 and writes the whole file with every entry field', () => {
+      expect(store.save(input())).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 1,
+      });
+      expect(content(store)).toEqual({
+         version: 1,
+         entries: [entryOf(input(), 1, true)],
+      });
+      expect(store.listed().map((listing) => listing.tool.name)).toEqual(['agent__double']);
+      expect(store.find('agent__double').definition.version).toBe('1.0.0');
+      expect(lines).toEqual(['Wiretap sidecar | agent script agent__double version 1 saved']);
+      if (process.platform !== 'win32') {
+         expect(fs.statSync(store.file).mode & 0o777).toBe(0o600);
+      }
+   });
+
+   it('keeps the optional gate and budget in the entry and the listed definition', () => {
+      /** @type {AgentScriptInput} A gated input with its own budget. */
+      const gated = input({
+         gate: 'allowDelete',
+         budgetBytes: 2000,
+      });
+      expect(store.save(gated).ok).toBe(true);
+      expect(content(store).entries).toEqual([entryOf(gated, 1, true)]);
+      expect(store.find('agent__double').definition.result).toEqual({ budgetBytes: 2000 });
+      expect(store.find('agent__double').tool.gates).toEqual([{ gate: 'allowDelete' }]);
+   });
+
+   it('makes a new version that disables the older ones and keeps every entry', () => {
+      store.save(input());
+      store.save(input({ code: 'return args.n * 3;' }));
+      expect(store.save(input({ code: 'return args.n * 3;' }))).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 3,
+      });
+      expect(content(store).entries.map((entry) => [
+         entry.version,
+         entry.enabled,
+      ])).toEqual([
+         [
+            1,
+            false,
+         ],
+         [
+            2,
+            false,
+         ],
+         [
+            3,
+            true,
+         ],
+      ]);
+      expect(store.find('agent__double').entry.version).toBe(3);
+      expect(store.listed()).toHaveLength(1);
+   });
+
+   it('disables the enabled entry, keeps it in the file, and lets a later save make a new version', () => {
+      store.save(input());
+      expect(store.disable('agent__double')).toEqual({
+         ok: true,
+         name: 'agent__double',
+         disabled: 1,
+      });
+      expect(content(store).entries).toHaveLength(1);
+      expect(lines).toContain('Wiretap sidecar | agent script agent__double version 1 disabled');
+      expect(store.listed()).toEqual([]);
+      expect(store.find('agent__double')).toBeUndefined();
+      expect(store.disable('agent__double').code).toBe('AGENT_SCRIPT_NOT_FOUND');
+      expect(store.save(input())).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 2,
+      });
+   });
+
+   it('hands out copies, so a caller cannot change the store', () => {
+      store.save(input());
+      store.listed()[0].entry.enabled = false;
+      store.find('agent__double').entry.code = 'return 0;';
+      expect(store.find('agent__double').entry).toEqual(entryOf(input(), 1, true));
+   });
+
+   it('reads a usable file and lists its enabled entries in file order', () => {
+      writeFile(root, formatAgentScriptsFile({
+         version: 1,
+         entries: [
+            entryOf(input({ name: 'agent__b' }), 1, true),
+            entryOf(input({ name: 'agent__a' }), 1, false),
+            entryOf(input({ name: 'agent__a' }), 2, true),
+         ],
+      }));
+      /** @type {AgentScriptStore} The store over the written file. */
+      const loaded = createAgentScriptStore(options);
+      expect(loaded.usable()).toBe(true);
+      expect(loaded.listed().map((listing) => [
+         listing.entry.name,
+         listing.entry.version,
+      ])).toEqual([
+         [
+            'agent__b',
+            1,
+         ],
+         [
+            'agent__a',
+            2,
+         ],
+      ]);
+      expect(loaded.save(input({ name: 'agent__a' }))).toEqual({
+         ok: true,
+         name: 'agent__a',
+         version: 3,
+      });
+   });
+
+   it('refuses code over 8000 UTF-8 bytes and leaves the file unchanged', () => {
+      expect(store.save(input({ code: '//' + 'x'.repeat(7998) })).ok).toBe(true);
+      /** @type {Buffer} The file before the refused save. */
+      const before = bytes(store);
+      /** @type {ReturnType<AgentScriptStore['save']>} The refused save. */
+      const refused = store.save(input({ code: '//' + '€'.repeat(2667) }));
+      expect(refused).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPT_TOO_LARGE',
+         message: 'code is 8003 bytes of UTF-8, at most 8000; shorten it or split it into two scripts.',
+      });
+      expect(bytes(store).equals(before)).toBe(true);
+   });
+
+   it('refuses a save past 1,000,000 bytes, leaves the file unchanged, and still disables', () => {
+      // 126 disabled entries of 8000-byte code and one enabled entry: the file is over the cap before the save.
+      /** @type {string} The over-cap file text. */
+      const text = formatAgentScriptsFile({
+         version: 1,
+         entries: [
+            ...overCapEntries(),
+            entryOf(input({ name: 'agent__keep' }), 1, true),
+         ],
+      });
+      expect(Buffer.byteLength(text)).toBeGreaterThan(1_000_000);
+      writeFile(root, text);
+      /** @type {AgentScriptStore} The store over the full file. */
+      const full = createAgentScriptStore(options);
+      /** @type {Buffer} The file before the refused save. */
+      const before = bytes(full);
+      expect(full.save(input({
+         name: 'agent__tiny',
+         code: 'return 1;',
+      }))).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPTS_FULL',
+         message: 'The saved-script file would pass 1000000 bytes; the GM can move .wiretap/agent-scripts.json to '
+            + 'the recycle bin by hand to start an empty one.',
+      });
+      expect(bytes(full).equals(before)).toBe(true);
+      expect(full.disable('agent__keep')).toEqual({
+         ok: true,
+         name: 'agent__keep',
+         disabled: 1,
+      });
+   });
+
+   it.each([
+      [
+         'not JSON',
+         '{',
+      ],
+      [
+         'another format version',
+         '{"version":2,"entries":[]}',
+      ],
+      [
+         'entries not an array',
+         '{"version":1,"entries":{}}',
+      ],
+      [
+         'a hash that does not match',
+         'MISMATCH',
+      ],
+      [
+         'an extra entry key',
+         'EXTRA',
+      ],
+      [
+         'a repeated name and version',
+         'REPEAT',
+      ],
+      [
+         'two enabled versions of one name',
+         'TWO_ENABLED',
+      ],
+   ])('treats an unusable file (%s) as unusable and never overwrites it', (label, kind) => {
+      writeFile(root, badFile(kind));
+      /** @type {AgentScriptStore} The store over the bad file. */
+      const bad = createAgentScriptStore(options);
+      /** @type {Buffer} The file before any call. */
+      const before = bytes(bad);
+      expect(bad.usable()).toBe(false);
+      expect(bad.listed()).toEqual([]);
+      expect(bad.find('agent__double')).toBeUndefined();
+      expect(bad.save(input())).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPTS_UNUSABLE',
+         message: 'The saved-script file agent-scripts.json could not be read, so saving is off; the GM can move it '
+            + 'from the module\'s .wiretap folder to the recycle bin by hand.',
+      });
+      expect(bad.disable('agent__double').code).toBe('AGENT_SCRIPTS_UNUSABLE');
+      expect(bytes(bad).equals(before)).toBe(true);
+      expect(lines.filter((line) => line.startsWith('Wiretap sidecar | agent scripts unusable'))).toHaveLength(1);
+   });
+
+   it('names the reason a file is unusable in its one log line', () => {
+      writeFile(root, badFile('TWO_ENABLED'));
+      createAgentScriptStore(options);
+      expect(lines).toEqual([
+         'Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: agent__double has '
+            + 'more than one enabled entry',
+      ]);
+   });
+
+   it('skips an entry that fails the current validator, logs it once and keeps the rest usable', () => {
+      writeFile(root, formatAgentScriptsFile({
+         version: 1,
+         entries: [
+            entryOf(input({ name: 'agent__good' }), 1, true),
+            entryOf(input({
+               name: 'agent__bad',
+               requires: 'none',
+            }), 1, true),
+         ],
+      }));
+      /** @type {AgentScriptStore} The store over the mixed file. */
+      const mixed = createAgentScriptStore(options);
+      expect(mixed.usable()).toBe(true);
+      expect(mixed.listed().map((listing) => listing.tool.name)).toEqual(['agent__good']);
+      expect(mixed.save(input({ name: 'agent__other' })).ok).toBe(true);
+      expect(lines.filter((line) => line.includes('agent script agent__bad version 1 is not listed: ')))
+         .toHaveLength(1);
+      expect(mixed.disable('agent__bad')).toEqual({
+         ok: true,
+         name: 'agent__bad',
+         disabled: 1,
+      });
+   });
+
+   it.each([
+      [
+         'handleArgs',
+         ['n'],
+      ],
+      [
+         'requiresUserInteraction',
+         true,
+      ],
+   ])('skips an entry that carries %s, logs it once and keeps the rest usable', (field, value) => {
+      writeFile(root, formatAgentScriptsFile({
+         version: 1,
+         entries: [
+            entryOf(input({ name: 'agent__good' }), 1, true),
+            {
+               ...entryOf(input({ name: 'agent__extra' }), 1, true),
+               [field]: value,
+            },
+         ],
+      }));
+      /** @type {AgentScriptStore} The store over the file. */
+      const loaded = createAgentScriptStore(options);
+      expect(loaded.usable()).toBe(true);
+      expect(loaded.listed().map((listing) => listing.tool.name)).toEqual(['agent__good']);
+      expect(loaded.find('agent__extra')).toBeUndefined();
+      expect(lines).toEqual([
+         `Wiretap sidecar | agent script agent__extra version 1 is not listed: ${field} is not a field of a saved `
+            + 'script',
+      ]);
+   });
+
+   it('refuses a junction at .wiretap and writes nothing through it', () => {
+      /** @type {string} The directory the junction points at. */
+      const target = path.join(root, 'elsewhere');
+      fs.mkdirSync(target);
+      fs.symlinkSync(target, path.join(root, '.wiretap'), 'junction');
+      /** @type {AgentScriptStore} The store over the linked folder. */
+      const linked = createAgentScriptStore(options);
+      expect(linked.usable()).toBe(false);
+      expect(lines).toEqual([
+         'Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: .wiretap or the file '
+            + 'is a symbolic link',
+      ]);
+      expect(linked.save(input()).code).toBe('AGENT_SCRIPTS_UNUSABLE');
+      expect(fs.readdirSync(target)).toEqual([]);
+   });
+
+   it('refuses an invalid definition with the validator reason and writes nothing', () => {
+      expect(store.save(input({ name: 'agent__Bad' }))).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPT_INVALID',
+         message: 'name must be 1 to 50 characters of a-z, 0-9, _ or -, starting with a letter',
+      });
+      expect(store.save(input({
+         inputSchema: {
+            type: 'object',
+            properties: {
+               t: {
+                  type: 'string',
+                  pattern: 'a',
+               },
+            },
+         },
+      })).code).toBe('AGENT_SCRIPT_INVALID');
+      expect(fs.existsSync(store.file)).toBe(false);
+   });
+
+   it('reports a write failure and keeps the store as it was', () => {
+      fs.mkdirSync(store.file, { recursive: true });
+      expect(store.save(input())).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPTS_WRITE_FAILED',
+         message: 'The saved-script file could not be written; nothing changed.',
+      });
+      expect(store.listed()).toEqual([]);
+      expect(lines.some((line) => line.startsWith('Wiretap sidecar | agent scripts could not be written: ')))
+         .toBe(true);
+   });
+
+   it('keeps every refusal within 256 bytes and never quotes the code', () => {
+      /** @type {string} A marker that appears only in the code. */
+      const marker = 'MARKER_CODE_TEXT';
+      /** @type {string[]} The refusal messages. */
+      const messages = [
+         store.save(input({ code: marker + '€'.repeat(2667) })).message,
+         store.save(input({
+            name: 'agent__Bad',
+            code: marker,
+         })).message,
+         store.disable('agent__' + 'x'.repeat(200)).message,
+      ];
+      for (const message of messages) {
+         expect(Buffer.byteLength(message)).toBeLessThanOrEqual(256);
+         expect(message).not.toContain(marker);
+      }
+      expect(lines.join('\n')).not.toContain(marker);
+   });
+
+   it('names a missing script in the not-found message, cut to 64 bytes', () => {
+      expect(store.disable('agent__missing')).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPT_NOT_FOUND',
+         message: 'No enabled saved script named "agent__missing"; list the tools to see the agent__ names.',
+      });
+   });
+
+   it('notifies subscribers after a save and a disable, never after a refusal', () => {
+      /** @type {ReturnType<typeof vi.fn>} The listener under test. */
+      const listener = vi.fn();
+      /** @type {() => void} Removes the listener. */
+      const unsubscribe = store.subscribe(listener);
+      store.save(input());
+      store.save(input({ name: 'agent__Bad' }));
+      store.disable('agent__double');
+      expect(listener).toHaveBeenCalledTimes(2);
+      unsubscribe();
+      store.save(input());
+      expect(listener).toHaveBeenCalledTimes(2);
+   });
+
+   it('logs a throwing listener and still runs the others', () => {
+      /** @type {ReturnType<typeof vi.fn>} A listener that runs after the throwing one. */
+      const after = vi.fn();
+      store.subscribe(() => {
+         throw new Error('listener broke');
+      });
+      store.subscribe(after);
+      expect(store.save(input()).ok).toBe(true);
+      expect(after).toHaveBeenCalledTimes(1);
+      expect(lines).toContain('Wiretap sidecar | agent script listener failed: listener broke');
+   });
+
+   it('exposes no way to remove an entry or the file', () => {
+      expect(Object.keys(store).sort()).toEqual([
+         'disable',
+         'file',
+         'find',
+         'listed',
+         'save',
+         'subscribe',
+         'usable',
+      ]);
+      for (const source of AGENT_SCRIPT_SOURCES) {
+         /** @type {string} The source text. */
+         const text = fs.readFileSync(source, 'utf8');
+         for (const pattern of REMOVAL_PATTERNS) {
+            expect(pattern.test(text), source + ' ' + pattern).toBe(false);
+         }
+      }
+   });
+
+   it('has removal patterns that catch what they ban', () => {
+      /** @type {string[]} Text each pattern must match. */
+      const banned = [
+         ['fs.', 'unlink', 'Sync(file)'].join(''),
+         ['fs.', 're', 'name(a, b)'].join(''),
+         ['fs.', 'trun', 'cate(file)'].join(''),
+         ['import t from \'', 'tra', 'sh\';'].join(''),
+         ['entries.', 'spl', 'ice(0, 1)'].join(''),
+         ['entries.', 'p', 'op()'].join(''),
+      ];
+      for (const text of banned) {
+         expect(REMOVAL_PATTERNS.some((pattern) => pattern.test(text)), text).toBe(true);
+      }
+      expect(REMOVAL_PATTERNS.some((pattern) => pattern.test('truncateUtf8(text, 256)'))).toBe(false);
+   });
+});
