@@ -250,6 +250,34 @@ describe('runAgentScript', () => {
       expect(slots.running).toBe(getBudget('SCRIPT_CONCURRENCY_MAX').value);
    });
 
+   it('logs no description warning on a call, and still passes the script\'s own log lines', async () => {
+      /** @type {string[]} The lines the per-call registry and the script wrote. */
+      const lines = [];
+      run = createRunAgentScript({
+         log: (line) => lines.push(line),
+         slots: { running: 0 },
+      });
+      /** @type {string} A description of 200 characters, over the 160-character target and under the limit. */
+      const description = 'D'.repeat(200);
+      await expect(
+         run(
+            params({
+               code: 'ctx.log("Wiretap | saved script line"); return args.n;',
+               definition: script('agent__double', {
+                  description,
+                  inputSchema: {
+                     type: 'object',
+                     properties: { n: { type: 'number' } },
+                     required: ['n'],
+                     additionalProperties: false,
+                  },
+               }),
+            }),
+         ),
+      ).resolves.toBe(2);
+      expect(lines).toEqual(['Wiretap | saved script line']);
+   });
+
    it('never puts the code in an error message', async () => {
       /** @type {string} Text that appears only in the code. */
       const marker = 'MARKER_CODE_TEXT';

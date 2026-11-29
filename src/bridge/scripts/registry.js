@@ -70,6 +70,12 @@ export class ScriptError extends Error {
 }
 
 /**
+ * The start of every registration warning line; a sink that drops warnings matches it.
+ * @type {string}
+ */
+export const REGISTRY_WARNING_PREFIX = 'Wiretap | script registry warning for ';
+
+/**
  * Longest script label written to a log line, in UTF-8 bytes.
  * @type {number}
  */
@@ -209,7 +215,7 @@ export function createScriptRegistry(options = {}) {
             }
             for (const warning of warnings) {
                log(
-                  `Wiretap | script registry warning for ${JSON.stringify(label)}: ` +
+                  `${REGISTRY_WARNING_PREFIX}${JSON.stringify(label)}: ` +
                      cleanForLog(warning, LOG_REASON_BYTES),
                );
             }

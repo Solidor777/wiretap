@@ -13,7 +13,7 @@ import { truncateUtf8 } from '$shared/utf8.js';
 import { requireGate } from '~/bridge/gates.js';
 import { createCallTool, SCRIPT_TIMEOUT_MS } from '~/bridge/scripts/callTool.js';
 import { ERROR_MESSAGE_MAX_BYTES } from '~/bridge/scripts/core.js';
-import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js';
+import { createScriptRegistry, REGISTRY_WARNING_PREFIX, ScriptError } from '~/bridge/scripts/registry.js';
 
 /**
  * The form of a SHA-256 digest a call carries: 64 lowercase hex digits.
@@ -101,8 +101,18 @@ export function createRunAgentScript({ log, slots, timeoutMs = SCRIPT_TIMEOUT_MS
          // The engine's message is not used: a syntax error message can quote the code.
          throw new ScriptError(AGENT_SCRIPT_INVALID, 'The saved code does not compile; save a corrected version.');
       }
-      /** @type {import('~/bridge/scripts/registry.js').ScriptRegistry} A registry holding only this saved script. */
-      const registry = createScriptRegistry({ log });
+      /**
+       * A registry holding only this saved script. Its sink drops the registration warnings, which the sidecar already
+       * drops when it lists the entry, so a call does not repeat them; refusals and the script's own lines pass.
+       * @type {import('~/bridge/scripts/registry.js').ScriptRegistry}
+       */
+      const registry = createScriptRegistry({
+         log: (line) => {
+            if (!line.startsWith(REGISTRY_WARNING_PREFIX)) {
+               log(line);
+            }
+         },
+      });
       /** @type {import('~/bridge/scripts/registry.js').RegistrationOutcome} The verdict on the definition. */
       const outcome = registry.register(params.definition, (callArgs, ctx) => compiled(ctx, callArgs), 'agent');
       if (!outcome.ok) {
