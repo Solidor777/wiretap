@@ -103,7 +103,8 @@ export function createRunAgentScript({ log, slots, timeoutMs = SCRIPT_TIMEOUT_MS
       }
       /**
        * A registry holding only this saved script. Its sink drops the registration warnings, which the sidecar already
-       * drops when it lists the entry, so a call does not repeat them; refusals and the script's own lines pass.
+       * drops when it lists the entry, so a call does not repeat them. Every other line passes, including refusals and
+       * the script's own lines, except a script line that starts with the registry warning text.
        * @type {import('~/bridge/scripts/registry.js').ScriptRegistry}
        */
       const registry = createScriptRegistry({
