@@ -209,16 +209,47 @@ describe('save_script and disable_script', () => {
       expect(tools.listed()).toEqual([]);
    });
 
-   it('names what to change in a refused save and never quotes the code', async () => {
-      for (const args of [
-         saveArgs({ code: '// MARKER_CODE_TEXT ' + '€'.repeat(2667) }),
-         saveArgs({ name: 'Bad' }),
+   it('names what to change in a refused save, writes nothing and never quotes the code', async () => {
+      for (const [args, code] of [
+         [
+            saveArgs({ code: '// MARKER_CODE_TEXT ' + '€'.repeat(2667) }),
+            'AGENT_SCRIPT_TOO_LARGE',
+         ],
+         [
+            saveArgs({ name: 'Bad' }),
+            'AGENT_SCRIPT_INVALID',
+         ],
       ]) {
          const result = await save(args);
          expect(result.isError).toBe(true);
+         expect(text(result).startsWith(code + ': ')).toBe(true);
          expect(Buffer.byteLength(text(result))).toBeLessThanOrEqual(256);
          expect(text(result)).not.toContain('MARKER_CODE_TEXT');
       }
+      expect(fs.existsSync(store.file)).toBe(false);
+   });
+
+   it('cuts a refusal whose code and store message pass 256 bytes to 256 bytes in all', async () => {
+      /** @type {string} A store refusal message at the store's own 256-byte bound. */
+      const message = 'é'.repeat(128);
+      const capped = createAgentScriptTools({
+         bridge,
+         log,
+         store: {
+            ...store,
+            save: () => ({
+               ok: false,
+               code: 'AGENT_SCRIPT_INVALID',
+               message,
+            }),
+         },
+      });
+      const result = await byName(capped.fixed(), 'save_script').handler(saveArgs());
+      expect(Buffer.byteLength('AGENT_SCRIPT_INVALID: ' + message)).toBeGreaterThan(256);
+      expect(result.isError).toBe(true);
+      expect(text(result).startsWith('AGENT_SCRIPT_INVALID: éé')).toBe(true);
+      expect(Buffer.byteLength(text(result))).toBeLessThanOrEqual(256);
+      expect(text(result)).not.toContain('\u{FFFD}');
    });
 
    it('answers a disable of a name with no enabled script in at most 256 bytes', async () => {
