@@ -452,11 +452,12 @@ rules in `.claude/settings.json`:
 }
 ```
 
-Unverified: whether `mcp__wiretap__agent__*` matches the saved tools. Claude Code's
-[permissions page](https://code.claude.com/docs/en/permissions) (section "MCP") documents `*` in an MCP rule only as
-the whole tool part, `mcp__<server>__*`, and reads `mcp__<a>__<b>__*` as the rule for a server named `<a>__<b>`. A
-rule sure to match one saved tool is its full name, `mcp__wiretap__agent__<name>`; `mcp__wiretap__*` asks before
-every Wiretap tool.
+Claude Code's [permissions page](https://code.claude.com/docs/en/permissions) (section "Tool name wildcards") says:
+"Allow rules accept tool-name globs only after a literal `mcp__<server>__` prefix ... `mcp__github__get_*` matches its
+`get_` tools." `mcp__wiretap__agent__*` is that form, and the same section lets deny and ask rules use a glob that
+matches the full tool name. The page shows no example with `__` inside the glob, so this rule has not been checked in a
+live Claude Code session. The rule sure to match one saved tool is its full name, `mcp__wiretap__agent__<name>`;
+`mcp__wiretap__*` asks before every Wiretap tool.
 
 **Residual risks.**
 

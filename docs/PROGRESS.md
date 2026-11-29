@@ -41,8 +41,8 @@ decision race as a known limit (`e513a53`), and the backup e2e timeout came from
 until a frozen Settings window was closed; `delete_backup` now answers once the file is gone (`093397d`). M20 closed on 2026-11-29 with
 `OPEN_BUGS.md` empty. The next milestone is the owner's
 choice; PLAN.md section 5 lists M16 next (D21 chose
-option (b)); M16 was built on 2026-11-29 (as-built notes below). In the order of PLAN.md section 5, M17 was dropped by D29 (revision 7), and M21 (added by D33, revision
-8), M18, M15a and M7 are done.
+option (b)); M16 was built on 2026-11-29 (as-built notes below). In the order of PLAN.md section 5, M17 was dropped by
+D29 (revision 7), and M21 (added by D33, revision 8), M18, M15a and M7 are done.
 
 ## M0 status and deviations
 
