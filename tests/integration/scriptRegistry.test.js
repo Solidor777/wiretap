@@ -32,6 +32,7 @@ describe('scripts registered over the bridge', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -45,6 +46,8 @@ describe('scripts registered over the bridge', () => {
             ok: true,
             accepted: 1,
             refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
          await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toEqual([
             'backup_documents',
@@ -52,6 +55,7 @@ describe('scripts registered over the bridge', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -196,6 +200,7 @@ describe('scripts registered over the bridge', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -225,6 +230,8 @@ describe('scripts registered over the bridge', () => {
             ok: true,
             accepted: 1,
             refused: 1,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
          const { client } = await harness.connectClient();
          expect(await harness.toolNames(client)).toEqual([
@@ -233,6 +240,7 @@ describe('scripts registered over the bridge', () => {
             'fine_tool',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -245,6 +253,8 @@ describe('scripts registered over the bridge', () => {
             ok: true,
             accepted: 0,
             refused: 1,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
       });
 
@@ -256,6 +266,8 @@ describe('scripts registered over the bridge', () => {
             ok: true,
             accepted: 0,
             refused: 1,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
       });
    });

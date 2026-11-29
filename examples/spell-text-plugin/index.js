@@ -1,7 +1,8 @@
 /**
- * The example module's entry: registers `create_spell` when Wiretap fires `wiretap.registerTools`. Wiretap fires the
- * hook once from its `ready` hook on every client, after its own tools are registered, so a module that loads before
- * or after Wiretap registers the same way.
+ * The example module's entry: registers `create_spell` and the `spells` guide skill when Wiretap fires
+ * `wiretap.registerTools`. Wiretap fires the hook once from its `ready` hook on every client, after its own tools are
+ * registered, so a module that loads before or after Wiretap registers the same way. The skill reaches agents as
+ * `wiretap-example-spells__spells` once the GM lists this module in `allowedPluginModules`.
  */
 
 import { createSpellHandler, createSpellTool } from './spellTool.js';
@@ -13,12 +14,12 @@ const MODULE_ID = 'wiretap-example-spells';
 const SUPPORTED_API_VERSION = 1;
 
 /**
- * Register the spell tool on a Wiretap API this module supports, and report a version it does not support or a
- * refused registration on the console (an outside module has no Wiretap logger).
- * @param {{ apiVersion: number, registerTool: Function }} api - The API object Wiretap passes to the hook.
- * @returns {void}
+ * Register the spell tool and the guide skill on a Wiretap API this module supports, and report a version it does not
+ * support or a refused registration on the console (an outside module has no Wiretap logger).
+ * @param {{ apiVersion: number, registerTool: Function, registerSkill: Function }} api - The hook's Wiretap API.
+ * @returns {Promise<void>} Settles once the skill registration has resolved.
  */
-function registerSpellTool(api) {
+async function registerSpellToolAndSkill(api) {
    if (api.apiVersion !== SUPPORTED_API_VERSION) {
       console.warn(
          `${MODULE_ID} | Wiretap plugin API version ${api.apiVersion} is not supported; this module supports version `
@@ -35,6 +36,15 @@ function registerSpellTool(api) {
    if (!outcome.ok) {
       console.warn(`${MODULE_ID} | Wiretap refused create_spell: ${outcome.reason}`);
    }
+   /** @type {{ ok: boolean, name?: string, reason?: string }} The skill registration outcome. */
+   const skillOutcome = await api.registerSkill({
+      moduleId: MODULE_ID,
+      name: 'spells',
+      files: ['skills/wiretap-example-spells/SKILL.md'],
+   });
+   if (!skillOutcome.ok) {
+      console.warn(`${MODULE_ID} | Wiretap refused the spells skill: ${skillOutcome.reason}`);
+   }
 }
 
-Hooks.once('wiretap.registerTools', registerSpellTool);
+Hooks.once('wiretap.registerTools', registerSpellToolAndSkill);

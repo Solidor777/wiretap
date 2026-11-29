@@ -86,6 +86,10 @@ describe('planMcpWiring', () => {
       });
       expect(planMcpWiring('claude --mcp-config=my.json')).toMatchObject({ kind: 'skip' });
    });
+
+   it('wires a command that already passes its own --add-dir, since the flag may be repeated', () => {
+      expect(planMcpWiring('claude --add-dir ../x')).toEqual({ kind: 'wire' });
+   });
 });
 
 describe('wireMcpConfig', () => {
@@ -100,6 +104,25 @@ describe('wireMcpConfig', () => {
    it('appends after existing arguments and trims surrounding whitespace', () => {
       expect(wireMcpConfig('claude --model opus -c', cfg)).toBe(`claude --model opus -c --mcp-config "${cfg}"`);
       expect(wireMcpConfig('  claude\t-c  ', cfg)).toBe(`claude\t-c --mcp-config "${cfg}"`);
+   });
+
+   describe('with an add-dir path', () => {
+      // A Windows skill folder path containing real backslashes and a space.
+      const dir = String.raw`C:\Users\Some User\wiretap\.wiretap\skills-31417`;
+
+      it('appends a double-quoted --add-dir after the --mcp-config', () => {
+         expect(wireMcpConfig('claude', cfg, dir)).toBe(`claude --mcp-config "${cfg}" --add-dir "${dir}"`);
+      });
+
+      it('appends both flags after existing arguments', () => {
+         expect(wireMcpConfig('claude --model opus -c', cfg, dir)).toBe(
+            `claude --model opus -c --mcp-config "${cfg}" --add-dir "${dir}"`,
+         );
+      });
+
+      it('appends only --mcp-config when no add-dir path is given', () => {
+         expect(wireMcpConfig('claude', cfg)).toBe(`claude --mcp-config "${cfg}"`);
+      });
    });
 });
 

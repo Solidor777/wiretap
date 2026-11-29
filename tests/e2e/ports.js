@@ -5,6 +5,9 @@
 /** @type {number} The Socket.IO sidecar port (the default `serverUrl` setting). */
 export const SIDECAR_PORT = 31416;
 
+/** @type {number} The MCP port of the sidecar `startSidecar` starts, the sidecar default. */
+export const SIDECAR_MCP_PORT = 31417;
+
 /** @type {number} The MCP port of the e2e gate sidecar; differs from the sidecar default 31417. */
 export const E2E_MCP_PORT = 31419;
 

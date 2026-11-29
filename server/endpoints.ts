@@ -17,6 +17,7 @@ import { closedGateState, gateDenial, sanitizeGateState, type GateState } from '
 import { sanitizeBridgeSettings, type BridgeSettings } from '../shared/bridgeSettings.js';
 import { BACKUP_SIDECAR_CODES } from '../shared/backup.js';
 import type { RegistryTool } from './toolRegistry.ts';
+import type { RegistrySkill } from './skillRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
 
@@ -51,6 +52,11 @@ export interface Endpoint extends EndpointIdentity {
    registeredAt: number;
    // The tools the endpoint registered with `bridge:registry` (sanitized); empty until it registers any.
    tools: RegistryTool[];
+   // The skills the endpoint registered with `bridge:registry` (sanitized); empty until it registers any.
+   skills: RegistrySkill[];
+   // Whether `skills` was stored from a `bridge:registry` push (an empty or refused one included); false until the
+   // first one, so an endpoint that has identified but not pushed is told apart from one that lists no skills.
+   skillsPushed: boolean;
 }
 
 /** The result of validating an identify payload. */
@@ -88,6 +94,8 @@ export interface EndpointSnapshot {
    socketId: string;
    gateState: GateState;
    settings: BridgeSettings;
+   // Whether the endpoint's skill list was stored from a `bridge:registry` push.
+   skillsPushed: boolean;
 }
 
 /** Options of a routed call to a registry tool. */
@@ -113,17 +121,20 @@ export interface EndpointRegistry {
    // Replaces a registered socket's gate snapshot (already sanitized); ignored for an unregistered socket. Notifies the
    // subscribers when the `allowedPluginModules` list differs (other ids, or the same ids in another order).
    setGateState: (socketId: string, gateState: GateState) => void;
-   // Replaces a registered socket's bridge settings (already sanitized); ignored for an unregistered socket.
+   // Replaces a registered socket's bridge settings (already sanitized); ignored for an unregistered socket. Notifies
+   // the subscribers when the `skillDecisions` list differs; a change of `backupFolder` alone does not notify.
    setSettings: (socketId: string, settings: BridgeSettings) => void;
    // Finds the earliest-registered healthy endpoint of a kind; with `dom: true` only endpoints that identified as able
    // to run DOM scripts qualify.
    firstOfKind: (kind: EndpointKind, options?: { dom?: boolean }) => Endpoint | undefined;
    // Replaces a registered socket's tools (already sanitized); ignored for an unregistered socket.
    setTools: (socketId: string, tools: RegistryTool[]) => void;
-   // Calls the listener after every change that can alter which endpoint a call reaches or which tools it lists:
-   // a register, a remove, a health change, a tool replacement and an `allowedPluginModules` change. A change of any
-   // other gate or of the settings does not notify. The listener runs synchronously inside the change and must not
-   // throw. Returns the function that unsubscribes it.
+   // Replaces a registered socket's skills (already sanitized) and notifies; ignored for an unregistered socket.
+   setSkills: (socketId: string, skills: RegistrySkill[]) => void;
+   // Calls the listener after every change that can alter which endpoint a call reaches or which tools or skills it
+   // lists: a register, a remove, a health change, a tool or skill replacement, an `allowedPluginModules` change and a
+   // `skillDecisions` change. A change of any other gate or of `backupFolder` does not notify. The listener runs
+   // synchronously inside the change and must not throw. Returns the function that unsubscribes it.
    subscribe: (listener: () => void) => () => void;
 }
 
@@ -145,13 +156,18 @@ export interface Router {
    // option would reach now, every gate closed when none is eligible. It is not a gate check, because a later `invoke`
    // may pick a different endpoint; enforcement uses the `requireGate` option of `invoke`.
    gateState: (options?: InvokeOptions) => GateState;
-   // Copies the socket id, gate snapshot and settings of the endpoint a plain `invoke` with the same `endpoint` option
-   // would pick now; undefined when none is healthy. Like `gateState` it is not a gate check.
+   // Copies the socket id, gate snapshot, settings and pushed-skills mark of the endpoint a plain `invoke` with the
+   // same `endpoint` option would pick now; undefined when none is healthy. Like `gateState` it is not a gate check.
    snapshot: (options?: InvokeOptions) => EndpointSnapshot | undefined;
    // Copies the tool list of the endpoint a call with the same `endpoint` option would reach now, without the plugin
    // tools whose module that endpoint's snapshot does not allow; empty when none is eligible. Like `gateState` it is a
    // listing aid, not a guarantee that a later `invoke` reaches the same endpoint.
    tools: (options?: InvokeOptions) => RegistryTool[];
+   // Copies the skill list of the endpoint a call with the same `endpoint` option would reach now, without the plugin
+   // skills whose module that endpoint's snapshot does not allow and without the held ones: plugin skills with powers
+   // whose exact version (name and sha256) that endpoint's skill decisions do not allow. A skill with no `moduleId` is
+   // never held. Empty when none is eligible. A listing aid, like `tools`.
+   skills: (options?: InvokeOptions) => RegistrySkill[];
    // Stops probing a socket's endpoint; called when the socket disconnects.
    forget: (socketId: string) => void;
    // Stops every probe; the router starts no new one afterwards.
@@ -394,7 +410,8 @@ export function createEndpointRegistry(
    });
 
    /**
-    * Tell every listener that the endpoint set, an endpoint's health, its tools or its allowed plugin modules changed.
+    * Tell every listener that the endpoint set, an endpoint's health, its tools or skills, its allowed plugin modules
+    * or its skill decisions changed.
     * @returns {void}
     */
    function notify(): void {
@@ -420,6 +437,8 @@ export function createEndpointRegistry(
             ...identity,
             socketId,
             tools: existing?.tools ?? [],
+            skills: existing?.skills ?? [],
+            skillsPushed: existing?.skillsPushed ?? false,
             health: existing?.health ?? 'healthy',
             registeredAt: existing?.registeredAt ?? now(),
          });
@@ -497,7 +516,8 @@ export function createEndpointRegistry(
       },
 
       /**
-       * Replace a registered endpoint's bridge settings.
+       * Replace a registered endpoint's bridge settings, and notify when its `skillDecisions` list changed, since
+       * those decisions decide which held skills the endpoint's skill listing releases.
        * @param {string} socketId - The socket id; an unregistered socket is ignored.
        * @param {BridgeSettings} settings - The new settings, already sanitized.
        * @returns {void}
@@ -505,7 +525,14 @@ export function createEndpointRegistry(
       setSettings(socketId: string, settings: BridgeSettings): void {
          const existing: Endpoint | undefined = endpoints.get(socketId);
          if (existing) {
+            // Whether the skill decisions differ from the stored ones; both lists are sanitized, so their JSON
+            // texts compare them entry by entry and in order.
+            const decisionsChanged: boolean =
+               JSON.stringify(existing.settings.skillDecisions) !== JSON.stringify(settings.skillDecisions);
             existing.settings = settings;
+            if (decisionsChanged) {
+               notify();
+            }
          }
       },
 
@@ -537,7 +564,22 @@ export function createEndpointRegistry(
       },
 
       /**
-       * Subscribe to endpoint-set, health, tool and `allowedPluginModules` changes.
+       * Replace a registered endpoint's skills and mark them pushed.
+       * @param {string} socketId - The socket id; an unregistered socket is ignored.
+       * @param {RegistrySkill[]} skills - The new skills, already sanitized.
+       * @returns {void}
+       */
+      setSkills(socketId: string, skills: RegistrySkill[]): void {
+         const existing: Endpoint | undefined = endpoints.get(socketId);
+         if (existing) {
+            existing.skills = skills;
+            existing.skillsPushed = true;
+            notify();
+         }
+      },
+
+      /**
+       * Subscribe to endpoint-set, health, tool, skill, `allowedPluginModules` and `skillDecisions` changes.
        * @param {() => void} listener - Called synchronously after each change; must not throw.
        * @returns {() => void} The function that removes the listener.
        */
@@ -1029,8 +1071,8 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
        * Copy the routing state of the endpoint a plain `invoke` with the same options would pick now. Not a gate
        * check: a later `invoke` picks its endpoint again.
        * @param {InvokeOptions} [options] - `endpoint` restricts the choice to one kind with no fallback.
-       * @returns {EndpointSnapshot | undefined} Copies of the endpoint's socket id, gate snapshot and settings;
-       *          undefined when no healthy endpoint is eligible.
+       * @returns {EndpointSnapshot | undefined} Copies of the endpoint's socket id, gate snapshot, settings and
+       *          pushed-skills mark; undefined when no healthy endpoint is eligible.
        */
       snapshot(options: InvokeOptions = {}): EndpointSnapshot | undefined {
          const { endpoint } = pick(options);
@@ -1041,6 +1083,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             socketId: endpoint.socketId,
             gateState: sanitizeGateState(endpoint.gateState),
             settings: { ...endpoint.settings },
+            skillsPushed: endpoint.skillsPushed,
          };
       },
 
@@ -1063,6 +1106,42 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             return tool.gates.every((required) => {
                return required.gate !== 'allowedPluginModules' || allowed.has(required.moduleId as string);
             });
+         });
+      },
+
+      /**
+       * Copy the skill list of the endpoint a call with the same options would reach now, leaving out every plugin
+       * skill whose module that endpoint's snapshot does not allow, and every held skill: a plugin skill with powers
+       * whose name and sha256 that endpoint's skill decisions do not hold with `allow` (a block, an allow for another
+       * hash and no entry all hold it). A skill with no `moduleId` is shipped and never held. A listing aid only: the
+       * readers list again at their own time. The allowed modules and the allowed versions are each put in a Set, so a
+       * listing costs time linear in the skills plus the two list lengths.
+       * @param {InvokeOptions} [options] - `endpoint` restricts the choice to one kind with no fallback.
+       * @returns {RegistrySkill[]} A copy of the endpoint's listable skills; empty when no healthy endpoint is
+       *          eligible.
+       */
+      skills(options: InvokeOptions = {}): RegistrySkill[] {
+         const { endpoint } = pick(options);
+         if (!endpoint) {
+            return [];
+         }
+         // The module ids the endpoint's sanitized snapshot allows, matched exactly.
+         const allowed: Set<string> = new Set(sanitizeGateState(endpoint.gateState).allowedPluginModules);
+         // The allowed skill versions, each the skill name and its sha256 joined by a NUL character, which neither
+         // holds.
+         const allowedVersions: Set<string> = new Set(
+            endpoint.settings.skillDecisions
+               .filter((entry) => entry.decision === 'allow')
+               .map((entry) => `${entry.name}\u0000${entry.sha256}`),
+         );
+         return endpoint.skills.filter((skill) => {
+            if (skill.moduleId === undefined) {
+               return true;
+            }
+            if (!allowed.has(skill.moduleId)) {
+               return false;
+            }
+            return skill.powers.length === 0 || allowedVersions.has(`${skill.name}\u0000${skill.sha256}`);
          });
       },
 

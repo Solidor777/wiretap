@@ -139,7 +139,10 @@ describe('gate snapshot push on setting change', () => {
                ...closedGateState(),
                allowMacroExecution: true,
             },
-            settings: { backupFolder: '' },
+            settings: {
+               backupFolder: '',
+               skillDecisions: [],
+            },
          });
          expect(typeof pushes[0].ack).toBe('function');
       },
@@ -163,7 +166,10 @@ describe('gate snapshot push on setting change', () => {
                ...closedGateState(),
                allowUserWrites: true,
             },
-            settings: { backupFolder: 'C:\\backups' },
+            settings: {
+               backupFolder: 'C:\\backups',
+               skillDecisions: [],
+            },
          });
       },
    );
@@ -183,6 +189,23 @@ describe('gate snapshot push on setting change', () => {
       }
       expect(gateEmits(socket)).toHaveLength(Object.keys(GATES).length);
       expect(gateEmits(socket).at(-1).payload.gateState.allowedPluginModules).toEqual(['mod-a']);
+   });
+
+   it('pushes a GM\'s change to wiretap.skillDecisions with the sanitized decisions', () => {
+      /** @type {object} A well-formed decision. */
+      const good = {
+         name: 'x__y',
+         sha256: 'a'.repeat(64),
+         decision: 'block',
+      };
+      const socket = makeFakeSocket(true);
+      wire(socket);
+      changeSetting('updateSetting', 'wiretap.skillDecisions', [
+         good,
+         'junk',
+      ]);
+      expect(gateEmits(socket)).toHaveLength(1);
+      expect(gateEmits(socket)[0].payload.settings.skillDecisions).toEqual([good]);
    });
 
    it('pushes a sanitized snapshot when the stored value is hostile', () => {

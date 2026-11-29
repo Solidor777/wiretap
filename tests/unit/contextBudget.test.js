@@ -134,6 +134,7 @@ describe('context budgets of the real MCP server', () => {
             'list_document_types',
             'open_sheet',
             'read_handle',
+            'read_skill',
             'replace_document',
             'restore_backup',
             'roll',
@@ -451,6 +452,8 @@ describe('context budgets of the real MCP server', () => {
             ok: true,
             accepted: SHIPPED_COUNT + 1,
             refused: 0,
+            skillsAccepted: 1,
+            skillsRefused: 0,
          });
          await changed;
          const without = await reportOn({});
@@ -532,6 +535,8 @@ describe('context budgets of the real MCP server', () => {
             ok: true,
             accepted: SHIPPED_COUNT,
             refused: 3,
+            skillsAccepted: 1,
+            skillsRefused: 0,
          });
          expect((await reportOn({})).totals.count).toBe(RESERVED_SCRIPT_NAMES.length + SHIPPED_COUNT);
       });

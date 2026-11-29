@@ -22,6 +22,7 @@ import {
    BRIDGE_REGISTRY,
    GATE_DENIED,
    OP_CALL_TOOL,
+   OP_FAILED,
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
 
@@ -111,14 +112,26 @@ describe('stateful MCP sessions', () => {
     * @param {object} [options] - Settings.
     * @param {string} [options.kind] - The endpoint kind.
     * @param {(request: object) => object} [options.answer] - Builds the ack of an invocation.
+    * @param {string[]} [options.transports] - The Socket.IO client transports; absent means the client default, HTTP
+    * long-polling first and then an upgrade to a WebSocket.
     * @returns {Promise<{ socket: ReturnType<typeof ioClient>, invokes: object[], register: Function,
     * registerRaw: Function, pushGates: Function }>} The fake client, the invocations it received, and helpers that
     * emit a registry (`register` wraps script definitions in the payload, `registerRaw` sends what it is given) and
     * a gate state.
     */
-   async function connectGm({ kind = 'human', answer = () => ({ ok: true, result: 'done' }) } = {}) {
+   async function connectGm({
+      kind = 'human',
+      answer = () => ({
+         ok: true,
+         result: 'done',
+      }),
+      transports,
+   } = {}) {
       /** @type {ReturnType<typeof ioClient>} The fake GM client. */
-      const socket = ioClient(`http://127.0.0.1:${server.io.httpServer.address().port}`);
+      const socket = ioClient(
+         `http://127.0.0.1:${server.io.httpServer.address().port}`,
+         transports ? { transports } : {},
+      );
       gms.push(socket);
       /** @type {object[]} The invocations this client received. */
       const invokes = [];
@@ -442,12 +455,15 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          expect(await gm.register([entry('late_tool')])).toEqual({
             ok: true,
             accepted: 1,
             refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
          await expect.poll(notifications, { timeout: 1000 }).toBe(1);
          expect(await toolNames(client)).toEqual([
@@ -456,6 +472,7 @@ describe('stateful MCP sessions', () => {
             'late_tool',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          const result = await client.callTool({
@@ -486,6 +503,7 @@ describe('stateful MCP sessions', () => {
             'early_tool',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          await new Promise((resolve) => setTimeout(resolve, 100));
@@ -519,6 +537,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
             'second_tool',
          ]);
@@ -569,6 +588,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -599,6 +619,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -624,79 +645,135 @@ describe('stateful MCP sessions', () => {
       it('keeps the session and its tools working when the endpoint sends hostile registries', async () => {
          await start();
          const gm = await connectGm();
-         const { client } = await connectClient();
+         const { client } = await connectClient('?endpoint=human');
+         /**
+          * Build the ack of a payload whose script entries are all refused one by one.
+          * @param {number} count - The number of refused entries.
+          * @returns {object} The ack of an applied payload that accepted no tool and refused `count` entries.
+          */
+         const entriesRefused = (count) => ({
+            ok: true,
+            accepted: 0,
+            refused: count,
+            skillsAccepted: 0,
+            skillsRefused: 0,
+         });
+         /** @type {object} The ack of a payload refused as a whole, which clears the endpoint's tools and skills. */
+         const payloadRefused = {
+            ok: false,
+            error: {
+               code: OP_FAILED,
+               message: expect.any(String),
+            },
+         };
+         /** @type {Array<[unknown, object]>} Each hostile payload with the ack it warrants. */
          const hostile = [
-            [entry('__proto__')],
-            [entry('constructor')],
-            [entry('read_handle')],
-            [entry('BAD NAME')],
-            [entry('x'.repeat(200))],
-            [{
-               name: 'ok_name',
-               description: 'd'.repeat(5000),
-               inputSchema: { type: 'object' },
-            }],
-            [{
-               name: 'ok_name',
-               description: 'd',
-               inputSchema: {
-                  type: 'object',
-                  properties: { a: { $ref: '#/x' } },
-               },
-            }],
-            [{
-               name: 'ok_name',
-               description: 'd',
-               inputSchema: {
-                  type: 'object',
-                  properties: { a: { pattern: '(a+)+$' } },
-               },
-            }],
-            JSON.parse(
-               `[${JSON.stringify(entry('ok_name', { inputSchema: { type: 'object' } })).replace(
-                  '"inputSchema":{',
-                  '"inputSchema":{"properties":{"__proto__":{"type":"string"}},',
-               )}]`,
-            ),
-            Array.from({ length: 2000 }, (_, index) => entry(`bulk_${index}`)),
+            [[entry('__proto__')], entriesRefused(1)],
+            [[entry('constructor')], entriesRefused(1)],
+            [[entry('read_handle')], entriesRefused(1)],
+            [[entry('BAD NAME')], entriesRefused(1)],
+            [[entry('x'.repeat(200))], entriesRefused(1)],
             [
-               null,
-               5,
-               'x',
-               [],
+               [{
+                  name: 'ok_name',
+                  description: 'd'.repeat(5000),
+                  inputSchema: { type: 'object' },
+               }],
+               entriesRefused(1),
             ],
-            'not an array',
-            { tools: [entry('wrapped')] },
-            { scripts: [entry('wrapped')] },
-            registryPayload([entry('wrapped')], { apiVersion: 2 }),
+            [
+               [{
+                  name: 'ok_name',
+                  description: 'd',
+                  inputSchema: {
+                     type: 'object',
+                     properties: { a: { $ref: '#/x' } },
+                  },
+               }],
+               entriesRefused(1),
+            ],
+            [
+               [{
+                  name: 'ok_name',
+                  description: 'd',
+                  inputSchema: {
+                     type: 'object',
+                     properties: { a: { pattern: '(a+)+$' } },
+                  },
+               }],
+               entriesRefused(1),
+            ],
+            [
+               JSON.parse(
+                  `[${JSON.stringify(entry('ok_name', { inputSchema: { type: 'object' } })).replace(
+                     '"inputSchema":{',
+                     '"inputSchema":{"properties":{"__proto__":{"type":"string"}},',
+                  )}]`,
+               ),
+               entriesRefused(1),
+            ],
+            [
+               [
+                  null,
+                  5,
+                  'x',
+                  [],
+               ],
+               entriesRefused(4),
+            ],
+            ['not an array', payloadRefused],
+            [{ tools: [entry('wrapped')] }, payloadRefused],
+            [{ scripts: [entry('wrapped')] }, payloadRefused],
+            [registryPayload([entry('wrapped')], { apiVersion: 2 }), payloadRefused],
          ];
          // A list of definitions travels in a registry payload; every other value is sent as it is. Each payload comes
-         // from an endpoint of its own, because one endpoint may push only a few registries per second.
-         for (const payload of hostile) {
-            const sender = await connectGm();
-            await sender
-               .registerRaw(Array.isArray(payload) ? registryPayload(payload) : payload)
-               .catch(() => undefined);
+         // from an endpoint of its own, because one endpoint may push only a few registries per second. The senders
+         // connect over a WebSocket: the default long-polling handshake costs several HTTP round trips per sender, and
+         // the 458 KB payload would travel over polling before the upgrade. Each ack is sent after the sidecar applied
+         // the push, and an endpoint holds exactly the tools its ack counts as accepted: none for every payload here.
+         for (const [payload, ack] of hostile) {
+            const sender = await connectGm({ transports: ['websocket'] });
+            expect(await sender.registerRaw(Array.isArray(payload) ? registryPayload(payload) : payload)).toEqual(ack);
          }
-         // The previous plain-array shape is refused whole.
-         await (await connectGm()).registerRaw([entry('wrapped')]).catch(() => undefined);
-         await new Promise((resolve) => setTimeout(resolve, 150));
-         const names = await toolNames(client);
-         expect(names).not.toContain('__proto__');
-         expect(names).not.toContain('constructor');
-         expect(names).not.toContain('ok_name');
-         expect(names).not.toContain('wrapped');
-         expect(names.filter((name) => name === 'read_handle')).toHaveLength(1);
-         expect({}.polluted).toBeUndefined();
+         // A bare array of definitions, not wrapped in a registry payload, is refused whole.
+         const plain = await connectGm({ transports: ['websocket'] });
+         expect(await plain.registerRaw([entry('wrapped')])).toEqual(payloadRefused);
+         // The 2,000-entry payload is valid, so all of it is accepted. Its sender is the only agent endpoint, so the
+         // agent listing shows that endpoint's tools.
+         const bulk = await connectGm({
+            kind: 'agent',
+            transports: ['websocket'],
+         });
+         expect(await bulk.register(Array.from({ length: 2000 }, (_, index) => entry(`bulk_${index}`)))).toEqual({
+            ok: true,
+            accepted: 2000,
+            refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
+         });
+         /** @type {string[]} The names of the tools the bulk sender holds. */
+         const bulkNames = server.bridge.tools({ endpoint: 'agent' }).map((tool) => tool.name);
+         expect(bulkNames).toEqual(Array.from({ length: 2000 }, (_, index) => `bulk_${index}`));
          // A valid registry still works afterwards.
          expect(await gm.register([entry('fine_tool')])).toEqual({
             ok: true,
             accepted: 1,
             refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
+         /** @type {string[]} The listed names once the session lists the valid tool. */
+         let names = [];
          await expect
-            .poll(() => toolNames(client).then((list) => list.includes('fine_tool')), { timeout: 1000 })
+            .poll(async () => {
+               names = await toolNames(client);
+               return names.includes('fine_tool');
+            }, { timeout: 1000 })
             .toBe(true);
+         // The session routes to the human kind, whose first endpoint is `gm`: its listing holds the fixed tools and
+         // `fine_tool` only.
+         expect(names).toEqual([...RESERVED_SCRIPT_NAMES, 'fine_tool'].sort());
+         expect({}.polluted).toBeUndefined();
       });
 
       it('refuses a registry from a socket that never identified', async () => {
@@ -712,6 +789,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
       });
@@ -724,6 +802,8 @@ describe('stateful MCP sessions', () => {
             ok: true,
             accepted: 40,
             refused: 0,
+            skillsAccepted: 0,
+            skillsRefused: 0,
          });
          const { client } = await connectClient();
          expect(await toolNames(client)).toHaveLength(40 + RESERVED_SCRIPT_NAMES.length);
@@ -751,6 +831,7 @@ describe('stateful MCP sessions', () => {
             'human_only',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          expect(await toolNames(defaultSession.client)).toEqual([
@@ -759,6 +840,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          const fromHuman = await humanSession.client.callTool({
@@ -995,6 +1077,7 @@ describe('stateful MCP sessions', () => {
             'delete_backup',
             'list_backups',
             'read_handle',
+            'read_skill',
             'restore_backup',
          ]);
          // The one line names the new session and the open count.

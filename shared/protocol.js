@@ -104,11 +104,12 @@ export const BRIDGE_IDENTIFY = 'bridge:identify';
 // socket that is not a registered endpoint is refused and its snapshot is not applied.
 export const BRIDGE_GATE_STATE = 'bridge:gateState';
 
-// Client → server, with an optional ack callback: the registered GM endpoint's complete script list, a
-// `ScriptRegistryPayload` `{ apiVersion, scripts }` (see `shared/scripts.js`). Each event replaces the endpoint's
-// previous list; an empty `scripts` array clears it. A socket that is not a registered endpoint is refused and nothing
-// is applied. The sidecar validates every definition with the shared script validator and bounds the list, then tells
-// the open MCP sessions routed to that endpoint with `notifications/tools/list_changed`.
+// Client → server, with an optional ack callback: the registered GM endpoint's complete script and skill lists, a
+// `ScriptRegistryPayload` `{ apiVersion, scripts, skills }` (see `shared/scripts.js`). Each event replaces the
+// endpoint's previous lists; an empty array clears its list. A socket that is not a registered endpoint is refused and
+// nothing is applied. The sidecar validates every definition with the shared script validator and every skill entry
+// with the shared skill checks (`shared/skills.js`), then tells each open MCP session routed to that endpoint whose
+// tool list changed with `notifications/tools/list_changed`.
 export const BRIDGE_REGISTRY = 'bridge:registry';
 
 // Server → client, with an ack callback: run a Foundry operation and return its result.
@@ -232,9 +233,11 @@ export const GATE_DENIED = 'GATE_DENIED';
  * @property {boolean} ok - True when the endpoint's list was replaced.
  * @property {number} [accepted] - Scripts accepted, when ok is true.
  * @property {number} [refused] - Entries refused or never examined, when ok is true.
+ * @property {number} [skillsAccepted] - Skills accepted, when ok is true.
+ * @property {number} [skillsRefused] - Skill entries refused, when ok is true.
  * @property {{ code: string, message: string }} [error] - NOT_GM for a socket that is not a registered endpoint;
- * OP_FAILED when the payload is not `{ apiVersion, scripts }` of the current api version or could not be processed (the
- * endpoint's list is then cleared).
+ * OP_FAILED when the payload is not `{ apiVersion, scripts, skills }` of the current api version or could not be
+ * processed (the endpoint's tools and skills are then cleared).
  */
 
 /**
