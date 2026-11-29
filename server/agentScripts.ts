@@ -6,7 +6,7 @@
  * (the mode applies only when the file is created; Windows relies on the module directory ACL). Each save appends a new
  * version of its name and disables the older ones; `disable` turns an entry off. No code path removes an entry or the
  * file: the store has no removal method, and the file is only ever overwritten with content that keeps every entry.
- * The GM can move the file to the recycle bin by hand to start an empty store.
+ * The GM can move the file to the recycle bin by hand and restart the sidecar to start an empty store.
  *
  * Caps: code of at most `AGENT_SCRIPT_CODE_MAX_BYTES` UTF-8 bytes per entry, and a save that would make the file pass
  * `AGENT_SCRIPTS_FILE_MAX_BYTES` is refused (a disable is never refused for size).
@@ -17,9 +17,17 @@
  * file is never rewritten. The `sha256` lives in the same file as the code, so it catches a change that did not come
  * through `save_script` (a hand edit, a torn write), not a local process that rewrites both.
  *
- * Residual risk: `.wiretap` and the file are checked with `lstat` before the write, but the check and the write are
+ * Before each write the store reads the file again and refuses the write when the text differs from the text it last
+ * read or wrote (a missing file counts as a state of its own), so two stores on one module root, for example two
+ * sidecars, never erase each other's entries, and a file moved away by hand is not written back. The sidecar must be
+ * restarted to read the changed file.
+ *
+ * Residual risks: `.wiretap` and the file are checked with `lstat` before the write, but the check and the write are
  * separate calls (time-of-check to time-of-use), so a link swapped in between is not caught; no `O_NOFOLLOW` open is
- * used. The same gap exists for the MCP config file (`server/mcpConfigFile.ts`).
+ * used. The same gap exists for the MCP config file (`server/mcpConfigFile.ts`). The changed-file check and the write
+ * are separate calls too, so a write by another process between them is lost. The write overwrites the file in place,
+ * so a write that fails partway leaves a cut-short file on disk: memory is unchanged, but the next start finds the
+ * store unusable and the entries on disk are lost.
  */
 
 import fs from 'node:fs';
@@ -61,7 +69,11 @@ export const AGENT_SCRIPT_NOT_FOUND: string = 'AGENT_SCRIPT_NOT_FOUND';
 /** The store file could not be written; the store is unchanged. */
 export const AGENT_SCRIPTS_WRITE_FAILED: string = 'AGENT_SCRIPTS_WRITE_FAILED';
 
-/** The bound of every refusal message, in UTF-8 bytes. */
+/**
+ * The bound of every refusal message, in UTF-8 bytes. No reason the validator gives today is over it (its texts are
+ * fixed phrases and quoted caller text is cut short); the validator's reason is still cut to it, so a longer reason
+ * cannot break the bound.
+ */
 const MESSAGE_MAX_BYTES: number = 256;
 
 /** The bound of a reason in a log line, in UTF-8 bytes. */
@@ -69,6 +81,9 @@ const REASON_LOG_BYTES: number = 200;
 
 /** The bound of a script name quoted in a message or log line, in UTF-8 bytes. */
 const NAME_LOG_BYTES: number = 64;
+
+/** The highest version a saved script can have: the validator accepts at most nine digits per version part. */
+const VERSION_MAX: number = 999_999_999;
 
 /** The fields of a stored entry that must be present. */
 const REQUIRED_ENTRY_FIELDS: readonly string[] = Object.freeze([
@@ -104,11 +119,16 @@ const SHA256_PATTERN: RegExp = /^[0-9a-f]{64}$/;
 
 /** The refusal of a store that could not read its file. */
 const UNUSABLE_MESSAGE: string = `The saved-script file ${AGENT_SCRIPTS_FILE_NAME} could not be read, so saving is `
-   + 'off; the GM can move it from the module\'s .wiretap folder to the recycle bin by hand.';
+   + 'off; the GM can move it from the module\'s .wiretap folder to the recycle bin by hand and restart the sidecar.';
 
 /** The refusal of a save that would make the file too large. */
 const FULL_MESSAGE: string = `The saved-script file would pass ${AGENT_SCRIPTS_FILE_MAX_BYTES} bytes; the GM can `
-   + `move .wiretap/${AGENT_SCRIPTS_FILE_NAME} to the recycle bin by hand to start an empty one.`;
+   + `move .wiretap/${AGENT_SCRIPTS_FILE_NAME} to the recycle bin by hand and restart the sidecar to start an empty `
+   + 'one.';
+
+/** The refusal of a write over a file that changed on disk after the store read it. */
+const CHANGED_MESSAGE: string = 'The saved-script file changed on disk after the sidecar read it; restart the sidecar '
+   + 'to read it again. Nothing changed.';
 
 /** The refusal of a write that threw. */
 const WRITE_FAILED_MESSAGE: string = 'The saved-script file could not be written; nothing changed.';
@@ -217,7 +237,10 @@ export interface AgentScriptStore {
 }
 
 /** The outcome of reading the store file. */
-type LoadOutcome = { ok: true; content: AgentScriptsFile } | { ok: false; reason: string };
+type LoadOutcome = { ok: true; content: AgentScriptsFile; text: string | null } | { ok: false; reason: string };
+
+/** The verdict on parsed file content. */
+type JudgeOutcome = { ok: true; content: AgentScriptsFile } | { ok: false; reason: string };
 
 /**
  * Serialize the store content as it is written: JSON with three-space indentation and a final newline.
@@ -275,9 +298,9 @@ function isWellFormedEntry(entry: unknown): entry is AgentScriptEntry {
 /**
  * Judge parsed file content: its shape, each entry's fields and hash, and the name and version rules.
  * @param {unknown} parsed - The parsed file.
- * @returns {LoadOutcome} The content, or the reason it is unusable.
+ * @returns {JudgeOutcome} The content, or the reason it is unusable.
  */
-function judgeContent(parsed: unknown): LoadOutcome {
+function judgeContent(parsed: unknown): JudgeOutcome {
    if (!isRecord(parsed) || Object.keys(parsed).length !== 2 || parsed.version !== AGENT_SCRIPTS_FORMAT_VERSION
       || !Array.isArray(parsed.entries)) {
       return {
@@ -367,6 +390,7 @@ function loadFile(root: string, file: string): LoadOutcome {
                version: 1,
                entries: [],
             },
+            text: null,
          };
       }
       return {
@@ -384,7 +408,33 @@ function loadFile(root: string, file: string): LoadOutcome {
          reason: 'the file is not valid JSON',
       };
    }
-   return judgeContent(parsed);
+   // The verdict on the parsed file.
+   const judged: JudgeOutcome = judgeContent(parsed);
+   if (!judged.ok) {
+      return judged;
+   }
+   return {
+      ok: true,
+      content: judged.content,
+      text,
+   };
+}
+
+/**
+ * Read the store file's current text for the changed-file check.
+ * @param {string} file - The store file path.
+ * @returns {string | null} The text, or null when the file is missing.
+ * @throws {Error} When the file exists but cannot be read.
+ */
+function readCurrentText(file: string): string | null {
+   try {
+      return fs.readFileSync(file, 'utf8');
+   } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+         return null;
+      }
+      throw error;
+   }
 }
 
 /**
@@ -468,6 +518,8 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
       };
    // The accepted enabled entries, in file order.
    let listings: AgentScriptListing[] = [];
+   // The file text this store last read or wrote; null while the file was missing.
+   let seenText: string | null = loaded.ok ? loaded.text : null;
 
    /**
     * Judge every enabled entry of the content and keep the accepted ones.
@@ -516,6 +568,10 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
     */
    function commit(next: AgentScriptsFile, text: string): StoreFailure | null {
       try {
+         if (readCurrentText(file) !== seenText) {
+            log('Wiretap sidecar | agent scripts not written: the file changed on disk after it was read');
+            return failure(AGENT_SCRIPTS_WRITE_FAILED, CHANGED_MESSAGE);
+         }
          ensureWiretapDir(root);
          refuseSymbolicLink(file, 'write the agent scripts');
          fs.writeFileSync(file, text, { mode: 0o600 });
@@ -524,6 +580,7 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
          return failure(AGENT_SCRIPTS_WRITE_FAILED, WRITE_FAILED_MESSAGE);
       }
       content = next;
+      seenText = text;
       judgeAll(false);
       return null;
    }
@@ -561,6 +618,10 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
       const version: number = 1 + content.entries
          .filter((entry: AgentScriptEntry): boolean => entry.name === input.name)
          .reduce((highest: number, entry: AgentScriptEntry): number => Math.max(highest, entry.version), 0);
+      if (version > VERSION_MAX) {
+         return failure(AGENT_SCRIPT_INVALID, `${cleanForLog(input.name, NAME_LOG_BYTES)} already has version `
+            + `${version - 1}, the highest a saved script may have; save it under another name.`);
+      }
       // The new entry, a copy so the held content never shares the caller's objects.
       const entry: AgentScriptEntry = structuredClone({
          name: input.name,
