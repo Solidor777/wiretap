@@ -29,8 +29,8 @@ document, so none are stated here; the count at the time this file was written i
 | M20 Add-on skills | Done 2026-11-29 | 2026-11-26 to 2026-11-27 | `39be0b0`, `f7cd47b`, `ad1d089`, `c1bd628` (Task 1 experiment and plan note); `e1a6108`, `45df718`, `1a0303c`, `940063b`, `4c6e6e5`, `5922ab3`, `0783b4f`, `d37b8ee`, `d92e50d`, `8abf0b9`, `9b384a1`, `3783c46`, `0635b52`, `1e030ce`, `2888499` (features and fixes); `aa6dae8`, `142c097`, `acd2e65`, `1e58df3` (tests); `41bd3ef`, `5e566bd`, `79d265f`, `164966c`, `a7734fd`, `ed66751`, `4484b91` (owner-ruling fixes and comments); merges `44eeda5`, `e4acc24`, `c03ecac`, `ea50237`, `eb17279`, `e3c3700`, `7e780a7`, `0a3010b`, `7763d6b`, `389272f`, `0565a08`, `17d7591`, `d1d3acf`, `de08efb`, `4eb8c3b`, `57f2b38`, `99a2d20`, `37780fd`, `15cfc8c`, `ce650fa`; `docs: M20 add-on skills in the plan, progress, README and skills table` | [`specs/2026-11-26-wiretap-m20-addon-skills-design.md`](specs/2026-11-26-wiretap-m20-addon-skills-design.md), [`plans/2026-11-26-wiretap-m20-addon-skills.md`](plans/2026-11-26-wiretap-m20-addon-skills.md), [`experiments/2026-11-26-m20-add-dir-results.md`](experiments/2026-11-26-m20-add-dir-results.md); as-built notes below; `api.registerSkill`, the skill folder and `--add-dir`, `read_skill`, the review window; 22 tools, 11,402 B of definitions |
 | M16 Agent-saved scripts | Built 2026-11-29 (final review pending) | 2026-11-29 | `ca70f1a`, `ac23401`, `a7d1b86` (design, plan and estimate fix); `67aebb2`, `786014b`, `4463e1a`, `cae80ec`, `0a1eadc`, `94abd34`, `157ece5`, `f5c42ac`, `652dbf8` (features and fixes); `3bb997f`, `c3eab8a`, `19c3b02`, `bb94398`, `bb5423a`, `76382ba` (tests); `docs: agent-saved scripts in the README, PLAN gate decision and M16 progress` | [`specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md`](specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md), [`plans/2026-11-29-wiretap-m16-agent-saved-scripts.md`](plans/2026-11-29-wiretap-m16-agent-saved-scripts.md); as-built notes below; `save_script`, `disable_script` and the saved tools `agent__<name>`; 24 tools, 12,593 B of definitions |
 
-Current suite (MEASURED on 2026-11-28, `npm test` on `m20-addon-skills` at `27c4f70` plus the bug docs edits): 152
-test files, 3389 tests passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED,
+Current suite (MEASURED on 2026-11-29, `npm test` on `m16-agent-scripts` at `158797a`): 156 test files, 3477 tests
+passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED,
 `npm run test:e2e` at `27c4f70`) had one failure, the backup delete test (`OPEN_BUGS.md`); its spec passed 7 of 7
 when rerun alone, and the three add-on skills tests passed. `OPEN_BUGS.md` lists the bugs still open.
 
@@ -845,7 +845,8 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
       script any more.
   11. `skills/wiretap/SKILL.md` gains a bullet and its line cap rises by the lines it adds (86).
   12. The `agent__` prefix is not reserved: a plugin tool of a module with id `agent` wins over a saved tool of the same
-      name, which is skipped with one log line (the reservation is an owner question, as it changes the plugin API).
+      name, which is skipped with one log line (the reservation is an owner question, as it changes the plugin API;
+      logged in `TODO.md`).
   13. The e2e gate sidecar passes a new scratch store root per launch.
 - Controller rulings during the build: an enabled entry carrying `handleArgs` or `requiresUserInteraction` is left
   unlisted with one log line; a save over a store file that changed on disk is refused (two stores on one module root
@@ -862,6 +863,7 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
   by the store-root ruling and 2 Minor fixed in 1 round; Task 5: 1 Important settled by the run-time message ruling
   and 3 Minor test fixes in 2 rounds. Tasks 1, 6 and 7 had the ordinary review: Task 1 clean (one Minor routed to
   Tasks 2 and 3), Task 6 4 Minor test fixes, Task 7 3 Minor e2e wording notes left for the final review.
+- Suite (MEASURED, `npm test` at `158797a`): 156 files, 3477 passed, 3 skipped, 0 failed.
 - e2e (MEASURED, headless): `npx playwright test tests/e2e/agentScripts.spec.js` 1 passed;
   `npx playwright test tests/e2e/gates.spec.js tests/e2e/pluginTools.spec.js` 5 passed.
 
