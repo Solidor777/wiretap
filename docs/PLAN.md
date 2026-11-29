@@ -142,7 +142,7 @@ Agent-saved scripts are governed by Claude Code's own permission rules and modes
 
 Safeguards:
 
-1. World gate `allowAgentScripts`, GM-only, default OFF (D8).
+1. World gate `allowAgentScripts`, GM-only, default OFF (D8), for saving and running; `disable_script` needs no gate, because turning code off is the safe direction.
 2. `save_script` carries `_meta["anthropic/requiresUserInteraction"]: true`, so a human sees the code on every save in every Claude Code mode.
 3. Saved tools are named `agent__<name>`, so a user can write `ask` rules for `mcp__wiretap__agent__*`.
 4. Code is hash-pinned at save and verified before each run.
@@ -151,12 +151,12 @@ Safeguards:
 Residual risk (stated, not hidden): only calls that pass through that Claude Code instance are checked, so a local process or non-Claude client can still save code when the gate is ON; calls of saved scripts follow the rules that match their names in each later session; a saved script runs with GM authority (S7). The permission model and example `ask` rules are documented in the README.
 
 **Storage (option a or b), no deletion:** sidecar file `.wiretap/agent-scripts.json` (0o600, symlink refusal,
-overwrite-only like `mcpConfigFile.ts`) holding `{name, version, sha256, code, inputSchema, requires, mutates,
-savedAt, enabled}` entries; a new version marks the older `enabled: false`; `disable_script` sets `enabled: false`;
-entries are never removed; per-script code cap 8 KB and a total-size cap. The sidecar, not a `wiretap.*` world
-setting, holds them, so the §4.6 hard rule needs no exception. Execution: the client receives code over the bridge,
-verifies `sha256`, checks `allowAgentScripts` in its own `game.settings`, and runs it through
-`foundry.utils.AsyncFunction` (the mechanism of script macros, READ `client/documents/macro.mjs:146`).
+overwrite-only like `mcpConfigFile.ts`) holding `{name, version, sha256, code, description, inputSchema,
+requires, mutates, gate?, budgetBytes?, savedAt, enabled}` entries; a new version marks the older `enabled: false`;
+`disable_script` sets `enabled: false`; entries are never removed; per-script code cap 8 KB and a total-size cap. The
+sidecar, not a `wiretap.*` world setting, holds them, so the §4.6 hard rule needs no exception. Execution: the client
+receives code over the bridge, verifies `sha256`, checks `allowAgentScripts` in its own `game.settings`, and runs it
+through `foundry.utils.AsyncFunction` (the mechanism of script macros, READ `client/documents/macro.mjs:146`).
 
 **Security invariants (option b):**
 
@@ -302,7 +302,7 @@ Budgets are the result cap in serialized bytes. "Replaces" counts the calls a ge
 | `read_handle(handle, paths? , offset?, length?)` | Slice a stored result (§2.8 grammar) | none | hard cap | — | — |
 | `read_skill(name?, file?)` | List the guide skills the GM allows (Wiretap's and add-on modules'), or read one's `SKILL.md` or another of its files | none | hard cap | — | a manual skill install |
 | `inspect_sheet(uuid, selectors[])` | Composite: open, measure k selectors plus a layout summary, close | dom | 2 KB | — | 2 + k |
-| `save_script(...)` / `disable_script(name)` | §2.5, only if D21 builds it | none | 256 B | `allowAgentScripts` | — |
+| `save_script(...)` / `disable_script(name)` | §2.5, only if D21 builds it | none | 256 B | `allowAgentScripts` for `save_script` and running; none for `disable_script` | — |
 
 The other generic core tools (M4/M5: `list_document_types`, `search_documents`, `describe_schema`,
 `replace_document`, `batch`, `draw_table`, `execute_macro`, `list_endpoints`) are
@@ -466,7 +466,7 @@ World-scope settings, `restricted: true` (GM only), `config: true`, default off 
 | `allowModuleConfigWrites` | `core.moduleConfiguration` | Escalation-capable |
 | `allowedPluginModules` | Plugin tools per module id | Default: none enabled |
 | `skillDecisions` | A risky add-on skill (shell-command line, `allowed-tools`, `hooks`, or YAML that can hide them), per skill and exact version | `config: false`, written by Review add-on skills; judged by the sidecar, not by `requireGate` |
-| `allowAgentScripts` |, `disable_script`, running agent-saved scripts | Only with D21 option (b); arbitrary-code caveat |
+| `allowAgentScripts` | `save_script` and running agent-saved scripts; `disable_script` is ungated | Only with D21 option (b); arbitrary-code caveat |
 
 
 **Risky-operation rule (D8).** Any tool, option or capability that is irreversible, overwrites data, runs arbitrary code, escalates privilege or ownership, removes files, exposes the sidecar externally or stores world data at rest has a world-scope `restricted` setting, default OFF, with a label and hint in `lang/en.json`, enforced on the executing client by `requireGate`. A milestone that adds such an operation adds its gate in the same milestone, and a test fails when a mutating script of a risky class declares no gate. Operations that only read, or write ordinary document data that a later `update_documents` can restore, need no gate. A capability that runs outside the browser, as a delivered skill's shell lines, `allowed-tools` and `hooks` do, is held by the sidecar until the GM allows that exact version, because no Foundry client runs it.
@@ -777,8 +777,8 @@ says the gate is not a wall between modules.
 D21 option, `.wiretap/agent-scripts.json`, gate `allowAgentScripts` (option b). **In (option b; option a omits items
 marked b):**
 
-- `save_script` (b: gated, `_meta["anthropic/requiresUserInteraction"]: true`) and `disable_script`; tool names
-  `agent__<name>`.
+- `save_script` (b: gated, `_meta["anthropic/requiresUserInteraction"]: true`) and `disable_script` (ungated); tool
+  names `agent__<name>`.
 - `server/agentScripts.ts`: overwrite-only JSON store (0o600, symlink refusal like `mcpConfigFile.ts`), versions,
   `enabled` flag, 8 KB per-script code cap, total-size cap.
 - Client execution: (b) gate check, `sha256` verification, `AsyncFunction` with `ctx`.
