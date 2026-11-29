@@ -131,6 +131,9 @@ export interface BackupStore {
 /** What `lstat` found at a path. */
 type PathState = 'missing' | 'directory' | 'file' | 'other';
 
+// Milliseconds between checks of whether a path being moved to the recycle bin is gone.
+const TRASH_POLL_MS: number = 100;
+
 // Longest recycle-bin failure reason in a `TRASH_FAILED` message, in UTF-8 bytes.
 const TRASH_REASON_MAX_BYTES: number = 120;
 
@@ -598,19 +601,49 @@ export function createBackupStore(options: BackupStoreOptions = {}): BackupStore
    }
 
    /**
-    * Move a path to the recycle bin and confirm nothing is left at it.
+    * Move a path to the recycle bin and confirm nothing is left at it. The call answers as soon as the path is gone,
+    * checked every `TRASH_POLL_MS`, or once the recycle bin answers, whichever comes first: on Windows the bin's own
+    * answer can come many seconds after the file has left its folder. Neither wait has a time limit. A recycle bin
+    * failure that arrives after the path is gone is logged, since the caller has already been told it worked.
     * @param {string} filePath - The path.
     * @returns {Promise<void>} Resolves once the path is gone.
     * @throws {BridgeError} `TRASH_FAILED` naming the file when the recycle bin throws or leaves it in place.
     */
    async function trashPath(filePath: string): Promise<void> {
-      // Why the recycle bin failed, or null when it did not throw.
-      let reason: string | null = null;
-      try {
-         await moveToTrash([filePath], { glob: false });
-      } catch (error) {
-         reason = describeCause(error, TRASH_REASON_MAX_BYTES);
+      // The recycle bin's outcome: why it failed, or null when it did not throw.
+      const move: Promise<string | null> = moveToTrash([filePath], { glob: false }).then(
+         () => null,
+         (error: unknown) => describeCause(error, TRASH_REASON_MAX_BYTES),
+      );
+      // Whether the path went before the recycle bin answered.
+      const goneFirst: boolean = await new Promise<boolean>((resolve) => {
+         // The check for the path being gone; it runs until the path is gone or the recycle bin answers.
+         const timer: NodeJS.Timeout = setInterval(() => {
+            if (isGone(filePath)) {
+               clearInterval(timer);
+               resolve(true);
+            }
+         }, TRASH_POLL_MS);
+         // A recycle bin that never answers must not keep the sidecar process alive.
+         timer.unref();
+         void move.then(() => {
+            clearInterval(timer);
+            resolve(false);
+         });
+      });
+      if (goneFirst) {
+         void move.then((reason) => {
+            if (reason !== null) {
+               log(
+                  `Wiretap sidecar | ${path.basename(filePath)} left its folder, then the recycle bin reported: ` +
+                     reason,
+               );
+            }
+         });
+         return;
       }
+      // Why the recycle bin failed, or null when it did not throw.
+      const reason: string | null = await move;
       if (reason === null && inspectPath(filePath) === 'missing') {
          return;
       }
@@ -620,6 +653,18 @@ export function createBackupStore(options: BackupStoreOptions = {}): BackupStore
       );
    }
 
+   /**
+    * Whether nothing is at a path; a path whose status cannot be read counts as still there.
+    * @param {string} target - The path.
+    * @returns {boolean} True when the path is gone.
+    */
+   function isGone(target: string): boolean {
+      try {
+         return inspectPath(target) === 'missing';
+      } catch {
+         return false;
+      }
+   }
    /**
     * Inspect any path with `lstat`, links included.
     * @param {string} target - The path.
