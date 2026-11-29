@@ -455,11 +455,10 @@ rules in `.claude/settings.json`:
 
 Claude Code's [permissions page](https://code.claude.com/docs/en/permissions) (section "Tool name wildcards") says:
 "Allow rules accept tool-name globs only after a literal `mcp__<server>__` prefix ... `mcp__github__get_*` matches its
-`get_` tools." `mcp__wiretap__agent__*` is that form, and the same section lets deny and ask rules use a glob that
-matches the full tool name. The page shows no example with `__` inside the glob, so this rule has not been checked in a
-live Claude Code session. The rule sure to match one saved tool is its full name, `mcp__wiretap__agent__<name>`;
-`mcp__wiretap__*` asks before every Wiretap tool.
-
+`get_` tools." `mcp__wiretap__agent__*` is that form, and it works: in Claude Code 2.1.332 (`claude -p` with a test
+MCP server named `wiretap` and `mcp__wiretap` allowed), the ask rule `mcp__wiretap__agent__*` stopped a call of
+`agent__echo` for permission while `plain_echo` ran, the full name `mcp__wiretap__agent__echo` did the same, and with
+no ask rule both ran. `mcp__wiretap__*` asks before every Wiretap tool.
 **Residual risks.**
 
 - Only calls that pass through that Claude Code instance are checked: a local process or another MCP client can save
