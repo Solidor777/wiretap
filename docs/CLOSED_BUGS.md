@@ -427,3 +427,35 @@
   choosing within a fraction of a second, and a lost Allow leaves the skill held, so nothing unsafe runs. `README.md`
   ("Skills that can run commands") states it. Options not taken: sending every decision write to one GM through a
   Foundry user query, and one setting per skill.
+
+## Backup e2e: delete_backup test hit the 60,000 ms test limit in a full run
+
+- **Seen (2026-11-28, full `npm run test:e2e` at `27c4f70`):** `tests/e2e/backupTools.spec.js` "delete_backup moves
+  the file to the recycle bin, and a second delete is BACKUP_NOT_FOUND" timed out at 60,000 ms with `MCP error -32000:
+  Connection closed`. Its afterEach then reported that `delete_backup` of the test's backup returned
+  `BACKUP_NOT_FOUND` while the file still existed. The five backup tests before it took 32.0 to 35.0 s each. It was the
+  only failure: `test-results/` held one folder (the end of the run's output was cut).
+- **Rerun:** the spec alone, right after: 7 passed in 4.8 minutes. CPU load was 68 % before it started, and Google
+  Drive's sync process used the most CPU time on the machine.
+- **Diagnosis (2026-11-28, measured; full report C:/Users/emper/.claude/work/m20-bugs/backup-timeout-diagnosis.md):**
+  on this machine every move to the Windows recycle bin takes 31 to 60 s to return, though the file is gone after
+  about 1 s. `trash`'s own `windows-trash.exe` run alone took 54.8 to 59.5 s; the VB `SendToRecycleBin` delete took
+  42.1 s and the Explorer delete verb 57.6 s, so it is Windows, not the package, Wiretap or the folder. The wait did
+  not follow CPU load (50 to 60 s at 27 % CPU; about 25 s, inferred, in the failed run at 68 %). Every backup test
+  makes one `delete_backup` call, and beforeEach, body and afterEach share the 60 s limit, so a test is about 7 s of
+  login plus one recycle wait; the delete test fails once that wait passes about 52 s. Every other backup call took
+  under 160 ms.
+- **The two error texts (inferred from the code and the timings):** the limit ends the test while its
+  `delete_backup` still waits; afterEach then deletes the same backup, which is already in the recycle bin, so it gets
+  `BACKUP_NOT_FOUND` (the earlier "while the file still existed" is very likely wrong: the file is always gone after
+  about 1 s); closing the MCP client then fails the pending call with -32000 "Connection closed".
+- **Cause found (2026-11-29, measured):** a Windows Settings window (`SystemSettings.exe`) had been "Not
+  Responding" since the runs. After it was closed with `Stop-Process`, two `trash` calls took 137 ms and 89 ms, and
+  `tests/e2e/backupTools.spec.js` passed 7 of 7 in 47.1 s. What that window held the recycle bin on is not known.
+- **Fix (owner rulings 2026-11-29):** `trashPath` in `server/backups.ts` answers as soon as the path is gone,
+  checked every 100 ms, or when the recycle bin answers, with no time limit on either; a recycle bin failure that
+  arrives after the path is gone is logged. Three unit tests in `tests/unit/backups.test.js` cover the early answer, a
+  slow failure while the file is still there, and the late failure's log line (`093397d`). No per-test limit was
+  raised.
+- **Verified:** `npm test` 152 files, 3,392 passed, 3 skipped; `npm run typecheck` and `npm run eslint` clean;
+  `tests/e2e/backupTools.spec.js` 7 passed in 52.1 s; `npm run check:release` passes.
