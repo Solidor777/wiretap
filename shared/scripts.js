@@ -199,7 +199,7 @@ const NAME_SEPARATOR = '__';
 const CLIENT_TOOL_PREFIX = 'mcp__wiretap__';
 
 /**
- * The name prefix of an agent-saved script.
+ * The name prefix of an agent-saved script, reserved for them: a plugin tool name that starts with it is refused.
  * @type {string}
  */
 export const AGENT_PREFIX = `agent${NAME_SEPARATOR}`;
@@ -267,6 +267,10 @@ function nameProblem(name, source, moduleId) {
          name.length === pluginPrefix.length
       ) {
          return `name must be <moduleId>${NAME_SEPARATOR}<tool>, where <tool> uses only A-Z, a-z, 0-9, _ and -`;
+      }
+      // The prefix names agent-saved scripts only, so a module whose id is `agent` cannot take a saved tool's name.
+      if (name.startsWith(AGENT_PREFIX)) {
+         return `name starts with "${AGENT_PREFIX}", which is reserved for agent-saved scripts`;
       }
    } else if (typeof name !== 'string' || name.length > max || !CORE_NAME_PATTERN.test(name)) {
       return `name must be 1 to ${max} characters of a-z, 0-9, _ or -, starting with a letter`;

@@ -757,6 +757,19 @@ describe('validateScriptDefinition: plugin route', () => {
       expect(plugin(`${moduleId}__tool`, { moduleId }).reason).toMatch(/^name is 71 characters;/);
    });
 
+   it('refuses a plugin name that starts with the agent__ prefix of saved scripts', () => {
+      for (const name of [
+         'agent__tool',
+         'agent__agent__tool',
+      ]) {
+         expect(plugin(name, { moduleId: 'agent' }).reason, name).toBe(
+            'name starts with "agent__", which is reserved for agent-saved scripts',
+         );
+      }
+      expect(plugin('Agent__tool', { moduleId: 'Agent' }).ok).toBe(true);
+      expect(plugin('agents__tool', { moduleId: 'agents' }).ok).toBe(true);
+   });
+
    it('names the <moduleId>__<tool> form when a plugin name breaks it', () => {
       for (const name of [
          'other__tool',
