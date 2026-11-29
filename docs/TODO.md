@@ -191,6 +191,9 @@ Wiretap is done.
 - [ ] owner: decide whether `_stats.createdTime` should be writable. The idempotency retention reads it, so a caller
       who rewrites it can make a record look expired or fresh.
 - [ ] owner: decide whether `folder` and `sort` need a gate; both are writable through any path or data.
+- [ ] owner: decide whether to reserve the `agent__` tool-name prefix for agent-saved scripts. Today a plugin tool of
+      a module with id `agent` can take a saved script's name, and the plugin tool wins (the saved tool is skipped with
+      one log line); a reservation changes the plugin API.
 - [ ] Integration tests wait for the GM identify and for an invocation with polls capped at 1,000 ms
       (`tests/integration/serverModes.test.js` and the other sidecar tests); under a CPU overload far beyond a normal run
       (four concurrent vitest runs on 24 cores) they expire. Make them wait on the event itself, or decide that the

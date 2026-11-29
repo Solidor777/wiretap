@@ -412,7 +412,8 @@ listed in every session:
   leaves every session; it acks `{"ok":true,"name":"agent__<name>","disabled":<n>}`. There is no re-enable, edit or
   delete tool: saving the code again makes a new, enabled version, and nothing is ever removed from the store.
 
-Both need a connected GM client (`NO_ENDPOINT` otherwise), and each change sends `tools/list_changed` to every session.
+Both need a connected GM client (`NO_ENDPOINT` otherwise), and each change sends `tools/list_changed` to every
+session whose tool list it changes.
 Every ack and every error text of the two tools is at most 256 bytes, and none holds the code or its hash.
 
 **Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom`
