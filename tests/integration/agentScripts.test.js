@@ -34,6 +34,16 @@ const SAVE = {
  */
 
 /**
+ * An SDK client connected to the harness's MCP server, with its transport.
+ * @typedef {Awaited<ReturnType<ReturnType<typeof createHarness>['connectClient']>>} Connected
+ */
+
+/**
+ * The result of one `tools/call` as the SDK client returns it.
+ * @typedef {Awaited<ReturnType<Connected['client']['callTool']>>} ToolResult
+ */
+
+/**
  * Create a promise that resolves only when its `resolve` is called.
  * @returns {Deferred} The promise and its resolver.
  */
@@ -154,8 +164,11 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
    });
 
    it('lists a saved script in every session through list_changed and runs it on the GM client', async () => {
+      /** @type {Connected} The session that saves the script. */
       const a = await harness.connectClient();
+      /** @type {Connected} A second session that only sees the change. */
       const b = await harness.connectClient();
+      /** @type {ToolResult} The ack of the save. */
       const saved = await a.client.callTool({
          name: 'save_script',
          arguments: SAVE,
@@ -171,6 +184,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       ]) {
          await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__double');
       }
+      /** @type {ToolResult} The result of the saved tool run from the second session. */
       const result = await b.client.callTool({
          name: 'agent__double',
          arguments: { n: 2 },
@@ -196,7 +210,9 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
    it('refuses save_script while the GM reports allowAgentScripts closed, in at most 256 bytes, and writes nothing',
       async () => {
          await gm.pushGates(closedGateState());
+         /** @type {Connected} The session that tries the save. */
          const { client } = await harness.connectClient();
+         /** @type {ToolResult} The refusal of the save. */
          const refused = await client.callTool({
             name: 'save_script',
             arguments: SAVE,
@@ -208,7 +224,9 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       });
 
    it('disables with every gate closed and the tool leaves every session', async () => {
+      /** @type {Connected} The session that saves and disables the script. */
       const a = await harness.connectClient();
+      /** @type {Connected} A second session that only sees the changes. */
       const b = await harness.connectClient();
       await a.client.callTool({
          name: 'save_script',
@@ -216,6 +234,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       });
       await expect.poll(() => harness.toolNames(b.client), { timeout: 1000 }).toContain('agent__double');
       await gm.pushGates(closedGateState());
+      /** @type {ToolResult} The ack of the disable. */
       const disabled = await a.client.callTool({
          name: 'disable_script',
          arguments: { name: 'double' },
@@ -234,6 +253,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
    });
 
    it('refuses a saved call in the GM client while allowAgentScripts is off there', async () => {
+      /** @type {Connected} The session of the test. */
       const { client } = await harness.connectClient();
       await client.callTool({
          name: 'save_script',
@@ -241,21 +261,25 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       });
       await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__double');
       clientGates.allowAgentScripts = false;
+      /** @type {ToolResult} The GM client's refusal of the saved call. */
       const refused = await client.callTool({
          name: 'agent__double',
          arguments: { n: 2 },
       });
       expect(refused.isError).toBe(true);
       expect(refused.content[0].text.startsWith('GATE_DENIED: ')).toBe(true);
+      expect(gm.invokes.filter((request) => request.op === OP_RUN_AGENT_SCRIPT)).toHaveLength(1);
    });
 
    it('refuses arguments that do not match the saved schema before anything is sent', async () => {
+      /** @type {Connected} The session of the test. */
       const { client } = await harness.connectClient();
       await client.callTool({
          name: 'save_script',
          arguments: SAVE,
       });
       await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__double');
+      /** @type {ToolResult} The SDK server's refusal of the arguments. */
       const refused = await client.callTool({
          name: 'agent__double',
          arguments: { n: 'two' },
@@ -269,6 +293,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
    });
 
    it('never sends the saved code to an MCP client', async () => {
+      /** @type {{ client: Connected['client'], received: object[] }} The recorded session and what it received. */
       const { client, received } = await recordedClient();
       await client.callTool({
          name: 'save_script',
@@ -297,6 +322,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
    });
 
    it('lists a dom script only while a DOM-capable agent endpoint is connected', async () => {
+      /** @type {Connected} The session of the test. */
       const { client } = await harness.connectClient();
       await client.callTool({
          name: 'save_script',
@@ -315,6 +341,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       });
       await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__on_api');
       expect(await harness.toolNames(client)).not.toContain('agent__on_dom');
+      /** @type {Awaited<ReturnType<ReturnType<typeof createHarness>['connectGm']>>} The DOM-capable agent endpoint. */
       const agent = await harness.connectGm({
          kind: 'agent',
          dom: true,
@@ -325,11 +352,13 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
    });
 
    it('replaces the old version with a new one in every session', async () => {
+      /** @type {Connected} The session of the test. */
       const { client } = await harness.connectClient();
       await client.callTool({
          name: 'save_script',
          arguments: SAVE,
       });
+      /** @type {ToolResult} The ack of the second save. */
       const second = await client.callTool({
          name: 'save_script',
          arguments: {
@@ -350,6 +379,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
    });
 
    it('finishes a call already sent after a disable', async () => {
+      /** @type {Connected} The session of the test. */
       const { client } = await harness.connectClient();
       await client.callTool({
          name: 'save_script',
@@ -364,9 +394,15 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       });
       await expect.poll(() => gm.invokes.some((request) => request.op === OP_RUN_AGENT_SCRIPT), { timeout: 1000 })
          .toBe(true);
-      await client.callTool({
+      /** @type {ToolResult} The ack of the disable sent while the call is held. */
+      const disabled = await client.callTool({
          name: 'disable_script',
          arguments: { name: 'double' },
+      });
+      expect(JSON.parse(disabled.content[0].text)).toEqual({
+         ok: true,
+         name: 'agent__double',
+         disabled: 1,
       });
       hold.resolve();
       expect((await pending).content[0].text).toBe('{"doubled":4}');
@@ -379,8 +415,10 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
          allowedPluginModules: ['agent'],
       });
       await gm.register([script('agent__x', { moduleId: 'agent' })]);
+      /** @type {Connected} The session that sees the plugin tool and saves the clashing script. */
       const { client } = await harness.connectClient();
       await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__x');
+      /** @type {ToolResult} The ack of the clashing save. */
       const saved = await client.callTool({
          name: 'save_script',
          arguments: {
@@ -396,11 +434,13 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       await expect.poll(() => logLines.some((line) => line.includes('skipped registry tool agent__x')), {
          timeout: 1000,
       }).toBe(true);
+      expect(await harness.toolNames(client)).toContain('agent__x');
       await client.callTool({
          name: 'agent__x',
          arguments: { text: 'hi' },
       });
       expect(gm.invokes.at(-1).op).toBe(OP_CALL_TOOL);
       expect(gm.invokes.some((request) => request.op === OP_RUN_AGENT_SCRIPT)).toBe(false);
+      expect(logLines.filter((line) => line.includes('skipped registry tool agent__x'))).toHaveLength(1);
    });
 });
