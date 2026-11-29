@@ -408,17 +408,22 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       expect((await pending).content[0].text).toBe('{"doubled":4}');
    });
 
-   it('skips a saved tool whose name a plugin tool already lists', async () => {
+   it('refuses a plugin tool pushed with the agent__ prefix and lists the saved tool of that name', async () => {
       await gm.pushGates({
          ...closedGateState(),
          allowAgentScripts: true,
          allowedPluginModules: ['agent'],
       });
-      await gm.register([script('agent__x', { moduleId: 'agent' })]);
-      /** @type {Connected} The session that sees the plugin tool and saves the clashing script. */
+      /** @type {{ accepted: number, refused: number }} The sidecar's ack of the pushed registry. */
+      const ack = await gm.register([script('agent__x', { moduleId: 'agent' })]);
+      expect(ack).toMatchObject({
+         accepted: 0,
+         refused: 1,
+      });
+      /** @type {Connected} The session that saves the script of that name. */
       const { client } = await harness.connectClient();
-      await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__x');
-      /** @type {ToolResult} The ack of the clashing save. */
+      expect(await harness.toolNames(client)).not.toContain('agent__x');
+      /** @type {ToolResult} The ack of the save. */
       const saved = await client.callTool({
          name: 'save_script',
          arguments: {
@@ -431,16 +436,15 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
          name: 'agent__x',
          version: 1,
       });
-      await expect.poll(() => logLines.some((line) => line.includes('skipped registry tool agent__x')), {
-         timeout: 1000,
-      }).toBe(true);
-      expect(await harness.toolNames(client)).toContain('agent__x');
-      await client.callTool({
+      await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__x');
+      /** @type {ToolResult} The result of the saved tool. */
+      const called = await client.callTool({
          name: 'agent__x',
-         arguments: { text: 'hi' },
+         arguments: { n: 2 },
       });
-      expect(gm.invokes.at(-1).op).toBe(OP_CALL_TOOL);
-      expect(gm.invokes.some((request) => request.op === OP_RUN_AGENT_SCRIPT)).toBe(false);
-      expect(logLines.filter((line) => line.includes('skipped registry tool agent__x'))).toHaveLength(1);
+      expect(called.content[0].text).toBe('{"doubled":4}');
+      expect(gm.invokes.at(-1).op).toBe(OP_RUN_AGENT_SCRIPT);
+      expect(gm.invokes.some((request) => request.op === OP_CALL_TOOL)).toBe(false);
+      expect(logLines.some((line) => line.includes('skipped registry tool agent__x'))).toBe(false);
    });
 });

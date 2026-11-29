@@ -591,6 +591,24 @@ describe('sanitizeAgentDefinition', () => {
 });
 
 describe('sanitizeRegistry: plugin entries', () => {
+   it('refuses a plugin entry named with the agent__ prefix of saved scripts and logs the reason', () => {
+      const { outcome, lines } = run([
+         entry({
+            name: 'agent__x',
+            moduleId: 'agent',
+         }),
+         entry({
+            name: 'my-mod__echo',
+            moduleId: 'my-mod',
+         }),
+      ]);
+      expect(outcome.tools.map((tool) => tool.name)).toEqual(['my-mod__echo']);
+      expect(outcome.refused).toBe(1);
+      expect(lines).toEqual([
+         'Wiretap sidecar | registry refused tool "agent__x": name starts with "agent__", which is reserved for agent-saved scripts',
+      ]);
+   });
+
    it('validates an entry that carries moduleId by the plugin rules and gates it by its module first', () => {
       const { outcome } = run([entry({
          name: 'my-mod__echo',

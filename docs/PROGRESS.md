@@ -844,9 +844,9 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
   10. `WIRETAP_INSTRUCTIONS` is rewritten, since not every tool but the backup tools and the guide reader is a client
       script any more.
   11. `skills/wiretap/SKILL.md` gains a bullet and its line cap rises by the lines it adds (86).
-  12. The `agent__` prefix is not reserved: a plugin tool of a module with id `agent` wins over a saved tool of the same
-      name, which is skipped with one log line (the reservation is an owner question, as it changes the plugin API;
-      logged in `TODO.md`).
+  12. The `agent__` prefix is reserved for saved scripts (owner decision after the build): the shared definition check
+      refuses a plugin tool whose full name starts with `AGENT_PREFIX`, on the client registry and in the sidecar's
+      registry sanitizing, so a plugin tool can never take a saved tool's name.
   13. The e2e gate sidecar passes a new scratch store root per launch.
 - Controller rulings during the build: an enabled entry carrying `handleArgs` or `requiresUserInteraction` is left
   unlisted with one log line; a save over a store file that changed on disk is refused (two stores on one module root

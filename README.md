@@ -489,9 +489,9 @@ never rewrites the file; the same procedure starts an empty store. A write that 
 which the next start finds unusable. An enabled version that the current definition rules refuse is only left unlisted,
 with one log line; the rest of the store stays usable.
 
-**A plugin tool of the same name.** The `agent__` prefix is not reserved: a module whose id is `agent` could register
-a plugin tool named like a saved one (`agent__<tool>`). The plugin tool then wins: it stays listed and callable, the
-saved tool is skipped with one log line, and the save still acks.
+**The `agent__` prefix.** The prefix belongs to agent-saved scripts: a plugin tool whose full name starts with
+`agent__` (a module whose id is `agent`) is refused, in the browser and again by the sidecar, so no plugin tool can
+take a saved tool's name.
 
 ## Wiretap skill for Claude Code
 
@@ -586,7 +586,8 @@ disappear after the next reload.
 matched exactly, so `MyMod` and `mymod` are different modules. It must name a module that is active in this world.
 The short name uses the same characters, without the `<moduleId>__` prefix. The whole name may be at most 50
 characters: Claude Code lists each tool as `mcp__wiretap__<name>`, and the Anthropic API accepts tool names of at most
-64 characters. A name another tool already has is refused, so the first registration of a name wins.
+64 characters. A name another tool already has is refused, so the first registration of a name wins. A full name that
+starts with `agent__` (a module whose id is `agent`) is refused: that prefix is reserved for agent-saved scripts.
 
 **The fields.**
 
@@ -662,6 +663,8 @@ the tool needs to work refuses every tool.
    - `name is <n> characters; Claude Code lists it as mcp__wiretap__<name> and the API accepts at most 64, so
      <moduleId>__<tool> may be at most 50 characters`: shorten the short name.
    - `name "<name>" is already registered: choose another tool name`.
+   - `name starts with "agent__", which is reserved for agent-saved scripts`: a module whose id is `agent` cannot
+     register tools.
    - `registerTool takes one object: { moduleId, name, version, description, inputSchema, handler, mutates, requires }`.
    - Field rules: `version must be a non-empty string`, `description must be one line of text, not empty`,
      `inputSchema must be an object`, `result must be an object with budgetBytes`,
