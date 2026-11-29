@@ -92,7 +92,8 @@ const NAME_ECHO_BYTES = 64;
  * agent-saved script a `runAgentScript` call runs. Registration applies the shared definition validator and the
  * argument-schema subset the sidecar converts, both for the registration's source, and measures the listed form the
  * sidecar lists. A best-practice limit refuses a shipped script and only draws a logged warning for a plugin script; a
- * rule a tool needs to work refuses both. There is no limit on the number of scripts. The registry never keeps a reference to the objects it was given.
+ * rule a tool needs to work refuses both. There is no limit on the number of scripts. The registry never keeps a
+ * reference to the objects it was given.
  * @param {object} [options] - Optional settings of the registry.
  * @param {(line: string) => void} [options.log] - Receives one line per refusal or warning; defaults to
  * `console.warn`.
