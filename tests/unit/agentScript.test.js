@@ -269,8 +269,16 @@ describe('runAgentScript', () => {
             args: { n: 'x' },
          }),
       ];
+      /** @type {ScriptError[]} The failure of each case, in the order of `cases`. */
+      const errors = [];
       for (const call of cases) {
-         expect((await failure(run(call))).message).not.toContain(marker);
+         errors.push(await failure(run(call)));
       }
+      for (const error of errors) {
+         expect(error.message).not.toContain(marker);
+      }
+      // The compile failure gives the same code, so the message prefix proves the definition check was reached.
+      expect(errors[2].code).toBe(AGENT_SCRIPT_INVALID);
+      expect(errors[2].message.startsWith('The saved definition is refused: ')).toBe(true);
    });
 });
