@@ -11,11 +11,12 @@
  * Caps: code of at most `AGENT_SCRIPT_CODE_MAX_BYTES` UTF-8 bytes per entry, and a save that would make the file pass
  * `AGENT_SCRIPTS_FILE_MAX_BYTES` is refused (a disable is never refused for size).
  *
- * The file is read once, when the store is created. A file that is a symbolic link, unreadable, not JSON, of another
- * shape, or holding a malformed entry, an entry whose hash differs from its code, a repeated name and version or two
- * enabled entries of one name makes the store unusable: nothing is listed, every save and disable is refused and the
- * file is never rewritten. The `sha256` lives in the same file as the code, so it catches a change that did not come
- * through `save_script` (a hand edit, a torn write), not a local process that rewrites both.
+ * The file's content is loaded once, when the store is created (each write re-reads it only to detect a change). A file
+ * that is a symbolic link, unreadable, not JSON, of another shape, or holding a malformed entry, an entry whose hash
+ * differs from its code, a repeated name and version or two enabled entries of one name makes the store unusable:
+ * nothing is listed, every save and disable is refused and the file is never rewritten. The `sha256` lives in the same
+ * file as the code, so it catches a change that did not come through `save_script` (a hand edit, a torn write), not a
+ * local process that rewrites both.
  *
  * Before each write the store reads the file again and refuses the write when the text differs from the text it last
  * read or wrote (a missing file counts as a state of its own), so two stores on one module root, for example two
@@ -564,7 +565,7 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
     * Write the next content and, only once the write succeeded, take it as the store's content.
     * @param {AgentScriptsFile} next - The content to write.
     * @param {string} text - Its file text.
-    * @returns {StoreFailure | null} The refusal when the write threw, else null.
+    * @returns {StoreFailure | null} The refusal when the file changed on disk or the write threw, else null.
     */
    function commit(next: AgentScriptsFile, text: string): StoreFailure | null {
       try {
@@ -620,7 +621,7 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
          .reduce((highest: number, entry: AgentScriptEntry): number => Math.max(highest, entry.version), 0);
       if (version > VERSION_MAX) {
          return failure(AGENT_SCRIPT_INVALID, `${cleanForLog(input.name, NAME_LOG_BYTES)} already has version `
-            + `${version - 1}, the highest a saved script may have; save it under another name.`);
+            + `${version - 1}; a saved script's version may be at most ${VERSION_MAX}; save it under another name.`);
       }
       // The new entry, a copy so the held content never shares the caller's objects.
       const entry: AgentScriptEntry = structuredClone({
