@@ -19,7 +19,10 @@ import { scratchRoot } from './backupTestHelpers.js';
 const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** @type {string[]} The source files that must hold no way to remove an entry or a file. */
-const AGENT_SCRIPT_SOURCES = [path.join(MODULE_ROOT, 'server', 'agentScripts.ts')];
+const AGENT_SCRIPT_SOURCES = [
+   path.join(MODULE_ROOT, 'server', 'agentScripts.ts'),
+   path.join(MODULE_ROOT, 'server', 'agentScriptTools.ts'),
+];
 
 // The patterns below are built from joined strings so that this file's own text never matches them.
 
