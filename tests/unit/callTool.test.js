@@ -627,3 +627,38 @@ describe('callTool: concurrency cap', () => {
       await expect(callTool({ name: 'ok', arguments: { text: 'x' } })).resolves.toBe('ran');
    });
 });
+
+describe('callTool: shared slots', () => {
+   it('counts the handlers of every op handler that shares its slots', async () => {
+      const slots = { running: getBudget('SCRIPT_CONCURRENCY_MAX').value - 1 };
+      const shared = createCallTool({
+         registry,
+         slots,
+      });
+      /** @type {(value: unknown) => void} Settles the running handler. */
+      let release;
+      registry.register(
+         script('echo'),
+         () =>
+            new Promise((resolve) => {
+               release = resolve;
+            }),
+      );
+      const first = shared({
+         name: 'echo',
+         arguments: { text: 'a' },
+      });
+      await vi.waitFor(() => {
+         expect(slots.running).toBe(getBudget('SCRIPT_CONCURRENCY_MAX').value);
+      });
+      await expect(
+         shared({
+            name: 'echo',
+            arguments: { text: 'b' },
+         }),
+      ).rejects.toMatchObject({ code: SCRIPT_BUSY });
+      release('done');
+      await first;
+      expect(slots.running).toBe(getBudget('SCRIPT_CONCURRENCY_MAX').value - 1);
+   });
+});

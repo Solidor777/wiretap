@@ -8,6 +8,7 @@ import {
    NOT_GM,
    OP_CALL_TOOL,
    OP_FAILED,
+   OP_RUN_AGENT_SCRIPT,
    TOOL_GONE,
 } from '$shared/protocol.js';
 import { SCRIPT_API_VERSION, parseRegistryPayload } from '$shared/scripts.js';
@@ -15,6 +16,8 @@ import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js'
 import { createPluginApi } from '~/bridge/pluginApi.js';
 import { registerShippedSkills } from '~/bridge/shippedSkills.js';
 import { createSkillRegistry } from '~/bridge/skillRegistry.js';
+import { gateDenial, closedGateState } from '$shared/gates.js';
+import { sha256Hex } from '$shared/skills.js';
 import { script, skillEntry, skillText } from './scriptFixtures.js';
 
 /**
@@ -99,12 +102,14 @@ beforeEach(() => {
          },
       },
    };
+   globalThis.foundry = { utils: { AsyncFunction: (async function () {}).constructor } };
    vi.spyOn(console, 'error').mockImplementation(() => {});
    vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
 
 afterEach(() => {
    delete globalThis.game;
+   delete globalThis.foundry;
    vi.restoreAllMocks();
 });
 
@@ -718,5 +723,49 @@ describe('callTool op through the bridge', () => {
    it('bounds the unknown-op message even for a hostile op name', async () => {
       const ack = await invoke({ op: `x${'y'.repeat(10_000)}`, params: {} });
       expect(new TextEncoder().encode(ack.error.message).length).toBeLessThanOrEqual(256);
+   });
+});
+
+describe('runAgentScript op through the bridge', () => {
+   it('acks the result of a saved script, and a denial once allowAgentScripts is off', async () => {
+      stored.allowAgentScripts = true;
+      const socket = makeFakeSocket(true);
+      wire(socket);
+      /** @type {string} The saved code. */
+      const code = 'return 1;';
+      /** @type {object} A valid run request for the code. */
+      const request = {
+         op: OP_RUN_AGENT_SCRIPT,
+         params: {
+            name: 'agent__one',
+            version: 1,
+            sha256: sha256Hex(code),
+            code,
+            definition: script('agent__one', {
+               inputSchema: {
+                  type: 'object',
+                  properties: {},
+               },
+            }),
+            args: {},
+         },
+         requestId: 'r1',
+      };
+      const ok = vi.fn();
+      await socket.fire(BRIDGE_INVOKE, request, ok);
+      expect(ok).toHaveBeenCalledWith({
+         ok: true,
+         result: 1,
+      });
+      stored.allowAgentScripts = false;
+      const denied = vi.fn();
+      await socket.fire(BRIDGE_INVOKE, request, denied);
+      expect(denied).toHaveBeenCalledWith({
+         ok: false,
+         error: {
+            code: GATE_DENIED,
+            message: gateDenial(closedGateState(), 'allowAgentScripts').message,
+         },
+      });
    });
 });
