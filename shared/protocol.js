@@ -140,6 +140,10 @@ export const OP_BACKUP_EXPORT = 'backupExport';
 // documents back through the write code.
 export const OP_BACKUP_RESTORE = 'backupRestore';
 
+// Operation name dispatched over BRIDGE_INVOKE: run one agent-saved script, whose code and definition travel in the
+// call's `RunAgentScriptParams`.
+export const OP_RUN_AGENT_SCRIPT = 'runAgentScript';
+
 // Error code of a `PieceAck`: the receiver refused the piece, and the stream stops.
 export const PIECE_REFUSED = 'PIECE_REFUSED';
 
@@ -177,6 +181,14 @@ export const NOT_GM = 'NOT_GM';
 // proof that a sidecar check ran.
 export const GATE_DENIED = 'GATE_DENIED';
 
+// Error code a client sends: the code of an `OP_RUN_AGENT_SCRIPT` call does not hash to the call's `sha256`. Not
+// reserved, because the client produces it.
+export const AGENT_SCRIPT_HASH_MISMATCH = 'AGENT_SCRIPT_HASH_MISMATCH';
+
+// Error code a client sends: the code or definition of an `OP_RUN_AGENT_SCRIPT` call cannot be run as a script. Not
+// reserved, because the client produces it.
+export const AGENT_SCRIPT_INVALID = 'AGENT_SCRIPT_INVALID';
+
 /**
  * @typedef {'human' | 'agent'} EndpointKind
  */
@@ -192,6 +204,17 @@ export const GATE_DENIED = 'GATE_DENIED';
  * @property {import('./gates.js').GateState} [gateState] - Risk-gate snapshot; absent or invalid closes every gate.
  * @property {import('./bridgeSettings.js').BridgeSettings} [settings] - Bridge settings; an absent or invalid value
  * leaves that setting unset.
+ */
+
+/**
+ * The params of a `BRIDGE_INVOKE` for `OP_RUN_AGENT_SCRIPT`.
+ * @typedef {object} RunAgentScriptParams
+ * @property {string} name - The saved tool name, `agent__<name>`.
+ * @property {number} version - The saved version of that name, an integer from 1.
+ * @property {string} sha256 - The SHA-256 of the UTF-8 code, 64 lowercase hex digits.
+ * @property {string} code - The saved code.
+ * @property {import('./scripts.js').ScriptDefinition} definition - The saved script's normalized definition.
+ * @property {Record<string, unknown>} args - The call's arguments.
  */
 
 /**

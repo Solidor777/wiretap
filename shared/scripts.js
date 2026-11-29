@@ -13,8 +13,8 @@
  * `<moduleId>__<tool>`, where `<tool>` uses `A-Z`, `a-z`, `0-9`, `_` and `-` (the alphabet of a module id), at most
  * 50 characters in all (`PLUGIN_TOOL_NAME_MAX_CHARS`), which also bounds the module id: Claude Code lists each tool as
  * `mcp__wiretap__<name>` and the Anthropic API refuses tool names over 64 characters. Agent-saved scripts:
- * `agent__<name>`, at most 50 characters for the same reason. The names in `RESERVED_SCRIPT_NAMES` and the names of
- * `Object.prototype` members are refused.
+ * `agent__<name>`, at most 50 characters for the same reason, saved through the `save_script` tool. The names in
+ * `RESERVED_SCRIPT_NAMES` and the names of `Object.prototype` members are refused.
  *
  * `version`: a non-empty string. Semver-like (`MAJOR.MINOR.PATCH`, optional `-prerelease` and `+build`) and at most 32
  * characters (`SCRIPT_VERSION_MAX_CHARS`) are best practices: a shipped script is refused past either, a plugin script
@@ -200,7 +200,7 @@ const CLIENT_TOOL_PREFIX = 'mcp__wiretap__';
  * The name prefix of an agent-saved script.
  * @type {string}
  */
-const AGENT_PREFIX = `agent${NAME_SEPARATOR}`;
+export const AGENT_PREFIX = `agent${NAME_SEPARATOR}`;
 
 /**
  * A semver-like version: three numeric parts, optional prerelease and build identifiers.
@@ -355,7 +355,8 @@ export function definitionBytes(name, description, inputSchema) {
  * field is checked for every source. A plugin definition passes the best-practice limits with a warning: a version
  * over 32 characters or not semver-like, a description over 240 characters, a result budget over the hard cap
  * (clamped to the cap), more than 4 `handleArgs` names and a listed size over `DEFINITION_MAX_BYTES` (not measured
- * here). A valid agent definition is refused because no route accepts it.
+ * here). An agent definition, saved through the `save_script` tool, is held to the shipped limits and the agent name
+ * rule and is accepted and normalized like a shipped one.
  * @param {unknown} input - The untrusted definition.
  * @param {ScriptSource} source - The source implied by the route the definition registered through.
  * @returns {ScriptOutcome} A fresh definition (and warnings) or the reason for the refusal.
@@ -492,9 +493,6 @@ export function validateScriptDefinition(input, source) {
       const maxDefinition = getBudget('DEFINITION_MAX_BYTES').value;
       if (source !== 'plugin' && bytes > maxDefinition) {
          return refuse(`definition is ${bytes} bytes, at most ${maxDefinition} bytes`);
-      }
-      if (source === 'agent') {
-         return refuse('agent scripts are not supported by this version of Wiretap');
       }
       /** @type {string[]} Non-fatal findings; the best-practice ones are reachable only by a plugin script. */
       const warnings = [];
