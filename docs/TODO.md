@@ -70,8 +70,6 @@
       `create_documents`, keeps the MCP default `destructiveHint: true`. That is right for `delete_documents`,
       `replace_document` and `batch`; adding a definition field (shared contract, both validators, registry signature)
       would let `create_documents` say false
-- [ ] Agent-saved script route: `validateScriptDefinition` already applies the 50-character `agent__<name>` rule but
-      refuses the `agent` source as not supported until its route exists (docs/PLAN.md M16)
 - [ ] Point `WIRETAP_INSTRUCTIONS` (`server/mcp.ts`, a sidecar file) at the user-facing skill `skills/wiretap/SKILL.md`
       when that is judged right: one sentence within `INSTRUCTIONS_MAX_CHARS` (600; the current text leaves room to
       check against the constant), and the cost is paid by every session at start (the 531-character text measured about

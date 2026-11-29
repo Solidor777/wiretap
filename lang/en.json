@@ -92,7 +92,7 @@
             },
             "AllowAgentScripts": {
                "Name": "Risk gate: agent scripts",
-               "Hint": "Lets agents save, disable and run scripts. A script is arbitrary code with GM authority and can call game.settings.set, so enabling this lets an agent change any gate; only enable it for agents you trust."
+               "Hint": "Lets agents save scripts of their own and run them. A saved script is arbitrary code with GM authority: it can call game.settings.set, so enabling this lets an agent change any gate or save more scripts; only enable it for agents you trust. Turning a saved script off works with this gate off."
             },
             "AllowedPluginModules": {
                "Name": "Risk gate: plugin modules",

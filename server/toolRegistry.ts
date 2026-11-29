@@ -6,6 +6,7 @@ import {
    definitionBytes,
    parseRegistryPayload,
    validateScriptDefinition,
+   type ScriptDefinition,
 } from '../shared/scripts.js';
 import {
    KEYWORD_LABEL_MAX_CHARS,
@@ -39,8 +40,9 @@ export type RegistryRequires = 'api' | 'dom';
 export interface RegistryTool {
    /**
     * The MCP tool name: a shipped name of at most 32 characters of lowercase letters, digits, `_` and `-` starting with
-    * a letter and holding no `__`, or a plugin name `<moduleId>__<tool>` of at most 50 characters of letters of either
-    * case, digits, `_` and `-`.
+    * a letter and holding no `__`, a plugin name `<moduleId>__<tool>` of at most 50 characters of letters of either
+    * case, digits, `_` and `-`, or an agent-saved name `agent__<name>` of at most 50 characters of the shipped
+    * alphabet.
     */
    name: string;
    /** The script's version string. */
@@ -106,6 +108,20 @@ export type ShapeOutcome =
 
 /** The outcome of sanitizing one entry. */
 type ToolOutcome = { ok: true; tool: RegistryTool; warnings: string[] } | { ok: false; reason: string };
+
+/** The outcome of sanitizing an agent-saved definition: the listable tool and the normalized definition. */
+export type AgentToolOutcome =
+   | { ok: true; tool: RegistryTool; definition: ScriptDefinition }
+   | { ok: false; reason: string };
+
+/** A definition the shared validator accepted, with its warnings. */
+type ValidatedScript = { ok: true; definition: ScriptDefinition; warnings: string[] };
+
+/**
+ * The route a validated definition is listed through: a registry entry (shipped or plugin), or an agent-saved script
+ * with the SHA-256 of its code.
+ */
+type ListRoute = { source: SchemaSource } | { source: 'agent'; sha256: string };
 
 /** The state shared by one schema conversion. */
 interface ConvertState {
@@ -504,25 +520,17 @@ export function jsonSchemaToZodShape(
 }
 
 /**
- * Validate one registry entry with the shared script validator, then convert its argument schema. An entry with an own
- * `moduleId` that is not undefined takes the plugin route: the per-tool guidelines (description, result budget, schema
- * complexity, listed size) warn instead of refusing, and the tool is gated by its module before its declared gate.
- * Every other entry takes the shipped route, where each guideline refuses. Reads own properties only; nothing of the
- * received object is kept.
- * @param {unknown} entry - The untrusted entry.
- * @param {Set<string>} seen - The names accepted so far in this payload.
+ * Turn a validated definition into the tool the sessions list: refuse `requires: 'none'`, convert the argument schema,
+ * hold the listed definition to `DEFINITION_MAX_BYTES` and build the gate list and the change signatures. A plugin
+ * definition's schema guidelines and listed size warn; a shipped or agent definition's refuse. An agent tool carries
+ * only its declared gate, is never listed with the user-interaction entry, and its signature is its name, version and
+ * code hash, which change whenever its saved entry does.
+ * @param {ValidatedScript} validated - The shared validator's accepted outcome.
+ * @param {ListRoute} route - The route the definition is listed through.
  * @returns {ToolOutcome} The tool and its warnings (the validator's, then the schema's, then the listed size's), or the
- *          reason the entry is refused.
+ *          reason the definition is refused.
  */
-function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
-   // The route the entry registers through, chosen by the module id it carries.
-   const source: SchemaSource =
-      isRecord(entry) && ownValue(entry, 'moduleId') !== undefined ? 'plugin' : 'shipped';
-   // The shared validator's verdict on the definition.
-   const validated: ReturnType<typeof validateScriptDefinition> = validateScriptDefinition(entry, source);
-   if (!validated.ok) {
-      return validated;
-   }
+function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
    // The normalized definition.
    const {
       name,
@@ -544,13 +552,9 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
          reason: 'requires none scripts run on the sidecar; a client cannot register them',
       };
    }
-   if (seen.has(name)) {
-      return {
-         ok: false,
-         reason: 'duplicate name in this registry',
-      };
-   }
-   const converted: ShapeOutcome = jsonSchemaToZodShape(inputSchema, strictNested === true, source, name);
+   // Who wrote the schema: only a plugin schema's guidelines warn; an agent schema is held to the shipped rules.
+   const schemaSource: SchemaSource = route.source === 'plugin' ? 'plugin' : 'shipped';
+   const converted: ShapeOutcome = jsonSchemaToZodShape(inputSchema, strictNested === true, schemaSource, name);
    if (!converted.ok) {
       return converted;
    }
@@ -561,13 +565,13 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
    });
    const listed: number = definitionBytes(name, description, listedSchema);
    const maxDefinition: number = getBudget('DEFINITION_MAX_BYTES').value;
-   // The findings of an accepted entry, in the order they are logged.
+   // The findings of an accepted definition, in the order they are logged.
    const warnings: string[] = [
       ...validated.warnings,
       ...converted.warnings,
    ];
    if (listed > maxDefinition) {
-      if (source !== 'plugin') {
+      if (schemaSource !== 'plugin') {
          return {
             ok: false,
             reason: `listed definition is ${listed} bytes, at most ${maxDefinition} bytes`,
@@ -577,7 +581,7 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
    }
    // The gates a call must pass: a plugin tool's module first, then the gate the script declared.
    const gates: RequiredGate[] = [
-      ...(source === 'plugin'
+      ...(route.source === 'plugin'
          ? [
               {
                  gate: 'allowedPluginModules',
@@ -588,8 +592,30 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
       ...(gate === undefined ? [] : [{ gate }]),
    ];
    // Whether the human is prompted before every call; forced by name so no client can list such a tool without it.
-   const prompted: boolean = requiresUserInteraction === true || USER_INTERACTION_TOOLS.includes(name);
-   seen.add(name);
+   const prompted: boolean =
+      route.source !== 'agent' && (requiresUserInteraction === true || USER_INTERACTION_TOOLS.includes(name));
+   // The change signature: an agent tool's saved entry is identified by its name, version and code hash.
+   const signature: string =
+      route.source === 'agent'
+         ? JSON.stringify([
+              'agent',
+              name,
+              version,
+              route.sha256,
+           ])
+         : JSON.stringify([
+              name,
+              version,
+              description,
+              listedSchema,
+              result.budgetBytes,
+              requires,
+              mutates,
+              gates,
+              handleArgs ?? [],
+              strictNested === true,
+              prompted,
+           ]);
    return {
       ok: true,
       warnings,
@@ -605,25 +631,76 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
          gates,
          handleArgs: handleArgs ?? [],
          requiresUserInteraction: prompted,
-         signature: JSON.stringify([
-            name,
-            version,
-            description,
-            listedSchema,
-            result.budgetBytes,
-            requires,
-            mutates,
-            gates,
-            handleArgs ?? [],
-            strictNested === true,
-            prompted,
-         ]),
+         signature,
          schemaSignature: JSON.stringify([
             listedSchema,
             handleArgs ?? [],
             strictNested === true,
          ]),
       },
+   };
+}
+
+/**
+ * Validate one registry entry with the shared script validator, then list it with `listTool`. An entry with an own
+ * `moduleId` that is not undefined takes the plugin route: the per-tool guidelines (description, result budget, schema
+ * complexity, listed size) warn instead of refusing, and the tool is gated by its module before its declared gate.
+ * Every other entry takes the shipped route, where each guideline refuses. Reads own properties only; nothing of the
+ * received object is kept.
+ * @param {unknown} entry - The untrusted entry.
+ * @param {Set<string>} seen - The names accepted so far in this payload.
+ * @returns {ToolOutcome} The tool and its warnings (the validator's, then the schema's, then the listed size's), or the
+ *          reason the entry is refused.
+ */
+function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
+   // The route the entry registers through, chosen by the module id it carries.
+   const source: SchemaSource =
+      isRecord(entry) && ownValue(entry, 'moduleId') !== undefined ? 'plugin' : 'shipped';
+   // The shared validator's verdict on the definition.
+   const validated: ReturnType<typeof validateScriptDefinition> = validateScriptDefinition(entry, source);
+   if (!validated.ok) {
+      return validated;
+   }
+   if (seen.has(validated.definition.name)) {
+      return {
+         ok: false,
+         reason: 'duplicate name in this registry',
+      };
+   }
+   // The listed tool, or the reason it is refused.
+   const outcome: ToolOutcome = listTool(validated, { source });
+   if (outcome.ok) {
+      seen.add(outcome.tool.name);
+   }
+   return outcome;
+}
+
+/**
+ * Turn an agent-saved definition into a listable tool: the shared validator's agent rules, then `listTool` on the
+ * agent route, where the schema and the listed size are held to the shipped rules. The validator's warnings are not
+ * returned. Reads own properties only; nothing of the received object is kept.
+ * @param {unknown} definition - The untrusted saved definition.
+ * @param {string} sha256 - The SHA-256 of the saved code, 64 lowercase hex digits; part of the tool's signature.
+ * @returns {AgentToolOutcome} The tool and the validator's normalized definition, or the reason it is refused.
+ */
+export function sanitizeAgentDefinition(definition: unknown, sha256: string): AgentToolOutcome {
+   // The shared validator's verdict on the definition.
+   const validated: ReturnType<typeof validateScriptDefinition> = validateScriptDefinition(definition, 'agent');
+   if (!validated.ok) {
+      return validated;
+   }
+   // The listed tool, or the reason it is refused.
+   const outcome: ToolOutcome = listTool(validated, {
+      source: 'agent',
+      sha256,
+   });
+   if (!outcome.ok) {
+      return outcome;
+   }
+   return {
+      ok: true,
+      tool: outcome.tool,
+      definition: validated.definition,
    };
 }
 
