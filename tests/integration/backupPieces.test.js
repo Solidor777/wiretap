@@ -12,6 +12,7 @@ import {
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
 import { reservePort } from '../portPool.js';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Build an identify payload.
@@ -48,7 +49,9 @@ describe('backup pieces over Socket.IO', () => {
     * @returns {Promise<import('socket.io-client').Socket>} The connected client.
     */
    async function connect() {
-      server = createWiretapServer(0, await reservePort(), 'mcp-only');
+      server = createWiretapServer(0, await reservePort(), 'mcp-only', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       /** @type {import('socket.io-client').Socket} The fake client. */
       const client = ioClient(`http://127.0.0.1:${server.io.httpServer.address().port}`);

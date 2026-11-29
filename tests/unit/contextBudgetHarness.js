@@ -324,8 +324,9 @@ function backupExportHandler() {
 }
 
 /**
- * Call a backup tool and return its result, failing on an error result: an error text is at most 512 bytes, well
- * under every backup budget, so a fixture that measured one would pass without building the result it names.
+ * Call a backup or agent script tool and return its result, failing on an error result: an error text is at most 512
+ * bytes, well under every backup budget, so a fixture that measured one would pass without building the result it
+ * names.
  * @param {Client} client - The SDK client of the running fixture.
  * @param {string} name - The tool to call.
  * @param {Record<string, unknown>} args - The arguments of the call.
@@ -427,6 +428,27 @@ function withFittedLabel(row) {
  */
 const LIST_FIXTURE_BACKUPS = 17;
 
+/** @type {string} The short name of the script the agent script fixtures save and disable. */
+const BUDGET_PROBE_NAME = 'budget_probe';
+
+/**
+ * Build the `save_script` arguments of the agent script fixtures.
+ * @returns {object} The arguments of a small read-only script.
+ */
+function budgetProbeScript() {
+   return {
+      name: BUDGET_PROBE_NAME,
+      description: 'Budget probe.',
+      inputSchema: {
+         type: 'object',
+         properties: {},
+      },
+      code: 'return null;',
+      requires: 'api',
+      mutates: false,
+   };
+}
+
 /**
  * The representative-result fixtures, keyed by tool name. Every listed tool needs an entry; the data is synthetic.
  * @type {Record<string, FixtureCase[]>}
@@ -477,6 +499,29 @@ export const FIXTURES = {
             /** @type {string} The backup file to recycle. */
             const { file } = JSON.parse((await makeBackup(context)).content[0].text);
             return callBackupTool(context.client, 'delete_backup', { file });
+         },
+      },
+   ],
+   save_script: [
+      {
+         label: 'save ack',
+         budget: 'ACK_MAX_BYTES',
+         run: async ({ client }) => {
+            /** @type {{ content: { text: string }[] }} The result of the save. */
+            const saved = await callBackupTool(client, 'save_script', budgetProbeScript());
+            // The probe is disabled again so no saved tool stays listed for the other fixtures and the totals.
+            await callBackupTool(client, 'disable_script', { name: BUDGET_PROBE_NAME });
+            return saved;
+         },
+      },
+   ],
+   disable_script: [
+      {
+         label: 'disable ack',
+         budget: 'ACK_MAX_BYTES',
+         run: async ({ client }) => {
+            await callBackupTool(client, 'save_script', budgetProbeScript());
+            return callBackupTool(client, 'disable_script', { name: BUDGET_PROBE_NAME });
          },
       },
    ],
@@ -1283,7 +1328,10 @@ export async function startHarness({ tools = [], instructions, registry, backups
       /** @type {import('../../server/backups.ts').BackupStoreOptions} The backup store options of both servers. */
       const backupOptions = backups ?? defaultBackupOptions();
       /** @type {ReturnType<typeof createWiretapServer>} The sidecar providing the Socket.IO bridge. */
-      const server = createWiretapServer(0, await reservePort(), 'mcp-only', { backups: backupOptions });
+      const server = createWiretapServer(0, await reservePort(), 'mcp-only', {
+         backups: backupOptions,
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       teardown.push(() => server.dispose());
       await server.ready;
       /** @type {GmAck} The ack the fake GM client answers invocations with when no handler is set. */
@@ -1315,8 +1363,12 @@ export async function startHarness({ tools = [], instructions, registry, backups
          isGM: true,
          kind: 'human',
          dom: true,
-         // The macro gate is open so the `execute_macro` fixtures reach the fake GM instead of the sidecar's denial.
-         gateState: { allowMacroExecution: true },
+         // The macro gate is open so the `execute_macro` fixtures reach the fake GM instead of the sidecar's denial,
+         // and the agent script gate so the `save_script` fixtures measure an ack instead of a refusal.
+         gateState: {
+            allowMacroExecution: true,
+            allowAgentScripts: true,
+         },
       });
       await gm.emitWithAck(BRIDGE_REGISTRY, registryPayload([
          ...shippedScripts(),
@@ -1334,6 +1386,7 @@ export async function startHarness({ tools = [], instructions, registry, backups
             listChangedMaxWaitMs: 50,
          },
          backups: backupOptions,
+         agentScripts: { root: scratchRoot('agent-scripts-harness') },
       });
       teardown.push(() => mcp.close());
       await mcp.ready;

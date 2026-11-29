@@ -9,6 +9,8 @@ import { z, type ZodRawShape } from 'zod';
 import { getBudget } from '../shared/budgets.js';
 import { ENDPOINT_KINDS } from '../shared/protocol.js';
 import { RESERVED_SCRIPT_NAMES, USER_INTERACTION_META_KEY } from '../shared/scripts.js';
+import { createAgentScriptStore, type AgentScriptStore, type AgentScriptStoreOptions } from './agentScripts.ts';
+import { createAgentScriptTools, type AgentScriptTools } from './agentScriptTools.ts';
 import { createBackupTools, type BackupBridge } from './backupTools.ts';
 import { createBackupStore, type BackupStoreOptions } from './backups.ts';
 import { type EndpointKind, type InvokeOptions, type Router } from './endpoints.ts';
@@ -44,14 +46,15 @@ interface FoundryBridge extends BackupBridge, SkillBridge {
 
 // The server `instructions` every session receives at initialize: a short orientation, not documentation. Constraint:
 // at most `INSTRUCTIONS_MAX_CHARS` characters, and every `mcp__wiretap__<tool>` it names must be a tool the server
-// lists (the context-budget test checks both), so it names only `read_handle`. It says the backup tools and the guide
-// reader run in the sidecar, and it holds no "skill".
+// lists (the context-budget test checks both), so it names only `read_handle`. It says the backup tools, the guide
+// reader, `save_script` and `disable_script` run in the sidecar and that every other tool is a script the GM client
+// registers or an agent saved, and it holds no "skill".
 export const WIRETAP_INSTRUCTIONS: string =
    'Wiretap connects this session to the live Foundry VTT world through a GM browser. ' +
    'A result over the size cap comes back as a handle: page it with mcp__wiretap__read_handle (offset and length, ' +
-   'or paths into the stored JSON). The backup tools and the guide reader run in this sidecar; every other tool is a ' +
-   'script the GM client registers, and those can appear or vanish while the session runs (the server sends ' +
-   'tools/list_changed).';
+   'or paths into the stored JSON). The backup tools, the guide reader, save_script and disable_script run in this ' +
+   'sidecar; every other tool is a script the GM client registers or an agent saved, and those can appear or vanish ' +
+   'while the session runs (the server sends tools/list_changed).';
 
 /** A tool the server registers behind the result enforcer. */
 export interface ToolRegistration {
@@ -70,6 +73,14 @@ export interface ToolRegistration {
    budgetBytes?: number;
    /** Set when the MCP client must ask the human before each call. */
    requiresUserInteraction?: true;
+}
+
+/** A tool a session sync may list, marked with whether it is a saved tool of the agent script store. */
+interface SyncedTool {
+   /** The tool as the registry or the store lists it. */
+   tool: RegistryTool;
+   /** Whether the tool is a saved tool, which runs through the agent script route instead of `callTool`. */
+   saved: boolean;
 }
 
 /** Injectable settings of the MCP sessions. */
@@ -122,6 +133,8 @@ export interface McpServerOptions {
    limits?: McpHttpLimits;
    /** The backup store behind the backup tools (defaults: the module root and the `trash` package). */
    backups?: BackupStoreOptions;
+   /** The agent script store behind `save_script`, `disable_script` and the saved tools (default: the module root). */
+   agentScripts?: AgentScriptStoreOptions;
 }
 
 /** The arguments of `read_handle`. */
@@ -397,13 +410,15 @@ function makeRegistryToolHandler(
 
 /**
  * Construct an MCP server for one session with the built-in tools and the given extra tools registered, each behind
- * the result enforcer: `read_handle`, `read_skill`, then the session's backup tools, then the extra tools. The
- * enforcer and `read_handle` use the session id as the handle owner, so a session reads only the handles its own calls
- * stored.
+ * the result enforcer: `read_handle`, `read_skill`, then the session's backup tools, then `save_script` and
+ * `disable_script`, then the extra tools. A tool that sets `requiresUserInteraction` is listed with the
+ * user-interaction meta entry; no other fixed tool has a `_meta`. The enforcer and `read_handle` use the session id as
+ * the handle owner, so a session reads only the handles its own calls stored.
  * @param {FoundryBridge} bridge - The Foundry bridge passed to the tool handler.
  * @param {HandleStore} store - The store receiving results over the limit.
  * @param {ToolRegistration} skillTool - The `read_skill` tool built for the session's endpoint kind.
  * @param {ToolRegistration[]} backupTools - The backup tools built for the session's endpoint kind.
+ * @param {ToolRegistration[]} agentTools - `save_script` and `disable_script` built for the session's endpoint kind.
  * @param {ToolRegistration[]} extraTools - Tools registered after the built-in ones.
  * @param {string} instructions - The server instructions text.
  * @param {string} ownerKey - The session id, the owner of the session's handles.
@@ -419,6 +434,7 @@ function buildServer(
    store: HandleStore,
    skillTool: ToolRegistration,
    backupTools: ToolRegistration[],
+   agentTools: ToolRegistration[],
    extraTools: ToolRegistration[],
    instructions: string,
    ownerKey: string,
@@ -434,7 +450,7 @@ function buildServer(
       },
       { instructions },
    );
-   // The tools to register: `read_handle`, `read_skill`, the backup tools, then the caller's.
+   // The tools to register: `read_handle`, `read_skill`, the backup tools, the agent script tools, then the caller's.
    const tools: ToolRegistration[] = [
       {
          name: 'read_handle',
@@ -456,6 +472,7 @@ function buildServer(
       },
       skillTool,
       ...backupTools,
+      ...agentTools,
       ...extraTools,
    ];
    for (const tool of tools) {
@@ -464,6 +481,7 @@ function buildServer(
          {
             description: tool.description,
             inputSchema: tool.inputSchema,
+            ...(tool.requiresUserInteraction ? { _meta: { [USER_INTERACTION_META_KEY]: true } } : {}),
          },
          // The registry erases each handler's argument type; the zod shape above has validated the arguments.
          withResultBudget(tool.handler as ToolHandler<Record<string, unknown>>, {
@@ -749,6 +767,17 @@ export function startMcpServer(
    });
    // Builds a session's `read_skill` for its endpoint kind; it reads the skills from the bridge at call time.
    const skillTool: (endpoint?: EndpointKind) => ToolRegistration = createSkillTool(bridge);
+   // The one agent script store every session's `save_script`, `disable_script` and saved tools share.
+   const agentStore: AgentScriptStore = createAgentScriptStore({
+      log,
+      ...options.agentScripts,
+   });
+   // Builds a session's `save_script` and `disable_script`, lists its saved tools and runs their calls.
+   const agentTools: AgentScriptTools = createAgentScriptTools({
+      bridge,
+      store: agentStore,
+      log,
+   });
    // The names of the tools every session has, which a registered tool may not reuse.
    const fixedNames: Set<string> = new Set([
       ...RESERVED_SCRIPT_NAMES,
@@ -775,20 +804,33 @@ export function startMcpServer(
    });
 
    /**
-    * Make a session's registry tools equal to the wanted tools: remove the ones that are gone, replace the ones whose
-    * definition changed and register the new ones. A tool named like a fixed tool, and a repeat of an earlier wanted
-    * name, is skipped with one log line each on every sync (through `logSyncSkip`, at most `SYNC_SKIP_LOG_LIMIT` per
-    * minute over every session); every other wanted tool is listed, however many there are. The wanted tools are
-    * looked up by name in a map, so one sync costs time linear in the held and wanted tools; every session re-syncs on
-    * each change the bridge announces. The server's own change notifications are withheld; the caller notifies once.
+    * Make a session's registry tools equal to the wanted tools followed by the saved tools: remove the ones that are
+    * gone, replace the ones whose definition changed and register the new ones. A tool named like a fixed tool, and a
+    * repeat of an earlier name (so a saved tool whose name a GM client's tool already has), is skipped with one log
+    * line each on every sync (through `logSyncSkip`, at most `SYNC_SKIP_LOG_LIMIT` per minute over every session);
+    * every other tool is listed, however many there are. The tools are looked up by name in a map, so one sync costs
+    * time linear in the held and wanted tools; every session re-syncs on each change the bridge or the agent script
+    * store announces. The server's own change notifications are withheld; the caller notifies once.
     * @param {McpSession} session - The session.
     * @param {RegistryTool[]} wanted - The tools of the endpoint the session routes to.
+    * @param {RegistryTool[]} saved - The saved tools the session lists.
     * @returns {boolean} Whether the session's tool list changed.
     */
-   function syncRegistryTools(session: McpSession, wanted: RegistryTool[]): boolean {
-      // The wanted tools that may be listed, by name; the first tool of a name wins.
-      const listed: Map<string, RegistryTool> = new Map();
-      for (const tool of wanted) {
+   function syncRegistryTools(session: McpSession, wanted: RegistryTool[], saved: RegistryTool[]): boolean {
+      // The tools that may be listed, by name, each marked with whether it is a saved tool; the first of a name wins.
+      const listed: Map<string, SyncedTool> = new Map();
+      for (const synced of [
+         ...wanted.map((tool: RegistryTool): SyncedTool => ({
+            tool,
+            saved: false,
+         })),
+         ...saved.map((tool: RegistryTool): SyncedTool => ({
+            tool,
+            saved: true,
+         })),
+      ]) {
+         // The tool to judge.
+         const tool: RegistryTool = synced.tool;
          if (fixedNames.has(tool.name)) {
             logSyncSkip(
                `Wiretap sidecar | MCP session ${session.id} skipped registry tool ${tool.name}: the name belongs to `
@@ -800,28 +842,37 @@ export function startMcpServer(
                   + 'an earlier tool',
             );
          } else {
-            listed.set(tool.name, tool);
+            listed.set(tool.name, synced);
          }
       }
       // Whether anything was added, replaced or removed.
       let changed: boolean = false;
       for (const [name, current] of [...session.registered]) {
-         const next: RegistryTool | undefined = listed.get(name);
-         if (next === undefined || next.signature !== current.signature) {
+         const next: SyncedTool | undefined = listed.get(name);
+         if (next === undefined || next.tool.signature !== current.signature) {
             current.handle.remove();
             session.registered.delete(name);
             changed = true;
          }
       }
-      for (const tool of listed.values()) {
+      for (const { tool, saved: isSaved } of listed.values()) {
          if (session.registered.has(tool.name)) {
             continue;
          }
          // The one tool-level meta entry the sidecar lists: built here, never taken from the client, and present only
-         // on a tool that prompts the human before every call.
+         // on a tool that prompts the human before every call (never a saved tool, whose entry cannot ask for it).
          const meta: { _meta?: Record<string, unknown> } = tool.requiresUserInteraction
             ? { _meta: { [USER_INTERACTION_META_KEY]: true } }
             : {};
+         // The enforcer settings of the tool's handler.
+         const enforcer: ResultBudgetOptions = {
+            store,
+            ownerKey: session.id,
+            ownerLive: () => manager.get(session.id) !== undefined,
+            toolName: tool.name,
+            budgetBytes: tool.budgetBytes,
+            log: logDroppedFields,
+         };
          session.registered.set(tool.name, {
             signature: tool.signature,
             handle: session.server.registerTool(
@@ -834,14 +885,10 @@ export function startMcpServer(
                   annotations: { readOnlyHint: !tool.mutates },
                   ...meta,
                },
-               makeRegistryToolHandler(bridge, tool, session.endpoint, {
-                  store,
-                  ownerKey: session.id,
-                  ownerLive: () => manager.get(session.id) !== undefined,
-                  toolName: tool.name,
-                  budgetBytes: tool.budgetBytes,
-                  log: logDroppedFields,
-               }),
+               // A saved tool runs through the agent script route; a GM client's tool through `callTool`.
+               isSaved
+                  ? withResultBudget(agentTools.handler(tool, session.endpoint), enforcer)
+                  : makeRegistryToolHandler(bridge, tool, session.endpoint, enforcer),
             ),
          });
          changed = true;
@@ -861,7 +908,7 @@ export function startMcpServer(
       try {
          // The tools of the endpoint this session routes to now.
          const wanted: RegistryTool[] = bridge.tools(routeOptions(session.endpoint));
-         if (syncRegistryTools(session, wanted) && notify) {
+         if (syncRegistryTools(session, wanted, agentTools.listed(session.endpoint)) && notify) {
             session.server.notifyToolListChanged();
          }
       } catch (cause) {
@@ -893,6 +940,12 @@ export function startMcpServer(
          debouncer.trigger();
       }
    });
+   // Stops listening to saves and disables, which change the saved tools every session lists.
+   const unsubscribeAgentScripts: () => void = agentStore.subscribe(() => {
+      if (manager.size() > 0) {
+         debouncer.trigger();
+      }
+   });
 
    /**
     * Create a session's server and transport. The session is not held by the manager until its initialize succeeds.
@@ -909,6 +962,7 @@ export function startMcpServer(
          store,
          skillTool(endpoint),
          backupTools(endpoint),
+         agentTools.fixed(endpoint),
          extraTools,
          instructions,
          id,
@@ -939,7 +993,7 @@ export function startMcpServer(
          void manager.end(id);
       };
       try {
-         syncRegistryTools(session, bridge.tools(routeOptions(endpoint)));
+         syncRegistryTools(session, bridge.tools(routeOptions(endpoint)), agentTools.listed(endpoint));
       } catch (cause) {
          // A half-built session is never held: the initialize fails and the session is dropped unreferenced.
          log(`Wiretap sidecar | MCP session ${id} could not start: ${describeCause(cause)}`);
@@ -974,7 +1028,7 @@ export function startMcpServer(
          // The registry may have changed between creating the session and holding it, when no change reached it. A
          // failure ends the session and fails the initialize, so the client never keeps an id the server dropped.
          try {
-            syncRegistryTools(session, bridge.tools(routeOptions(endpoint)));
+            syncRegistryTools(session, bridge.tools(routeOptions(endpoint)), agentTools.listed(endpoint));
          } catch (cause) {
             log(`Wiretap sidecar | MCP session ${session.id} tool sync failed, ending it: ${describeCause(cause)}`);
             void manager.end(session.id);
@@ -1148,6 +1202,7 @@ export function startMcpServer(
       close: () => {
          debouncer.cancel();
          unsubscribe();
+         unsubscribeAgentScripts();
          manager.dispose();
          httpServer.close();
          // Open event streams and idle keep-alive connections would hold the port after the sessions are gone.

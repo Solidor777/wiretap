@@ -60,6 +60,8 @@ describe('script constants', () => {
          'list_backups',
          'restore_backup',
          'delete_backup',
+         'save_script',
+         'disable_script',
       ]);
    });
 });

@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, describe, expect, it } from 'vitest';
+import { closedGateState } from '../../shared/gates.js';
 import { OP_CALL_TOOL } from '../../shared/protocol.js';
 import { script } from '../unit/scriptFixtures.js';
 import { createHarness } from './mcpHarness.js';
@@ -109,5 +110,43 @@ describe('the user-interaction meta entry of a listed tool', () => {
          name: 'delete_pack',
          arguments: { text: 'world.mock-pack' },
       });
+   });
+
+   it('lists save_script with the meta entry, and disable_script and a saved tool without one', async () => {
+      harness = createHarness();
+      await harness.start();
+      const gm = await harness.connectGm();
+      await gm.pushGates({
+         ...closedGateState(),
+         allowAgentScripts: true,
+      });
+      const { client } = await harness.connectClient();
+      await client.callTool({
+         name: 'save_script',
+         arguments: {
+            name: 'probe',
+            description: 'Probe.',
+            inputSchema: {
+               type: 'object',
+               properties: {},
+            },
+            code: 'return 1;',
+            requires: 'api',
+            mutates: false,
+         },
+      });
+      await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__probe');
+      /** @type {{ tools: Array<{ name: string, _meta?: Record<string, unknown>, annotations?: object }> }} The list. */
+      const { tools } = await client.listTools();
+      /**
+       * Find one listed tool by name.
+       * @param {string} name - The tool name.
+       * @returns {{ name: string, _meta?: Record<string, unknown>, annotations?: object } | undefined} The tool.
+       */
+      const listed = (name) => tools.find((tool) => tool.name === name);
+      expect(listed('save_script')._meta).toEqual({ 'anthropic/requiresUserInteraction': true });
+      expect(listed('disable_script')._meta).toBeUndefined();
+      expect(listed('agent__probe')._meta).toBeUndefined();
+      expect(listed('agent__probe').annotations).toEqual({ readOnlyHint: true });
    });
 });
