@@ -153,6 +153,8 @@ export const RESERVED_SCRIPT_NAMES = Object.freeze([
    'list_backups',
    'restore_backup',
    'delete_backup',
+   'save_script',
+   'disable_script',
 ]);
 
 /**

@@ -35,8 +35,8 @@ export const SAVE_SCRIPT_TOOL: string = 'save_script';
 export const DISABLE_SCRIPT_TOOL: string = 'disable_script';
 
 /** The description `save_script` is listed with. */
-export const SAVE_SCRIPT_DESCRIPTION: string = 'Save Foundry client code as the tool agent__<name> (a new version '
-   + 'if it exists). The human sees the code. Needs allowAgentScripts.';
+export const SAVE_SCRIPT_DESCRIPTION: string = 'Save client code (an async function body of ctx, args) as the tool '
+   + 'agent__<name>; saving again adds a version. The human sees it. Needs allowAgentScripts.';
 
 /** The description `disable_script` is listed with. */
 export const DISABLE_SCRIPT_DESCRIPTION: string = 'Turn off the saved tool agent__<name>; it disappears. Works with '
@@ -268,10 +268,10 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
             name: SAVE_SCRIPT_TOOL,
             description: SAVE_SCRIPT_DESCRIPTION,
             inputSchema: {
-               name: z.string().min(1).max(43).describe('Short name; the tool is agent__<name>.'),
+               name: z.string().min(1).max(43),
                description: z.string().min(1).max(240),
-               inputSchema: z.record(z.string(), z.unknown()).describe('JSON Schema of the arguments.'),
-               code: z.string().min(1).describe('Body of an async function (ctx, args).'),
+               inputSchema: z.record(z.string(), z.unknown()),
+               code: z.string().min(1),
                requires: z.enum([
                   'api',
                   'dom',

@@ -30,10 +30,12 @@ describe('scripts registered over the bridge', () => {
          expect(await harness.toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 
@@ -53,10 +55,12 @@ describe('scripts registered over the bridge', () => {
             'backup_documents',
             'create_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 
@@ -198,10 +202,12 @@ describe('scripts registered over the bridge', () => {
          expect(await harness.toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 
@@ -237,11 +243,13 @@ describe('scripts registered over the bridge', () => {
          expect(await harness.toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'fine_tool',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 

@@ -10,6 +10,7 @@ import { createWiretapServer } from '../../server/server.ts';
 import { createHandleStore } from '../../server/handles.ts';
 import { startMcpServer } from '../../server/mcp.ts';
 import { reservePort } from '../portPool.js';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 import { registryPayload, script } from '../unit/scriptFixtures.js';
 import {
    BRIDGE_GATE_STATE,
@@ -73,7 +74,7 @@ export function rawSocket(port, text, waitMs) {
 /**
  * Create a harness. Call `harness.cleanup()` after each test.
  * @returns {object} The harness: `start`, `connectGm`, `connectClient`, `toolNames`, `cleanup` and the live state
- * readers `server()`, `mcp()`, `store()`, `logs()` and `sidecarMcpPort()`.
+ * readers `server()`, `mcp()`, `store()`, `logs()`, `sidecarMcpPort()` and `agentScriptsRoot()`.
  */
 export function createHarness() {
    /** @type {ReturnType<typeof createWiretapServer> | undefined} The sidecar providing the Socket.IO bridge. */
@@ -90,6 +91,8 @@ export function createHarness() {
    let store;
    /** @type {number | undefined} The reserved MCP port passed to the sidecar, which names its skill folder. */
    let sidecarMcpPort;
+   /** @type {string | undefined} The root of the agent script store of the MCP server under test. */
+   let agentScriptsRoot;
 
    return {
       server: () => server,
@@ -97,6 +100,7 @@ export function createHarness() {
       store: () => store,
       logs: () => logs,
       sidecarMcpPort: () => sidecarMcpPort,
+      agentScriptsRoot: () => agentScriptsRoot,
 
       /**
        * Start the sidecar bridge and an MCP server.
@@ -106,18 +110,34 @@ export function createHarness() {
        * @param {object[]} [options.tools] - Extra test-local tools.
        * @param {object} [options.bridge] - A bridge replacing the sidecar's.
        * @param {'full' | 'mcp-only'} [options.mode] - The sidecar's mode.
-       * @param {object} [options.serverOptions] - The sidecar's backup and skill folder options.
+       * @param {object} [options.serverOptions] - The sidecar's backup, skill folder and agent script store options;
+       * its agent script store gets a new scratch root unless they name one.
+       * @param {object} [options.agentScripts] - The agent script store options of the MCP server under test
+       * (default: a new scratch root).
        * @returns {Promise<void>}
        */
-      async start({ sessions = {}, limits, tools = [], bridge, mode = 'mcp-only', serverOptions = {} } = {}) {
+      async start({
+         sessions = {},
+         limits,
+         tools = [],
+         bridge,
+         mode = 'mcp-only',
+         serverOptions = {},
+         agentScripts = { root: scratchRoot('agent-scripts-harness') },
+      } = {}) {
          sidecarMcpPort = await reservePort();
-         server = createWiretapServer(0, sidecarMcpPort, mode, serverOptions);
+         agentScriptsRoot = agentScripts.root;
+         server = createWiretapServer(0, sidecarMcpPort, mode, {
+            agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+            ...serverOptions,
+         });
          await server.ready;
          store = createHandleStore();
          mcp = startMcpServer(bridge ?? server.bridge, 0, {
             tools,
             limits,
             handleStore: store,
+            agentScripts,
             sessions: {
                listChangedQuietMs: 20,
                listChangedMaxWaitMs: 100,

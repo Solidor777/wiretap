@@ -5,6 +5,7 @@ import { createWiretapServer } from '../../server/server.ts';
 import { startMcpServer } from '../../server/mcp.ts';
 import { awaitStartup } from '../../server/shutdown.ts';
 import { reservePort } from '../portPool.js';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Build a bridge that has no endpoint: no tools, no changes and an invoke that resolves to nothing.
@@ -72,14 +73,18 @@ afterEach(async () => {
 describe('startMcpServer ready', () => {
    it('resolves once the port is bound', async () => {
       /** @type {{ close: () => void, ready: Promise<void> }} The started MCP server. */
-      const mcp = startMcpServer(idleBridge(), await reservePort());
+      const mcp = startMcpServer(idleBridge(), await reservePort(), {
+         agentScripts: { root: scratchRoot('agent-scripts-harness') },
+      });
       servers.push({ dispose: mcp.close });
       await expect(mcp.ready).resolves.toBeUndefined();
    });
 
    it('rejects with EADDRINUSE when the MCP port is occupied', async () => {
       /** @type {{ close: () => void, ready: Promise<void> }} The MCP server that cannot bind. */
-      const mcp = startMcpServer(idleBridge(), await occupyPort());
+      const mcp = startMcpServer(idleBridge(), await occupyPort(), {
+         agentScripts: { root: scratchRoot('agent-scripts-harness') },
+      });
       servers.push({ dispose: mcp.close });
       await expect(mcp.ready).rejects.toMatchObject({ code: 'EADDRINUSE' });
    });
@@ -88,14 +93,18 @@ describe('startMcpServer ready', () => {
 describe('createWiretapServer ready', () => {
    it('rejects when the MCP port is occupied', async () => {
       /** @type {{ ready: Promise<void>, dispose: () => void }} The server whose MCP port is taken. */
-      const server = createWiretapServer(0, await occupyPort(), 'mcp-only');
+      const server = createWiretapServer(0, await occupyPort(), 'mcp-only', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       servers.push(server);
       await expect(server.ready).rejects.toMatchObject({ code: 'EADDRINUSE' });
    });
 
    it('rejects when the Socket.IO port is occupied', async () => {
       /** @type {{ ready: Promise<void>, dispose: () => void }} The server whose Socket.IO port is taken. */
-      const server = createWiretapServer(await occupyPort(), await reservePort(), 'mcp-only');
+      const server = createWiretapServer(await occupyPort(), await reservePort(), 'mcp-only', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       servers.push(server);
       await expect(server.ready).rejects.toMatchObject({ code: 'EADDRINUSE' });
    });
@@ -156,7 +165,9 @@ describe('awaitStartup', () => {
       /** @type {number} The free MCP port that the failed server binds before disposing. */
       const mcpPort = await reservePort();
       /** @type {{ ready: Promise<void>, dispose: () => void }} The server whose Socket.IO port is taken. */
-      const server = createWiretapServer(await occupyPort(), mcpPort, 'mcp-only');
+      const server = createWiretapServer(await occupyPort(), mcpPort, 'mcp-only', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       /** @type {import('vitest').Mock} The exit function. */
       const exit = vi.fn();
       await awaitStartup(server, vi.fn(), exit);

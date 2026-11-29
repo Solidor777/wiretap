@@ -6,6 +6,7 @@ import { io as ioClient } from 'socket.io-client';
 import { createWiretapServer } from '../../server/server.ts';
 import { ALLOWED_ORIGINS } from '../../server/origins.ts';
 import { reservePort } from '../portPool.js';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 describe('origin validation', () => {
    /** @type {ReturnType<typeof createWiretapServer> | undefined} The server under test. */
@@ -30,7 +31,9 @@ describe('origin validation', () => {
     */
    async function start() {
       mcpPort = await reservePort();
-      server = createWiretapServer(0, mcpPort, 'mcp-only');
+      server = createWiretapServer(0, mcpPort, 'mcp-only', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       socketPort = server.io.httpServer.address().port;
    }
