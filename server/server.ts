@@ -42,8 +42,9 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
  * @param {ServerMode} [mode] - `'full'` (terminal + MCP, default) or `'mcp-only'` (MCP and the Foundry bridge only).
  * @param {{ backups?: BackupStoreOptions; skills?: SkillFolderOptions; agentScripts?: AgentScriptStoreOptions }}
  *        [options] - The backup store and agent script store options passed to the MCP server and the skill folder
- *        options (its `root` is also the terminal's config root); production passes none, so all use the module root
- *        and the backups and skill folder the `trash` package.
+ *        options (its `root` is also the terminal's config root); production passes none, so all use the module root.
+ *        Only the backup store and the skill folder recycle files through the `trash` package; the agent script store
+ *        removes no file.
  * @returns {{ io: Server; bridge: ReturnType<typeof createFoundryBridge>; ready: Promise<void>; dispose: () => void }}
  *          The started server; the Foundry bridge (its `invoke` accepts the per-call `endpoint` option); a promise
  *          that resolves once both ports are bound (or rejects when either bind fails); and a dispose function that

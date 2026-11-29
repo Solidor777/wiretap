@@ -56,10 +56,10 @@ no GM (default folder only). Another `folder` needs `allowBackupAnyFolder`. `mcp
 ownership differs or to re-create a deleted document; `allowDelete` if embedded ones were added since; for a pack,
 `allowCompendiumWrites` and an unlocked pack. `dryRun` checks the real gates, writes nothing. Embedded documents below
 the first level get default ownership. Whole world: Foundry's setup screen, world shut down.
-- **Save a script.** Code you would send twice: `mcp__wiretap__save_script` (`name`, `description`, `inputSchema`,
-`code`: the body of an async function of ctx and args, `requires`, `mutates`) makes the tool `agent__<name>`; saving
-again makes a new version. Needs `allowAgentScripts`; the human sees the code. `mcp__wiretap__disable_script` (`name`)
-turns one off.
+- **Save a script.** Code you would send twice: `mcp__wiretap__save_script` (`name`, `description`, `inputSchema`: a
+JSON Schema object, `code`: the body of an async function of ctx and args, `requires`, `mutates`) makes the tool
+`agent__<name>`; saving again makes a new version. Needs `allowAgentScripts`; the human sees the code.
+`mcp__wiretap__disable_script` (`name`) turns one off.
 - **Read a large result.** A result over 8,000 bytes is returned as `{"handle", "bytes", "summary"}`. Call
 `mcp__wiretap__read_handle` with that `handle` and `paths` (`*` is one wildcard over a list), or `offset` and `length`
 for non-JSON text, or a larger `maxBytes`. A handle expires after 30 minutes unused (`HANDLE_NOT_FOUND`). To write a
