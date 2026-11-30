@@ -183,7 +183,8 @@ describe('plugin API', () => {
       });
       expect(registry.get('agent__echo')).toBeUndefined();
       expect(lines).toEqual([
-         'Wiretap | script registry refused "agent__echo": name starts with "agent__", which is reserved for agent-saved scripts',
+         'Wiretap | script registry refused "agent__echo": name starts with "agent__", '
+            + 'which is reserved for agent-saved scripts',
       ]);
    });
 

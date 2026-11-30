@@ -806,11 +806,11 @@ export function startMcpServer(
    /**
     * Make a session's registry tools equal to the wanted tools followed by the saved tools: remove the ones that are
     * gone, replace the ones whose definition changed and register the new ones. A tool named like a fixed tool, and a
-    * repeat of an earlier name, is skipped with one log line each on every sync (a saved tool cannot repeat a GM
-    * client's tool: the shared definition check refuses a client tool whose name starts with `agent__`) (through `logSyncSkip`, at most `SYNC_SKIP_LOG_LIMIT` per minute over every session);
-    * every other tool is listed, however many there are. The tools are looked up by name in a map, so one sync costs
-    * time linear in the held and wanted tools; every session re-syncs on each change the bridge or the agent script
-    * store announces. The server's own change notifications are withheld; the caller notifies once.
+    * repeat of an earlier name, is skipped with one log line each on every sync (through `logSyncSkip`, at most
+    * `SYNC_SKIP_LOG_LIMIT` per minute over every session); every other tool is listed, however many there are. A saved
+    * tool cannot repeat a GM client's tool, because the shared definition check refuses a client tool whose name starts
+    * with `agent__`. The tools are looked up by name in a map, so one sync costs time linear in the held and wanted
+    * tools; every session re-syncs on each change the bridge or the agent script store announces. The server's own change notifications are withheld; the caller notifies once.
     * @param {McpSession} session - The session.
     * @param {RegistryTool[]} wanted - The tools of the endpoint the session routes to.
     * @param {RegistryTool[]} saved - The saved tools the session lists.

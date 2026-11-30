@@ -459,6 +459,7 @@ Claude Code's [permissions page](https://code.claude.com/docs/en/permissions) (s
 MCP server named `wiretap` and `mcp__wiretap` allowed), the ask rule `mcp__wiretap__agent__*` stopped a call of
 `agent__echo` for permission while `plain_echo` ran, the full name `mcp__wiretap__agent__echo` did the same, and with
 no ask rule both ran. `mcp__wiretap__*` asks before every Wiretap tool.
+
 **Residual risks.**
 
 - Only calls that pass through that Claude Code instance are checked: a local process or another MCP client can save
