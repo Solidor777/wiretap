@@ -484,8 +484,8 @@ describe('callTool: timeout', () => {
    /**
     * Start a call and record when it settles.
     * @param {object} params - The op params.
-    * @returns {{ settled: () => Error | null | undefined }} Reads the call's rejection (null when it resolved, undefined
-    * while it is pending).
+    * @returns {{ settled: () => Error | null | undefined }} Reads the call's rejection (null when it resolved,
+    * undefined while it is pending).
     */
    function track(params) {
       /** @type {Error | null | undefined} The call's outcome once it settles. */
@@ -625,5 +625,40 @@ describe('callTool: concurrency cap', () => {
       expect((await Promise.all(hung)).every((error) => error.code === 'SCRIPT_TIMEOUT')).toBe(true);
       registry.register(script('ok'), async () => 'ran');
       await expect(callTool({ name: 'ok', arguments: { text: 'x' } })).resolves.toBe('ran');
+   });
+});
+
+describe('callTool: shared slots', () => {
+   it('counts the handlers of every op handler that shares its slots', async () => {
+      const slots = { running: getBudget('SCRIPT_CONCURRENCY_MAX').value - 1 };
+      const shared = createCallTool({
+         registry,
+         slots,
+      });
+      /** @type {(value: unknown) => void} Settles the running handler. */
+      let release;
+      registry.register(
+         script('echo'),
+         () =>
+            new Promise((resolve) => {
+               release = resolve;
+            }),
+      );
+      const first = shared({
+         name: 'echo',
+         arguments: { text: 'a' },
+      });
+      await vi.waitFor(() => {
+         expect(slots.running).toBe(getBudget('SCRIPT_CONCURRENCY_MAX').value);
+      });
+      await expect(
+         shared({
+            name: 'echo',
+            arguments: { text: 'b' },
+         }),
+      ).rejects.toMatchObject({ code: SCRIPT_BUSY });
+      release('done');
+      await first;
+      expect(slots.running).toBe(getBudget('SCRIPT_CONCURRENCY_MAX').value - 1);
    });
 });

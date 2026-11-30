@@ -3,8 +3,13 @@ import { describe, it, expect } from 'vitest';
 import { z } from 'zod';
 import { getBudget } from '../../shared/budgets.js';
 import { compileSchema } from '../../shared/schemaValidate.js';
-import { RESERVED_SCRIPT_NAMES, SCRIPT_API_VERSION, definitionBytes } from '../../shared/scripts.js';
-import { jsonSchemaToZodShape, sanitizeRegistry } from '../../server/toolRegistry.ts';
+import {
+   RESERVED_SCRIPT_NAMES,
+   SCRIPT_API_VERSION,
+   definitionBytes,
+   validateScriptDefinition,
+} from '../../shared/scripts.js';
+import { jsonSchemaToZodShape, sanitizeAgentDefinition, sanitizeRegistry } from '../../server/toolRegistry.ts';
 import { paddedSchema, registryPayload, script, skillEntry } from './scriptFixtures.js';
 
 /**
@@ -485,7 +490,126 @@ describe('sanitizeRegistry: definition budget', () => {
    });
 });
 
+describe('sanitizeAgentDefinition', () => {
+   /** @type {string} A synthetic SHA-256 of a saved script's code. */
+   const SHA = 'a'.repeat(64);
+
+   it('builds a listed tool whose signature is its name, version and sha256', () => {
+      /** @type {object} An agent definition that declares a gate. */
+      const definition = script('agent__double', {
+         version: '2.0.0',
+         gate: 'allowDelete',
+      });
+      /** @type {ReturnType<typeof sanitizeAgentDefinition>} The outcome under test. */
+      const outcome = sanitizeAgentDefinition(definition, SHA);
+      expect(outcome.ok).toBe(true);
+      expect(outcome.tool.name).toBe('agent__double');
+      expect(outcome.tool.signature).toBe(JSON.stringify([
+         'agent',
+         'agent__double',
+         '2.0.0',
+         SHA,
+      ]));
+      expect(outcome.tool.gates).toEqual([{ gate: 'allowDelete' }]);
+      expect(outcome.tool.requiresUserInteraction).toBe(false);
+      expect(outcome.tool.handleArgs).toEqual([]);
+      expect(outcome.definition).toEqual(validateScriptDefinition(definition, 'agent').definition);
+   });
+
+   it('lists no gate when none is declared and computes the schema signature as the shipped route does', () => {
+      /** @type {ReturnType<typeof sanitizeAgentDefinition>} The outcome for an ungated agent definition. */
+      const outcome = sanitizeAgentDefinition(script('agent__plain'), SHA);
+      expect(outcome.tool.gates).toEqual([]);
+      expect(outcome.tool.schemaSignature).toBe(run([entry()]).outcome.tools[0].schemaSignature);
+   });
+
+   it('holds the schema to the strict rules of shipped scripts', () => {
+      /** @type {object} An array schema with no maxItems. */
+      const uncapped = {
+         type: 'object',
+         properties: {
+            list: {
+               type: 'array',
+               items: { type: 'string' },
+            },
+         },
+      };
+      expect(sanitizeAgentDefinition(script('agent__list', { inputSchema: uncapped }), SHA).ok).toBe(false);
+      expect(sanitizeAgentDefinition(script('agent__pattern', {
+         inputSchema: {
+            type: 'object',
+            properties: {
+               text: {
+                  type: 'string',
+                  pattern: 'a+',
+               },
+            },
+         },
+      }), SHA).ok).toBe(false);
+   });
+
+   it('refuses requires none and a name without the agent prefix', () => {
+      expect(sanitizeAgentDefinition(script('agent__x', { requires: 'none' }), SHA).reason)
+         .toBe('requires none scripts run on the sidecar; a client cannot register them');
+      expect(sanitizeAgentDefinition(script('plain'), SHA).reason).toBe('name must be agent__<name>');
+   });
+
+   it('refuses a definition within the size limit as received but over it as listed', () => {
+      /** @type {object} A schema that leaves room for a description within the limit as received. */
+      const inputSchema = {
+         type: 'object',
+         properties: Object.fromEntries(
+            [
+               'alpha',
+               'beta',
+               'gamma',
+            ].map((key) => [
+               key,
+               {
+                  type: 'string',
+                  description: 'p'.repeat(150),
+               },
+            ]),
+         ),
+         required: ['alpha'],
+      };
+      /** @type {number} The bytes of the name, an empty description and the schema as received. */
+      const empty = definitionBytes('agent__long', '', inputSchema);
+      // 790 received bytes: within the 800-byte limit as received, over it once listed with its `$schema` key.
+      const description = 'd'.repeat(790 - empty);
+      expect(description.length).toBeGreaterThan(0);
+      expect(description.length).toBeLessThanOrEqual(240);
+      expect(definitionBytes('agent__long', description, inputSchema)).toBeLessThanOrEqual(800);
+      /** @type {ReturnType<typeof sanitizeAgentDefinition>} The outcome over the listed limit. */
+      const outcome = sanitizeAgentDefinition(script('agent__long', {
+         description,
+         inputSchema,
+      }), SHA);
+      expect(outcome.ok).toBe(false);
+      expect(outcome.reason).toMatch(/^listed definition is \d+ bytes, at most 800 bytes$/);
+   });
+});
+
 describe('sanitizeRegistry: plugin entries', () => {
+   it('refuses a plugin entry named with the agent__ prefix of saved scripts and logs the reason', () => {
+      const { outcome, lines } = run([
+         entry({
+            name: 'agent__x',
+            moduleId: 'agent',
+         }),
+         entry({
+            name: 'my-mod__echo',
+            moduleId: 'my-mod',
+         }),
+      ]);
+      expect(outcome.tools.map((tool) => tool.name)).toEqual(['my-mod__echo']);
+      expect(outcome.refused).toBe(1);
+      expect(lines).toEqual([
+         'Wiretap sidecar | registry refused tool "agent__x": name starts with "agent__", '
+            + 'which is reserved for agent-saved scripts',
+      ]);
+   });
+
    it('validates an entry that carries moduleId by the plugin rules and gates it by its module first', () => {
       const { outcome } = run([entry({
          name: 'my-mod__echo',

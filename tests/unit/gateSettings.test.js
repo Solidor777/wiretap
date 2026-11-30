@@ -88,6 +88,15 @@ describe('gate localization', () => {
       expect(hint).toMatch(/arbitrary code/i);
    });
 
+   it('describes allowAgentScripts as saving and running agent-saved scripts', () => {
+      expect(GATES.allowAgentScripts.unlocks).toBe('Saving and running agent-saved scripts (arbitrary code).');
+      expect(resolveLang(gateLangKey('allowAgentScripts', 'Hint'))).toBe(
+         'Lets agents save scripts of their own and run them. A saved script is arbitrary code with GM authority: it '
+            + 'can call game.settings.set, so enabling this lets an agent change any gate or save more scripts; only '
+            + 'enable it for agents you trust. Turning a saved script off works with this gate off.',
+      );
+   });
+
    it('holds no localization entry for a gate that is not in GATES', () => {
       const gateLang = resolveLang('WIRETAP.Settings.Gates');
       const known = new Set(Object.keys(GATES).map((name) => gateLangKey(name, 'Name').split('.')[3]));

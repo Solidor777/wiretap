@@ -175,6 +175,19 @@ describe('plugin API', () => {
       expect(registry.definitions()).toEqual([]);
    });
 
+   it('refuses a tool of the module agent, whose full name takes the prefix of saved scripts', () => {
+      active.add('agent');
+      expect(api.registerTool(tool({ moduleId: 'agent' }))).toEqual({
+         ok: false,
+         reason: 'name starts with "agent__", which is reserved for agent-saved scripts',
+      });
+      expect(registry.get('agent__echo')).toBeUndefined();
+      expect(lines).toEqual([
+         'Wiretap | script registry refused "agent__echo": name starts with "agent__", '
+            + 'which is reserved for agent-saved scripts',
+      ]);
+   });
+
    it('registers a short name with capitals', () => {
       expect(api.registerTool(tool({ name: 'Echo' }))).toEqual({
          ok: true,

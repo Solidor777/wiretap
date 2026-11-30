@@ -6,6 +6,7 @@ import { startMcpServer } from './mcp.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { ALLOWED_ORIGINS, isOriginAllowed } from './origins.ts';
+import type { AgentScriptStoreOptions } from './agentScripts.ts';
 import type { BackupStoreOptions } from './backups.ts';
 import {
    createSkillFolder,
@@ -39,9 +40,11 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
  *        used by tests).
  * @param {number} mcpPort - The TCP port the MCP HTTP server listens on.
  * @param {ServerMode} [mode] - `'full'` (terminal + MCP, default) or `'mcp-only'` (MCP and the Foundry bridge only).
- * @param {{ backups?: BackupStoreOptions; skills?: SkillFolderOptions }} [options] - The backup store options passed
- *        to the MCP server and the skill folder options (its `root` is also the terminal's config root); production
- *        passes none, so both use the module root and the `trash` package.
+ * @param {{ backups?: BackupStoreOptions; skills?: SkillFolderOptions; agentScripts?: AgentScriptStoreOptions }}
+ *        [options] - The backup store and agent script store options passed to the MCP server and the skill folder
+ *        options (its `root` is also the terminal's config root); production passes none, so all use the module root.
+ *        Only the backup store and the skill folder recycle files through the `trash` package; the agent script store
+ *        removes no file.
  * @returns {{ io: Server; bridge: ReturnType<typeof createFoundryBridge>; ready: Promise<void>; dispose: () => void }}
  *          The started server; the Foundry bridge (its `invoke` accepts the per-call `endpoint` option); a promise
  *          that resolves once both ports are bound (or rejects when either bind fails); and a dispose function that
@@ -51,7 +54,7 @@ export function createWiretapServer(
    port: number,
    mcpPort: number,
    mode: ServerMode = 'full',
-   options: { backups?: BackupStoreOptions; skills?: SkillFolderOptions } = {},
+   options: { backups?: BackupStoreOptions; skills?: SkillFolderOptions; agentScripts?: AgentScriptStoreOptions } = {},
 ): {
    io: Server;
    bridge: ReturnType<typeof createFoundryBridge>;
@@ -124,7 +127,10 @@ export function createWiretapServer(
       mirror = startSkillMirror(bridge, folder);
    }
    // The MCP HTTP server.
-   const mcp: ReturnType<typeof startMcpServer> = startMcpServer(bridge, mcpPort, { backups: options.backups });
+   const mcp: ReturnType<typeof startMcpServer> = startMcpServer(bridge, mcpPort, {
+      backups: options.backups,
+      agentScripts: options.agentScripts,
+   });
    // Resolves once both the Socket.IO and MCP ports are bound; rejects with the first bind failure.
    const ready: Promise<void> = Promise.all([socketReady, mcp.ready]).then(() => undefined);
 

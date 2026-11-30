@@ -27,9 +27,10 @@ document, so none are stated here; the count at the time this file was written i
 | M7 Plugin tools | Done 2026-11-25 | 2026-11-23 to 2026-11-25 | `b4020a8`, `245f56b`, `608ef8a` (spec and plan edits); `4472d8b`, `cb42e50`, `74c54bf`, `506e55d`, `647cc81`, `07fa66e`, `29beb90`, `e6cfad7`, `cdebcc1`, `031f0b4`, `2475596`, `0b1a4e4`, `92243f3`, `b4f2136`, `59f74c6`, `9928f2d` (plugin route, gates, API, no tool cap); `91d7639`, `f036fc5`, `ebbdd92`, `39a0846`, `5b69b12`, `14a8545`, `88d7db7`, `aed3d38` (no limits on the GM's choices); `802d0e2`, `36fa963`, `189b1f7`, `76bfb28` (no silent cuts); `d60adf1`, `7586c54`, `c5a82a7` (fixes); `27ae471`, `4edad93` (tests); `5c5593c` (example); `3f0a2b0`, `2e980bb`, `db6ebb8`, `2657996`, `39a8a74` (docs, skills and comments); `b93a747`, `f65190a`, `abd7cfc`, `b51dfa2`, `eb89741` (final review fixes); `a270248` (shared resources) | [`specs/2026-11-23-wiretap-m7-plugin-tools-design.md`](specs/2026-11-23-wiretap-m7-plugin-tools-design.md), [`plans/2026-11-23-wiretap-m7-plugin-tools.md`](plans/2026-11-23-wiretap-m7-plugin-tools.md); as-built notes below; `api.registerTool` and the `wiretap.registerTools` hook in `src/bridge/pluginApi.js`; `examples/spell-text-plugin/`; 21 tools, 10,918 B of definitions |
 | Titan split | Done 2026-11-26 | 2026-11-25 to 2026-11-26 | `bda5b6f`, `f97aedb`, `736a718` (design and plan); `ec06fc6` (the compact view uses the default key-name pattern only; `keyFields.js` and `keyFields.json` recycled); `docs: Wiretap ships no Titan key-field lists`; add-on `wiretap-titan-vttrpg` `09f6109` (the lists stored at `data/keyFields.json`, unread) | [`specs/2026-11-25-wiretap-titan-split-design.md`](specs/2026-11-25-wiretap-titan-split-design.md), [`plans/2026-11-25-wiretap-titan-split.md`](plans/2026-11-25-wiretap-titan-split.md); shipped code references no game system; measured: `npm test` 141 files, 3207 passed, 2 skipped; e2e `readTools.spec.js` and `everyType.spec.js` 7 passed (largest compact view 954 B) |
 | M20 Add-on skills | Done 2026-11-29 | 2026-11-26 to 2026-11-27 | `39be0b0`, `f7cd47b`, `ad1d089`, `c1bd628` (Task 1 experiment and plan note); `e1a6108`, `45df718`, `1a0303c`, `940063b`, `4c6e6e5`, `5922ab3`, `0783b4f`, `d37b8ee`, `d92e50d`, `8abf0b9`, `9b384a1`, `3783c46`, `0635b52`, `1e030ce`, `2888499` (features and fixes); `aa6dae8`, `142c097`, `acd2e65`, `1e58df3` (tests); `41bd3ef`, `5e566bd`, `79d265f`, `164966c`, `a7734fd`, `ed66751`, `4484b91` (owner-ruling fixes and comments); merges `44eeda5`, `e4acc24`, `c03ecac`, `ea50237`, `eb17279`, `e3c3700`, `7e780a7`, `0a3010b`, `7763d6b`, `389272f`, `0565a08`, `17d7591`, `d1d3acf`, `de08efb`, `4eb8c3b`, `57f2b38`, `99a2d20`, `37780fd`, `15cfc8c`, `ce650fa`; `docs: M20 add-on skills in the plan, progress, README and skills table` | [`specs/2026-11-26-wiretap-m20-addon-skills-design.md`](specs/2026-11-26-wiretap-m20-addon-skills-design.md), [`plans/2026-11-26-wiretap-m20-addon-skills.md`](plans/2026-11-26-wiretap-m20-addon-skills.md), [`experiments/2026-11-26-m20-add-dir-results.md`](experiments/2026-11-26-m20-add-dir-results.md); as-built notes below; `api.registerSkill`, the skill folder and `--add-dir`, `read_skill`, the review window; 22 tools, 11,402 B of definitions |
+| M16 Agent-saved scripts | Done 2026-11-29 | 2026-11-29 | `ca70f1a`, `ac23401`, `a7d1b86` (design, plan and estimate fix); `67aebb2`, `786014b`, `4463e1a`, `cae80ec`, `0a1eadc`, `94abd34`, `157ece5`, `f5c42ac`, `652dbf8` (features and fixes); `3bb997f`, `c3eab8a`, `19c3b02`, `bb94398`, `bb5423a`, `76382ba` (tests); `647a317`, `98659be`, `b825ffe` (final-review fixes); `963ae52`, `ca3e599`, `5c69244`, `ea45649` (owner follow-ups: `agent__` reserved, scratch-store e2e sidecar, ask rule tested live); `docs: agent-saved scripts in the README, PLAN gate decision and M16 progress` | [`specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md`](specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md), [`plans/2026-11-29-wiretap-m16-agent-saved-scripts.md`](plans/2026-11-29-wiretap-m16-agent-saved-scripts.md); as-built notes below; `save_script`, `disable_script` and the saved tools `agent__<name>`; 24 tools, 12,593 B of definitions |
 
-Current suite (MEASURED on 2026-11-28, `npm test` on `m20-addon-skills` at `27c4f70` plus the bug docs edits): 152
-test files, 3389 tests passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED,
+Current suite (MEASURED on 2026-11-29, `npm test` on `m16-agent-scripts` at `158797a`): 156 test files, 3477 tests
+passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED,
 `npm run test:e2e` at `27c4f70`) had one failure, the backup delete test (`OPEN_BUGS.md`); its spec passed 7 of 7
 when rerun alone, and the three add-on skills tests passed. `OPEN_BUGS.md` lists the bugs still open.
 
@@ -40,8 +41,8 @@ decision race as a known limit (`e513a53`), and the backup e2e timeout came from
 until a frozen Settings window was closed; `delete_backup` now answers once the file is gone (`093397d`). M20 closed on 2026-11-29 with
 `OPEN_BUGS.md` empty. The next milestone is the owner's
 choice; PLAN.md section 5 lists M16 next (D21 chose
-option (b)). In the order of PLAN.md section 5, M17 was dropped by D29 (revision 7), and M21 (added by D33, revision
-8), M18, M15a and M7 are done.
+option (b)); M16 was built on 2026-11-29 (as-built notes below). In the order of PLAN.md section 5, M17 was dropped by
+D29 (revision 7), and M21 (added by D33, revision 8), M18, M15a and M7 are done.
 
 ## M0 status and deviations
 
@@ -808,6 +809,65 @@ skill folder and `--add-dir`, `read_skill`, power detection and the GM's decisio
 - Suite: `npm test` on the merged tree (MEASURED by the controller): 152 files, 3384 passed, 3 skipped, 1 failed (the
   hostile-registries session test, `OPEN_BUGS.md`). At the docs commit (MEASURED, `npm test`): 152 files, 3385
   passed, 3 skipped, 0 failed; `npm run typecheck` and `npm run eslint` exit 0.
+
+### As-built notes: M16
+
+**As built (2026-11-29; the store `server/agentScripts.ts`, the tools `save_script` and `disable_script` and the
+saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved tools into the registry sync of
+`server/mcp.ts`, the op `runAgentScript`, the client runner `src/bridge/scripts/agentScript.js`, the running count
+`createCallTool` shares with it):**
+
+- Store: `.wiretap/agent-scripts.json`, `{ version: 1, entries }`, written whole with mode 0o600; a save appends the
+  next version and disables the older ones, a disable sets `enabled: false`, nothing removes an entry or the file. Caps
+  8,000 UTF-8 bytes of code and 1,000,000 bytes of file. An unusable file lists nothing, refuses saves and disables and
+  is never rewritten; a write over a file that changed on disk since the load is refused.
+- Tools: `save_script` is judged on the `allowAgentScripts` gate the routed endpoint reported and listed with
+  `_meta["anthropic/requiresUserInteraction"]: true`; `disable_script` is ungated; both ack within 256 bytes with no
+  code or hash. A saved tool is listed in every session whose endpoint can run its `requires`, whatever the gates say,
+  and a call sends the enabled version's code, hash and definition to the GM client, which checks the gate and the hash,
+  compiles the code and runs it through `callTool`.
+- Decisions of the plan, one line each:
+  1. Names: op `runAgentScript`; wire codes `AGENT_SCRIPT_HASH_MISMATCH`, `AGENT_SCRIPT_INVALID`; store codes
+     `AGENT_SCRIPTS_UNUSABLE`, `AGENT_SCRIPTS_FULL`, `AGENT_SCRIPT_TOO_LARGE`, `AGENT_SCRIPT_NOT_FOUND`,
+     `AGENT_SCRIPTS_WRITE_FAILED`; a disabled or replaced version is `TOOL_GONE`; `PROTOCOL_VERSION` stays 5.
+  2. Caps in bytes of 1,000 per KB: 8,000 bytes of code, 1,000,000 bytes of file (about 120 full-size versions).
+  3. The file cap refuses saves only; a disable is never refused for size.
+  4. A stored integer `version` is listed as `'<version>.0.0'`; an absent `budgetBytes` is the default 8,000; the
+     change signature is `JSON.stringify(['agent', name, '<version>.0.0', sha256])`.
+  5. `disable_script` takes the short name, as `save_script` does.
+  6. `InvokeOptions` gains `dom`, so a `dom` saved script routes and lists as a registry `dom` script; the sidecar
+     judges `allowAgentScripts` on a save only, the executing client on a run.
+  7. `createCallTool` takes a `slots` counter shared with the saved-script op, so the limit of 8 counts both.
+  8. Code that does not compile is answered with a fixed `AGENT_SCRIPT_INVALID` text that never quotes the code; a
+     run-time error keeps the `OP_FAILED` path of every script.
+  9. Every test helper that starts an MCP server with a GM passes a `scratchRoot` store root under `test/tmp/`.
+  10. `WIRETAP_INSTRUCTIONS` is rewritten, since not every tool but the backup tools and the guide reader is a client
+      script any more.
+  11. `skills/wiretap/SKILL.md` gains a bullet and its line cap rises by the lines it adds (86).
+  12. The `agent__` prefix is reserved for saved scripts (owner decision after the build): the shared definition check
+      refuses a plugin tool whose full name starts with `AGENT_PREFIX`, on the client registry and in the sidecar's
+      registry sanitizing, so a plugin tool can never take a saved tool's name.
+  13. The e2e gate sidecar passes a new scratch store root per launch.
+- Controller rulings during the build: an enabled entry carrying `handleArgs` or `requiresUserInteraction` is left
+  unlisted with one log line; a save over a store file that changed on disk is refused (two stores on one module root
+  never erase each other's entries); the full-mode e2e sidecar runs on a scratch store like the gate sidecar (owner
+  decision after the build: `startSidecar` runs `tests/e2e/fullSidecar.mjs`, the shipping entry's composition with a
+  `scratchRoot` store root, and `tests/unit/e2eSidecarStore.test.js` fails on a launcher without one); a run-time
+  engine message of saved code passes through as for any script, since it can name an identifier of the code but never
+  returns the stored code.
+- Definition sizes (MEASURED, `npx tsx tests/measure/measureContext.mjs`): `save_script` lists 795 B (description 154
+  characters), `disable_script` 396 B (description 126 characters); the save ack fixture 52 B and the disable ack 53 B
+  (budget 256 B); 24 tools, 12,593 B of definitions.
+- Test files added: `tests/unit/agentScripts.test.js`, `tests/unit/agentScriptTools.test.js`,
+  `tests/unit/agentScript.test.js`, `tests/integration/agentScripts.test.js`, `tests/e2e/agentScripts.spec.js`.
+- Reviews: Tasks 2 to 5 had a buddy check (`wiretap:wiretap-spec-reviewer` and `wiretap:wiretap-code-reviewer`). Task
+  2: 1 Important and 9 Minor findings fixed in 2 rounds; Task 3: 3 Minor fixed in 1 round; Task 4: 1 Important settled
+  by the store-root ruling and 2 Minor fixed in 1 round; Task 5: 1 Important settled by the run-time message ruling
+  and 3 Minor test fixes in 2 rounds. Tasks 1, 6 and 7 had the ordinary review: Task 1 clean (one Minor routed to
+  Tasks 2 and 3), Task 6 4 Minor test fixes, Task 7 3 Minor e2e wording notes left for the final review.
+- Suite (MEASURED, `npm test` at `158797a`): 156 files, 3477 passed, 3 skipped, 0 failed.
+- e2e (MEASURED, headless): `npx playwright test tests/e2e/agentScripts.spec.js` 1 passed;
+  `npx playwright test tests/e2e/gates.spec.js tests/e2e/pluginTools.spec.js` 5 passed.
 
 ## Decision provenance (moved from PLAN.md section 3)
 

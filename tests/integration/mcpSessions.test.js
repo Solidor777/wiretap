@@ -25,6 +25,7 @@ import {
    OP_FAILED,
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 /** @type {string} The answer for a handle that cannot be read, with the default store bounds. */
 const HANDLE_NOT_FOUND_TEXT = 'HANDLE_NOT_FOUND: Handle not found: it may have expired (1800 s unread) or been evicted '
@@ -91,12 +92,15 @@ describe('stateful MCP sessions', () => {
     * @returns {Promise<void>}
     */
    async function start({ sessions = {}, tools = [] } = {}) {
-      server = createWiretapServer(0, await reservePort(), 'mcp-only');
+      server = createWiretapServer(0, await reservePort(), 'mcp-only', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       store = createHandleStore();
       mcp = startMcpServer(server.bridge, 0, {
          tools,
          handleStore: store,
+         agentScripts: { root: scratchRoot('agent-scripts-harness') },
          sessions: {
             listChangedQuietMs: 20,
             listChangedMaxWaitMs: 100,
@@ -453,10 +457,12 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
          expect(await gm.register([entry('late_tool')])).toEqual({
             ok: true,
@@ -469,11 +475,13 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'late_tool',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
          const result = await client.callTool({
             name: 'late_tool',
@@ -500,11 +508,13 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'early_tool',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
          await new Promise((resolve) => setTimeout(resolve, 100));
          expect(notifications()).toBe(0);
@@ -535,10 +545,12 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
             'second_tool',
          ]);
          await expect(client.callTool({ name: 'first_tool', arguments: { text: 'x' } })).resolves.toMatchObject({
@@ -586,10 +598,12 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 
@@ -617,10 +631,12 @@ describe('stateful MCP sessions', () => {
             'backup_documents',
             `burst_${burst - 1}`,
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 
@@ -787,10 +803,12 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 
@@ -828,20 +846,24 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(humanSession.client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'human_only',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
          expect(await toolNames(defaultSession.client)).toEqual([
             'agent_only',
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
          const fromHuman = await humanSession.client.callTool({
             name: 'human_only',
@@ -1075,10 +1097,12 @@ describe('stateful MCP sessions', () => {
          expect(await toolNames(first.client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
          // The one line names the new session and the open count.
          expect(logs.filter((line) => line.includes('more than the 2 recommended'))).toEqual([

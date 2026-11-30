@@ -1,6 +1,8 @@
 # M16 Agent-saved scripts: design
 
-Status: design for the owner's approval. Source requirement: `docs/PLAN.md` M16 and section 2.5 (D21 option (b)).
+Status: approved by the owner 2026-11-29; built in M16 (see docs/PROGRESS.md).
+
+Source requirement: `docs/PLAN.md` M16 and section 2.5 (D21 option (b)).
 
 ## Intent
 
@@ -168,7 +170,8 @@ the store-full procedure, and example Claude Code rules such as an `ask` rule fo
 
 ## Builder's calls (made by the designer; the owner may override)
 
-- Total file cap 1 MB: at least 128 full-size versions before the file is full, small next to the 64 MB handle store.
+- Total file cap 1 MB (1,000,000 bytes, as PLAN counts a KB as 1,000 bytes): about 120 full-size versions before the
+  file is full, small next to the 64 MB handle store.
 - `disable_script` is not prompted.
 - The saved tools merge into the existing registry sync of `server/mcp.ts`; the client run reuses `callTool`.
 - An entry that fails the current validator is skipped, not fatal to the store; a call in flight finishes after a

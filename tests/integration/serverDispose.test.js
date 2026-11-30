@@ -24,8 +24,8 @@ vi.mock('../../server/mcp.ts', async (importOriginal) => {
    const actual = await importOriginal();
    return {
       ...actual,
-      startMcpServer: (bridge, port) => {
-         const handle = actual.startMcpServer(bridge, port);
+      startMcpServer: (bridge, port, options) => {
+         const handle = actual.startMcpServer(bridge, port, options);
          return {
             ready: handle.ready,
             close: () => {
@@ -100,7 +100,10 @@ describe('createWiretapServer dispose ordering', () => {
       failures.terminalThrows = true;
       /** @type {number} The MCP port under test. */
       const mcpPort = await reservePort();
-      const server = createWiretapServer(0, mcpPort, 'full', { skills: scratchSkills() });
+      const server = createWiretapServer(0, mcpPort, 'full', {
+         skills: scratchSkills(),
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */
       const socketPort = server.io.httpServer.address().port;
@@ -115,7 +118,10 @@ describe('createWiretapServer dispose ordering', () => {
       failures.mcpCloseThrows = true;
       /** @type {number} The MCP port under test. */
       const mcpPort = await reservePort();
-      const server = createWiretapServer(0, mcpPort, 'full', { skills: scratchSkills() });
+      const server = createWiretapServer(0, mcpPort, 'full', {
+         skills: scratchSkills(),
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */
       const socketPort = server.io.httpServer.address().port;

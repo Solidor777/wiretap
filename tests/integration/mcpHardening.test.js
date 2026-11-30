@@ -427,10 +427,12 @@ describe('MCP HTTP hardening and session robustness', () => {
          expect(await harness.toolNames(agent.client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
          await expect(human.client.listTools()).rejects.toThrow();
          const line = harness.logs().find((text) => text.includes('tool sync failed, ending it'));
@@ -534,11 +536,13 @@ describe('MCP HTTP hardening and session robustness', () => {
          expect(await harness.toolNames(client)).toEqual([
             'backup_documents',
             'delete_backup',
+            'disable_script',
             'late_tool',
             'list_backups',
             'read_handle',
             'read_skill',
             'restore_backup',
+            'save_script',
          ]);
       });
 
@@ -579,8 +583,9 @@ describe('MCP HTTP hardening and session robustness', () => {
             notified += 1;
          });
          const before = await harness.toolNames(client);
-         // The registry tools plus `read_handle`, `read_skill` and the four backup tools.
-         expect(before).toHaveLength(count + 6);
+         // The registry tools plus `read_handle`, `read_skill`, the four backup tools, `save_script` and
+         // `disable_script`.
+         expect(before).toHaveLength(count + 8);
          // The session was built and then held, so the bridge has been asked twice; the change below asks once more.
          expect(asked).toBe(2);
          const register = vi.spyOn(McpServer.prototype, 'registerTool');

@@ -196,7 +196,8 @@ describe('plugin tools through the sidecar', () => {
          refused: 0,
       });
       const { client } = await harness.connectClient();
-      // The 105 registered tools and the sidecar's 6 built-ins: read_handle, read_skill and the four backup tools.
-      expect(await harness.toolNames(client)).toHaveLength(111);
+      // The 105 registered tools and the sidecar's 8 built-ins: read_handle, read_skill, the four backup tools,
+      // save_script and disable_script.
+      expect(await harness.toolNames(client)).toHaveLength(113);
    });
 });

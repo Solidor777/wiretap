@@ -9,6 +9,7 @@ import {
    TERMINAL_DATA,
    TERMINAL_EXIT,
 } from '../../shared/protocol.js';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Resolve once accumulated TERMINAL_DATA satisfies a predicate, or reject on timeout.
@@ -43,7 +44,9 @@ describe('Wiretap sidecar terminal manager', () => {
    });
 
    it('launches a command and streams output, then exits', async () => {
-      server = createWiretapServer(0, 0);
+      server = createWiretapServer(0, 0, 'full', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       const port = server.io.httpServer.address().port;
       const client = ioClient(`http://127.0.0.1:${port}`);
@@ -61,7 +64,9 @@ describe('Wiretap sidecar terminal manager', () => {
    });
 
    it('forwards input to the PTY and closes on demand', async () => {
-      server = createWiretapServer(0, 0);
+      server = createWiretapServer(0, 0, 'full', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       const port = server.io.httpServer.address().port;
       const client = ioClient(`http://127.0.0.1:${port}`);

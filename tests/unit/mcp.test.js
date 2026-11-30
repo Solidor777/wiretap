@@ -4,6 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { makeReadHandleHandler, startMcpServer } from '../../server/mcp.ts';
 import { createHandleStore } from '../../server/handles.ts';
 import { getBudget } from '../../shared/budgets.js';
+import { scratchRoot } from './backupTestHelpers.js';
 
 /** @type {string} The answer for a handle that cannot be read, with the default store bounds. */
 const HANDLE_NOT_FOUND_TEXT = 'HANDLE_NOT_FOUND: Handle not found: it may have expired (1800 s unread) or been evicted '
@@ -60,7 +61,9 @@ describe('startMcpServer on an ephemeral port', () => {
    }
 
    it('accepts the Host of the real bound port and refuses any other Host', async () => {
-      const mcp = startMcpServer(idleBridge(), 0);
+      const mcp = startMcpServer(idleBridge(), 0, {
+         agentScripts: { root: scratchRoot('agent-scripts-harness') },
+      });
       try {
          await mcp.ready;
          /** @type {number} The ephemeral port the OS assigned. */

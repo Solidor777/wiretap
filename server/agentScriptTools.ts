@@ -1,0 +1,304 @@
+/**
+ * The agent script tools: `save_script` and `disable_script`, which run in the sidecar like the backup tools, and the
+ * call route of each saved tool `agent__<name>`. `save_script` is judged on the `allowAgentScripts` gate of the GM
+ * endpoint the session routes to; `disable_script` works with every gate closed. A call of a saved tool reads the
+ * store once, before the send, and sends the enabled version's code, hash and definition to the routed GM client,
+ * which judges the gate again and runs it; a disable or a new save never stops a call already sent. No result, error
+ * or log line holds the saved code, and an ack holds no hash.
+ */
+
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
+import { gateDenial } from '../shared/gates.js';
+import { AGENT_SCRIPT_HASH_MISMATCH, GATE_DENIED, OP_RUN_AGENT_SCRIPT, TOOL_GONE } from '../shared/protocol.js';
+import { AGENT_PREFIX } from '../shared/scripts.js';
+import { sha256Hex } from '../shared/skills.js';
+import type { AgentScriptListing, AgentScriptStore, DisableOutcome, SaveOutcome } from './agentScripts.ts';
+import {
+   BridgeError,
+   noEndpoint,
+   toolReplyWaitMs,
+   type EndpointKind,
+   type EndpointSnapshot,
+   type InvokeOptions,
+} from './endpoints.ts';
+import { cleanForLog } from './logText.ts';
+import type { ToolRegistration } from './mcp.ts';
+import { failureResult, type ToolHandler } from './resultBudget.ts';
+import type { RegistryTool } from './toolRegistry.ts';
+import { truncateUtf8 } from './utf8.ts';
+
+/** The name of the tool that saves a script. */
+export const SAVE_SCRIPT_TOOL: string = 'save_script';
+
+/** The name of the tool that disables a saved script. */
+export const DISABLE_SCRIPT_TOOL: string = 'disable_script';
+
+/** The description `save_script` is listed with. */
+export const SAVE_SCRIPT_DESCRIPTION: string = 'Save client code (an async function body of ctx, args) as the tool '
+   + 'agent__<name>; saving again adds a version. The human sees it. Needs allowAgentScripts.';
+
+/** The description `disable_script` is listed with. */
+export const DISABLE_SCRIPT_DESCRIPTION: string = 'Turn off the saved tool agent__<name>; it disappears. Works with '
+   + 'every gate closed; saving its code again makes a new version.';
+
+/** The bound of every error text of `save_script` and `disable_script`, `<code>: <message>` whole, in UTF-8 bytes. */
+const TOOL_ERROR_MAX_BYTES: number = 256;
+
+/** The bound of a saved tool name in a log line, in UTF-8 bytes. */
+const NAME_LOG_BYTES: number = 64;
+
+/** The slice of the Foundry bridge the agent script tools use. */
+export interface AgentScriptBridge {
+   /** Send one op to the GM endpoint the options route to and answer what its client acked. */
+   invoke(op: string, params: object, options?: InvokeOptions): Promise<unknown>;
+   /** The snapshot of the GM endpoint the options route to, or undefined when none can be reached. */
+   snapshot(options?: InvokeOptions): EndpointSnapshot | undefined;
+}
+
+/** The agent script tools of one MCP server, built once and shared by every session. */
+export interface AgentScriptTools {
+   /** The `save_script` and `disable_script` registrations of a session that routes to `endpoint`. */
+   fixed(endpoint?: EndpointKind): ToolRegistration[];
+   /** The saved tools a session that routes to `endpoint` lists now. */
+   listed(endpoint?: EndpointKind): RegistryTool[];
+   /** The call handler of a listed saved tool in a session that routes to `endpoint`. */
+   handler(tool: RegistryTool, endpoint?: EndpointKind): ToolHandler<Record<string, unknown>>;
+}
+
+/** The dependencies of the agent script tools. */
+export interface AgentScriptToolsDeps {
+   /** The Foundry bridge. */
+   bridge: AgentScriptBridge;
+   /** The agent script store. */
+   store: AgentScriptStore;
+   /** Receives one sidecar log line (default: `console.log`). */
+   log?: (line: string) => void;
+}
+
+/** The arguments of `save_script`. */
+interface SaveArgs {
+   name: string;
+   description: string;
+   inputSchema: Record<string, unknown>;
+   code: string;
+   requires: 'api' | 'dom';
+   mutates: boolean;
+   gate?: string;
+   budgetBytes?: number;
+}
+
+/** The arguments of `disable_script`. */
+interface DisableArgs {
+   name: string;
+}
+
+/**
+ * Wrap text as a tool result of one text item.
+ * @param {string} text - The text.
+ * @returns {CallToolResult} The tool result.
+ */
+function textResult(text: string): CallToolResult {
+   return {
+      content: [
+         {
+            type: 'text',
+            text,
+         },
+      ],
+   };
+}
+
+/**
+ * Build an error of `save_script` or `disable_script` whose `<code>: <message>` text fits `TOOL_ERROR_MAX_BYTES`.
+ * @param {string} code - The error code.
+ * @param {string} message - The message, cut to fit.
+ * @returns {BridgeError} The error.
+ */
+function fittedError(code: string, message: string): BridgeError {
+   return new BridgeError(code, truncateUtf8(message, TOOL_ERROR_MAX_BYTES - Buffer.byteLength(`${code}: `, 'utf8')));
+}
+
+/**
+ * Answer a failure of `save_script` or `disable_script`, a bridge error cut to `TOOL_ERROR_MAX_BYTES` in all.
+ * @param {unknown} cause - The thrown value.
+ * @returns {CallToolResult} The error result.
+ */
+function toolFailure(cause: unknown): CallToolResult {
+   return failureResult(cause instanceof BridgeError ? fittedError(cause.code, cause.message) : cause);
+}
+
+/**
+ * Build the agent script tools over one bridge and one store.
+ * @param {AgentScriptToolsDeps} deps - The bridge, the store and the optional log sink.
+ * @returns {AgentScriptTools} The fixed registrations, the saved-tool listing and the saved-tool call handlers.
+ */
+export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptTools {
+   // The Foundry bridge and the agent script store.
+   const { bridge, store }: AgentScriptToolsDeps = deps;
+   // The sidecar log.
+   const log: (line: string) => void = deps.log ?? ((line: string): void => console.log(line));
+
+   /**
+    * The routing options of a session's endpoint kind.
+    * @param {EndpointKind} [endpoint] - The kind the session routes to; undefined for no restriction.
+    * @returns {InvokeOptions} `{ endpoint }`, or no option.
+    */
+   function routeOf(endpoint?: EndpointKind): InvokeOptions {
+      return endpoint === undefined ? {} : { endpoint };
+   }
+
+   /**
+    * Save a new version of a script while the routed endpoint reports `allowAgentScripts` open.
+    * @param {SaveArgs} args - The validated arguments.
+    * @param {EndpointKind} [endpoint] - The kind the session routes to.
+    * @returns {Promise<CallToolResult>} The ack `{ ok, name, version }`, or the error.
+    */
+   async function saveScript(args: SaveArgs, endpoint?: EndpointKind): Promise<CallToolResult> {
+      try {
+         // The routed endpoint's snapshot, read for its gate.
+         const snapshot: EndpointSnapshot | undefined = bridge.snapshot(routeOf(endpoint));
+         if (snapshot === undefined) {
+            throw noEndpoint(endpoint);
+         }
+         // The gate's denial on that snapshot, or null when it is open.
+         const denial: ReturnType<typeof gateDenial> = gateDenial(snapshot.gateState, 'allowAgentScripts');
+         if (denial !== null) {
+            throw new BridgeError(GATE_DENIED, denial.message);
+         }
+         // The store's outcome.
+         const saved: SaveOutcome = store.save({
+            name: AGENT_PREFIX + args.name,
+            description: args.description,
+            inputSchema: args.inputSchema,
+            code: args.code,
+            requires: args.requires,
+            mutates: args.mutates,
+            ...(args.gate === undefined ? {} : { gate: args.gate }),
+            ...(args.budgetBytes === undefined ? {} : { budgetBytes: args.budgetBytes }),
+         });
+         if (!saved.ok) {
+            throw new BridgeError(saved.code, saved.message);
+         }
+         return textResult(JSON.stringify({
+            ok: true,
+            name: saved.name,
+            version: saved.version,
+         }));
+      } catch (cause) {
+         return toolFailure(cause);
+      }
+   }
+
+   /**
+    * Disable the enabled version of a saved script; no gate is judged.
+    * @param {DisableArgs} args - The validated arguments.
+    * @param {EndpointKind} [endpoint] - The kind the session routes to.
+    * @returns {Promise<CallToolResult>} The ack `{ ok, name, disabled }`, or the error.
+    */
+   async function disableScript(args: DisableArgs, endpoint?: EndpointKind): Promise<CallToolResult> {
+      try {
+         if (bridge.snapshot(routeOf(endpoint)) === undefined) {
+            throw noEndpoint(endpoint);
+         }
+         // The store's outcome.
+         const disabled: DisableOutcome = store.disable(AGENT_PREFIX + args.name);
+         if (!disabled.ok) {
+            throw new BridgeError(disabled.code, disabled.message);
+         }
+         return textResult(JSON.stringify({
+            ok: true,
+            name: disabled.name,
+            disabled: disabled.disabled,
+         }));
+      } catch (cause) {
+         return toolFailure(cause);
+      }
+   }
+
+   /**
+    * Run one call of a saved tool: the enabled version is read once, checked against the listed signature and its own
+    * hash, and sent with its code to the routed endpoint.
+    * @param {RegistryTool} tool - The listed tool the arguments were validated against.
+    * @param {Record<string, unknown>} args - The validated arguments.
+    * @param {EndpointKind} [endpoint] - The kind the session routes to.
+    * @returns {Promise<CallToolResult>} The script's result as one text item, or the error.
+    */
+   async function callSaved(
+      tool: RegistryTool,
+      args: Record<string, unknown>,
+      endpoint?: EndpointKind,
+   ): Promise<CallToolResult> {
+      try {
+         // The enabled version of the name, read once before the send.
+         const found: AgentScriptListing | undefined = store.find(tool.name);
+         if (found === undefined || found.tool.signature !== tool.signature) {
+            throw new BridgeError(TOOL_GONE, 'The saved script was disabled or replaced; list the tools again.');
+         }
+         if (sha256Hex(found.entry.code) !== found.entry.sha256) {
+            log(`Wiretap sidecar | agent script ${cleanForLog(found.entry.name, NAME_LOG_BYTES)} version `
+               + `${found.entry.version} does not match its sha256; the call was refused`);
+            throw new BridgeError(
+               AGENT_SCRIPT_HASH_MISMATCH,
+               'The saved code does not match its sha256; it is not run.',
+            );
+         }
+         // What the client answered.
+         const result: unknown = await bridge.invoke(OP_RUN_AGENT_SCRIPT, {
+            name: found.entry.name,
+            version: found.entry.version,
+            sha256: found.entry.sha256,
+            code: found.entry.code,
+            definition: found.definition,
+            args,
+         }, {
+            ...routeOf(endpoint),
+            dom: found.entry.requires === 'dom',
+            replyWaitMs: toolReplyWaitMs(found.tool, args),
+         });
+         return textResult(typeof result === 'string' ? result : JSON.stringify(result ?? null));
+      } catch (cause) {
+         return failureResult(cause);
+      }
+   }
+
+   return {
+      fixed: (endpoint?: EndpointKind): ToolRegistration[] => [
+         {
+            name: SAVE_SCRIPT_TOOL,
+            description: SAVE_SCRIPT_DESCRIPTION,
+            inputSchema: {
+               name: z.string().min(1).max(43),
+               description: z.string().min(1).max(240),
+               inputSchema: z.record(z.string(), z.unknown()),
+               code: z.string().min(1),
+               requires: z.enum([
+                  'api',
+                  'dom',
+               ]),
+               mutates: z.boolean(),
+               gate: z.string().max(64).optional(),
+               budgetBytes: z.number().int().min(1).max(16000).optional(),
+            },
+            handler: (args: SaveArgs): Promise<CallToolResult> => saveScript(args, endpoint),
+            requiresUserInteraction: true,
+         },
+         {
+            name: DISABLE_SCRIPT_TOOL,
+            description: DISABLE_SCRIPT_DESCRIPTION,
+            inputSchema: {
+               name: z.string().min(1).max(43).describe('Short name; the tool is agent__<name>.'),
+            },
+            handler: (args: DisableArgs): Promise<CallToolResult> => disableScript(args, endpoint),
+         },
+      ],
+      listed: (endpoint?: EndpointKind): RegistryTool[] => store.listed()
+         .filter((listing: AgentScriptListing): boolean => bridge.snapshot({
+            ...routeOf(endpoint),
+            dom: listing.entry.requires === 'dom',
+         }) !== undefined)
+         .map((listing: AgentScriptListing): RegistryTool => listing.tool),
+      handler: (tool: RegistryTool, endpoint?: EndpointKind): ToolHandler<Record<string, unknown>> =>
+         (args: Record<string, unknown>): Promise<CallToolResult> => callSaved(tool, args, endpoint),
+   };
+}
