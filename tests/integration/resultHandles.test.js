@@ -11,6 +11,7 @@ import { sanitizeRegistry } from '../../server/toolRegistry.ts';
 import { BRIDGE_IDENTIFY, BRIDGE_INVOKE, PROTOCOL_VERSION } from '../../shared/protocol.js';
 import { createDocumentsArgs, createDocumentsScript, registryPayload } from '../unit/scriptFixtures.js';
 import { reservePort } from '../portPool.js';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 /** @type {string} The answer for a handle that cannot be read, with the default store bounds. */
 const HANDLE_NOT_FOUND_TEXT = 'HANDLE_NOT_FOUND: Handle not found: it may have expired (1800 s unread) or been evicted '
@@ -90,7 +91,9 @@ describe('large results become handles', () => {
     * @returns {Promise<Client>} The connected client.
     */
    async function start() {
-      server = createWiretapServer(0, await reservePort(), 'mcp-only');
+      server = createWiretapServer(0, await reservePort(), 'mcp-only', {
+         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+      });
       await server.ready;
       gm = ioClient(`http://127.0.0.1:${server.io.httpServer.address().port}`);
       gm.on(BRIDGE_INVOKE, (request, ack) => {
@@ -109,6 +112,7 @@ describe('large results become handles', () => {
          dom: true,
       });
       mcp = startMcpServer(server.bridge, 0, {
+         agentScripts: { root: scratchRoot('agent-scripts-harness') },
          tools: [
             {
                name: 'test_big_result',
@@ -396,6 +400,7 @@ describe('large results become handles', () => {
             subscribe: () => () => undefined,
          },
          0,
+         { agentScripts: { root: scratchRoot('agent-scripts-harness') } },
       );
       await failing.ready;
       const failingClient = new Client({

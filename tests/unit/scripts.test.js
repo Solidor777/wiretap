@@ -60,6 +60,8 @@ describe('script constants', () => {
          'list_backups',
          'restore_backup',
          'delete_backup',
+         'save_script',
+         'disable_script',
       ]);
    });
 });
@@ -356,9 +358,7 @@ describe('validateScriptDefinition: name', () => {
 
    it('leaves "__" names to the plugin and agent rules on their routes', () => {
       expect(validateScriptDefinition(script('my-mod__echo', { moduleId: 'my-mod' }), 'plugin').ok).toBe(true);
-      expect(validateScriptDefinition(script('agent__saved'), 'agent').reason).toContain(
-         'agent scripts are not supported',
-      );
+      expect(validateScriptDefinition(script('agent__saved'), 'agent').ok).toBe(true);
    });
 });
 
@@ -508,15 +508,26 @@ describe('validateScriptDefinition: source', () => {
       }
    });
 
-   it('validates an agent script by the agent rules and then refuses it as not supported', () => {
+   it('validates an agent script by the agent rules and accepts it', () => {
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome for a valid agent definition. */
       const outcome = validateScriptDefinition(script('agent__saved'), 'agent');
-      expect(outcome.ok).toBe(false);
-      expect(outcome.reason).toContain('agent scripts are not supported');
-      const unprefixed = validateScriptDefinition(script('saved'), 'agent');
-      expect(unprefixed.reason).toContain('name');
-      expect(unprefixed.reason).not.toContain('not supported');
-      const withModule = validateScriptDefinition(script('agent__saved', { moduleId: 'my-module' }), 'agent');
-      expect(withModule.reason).toContain('moduleId');
+      expect(outcome.ok).toBe(true);
+      expect(outcome.definition).toEqual(script('agent__saved'));
+      expect(validateScriptDefinition(script('saved'), 'agent').reason).toBe('name must be agent__<name>');
+      expect(validateScriptDefinition(script('agent__saved', { moduleId: 'my-module' }), 'agent').reason)
+         .toBe('moduleId is only allowed on a plugin script');
+      // 50 and 51 characters: the longest agent name and one past it.
+      expect(validateScriptDefinition(script('agent__' + 'a'.repeat(43)), 'agent').ok).toBe(true);
+      expect(validateScriptDefinition(script('agent__' + 'a'.repeat(44)), 'agent').ok).toBe(false);
+   });
+
+   it('normalizes an agent definition like a shipped one, keeping only the known fields', () => {
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome for a definition with an unknown field. */
+      const outcome = validateScriptDefinition(script('agent__saved', {
+         gate: 'allowDelete',
+         extra: 'dropped',
+      }), 'agent');
+      expect(outcome.definition).toEqual(script('agent__saved', { gate: 'allowDelete' }));
    });
 });
 
@@ -744,6 +755,19 @@ describe('validateScriptDefinition: plugin route', () => {
       /** @type {string} A module id of 65 characters, which Foundry accepts. */
       const moduleId = 'm'.repeat(65);
       expect(plugin(`${moduleId}__tool`, { moduleId }).reason).toMatch(/^name is 71 characters;/);
+   });
+
+   it('refuses a plugin name that starts with the agent__ prefix of saved scripts', () => {
+      for (const name of [
+         'agent__tool',
+         'agent__agent__tool',
+      ]) {
+         expect(plugin(name, { moduleId: 'agent' }).reason, name).toBe(
+            'name starts with "agent__", which is reserved for agent-saved scripts',
+         );
+      }
+      expect(plugin('Agent__tool', { moduleId: 'Agent' }).ok).toBe(true);
+      expect(plugin('agents__tool', { moduleId: 'agents' }).ok).toBe(true);
    });
 
    it('names the <moduleId>__<tool> form when a plugin name breaks it', () => {

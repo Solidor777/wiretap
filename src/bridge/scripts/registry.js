@@ -31,8 +31,9 @@ import { cleanForLog } from '$shared/logText.js';
 
 /**
  * @typedef {object} ScriptRegistry
- * @property {(definition: unknown, handler: unknown, source?: 'shipped' | 'plugin') => RegistrationOutcome} register -
- * Validate and add a script from the given source (default `shipped`); refuses with a logged reason and never throws.
+ * @property {(definition: unknown, handler: unknown, source?: import('$shared/scripts.js').ScriptSource) =>
+ * RegistrationOutcome} register - Validate and add a script from the given source (`'shipped'` by default,
+ * `'plugin'` or `'agent'`); refuses with a logged reason and never throws.
  * @property {(name: unknown) => RegisteredScript | undefined} get - Look a script up by exact name.
  * @property {() => ScriptDefinition[]} definitions - Fresh copies of every definition, in registration order.
  * @property {(listener: () => void) => () => void} subscribe - Call the listener after every accepted script; returns
@@ -69,6 +70,12 @@ export class ScriptError extends Error {
 }
 
 /**
+ * The start of every registration warning line; a sink that drops warnings matches it.
+ * @type {string}
+ */
+export const REGISTRY_WARNING_PREFIX = 'Wiretap | script registry warning for ';
+
+/**
  * Longest script label written to a log line, in UTF-8 bytes.
  * @type {number}
  */
@@ -87,11 +94,12 @@ const LOG_REASON_BYTES = 200;
 const NAME_ECHO_BYTES = 64;
 
 /**
- * Create a script registry: the shipped and plugin scripts a Foundry client offers to the sidecar. Registration
- * applies the shared definition validator and the argument-schema subset the sidecar converts, both for the
- * registration's source, and measures the listed form the sidecar lists. A best-practice limit refuses a shipped
- * script and only draws a logged warning for a plugin script; a rule a tool needs to work refuses both. There is no
- * limit on the number of scripts. The registry never keeps a reference to the objects it was given.
+ * Create a script registry: the shipped and plugin scripts a Foundry client offers to the sidecar, or the one
+ * agent-saved script a `runAgentScript` call runs. Registration applies the shared definition validator and the
+ * argument-schema subset the sidecar converts, both for the registration's source, and measures the listed form the
+ * sidecar lists. A best-practice limit refuses a shipped script and only draws a logged warning for a plugin script; a
+ * rule a tool needs to work refuses both. There is no limit on the number of scripts. The registry never keeps a
+ * reference to the objects it was given.
  * @param {object} [options] - Optional settings of the registry.
  * @param {(line: string) => void} [options.log] - Receives one line per refusal or warning; defaults to
  * `console.warn`.
@@ -207,7 +215,7 @@ export function createScriptRegistry(options = {}) {
             }
             for (const warning of warnings) {
                log(
-                  `Wiretap | script registry warning for ${JSON.stringify(label)}: ` +
+                  `${REGISTRY_WARNING_PREFIX}${JSON.stringify(label)}: ` +
                      cleanForLog(warning, LOG_REASON_BYTES),
                );
             }

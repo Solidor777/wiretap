@@ -104,8 +104,10 @@ method `405`.
   and tool-list changes; it does not point to the Wiretap skill (see below). An earlier, longer text (531 characters)
   cost about 221 tokens of context (measured, same results file); the current text is shorter and was not re-measured.
 - **Registered scripts.** Every tool except the sidecar's built-ins (`read_handle`, `read_skill` (see [Wiretap skill for
-  Claude Code](#wiretap-skill-for-claude-code)) and the four backup tools, see [Document backups](#document-backups)) is a
-  script a GM client registers. A registered GM client pushes its complete script and skill lists with the Socket.IO
+  Claude Code](#wiretap-skill-for-claude-code)), the four backup tools (see [Document backups](#document-backups)), and
+  `save_script` and `disable_script` (see [Agent-saved scripts](#agent-saved-scripts))) and the agent-saved tools
+  `agent__<name>` is a script a GM client registers.
+  A registered GM client pushes its complete script and skill lists with the Socket.IO
   event `bridge:registry`, whose payload is `{ apiVersion: 1, scripts: [...], skills: [...] }` (a plain array, or a
   payload without a `skills` array, is refused whole); each event replaces the endpoint's previous lists. A script definition is `{ name, version,
   description, inputSchema, result: { budgetBytes }, requires, mutates, gate?, handleArgs?, strictNested?,
@@ -132,7 +134,8 @@ method `405`.
   which says the operation may still have applied. A script may declare the shared optional argument `timeoutMs` in its
   schema (today only `execute_macro` does, 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar
   waits 2 s longer): a call that sets it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that
-  call's reply instead of its usual 10 s. A client runs at most 8 scripts at once; a call beyond that fails at once with
+  call's reply instead of its usual 10 s. A client runs at most 8 scripts at once (agent-saved scripts
+  included); a call beyond that fails at once with
   `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in it, and one push for
   everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at
   most 2 `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the
@@ -391,6 +394,105 @@ SYSTEM account (or another service account) sends files to that account's recycl
 
 **Whole-world backups** are not made by these tools: make one on Foundry's setup screen with the world shut down.
 
+## Agent-saved scripts
+
+An agent that sends the same Foundry code more than once can save it as a Wiretap tool of its own and call that tool by
+name later: one short call instead of the code each time. Two tools run in the sidecar, like the backup tools, and are
+listed in every session:
+
+- **`save_script`** takes `name` (the short name, 1 to 43 characters of lowercase `a-z`, `0-9`, `_` and
+  `-`), `description` (at most 240 characters), `inputSchema` (a JSON Schema object for the
+  arguments, under the rules of Wiretap's own tools), `code` (the body of an async function of `ctx` and `args`, as
+  for a shipped script), `requires` (`api` or `dom`), `mutates`, and optionally `gate` (a gate each call must
+  also pass) and `budgetBytes` (the result budget, 1 to 16,000; default 8,000). It saves the code as the tool
+  `agent__<name>` (at most 50 characters in all) and acks `{"ok":true,"name":"agent__<name>","version":<n>}`.
+  Versions count from 1 per name: saving a name again, even with the same code, adds the next version and disables the
+  older ones, so one version of a name is enabled at a time.
+- **`disable_script`** takes `name` (the short name) and turns off the enabled version of `agent__<name>`, which
+  leaves every session; it acks `{"ok":true,"name":"agent__<name>","disabled":<n>}`. There is no re-enable, edit or
+  delete tool: saving the code again makes a new, enabled version, and nothing is ever removed from the store.
+
+Both need a connected GM client (`NO_ENDPOINT` otherwise), and each change sends `tools/list_changed` to every
+session whose tool list it changes.
+Every ack and every error text of the two tools is at most 256 bytes, and none holds the code or its hash.
+
+**Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom`
+script only on a DOM-capable `agent` endpoint), whatever the gates say, with `readOnlyHint` the inverse of `mutates`.
+On a call the sidecar validates the arguments against the saved schema, reads the enabled version from its store,
+checks the code against its hash and sends the code, hash and definition to the routed GM client with the
+`runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
+the hash again and compiles the code, then runs it in the same runtime as every script: the script's own `gate`,
+argument validation again, the 8 s limit (or `timeoutMs` when the saved schema declares it), the limit of 8 scripts at
+once (shared with every other script) and the result's wire limit; the result passes the sidecar's result enforcer with
+the script's `budgetBytes`. A disabled or replaced version is never sent (`TOOL_GONE`: list the tools again); a call
+already sent finishes. Saving does not compile the code: code that does not compile is answered at its first call with
+the fixed text `AGENT_SCRIPT_INVALID: The saved code does not compile; save a corrected version.`. An error the code
+throws while it runs reaches the agent as the engine's own message, cut to the error-text limit as for any script, and
+that message may name an identifier of the code; the stored code itself is never returned in a result, an error or a
+log line.
+
+**The gate.** `allowAgentScripts` (world scope, GM only, off by default) allows saving, judged on the gate state the
+routed GM client reported to the sidecar, and running, judged by the GM client that runs the script from its own
+settings. Turning a script off with `disable_script` needs no gate, because turning code off is the safe direction.
+
+**Permission model.** Measured here (integration test): the sidecar lists `save_script` with
+`_meta["anthropic/requiresUserInteraction"]: true`. Documented by Claude Code, not tested in this project: Claude Code
+shows the permission prompt of such a tool on every call, in every mode, and an allow rule does not skip it (see
+[Asking the human before `delete_pack`](#mcp-sessions-and-registered-tools)), so the human sees and approves the code of
+every save. Calls of saved tools follow the permission rules that match their names, like any MCP tool. Example `ask`
+rules in `.claude/settings.json`:
+
+```json
+{
+   "permissions": {
+      "ask": [
+         "mcp__wiretap__save_script",
+         "mcp__wiretap__agent__*"
+      ]
+   }
+}
+```
+
+Claude Code's [permissions page](https://code.claude.com/docs/en/permissions) (section "Tool name wildcards") says:
+"Allow rules accept tool-name globs only after a literal `mcp__<server>__` prefix ... `mcp__github__get_*` matches its
+`get_` tools." `mcp__wiretap__agent__*` is that form, and it works: in Claude Code 2.1.332 (`claude -p` with a test
+MCP server named `wiretap` and `mcp__wiretap` allowed), the ask rule `mcp__wiretap__agent__*` stopped a call of
+`agent__echo` for permission while `plain_echo` ran, the full name `mcp__wiretap__agent__echo` did the same, and with
+no ask rule both ran. `mcp__wiretap__*` asks before every Wiretap tool.
+
+**Residual risks.**
+
+- Only calls that pass through that Claude Code instance are checked: a local process or another MCP client can save
+  code, unprompted, while the gate is on.
+- A saved script runs with GM authority: its code can do anything the GM's browser can, including changing a gate or
+  saving more scripts (see the known limit in [Settings and risk gates](#settings-and-risk-gates)).
+- The hash lives in the same file as the code, so it catches a change that did not come through `save_script`, such
+  as a hand edit or a torn write, not a local process that rewrites both.
+
+**The store.** The scripts live only in the sidecar file `.wiretap/agent-scripts.json` in the module folder (mode 0o600
+when it is created; symbolic links and Windows junctions are refused for `.wiretap` and the file), rewritten whole on
+every save and disable. A script's code may be at most 8,000 bytes of UTF-8 (a character outside ASCII counts 2 to 4
+bytes), and a save that would make the file pass 1,000,000 bytes is refused (`AGENT_SCRIPTS_FULL`). Disabled versions
+stay in the file and count, so about 120 full-size versions fit; a disable is never refused for size. The store also
+refuses to write when its file changed on disk since it loaded (a file moved away, a hand edit, or another sidecar on
+the same module folder): every save and disable is then refused with `AGENT_SCRIPTS_WRITE_FAILED` until a restart
+reloads the file.
+
+**When the store is full.** The GM stops the sidecar, moves `.wiretap/agent-scripts.json` to the recycle bin by hand and
+starts the sidecar again; the next start has an empty store, and every saved tool is gone. Wiretap never removes the
+file or an entry itself.
+
+**An unusable file.** When the file is a symbolic link, cannot be read, is not JSON, has another shape, or holds a
+malformed entry, an entry whose code does not match its hash, a repeated version or two enabled versions of one name,
+the sidecar writes one log line, lists no saved tool, refuses every save and disable (`AGENT_SCRIPTS_UNUSABLE`) and
+never rewrites the file; the same procedure starts an empty store. A write that fails partway leaves a cut-short file,
+which the next start finds unusable. An enabled version that the current definition rules refuse is only left unlisted,
+with one log line; the rest of the store stays usable.
+
+**The `agent__` prefix.** The prefix belongs to agent-saved scripts: a plugin tool whose full name starts with
+`agent__` (a module whose id is `agent`) is refused, in the browser and again by the sidecar, so no plugin tool can
+take a saved tool's name.
+
 ## Wiretap skill for Claude Code
 
 `skills/wiretap/SKILL.md` is a short user-facing skill that tells an agent which Wiretap tools exist
@@ -400,7 +502,8 @@ SYSTEM account (or another service account) sends files to that account's recycl
 `mcp__wiretap__open_sheet`, `mcp__wiretap__close_sheet`, `mcp__wiretap__roll`, `mcp__wiretap__draw_table`,
 `mcp__wiretap__execute_macro`, `mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`,
 `mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`,
-`mcp__wiretap__delete_backup`, `mcp__wiretap__read_handle`, `mcp__wiretap__read_skill`) and how to use them,
+`mcp__wiretap__delete_backup`, `mcp__wiretap__save_script`, `mcp__wiretap__disable_script`,
+`mcp__wiretap__read_handle`, `mcp__wiretap__read_skill`) and how to use them,
 including when to make or offer a backup. Wiretap delivers it to agents itself, the same way as the guide skills of
 add-on modules (see [Guide skills](#guide-skills)):
 
@@ -483,7 +586,8 @@ disappear after the next reload.
 matched exactly, so `MyMod` and `mymod` are different modules. It must name a module that is active in this world.
 The short name uses the same characters, without the `<moduleId>__` prefix. The whole name may be at most 50
 characters: Claude Code lists each tool as `mcp__wiretap__<name>`, and the Anthropic API accepts tool names of at most
-64 characters. A name another tool already has is refused, so the first registration of a name wins.
+64 characters. A name another tool already has is refused, so the first registration of a name wins. A full name that
+starts with `agent__` (a module whose id is `agent`) is refused: that prefix is reserved for agent-saved scripts.
 
 **The fields.**
 
@@ -559,6 +663,8 @@ the tool needs to work refuses every tool.
    - `name is <n> characters; Claude Code lists it as mcp__wiretap__<name> and the API accepts at most 64, so
      <moduleId>__<tool> may be at most 50 characters`: shorten the short name.
    - `name "<name>" is already registered: choose another tool name`.
+   - `name starts with "agent__", which is reserved for agent-saved scripts`: a module whose id is `agent` cannot
+     register tools.
    - `registerTool takes one object: { moduleId, name, version, description, inputSchema, handler, mutates, requires }`.
    - Field rules: `version must be a non-empty string`, `description must be one line of text, not empty`,
      `inputSchema must be an object`, `result must be an object with budgetBytes`,
@@ -919,7 +1025,7 @@ settings, all off by default; each unlocks a class of dangerous operation for ag
 | `allowReplace` | Replacing whole documents with `replace_document` (previews need no gate) |
 | `allowPackDeletion` | Deleting an unlocked world compendium pack and every document in it with `delete_pack`, irreversibly (previews need no gate); arbitrary-code paths (`execute_macro`, plugin tools, agent scripts) can delete a pack without it |
 | `allowBackupAnyFolder` | Writing, listing, restoring and deleting backup files in a folder other than the default (`.wiretap/backups` in the module folder) or the Backup folder setting |
-| `allowAgentScripts` | Saving, disabling and running agent-saved scripts (arbitrary code) |
+| `allowAgentScripts` | Saving and running agent-saved scripts (arbitrary code); turning one off needs no gate (see [Agent-saved scripts](#agent-saved-scripts)) |
 | `allowedPluginModules` | Plugin tools of the module ids listed (comma-separated; empty by default; see [Plugin tools](#plugin-tools-for-module-authors)) |
 
 Three more world-scope, GM-only settings are not gates:

@@ -127,11 +127,13 @@ async function launch(command, ports) {
 }
 
 /**
- * Start a fresh Wiretap sidecar for one spec file and wait until its Socket.IO and MCP ports are listening.
+ * Start a fresh full-mode Wiretap sidecar for one spec file and wait until its Socket.IO and MCP ports are listening.
+ * It runs the shipping entry's composition through `tests/e2e/fullSidecar.mjs`, whose agent script store is a new
+ * scratch root, so no spec reads or writes the module's own `.wiretap/agent-scripts.json`.
  * @returns {Promise<import('node:child_process').ChildProcess>} The spawned sidecar process.
  */
 export async function startSidecar() {
-   return launch('npm run server:start', [
+   return launch('npx tsx tests/e2e/fullSidecar.mjs', [
       SIDECAR_PORT,
       SIDECAR_MCP_PORT,
    ]);

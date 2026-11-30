@@ -66,6 +66,7 @@ describe('the core read tools over the bridge', () => {
          'delete_documents',
          'delete_pack',
          'describe_schema',
+         'disable_script',
          'draw_table',
          'execute_macro',
          'get_document',
@@ -77,6 +78,7 @@ describe('the core read tools over the bridge', () => {
          'replace_document',
          'restore_backup',
          'roll',
+         'save_script',
          'search_documents',
          'update_documents',
       ]);

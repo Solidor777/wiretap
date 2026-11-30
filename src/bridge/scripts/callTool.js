@@ -40,6 +40,14 @@ export const SCRIPT_BUSY = 'SCRIPT_BUSY';
  * @property {import('~/bridge/scripts/registry.js').ScriptRegistry} registry - The registry to look scripts up in.
  * @property {number} [timeoutMs] - The handler time limit of a call that sets no `timeoutMs` argument; defaults to
  * `SCRIPT_TIMEOUT_MS`.
+ * @property {CallSlots} [slots] - The running count this handler shares; defaults to a count of its own.
+ */
+
+/**
+ * The count of script handlers running now. Every op handler given the same object counts against one
+ * `SCRIPT_CONCURRENCY_MAX`, so the `callTool` and `runAgentScript` ops of one bridge share the limit.
+ * @typedef {object} CallSlots
+ * @property {number} running - The handlers running now, from the start of a handler until its call ends.
  */
 
 /**
@@ -50,13 +58,11 @@ export const SCRIPT_BUSY = 'SCRIPT_BUSY';
  * `SCRIPT_CONCURRENCY_MAX` handlers run at once; a call beyond it is refused with `SCRIPT_BUSY`. A script whose input
  * schema declares the shared `timeoutMs` argument runs under the call's `timeoutMs` (its schema holds the bounds);
  * every other script runs under the default limit.
- * @param {CallToolOptions} options - The registry and time limit.
+ * @param {CallToolOptions} options - The registry, time limit and shared running count.
  * @returns {(params: unknown) => Promise<unknown>} The op handler: resolves with the plain-data result and rejects
  * with a `ScriptError` (its code is acked) or the handler's own error.
  */
-export function createCallTool({ registry, timeoutMs = SCRIPT_TIMEOUT_MS }) {
-   /** @type {number} The script executions running now, from the start of a handler until its call ends. */
-   let running = 0;
+export function createCallTool({ registry, timeoutMs = SCRIPT_TIMEOUT_MS, slots = { running: 0 } }) {
    /**
     * Run a validated call: the handler under the time limit, then the result checked for the wire.
     * @param {import('~/bridge/scripts/registry.js').RegisteredScript} registered - The script.
@@ -154,14 +160,14 @@ export function createCallTool({ registry, timeoutMs = SCRIPT_TIMEOUT_MS }) {
       if (!checked.ok) {
          throw new ScriptError('ARGS_INVALID', checked.error);
       }
-      if (running >= getBudget('SCRIPT_CONCURRENCY_MAX').value) {
+      if (slots.running >= getBudget('SCRIPT_CONCURRENCY_MAX').value) {
          throw new ScriptError(SCRIPT_BUSY, 'The client is running too many scripts; retry shortly.');
       }
-      running += 1;
+      slots.running += 1;
       try {
          return await run(registered, checked.value);
       } finally {
-         running -= 1;
+         slots.running -= 1;
       }
    };
 }

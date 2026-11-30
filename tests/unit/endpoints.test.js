@@ -2451,3 +2451,63 @@ describe('router invoke hooks', () => {
       });
    });
 });
+
+describe('router dom option', () => {
+   /**
+    * Build a router over a human endpoint that can run DOM scripts and an agent endpoint that cannot.
+    * @returns {{ router: ReturnType<typeof createRouter>, registry: ReturnType<typeof createEndpointRegistry>,
+    * sent: string[] }} The router, its registry and the socket ids it sent to.
+    */
+   function setup() {
+      const registry = createEndpointRegistry();
+      add(registry, 'h1', 'human', true);
+      add(registry, 'a1', 'agent', false);
+      /** @type {string[]} The socket id of every send. */
+      const sent = [];
+      const router = createRouter(registry, {
+         send: async (socketId) => {
+            sent.push(socketId);
+            return {
+               ok: true,
+               result: 'done',
+            };
+         },
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-1',
+      });
+      return {
+         router,
+         registry,
+         sent,
+      };
+   }
+
+   it('gives the snapshot of a DOM-capable agent endpoint only when dom is set', () => {
+      const { router, registry } = setup();
+      expect(router.snapshot().socketId).toBe('a1');
+      expect(router.snapshot({ dom: true })).toBeUndefined();
+      add(registry, 'a2', 'agent', true);
+      expect(router.snapshot({ dom: true }).socketId).toBe('a2');
+      expect(router.snapshot({
+         endpoint: 'human',
+         dom: true,
+      }).socketId).toBe('h1');
+   });
+
+   it('routes a plain invoke with dom set to a DOM-capable agent endpoint, or names the DOM requirement', async () => {
+      const { router, registry, sent } = setup();
+      await expect(router.invoke('runAgentScript', {}, { dom: true })).rejects.toMatchObject({
+         code: NO_ENDPOINT,
+         message: expect.stringContaining("No DOM-capable 'agent' GM endpoint is connected"),
+      });
+      expect(sent).toEqual([]);
+      add(registry, 'a2', 'agent', true);
+      await expect(router.invoke('runAgentScript', {}, { dom: true })).resolves.toBe('done');
+      await expect(router.invoke('runAgentScript', {})).resolves.toBe('done');
+      expect(sent).toEqual([
+         'a2',
+         'a1',
+      ]);
+   });
+});

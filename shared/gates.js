@@ -102,7 +102,7 @@ export const GATES = Object.freeze({
       'Writing, listing, restoring and deleting backup files in a folder other than the default or the Backup folder '
          + 'setting.',
    ),
-   allowAgentScripts: entry('boolean', false, 'Saving, disabling and running agent-saved scripts (arbitrary code).'),
+   allowAgentScripts: entry('boolean', false, 'Saving and running agent-saved scripts (arbitrary code).'),
    allowedPluginModules: entry(
       'moduleList',
       Object.freeze([]),
