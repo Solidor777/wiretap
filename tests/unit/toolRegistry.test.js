@@ -605,7 +605,8 @@ describe('sanitizeRegistry: plugin entries', () => {
       expect(outcome.tools.map((tool) => tool.name)).toEqual(['my-mod__echo']);
       expect(outcome.refused).toBe(1);
       expect(lines).toEqual([
-         'Wiretap sidecar | registry refused tool "agent__x": name starts with "agent__", which is reserved for agent-saved scripts',
+         'Wiretap sidecar | registry refused tool "agent__x": name starts with "agent__", '
+            + 'which is reserved for agent-saved scripts',
       ]);
    });
 
