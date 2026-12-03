@@ -36,6 +36,7 @@ import {
    type ToolHandler,
 } from './resultBudget.ts';
 import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
+import { toolContent } from './resultContent.ts';
 import { createSkillTool, type SkillBridge } from './skillTool.ts';
 import { argumentSchema, type RegistryTool } from './toolRegistry.ts';
 
@@ -43,6 +44,9 @@ import { argumentSchema, type RegistryTool } from './toolRegistry.ts';
 interface FoundryBridge extends BackupBridge, SkillBridge {
    // Runs a registry tool on the picked endpoint, resolving it by name there (see `Router.invokeTool`).
    invokeTool: Router['invokeTool'];
+   // Sends an op to the picked endpoint and answers the result with the images the client acked (see
+   // `Router.invokeWithImages`).
+   invokeWithImages: Router['invokeWithImages'];
    // The tools the endpoint a call with the same `endpoint` option would reach has registered.
    tools: (options?: InvokeOptions) => RegistryTool[];
    // Calls the listener after each endpoint-set, health, tool, skill, allowed-module or skill-decision change; returns
@@ -405,14 +409,7 @@ function makeRegistryToolHandler(
          return failureResult(cause);
       }
       return withResultBudget(
-         async () => ({
-            content: [
-               {
-                  type: 'text',
-                  text: typeof outcome.result === 'string' ? outcome.result : JSON.stringify(outcome.result ?? null),
-               },
-            ],
-         }),
+         async () => ({ content: toolContent(outcome.result, outcome.images) }),
          {
             ...enforcer,
             budgetBytes: outcome.tool.budgetBytes,

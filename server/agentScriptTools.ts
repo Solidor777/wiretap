@@ -24,6 +24,7 @@ import {
 } from './endpoints.ts';
 import { cleanForLog } from './logText.ts';
 import type { ToolRegistration } from './mcp.ts';
+import { toolContent, type AckImage } from './resultContent.ts';
 import { failureResult, requestSignal, type ToolHandler } from './resultBudget.ts';
 import type { RegistryTool } from './toolRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
@@ -50,8 +51,12 @@ const NAME_LOG_BYTES: number = 64;
 
 /** The slice of the Foundry bridge the agent script tools use. */
 export interface AgentScriptBridge {
-   /** Send one op to the GM endpoint the options route to and answer what its client acked. */
-   invoke(op: string, params: object, options?: InvokeOptions): Promise<unknown>;
+   /** Send one op to the GM endpoint the options route to and answer what its client acked, images included. */
+   invokeWithImages(
+      op: string,
+      params: object,
+      options?: InvokeOptions,
+   ): Promise<{ result: unknown; images: AckImage[] }>;
    /** The snapshot of the GM endpoint the options route to, or undefined when none can be reached. */
    snapshot(options?: InvokeOptions): EndpointSnapshot | undefined;
 }
@@ -228,7 +233,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
     * @param {EndpointKind | undefined} endpoint - The kind the session routes to.
     * @param {string} connection - The session's connection key, sent with the call.
     * @param {AbortSignal | undefined} signal - The MCP request's abort signal, which cancels the call at the client.
-    * @returns {Promise<CallToolResult>} The script's result as one text item, or the error.
+    * @returns {Promise<CallToolResult>} The script's result as a text item followed by its image items, or the error.
     */
    async function callSaved(
       tool: RegistryTool,
@@ -251,8 +256,8 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
                'The saved code does not match its sha256; it is not run.',
             );
          }
-         // What the client answered.
-         const result: unknown = await bridge.invoke(OP_RUN_AGENT_SCRIPT, {
+         // What the client answered: the result and the images acked beside it.
+         const { result, images } = await bridge.invokeWithImages(OP_RUN_AGENT_SCRIPT, {
             name: found.entry.name,
             version: found.entry.version,
             sha256: found.entry.sha256,
@@ -266,7 +271,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
             connection,
             signal,
          });
-         return textResult(typeof result === 'string' ? result : JSON.stringify(result ?? null));
+         return { content: toolContent(result, images) };
       } catch (cause) {
          return failureResult(cause);
       }
