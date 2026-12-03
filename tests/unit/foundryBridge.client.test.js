@@ -5,6 +5,7 @@ import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 // The real callTool runs; each handler it builds is wrapped in a spy so a test can see the arguments the bridge passes.
 vi.mock('~/bridge/scripts/callTool.js', async (importOriginal) => {
@@ -72,7 +73,7 @@ beforeEach(() => {
       name: 'Gamemaster',
       isGM: true,
    };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
 });
 
 afterEach(() => {

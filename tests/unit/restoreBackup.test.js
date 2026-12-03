@@ -4,6 +4,7 @@ import { GATE_DENIED } from '$shared/protocol.js';
 import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -39,7 +40,7 @@ beforeEach(() => {
       allowReplace: true,
       allowOwnershipWrites: true,
    };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
 });
 
 afterEach(() => {

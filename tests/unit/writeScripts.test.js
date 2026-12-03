@@ -12,6 +12,7 @@ import {
 import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof createScriptRegistry>} A registry holding the shipped scripts. */
 let registry;
@@ -55,7 +56,7 @@ beforeEach(() => {
       allowDelete: true,
       allowReplace: true,
    };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc'

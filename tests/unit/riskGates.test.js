@@ -10,6 +10,7 @@ import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
 import { deleteDocuments, updateDocuments } from '~/bridge/scripts/writes.js';
 import { script, shippedScripts } from './scriptFixtures.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -40,7 +41,7 @@ beforeEach(() => {
       userId: 'MOCKGM0000000001',
    });
    gates = {};
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',

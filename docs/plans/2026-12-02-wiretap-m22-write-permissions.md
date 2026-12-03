@@ -607,7 +607,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-build-
   `values[key]` when `values` has the own key, else `ALLOW_WRITES[key]` (undefined for any other key). Later tasks
   write `settingsGetter({ ...gates, mapDeletes: 'ask' })` to test a permission.
 
-- [ ] **Step 1: Write the failing test** `tests/unit/writePermissionsFixture.test.js`:
+- [x] **Step 1: Write the failing test** `tests/unit/writePermissionsFixture.test.js`:
 
 ```js
 it('allows every permission unless a test names its own value', () => {
@@ -624,16 +624,16 @@ it('lets the global test settings answer allow for the permissions and the old d
 });
 ```
 
-- [ ] **Step 2: Run it and see it fail** – `npx vitest run tests/unit/writePermissionsFixture.test.js`.
+- [x] **Step 2: Run it and see it fail** – `npx vitest run tests/unit/writePermissionsFixture.test.js`.
 
-- [ ] **Step 3: Implement** the fixture; make `tests/setup.js`'s `get` return `ALLOW_WRITES[key]` for the six keys
+- [x] **Step 3: Implement** the fixture; make `tests/setup.js`'s `get` return `ALLOW_WRITES[key]` for the six keys
   and its current value otherwise; make `mockWriteWorld.js`'s getter `(module, key) => ALLOW_WRITES[key] ?? false`;
   replace each `(module, key) => gates[key]` getter in the listed files with `settingsGetter(gates)` (and import it).
   Do not remove any `allowDelete` / `allowReplace` / `allowCompendiumWrites` key in this task (Task 6 does).
 
-- [ ] **Step 4: Run** `npm test` (whole suite passes unchanged), `npm run eslint`.
+- [x] **Step 4: Run** `npm test` (whole suite passes unchanged), `npm run eslint`.
 
-- [ ] **Step 5: Commit** – message `test: default unit-test write permissions to allow`.
+- [x] **Step 5: Commit** – message `test: default unit-test write permissions to allow`.
 
 ---
 

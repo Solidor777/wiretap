@@ -7,6 +7,7 @@ import { analyzeChanges } from '~/bridge/scripts/writeFields.js';
 import { createDocuments } from '~/bridge/scripts/writes.js';
 import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -23,7 +24,7 @@ let actor;
 beforeEach(() => {
    world = installWriteWorld(vi.fn, { userId: 'MOCKGM0000000001' });
    gates = {};
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    const scene = world.add('Scene', { name: 'MOCK_scene' });
    token = world.addChild(scene, 'Token', {
       name: 'MOCK_token',

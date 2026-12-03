@@ -4,6 +4,7 @@ import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
 import { createDocuments, updateDocuments } from '~/bridge/scripts/writes.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -36,7 +37,7 @@ beforeEach(() => {
       },
    });
    gates = {};
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    macro = world.add('Macro', {
       name: 'MOCK_macro',
       type: 'chat',

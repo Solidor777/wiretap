@@ -15,6 +15,7 @@ import {
   wrapperPatch,
   dottedWrapperPatch,
 } from './operatorGridCases.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /**
  * The generated grid. Dimensions: every embedded field the mock schemas hold (nested ones through an embedded
@@ -51,7 +52,7 @@ function build() {
       userId: 'MOCKGM0000000001',
    });
    gates = {};
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       _id: 'MOCKACTOR0000001',
       name: 'MOCK_actor',

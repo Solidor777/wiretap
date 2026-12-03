@@ -1,4 +1,5 @@
 import { beforeEach } from 'vitest';
+import { ALLOW_WRITES } from './unit/writePermissionsFixture.js';
 
 /** Minimal stand-in for foundry.abstract.Document (used for instanceof checks). */
 class MockDocument {}
@@ -83,14 +84,15 @@ globalThis.foundry = {
 };
 
 // Minimal game mock: i18n.localize/format return the key so components render deterministically in tests;
-// settings.get returns the sidecar default so the offline panel can render its target URL.
+// settings.get answers 'allow' for the six write permissions and the sidecar default otherwise, so the offline panel can
+// render its target URL and a write never meets an approval window.
 globalThis.game = {
    i18n: {
       localize: (key) => key,
       format: (key) => key,
    },
    settings: {
-      get: () => 'http://127.0.0.1:31416',
+      get: (module, key) => ALLOW_WRITES[key] ?? 'http://127.0.0.1:31416',
       set: () => {},
    },
 };
