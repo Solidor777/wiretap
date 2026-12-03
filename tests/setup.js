@@ -21,9 +21,65 @@ function mergeObject(original, other = {}) {
    return original;
 }
 
+/**
+ * Minimal stand-in for foundry.applications.api.ApplicationV2. A render calls _renderHTML then _replaceHTML over a
+ * content element attached to the document; a close calls _onClose and detaches the content.
+ */
+class MockApplicationV2 {
+   /** @type {HTMLElement} The content element the application mounts into. */
+   #content = document.createElement('div');
+
+   /** @type {boolean} Whether the application rendered before. */
+   #rendered = false;
+
+   /**
+    * Keep the options the application was built with.
+    * @param {object} [options] - The options the application was built with.
+    */
+   constructor(options = {}) {
+      this.options = options;
+   }
+
+   /**
+    * Render the application: build the props, then mount them into the content element.
+    * @param {object} [options] - The render options bag.
+    * @returns {Promise<MockApplicationV2>} This application.
+    */
+   async render(options = {}) {
+      const renderOptions = {
+         ...options,
+         isFirstRender: !this.#rendered,
+      };
+      const result = await this._renderHTML({}, renderOptions);
+      document.body.append(this.#content);
+      this._replaceHTML(result, this.#content, renderOptions);
+      this.#rendered = true;
+      return this;
+   }
+
+   /**
+    * Close the application: run the close hook, then detach the content element.
+    * @param {object} [options] - The close options bag.
+    * @returns {Promise<MockApplicationV2>} This application.
+    */
+   async close(options = {}) {
+      this._onClose(options);
+      this.#content.remove();
+      return this;
+   }
+
+   /**
+    * Hook run when the application closes; a subclass calls it through super.
+    * @param {object} options - The close options bag.
+    * @returns {void}
+    */
+   _onClose(options) {}
+}
+
 globalThis.foundry = {
    abstract: { Document: MockDocument },
    utils: { mergeObject },
+   applications: { api: { ApplicationV2: MockApplicationV2 } },
 };
 
 // Minimal game mock: i18n.localize/format return the key so components render deterministically in tests;
