@@ -170,7 +170,7 @@ describe('callTool: plugin tool gates', () => {
       registry.register(
          script('my-mod__tool', {
             moduleId: 'my-mod',
-            gate: 'allowDelete',
+            gate: 'allowUserWrites',
          }),
          handler,
          'plugin',
@@ -179,7 +179,7 @@ describe('callTool: plugin tool gates', () => {
 
    it('denies a plugin tool whose module allowedPluginModules does not list, before validating or running',
       async () => {
-         stored.allowDelete = true;
+         stored.allowUserWrites = true;
          const error = await failure({
             name: 'my-mod__tool',
             arguments: { text: 'x' },
@@ -201,7 +201,7 @@ describe('callTool: plugin tool gates', () => {
          arguments: { text: 'x' },
       });
       expect(error.code).toBe(GATE_DENIED);
-      expect(error.message).toContain('allowDelete');
+      expect(error.message).toContain('allowUserWrites');
       expect(handler).not.toHaveBeenCalled();
    });
 
@@ -213,13 +213,13 @@ describe('callTool: plugin tool gates', () => {
          });
          expect(error.code).toBe(GATE_DENIED);
          expect(error.message).toContain('allowedPluginModules');
-         expect(error.message).not.toContain('allowDelete');
+         expect(error.message).not.toContain('allowUserWrites');
          expect(handler).not.toHaveBeenCalled();
       });
 
    it('runs a plugin tool when its module is listed and its declared gate is open', async () => {
       stored.allowedPluginModules = 'my-mod';
-      stored.allowDelete = true;
+      stored.allowUserWrites = true;
       await expect(
          callTool({
             name: 'my-mod__tool',

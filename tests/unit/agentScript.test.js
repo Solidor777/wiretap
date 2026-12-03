@@ -177,11 +177,11 @@ describe('runAgentScript', () => {
 
    it('judges the entry gate from this client', async () => {
       const gated = params({
-         definition: emptySchemaScript({ gate: 'allowDelete' }),
+         definition: emptySchemaScript({ gate: 'allowUserWrites' }),
          args: {},
       });
       expect((await failure(run(gated))).code).toBe(GATE_DENIED);
-      stored.allowDelete = true;
+      stored.allowUserWrites = true;
       await expect(run(gated)).resolves.toEqual({
          doubled: null,
          hasCore: true,

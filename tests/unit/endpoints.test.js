@@ -287,7 +287,7 @@ describe('createEndpointRegistry change notifications', () => {
       listener.mockClear();
       registry.setGateState('a', {
          ...closedGateState(),
-         allowDelete: true,
+         allowUserWrites: true,
       });
       expect(listener).toHaveBeenCalledTimes(0);
       registry.setGateState('a', {
@@ -841,7 +841,7 @@ describe('createRouter', () => {
       it('denies an unknown gate name', async () => {
          const { router, sent } = setup([['a', 'agent']]);
          await expect(
-            router.invoke(OP_CALL_TOOL, {}, { requireGate: { gate: 'allowDelete' } }),
+            router.invoke(OP_CALL_TOOL, {}, { requireGate: { gate: 'allowUserWrites' } }),
          ).rejects.toMatchObject({ code: GATE_DENIED });
          expect(sent).toEqual([]);
       });
@@ -1974,13 +1974,13 @@ describe('router invokeTool', () => {
 
    describe('plugin tools', () => {
       /**
-       * Build the plugin tool of module `my-mod` that declares the `allowDelete` gate.
+       * Build the plugin tool of module `my-mod` that declares the `allowUserWrites` gate.
        * @returns {object} The sanitized tool.
        */
       function plugin() {
          return tool('my-mod__echo', {
             moduleId: 'my-mod',
-            gate: 'allowDelete',
+            gate: 'allowUserWrites',
          });
       }
 
@@ -1989,7 +1989,7 @@ describe('router invokeTool', () => {
          const { router, registry, sent } = setup([['a', 'agent', [listed]]]);
          registry.setGateState('a', {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
          });
          const error = await router.invokeTool('my-mod__echo', {}, { listed }).catch((cause) => cause);
          expect(error.code).toBe(GATE_DENIED);
@@ -2006,7 +2006,7 @@ describe('router invokeTool', () => {
          });
          const error = await router.invokeTool('my-mod__echo', {}, { listed }).catch((cause) => cause);
          expect(error.code).toBe(GATE_DENIED);
-         expect(error.message).toContain('allowDelete');
+         expect(error.message).toContain('allowUserWrites');
          expect(sent).toEqual([]);
       });
 
@@ -2017,7 +2017,7 @@ describe('router invokeTool', () => {
          const error = await router.invokeTool('my-mod__echo', {}, { listed }).catch((cause) => cause);
          expect(error.code).toBe(GATE_DENIED);
          expect(error.message).toContain('allowedPluginModules');
-         expect(error.message).not.toContain('allowDelete');
+         expect(error.message).not.toContain('allowUserWrites');
          expect(sent).toEqual([]);
       });
 
@@ -2026,7 +2026,7 @@ describe('router invokeTool', () => {
          const { router, registry, sent } = setup([['a', 'agent', [listed]]]);
          registry.setGateState('a', {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
             allowedPluginModules: ['my-mod'],
          });
          const outcome = await router.invokeTool('my-mod__echo', {}, { listed });
@@ -2039,7 +2039,7 @@ describe('router invokeTool', () => {
          const { router, registry, sent } = setup([['a', 'agent', [plugin()]]]);
          registry.setGateState('a', {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
             allowedPluginModules: ['my-mod'],
          });
          await expect(router.invokeTool('my-mod__echo', {}, { listed })).rejects.toMatchObject({ code: GATE_DENIED });
@@ -2074,7 +2074,7 @@ describe('router invokeTool', () => {
                   gate: 'allowedPluginModules',
                   moduleId: `m${index}`,
                },
-               { gate: 'allowDelete' },
+               { gate: 'allowUserWrites' },
             ],
          }));
          const { router, registry } = setup([['a', 'agent', [
@@ -2333,7 +2333,7 @@ describe('router invoke hooks', () => {
             'op',
             {},
             {
-               requireGate: { gate: 'allowDelete' },
+               requireGate: { gate: 'allowUserWrites' },
                prepare: () => {
                   prepared++;
                   return {};
@@ -2409,7 +2409,7 @@ describe('router invoke hooks', () => {
       add(registry, 'a', 'agent');
       registry.setGateState('a', {
          ...closedGateState(),
-         allowDelete: true,
+         allowUserWrites: true,
       });
       registry.setSettings('a', { backupFolder: 'C:/agent' });
       const snapshot = router.snapshot();
@@ -2417,15 +2417,15 @@ describe('router invoke hooks', () => {
          socketId: 'a',
          gateState: {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
          },
          settings: { backupFolder: 'C:/agent' },
          skillsPushed: false,
       });
       snapshot.settings.backupFolder = 'changed';
-      snapshot.gateState.allowDelete = false;
+      snapshot.gateState.allowUserWrites = false;
       expect(registry.get('a').settings.backupFolder).toBe('C:/agent');
-      expect(registry.get('a').gateState.allowDelete).toBe(true);
+      expect(registry.get('a').gateState.allowUserWrites).toBe(true);
       expect(router.snapshot({ endpoint: 'human' })).toEqual({
          socketId: 'h',
          gateState: closedGateState(),

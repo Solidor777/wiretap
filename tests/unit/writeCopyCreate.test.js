@@ -342,7 +342,7 @@ describe('create_documents with fromUuids', () => {
          'Setting',
          () => [
             world.add('Setting', {
-               key: 'wiretap.allowDelete',
+               key: 'wiretap.allowUserWrites',
                value: 'true',
             }).uuid,
          ],

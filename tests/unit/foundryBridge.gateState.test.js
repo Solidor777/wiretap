@@ -284,9 +284,9 @@ describe('createFoundryBridge gate state', () => {
 
    it('closes every gate for a bare gate snapshot payload', () => {
       const { bridge } = makeBridge();
-      const fake = register(bridge, 'a', { gateState: { allowDelete: true } });
+      const fake = register(bridge, 'a', { gateState: { allowUserWrites: true } });
       const acks = [];
-      fake.fire(BRIDGE_GATE_STATE, { allowDelete: true }, (ack) => acks.push(ack));
+      fake.fire(BRIDGE_GATE_STATE, { allowUserWrites: true }, (ack) => acks.push(ack));
       expect(acks).toEqual([{ ok: true }]);
       expect(bridge.gateState()).toEqual(closedGateState());
    });

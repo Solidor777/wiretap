@@ -5,7 +5,7 @@
  */
 
 import { cleanForLog } from '$shared/logText.js';
-import { fitPackAck, requireOpenGate } from '~/bridge/scripts/packCommon.js';
+import { fitPackAck } from '~/bridge/scripts/packCommon.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 
 /**
@@ -63,21 +63,18 @@ function checkName(name, log) {
 }
 
 /**
- * Create the pack, or preview it on a dry run. A real run checks `allowCompendiumWrites` first, so a closed gate
- * reveals nothing about the world's packs; a dry run skips the gate and creates nothing.
+ * Create the pack, or preview it on a dry run, which creates nothing. Creating a pack is not a change to existing
+ * documents, so no gate or permission applies.
  * @param {{ label: string, type: string, name?: string, dryRun?: boolean }} args - The validated arguments.
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context; its `log` takes the name warning.
  * @returns {Promise<{ id: string, label: string, type: string } | { dryRun: true, id: string, label: string,
  * type: string }>} The ack of the new pack, or the preview of the pack a real run would create.
- * @throws {ScriptError} `GATE_DENIED` while the gate is closed on a real run; `ARGS_INVALID` for a blank label, a type
- * Foundry packs cannot hold, a bad name or a name a world pack already has.
+ * @throws {ScriptError} `ARGS_INVALID` for a blank label, a type Foundry packs cannot hold, a bad name or a name a
+ * world pack already has.
  */
 export async function createPackHandler(args, ctx) {
    /** @type {boolean} Whether the call only previews the pack. */
    const dryRun = args.dryRun === true;
-   if (!dryRun) {
-      requireOpenGate('allowCompendiumWrites');
-   }
    /** @type {string} The pack title. */
    const label = args.label;
    if (label.trim() === '') {

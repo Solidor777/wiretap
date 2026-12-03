@@ -780,7 +780,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-write-
 - Produces: `GATES` without the three entries (nine boolean gates and `allowedPluginModules`); `createPackHandler`
   with no gate.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // tests/unit/gates.test.js
@@ -798,18 +798,18 @@ it('refuses a plugin tool that declares a removed gate', () => { /* validateScri
    'allowDelete' }, 'plugin') is not ok and names the gate rule */ });
 ```
 
-- [ ] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/gates.test.js tests/unit/createPack.test.js`.
+- [x] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/gates.test.js tests/unit/createPack.test.js`.
 
-- [ ] **Step 3: Remove** the gates, lang keys and the pack gate call; replace every remaining use of a removed gate
+- [x] **Step 3: Remove** the gates, lang keys and the pack gate call; replace every remaining use of a removed gate
   name in tests: a key that only opened it is deleted; a declared example gate (for example in endpoints,
   toolRegistry and callTool tests) becomes `allowUserWrites`; a pack test that needed the gate now runs without it.
 
-- [ ] **Step 4: Verify**
+- [x] **Step 4: Verify**
   - `rg -n "allowDelete|allowReplace|allowCompendiumWrites" src shared server lang tests/unit tests/integration
     examples` prints nothing.
   - `npm test`, `npm run typecheck`, `npm run eslint` → pass.
 
-- [ ] **Step 5: Commit** – message `feat: remove the delete, replace and compendium write gates`.
+- [x] **Step 5: Commit** – message `feat: remove the delete, replace and compendium write gates`.
 
 ---
 
