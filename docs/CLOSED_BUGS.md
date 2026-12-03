@@ -11,10 +11,10 @@
      than the running build; `world.json` of `test-titan` said `14.364`.
   2. With the world launched, the 14.370 join form names its user select `userId` (14.364: `userid`), and
      `dist/sessions.mjs` `authenticateUser` reads `userId` from the `POST /join` body.
-- **Fix:** (1) `compatibility.verified` of `worlds/test-titan/world.json` set to `14.370` (the world data is outside this
-  repository and shared with the titan project; a Foundry upgrade needs this once per world, and Foundry migrated the
-  world to 14.370 on that launch); (2) `login` waits for `select[name="userId"]`, and PLAN.md names the `POST /join`
-  field `userId`. The full e2e suite then passed on 14.370 (103 passed, 1 skipped).
+- **Fix:** (1) `compatibility.verified` of `worlds/test-titan/world.json` set to `14.370` (the world data is outside
+  this repository and shared with the titan project; a Foundry upgrade needs this once per world, and Foundry
+  migrated the world to 14.370 on that launch); (2) `login` waits for `select[name="userId"]`, and PLAN.md names the
+  `POST /join` field `userId`. The full e2e suite then passed on 14.370 (103 passed, 1 skipped).
 
 ## Placeable writes fail during the GM client's first canvas draw on Foundry 14.364
 
