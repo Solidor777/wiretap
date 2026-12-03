@@ -4,7 +4,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { recordGateSettings, restoreGateSettings } from './gates.js';
+import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
+import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { createArguments, firstSubtype, idOf, patch } from './writeHelpers.js';
 import {
    E2E_PREFIX,
@@ -114,9 +115,9 @@ test.describe('wiretap core write tools', () => {
       await restoreGateSettings(page);
       await teardownRecorded(page);
       await recordGateSettings(page);
-      // Deleting and replacing need their own gates; the tests open them and one test closes them again.
-      await openGate(page, 'allowDelete');
-      await openGate(page, 'allowReplace');
+      // Every change and delete asks by default and nothing here answers the window; the tests allow every area and
+      // the permission tests deny the ones they judge.
+      await setPermissions(page, Object.keys(WRITE_PERMISSIONS), 'allow');
       await expect
          .poll(() => page.evaluate(() => game.modules.get('wiretap').api.bridge.identified), { timeout: POLL_MS })
          .toBe(true);
@@ -877,7 +878,7 @@ test.describe('wiretap core write tools', () => {
          await page.evaluate((uuid) => fromUuid(uuid).then((live) => live.toObject().ownership.default), plain.uuid),
       ).toBe(0);
 
-      // The owner passes the check; the write still runs as the GM and a closed gate still stops it.
+      // The owner passes the check; the write runs as the GM, whatever the user may do.
       const allowed = await callJson('update_documents', {
          updates: [patch(owned.uuid, 'name', `${name} owned changed`)],
          actAs: playerId,
@@ -1563,7 +1564,7 @@ test.describe('wiretap core write tools', () => {
       await callJson('delete_documents', { uuids: [source.uuid, clone.uuid] });
    });
 
-   test('denies delete and replace while their gates are closed, previews without them and runs once open', async ({
+   test('denies delete and replace while their permissions deny, previews without them and runs once allowed', async ({
       page,
    }) => {
       const actorType = await firstSubtype(page, 'Actor');
@@ -1573,23 +1574,18 @@ test.describe('wiretap core write tools', () => {
          type: actorType,
       }]));
       await record(page, 'Actor', created.uuid);
-      for (const gate of [
-         'allowDelete',
-         'allowReplace',
-      ]) {
-         await page.evaluate((setting) => game.settings.set('wiretap', setting, false), gate);
-         await expect
-            .poll(() => page.evaluate((setting) => game.settings.get('wiretap', setting), gate), { timeout: POLL_MS })
-            .toBe(false);
-      }
+      await setPermissions(page, [
+         'worldChanges',
+         'worldDeletes',
+      ], 'deny');
       const data = JSON.stringify({
          name: `${name} replaced`,
          type: actorType,
       });
       for (const [tool, args, gate] of [
-         ['replace_document', { uuid: created.uuid, data }, 'allowReplace'],
-         ['delete_documents', { uuids: [created.uuid] }, 'allowDelete'],
-         ['batch', { deletes: [created.uuid] }, 'allowDelete'],
+         ['replace_document', { uuid: created.uuid, data }, 'worldChanges'],
+         ['delete_documents', { uuids: [created.uuid] }, 'worldDeletes'],
+         ['batch', { deletes: [created.uuid] }, 'worldDeletes'],
       ]) {
          const denied = await callText(tool, args);
          expect(denied.isError, tool).toBe(true);
@@ -1602,12 +1598,12 @@ test.describe('wiretap core write tools', () => {
          expect(preview.isError, `${tool}: ${preview.text}`).toBe(false);
       }
       expect(await page.evaluate((uuid) => fromUuid(uuid).then((live) => live?.name ?? null), created.uuid)).toBe(name);
-      await openGate(page, 'allowReplace');
+      await setPermissions(page, ['worldChanges'], 'allow');
       await callJson('replace_document', {
          uuid: created.uuid,
          data,
       });
-      await openGate(page, 'allowDelete');
+      await setPermissions(page, ['worldDeletes'], 'allow');
       await callJson('delete_documents', { uuids: [created.uuid] });
       expect(await page.evaluate((uuid) => fromUuid(uuid), created.uuid)).toBeNull();
    });
@@ -1651,18 +1647,13 @@ test.describe('wiretap core write tools', () => {
          items: 1,
          effects: 1,
       });
-      for (const gate of [
-         'allowDelete',
-         'allowReplace',
-      ]) {
-         await page.evaluate((setting) => game.settings.set('wiretap', setting, false), gate);
-         await expect
-            .poll(() => page.evaluate((setting) => game.settings.get('wiretap', setting), gate), { timeout: POLL_MS })
-            .toBe(false);
-      }
+      await setPermissions(page, [
+         'worldChanges',
+         'worldDeletes',
+      ], 'deny');
 
       // MEASURED on 14.364 (see the representation test below): an operator on an embedded collection removes the
-      // documents, so the gates follow the field type; a preview needs none.
+      // documents, so the permissions follow the field type; a preview needs none.
       const forms = [
          patch(actor.uuid, `items.${idOf(item.uuid)}.effects`, [], 'replace'),
          patch(actor.uuid, `items.${idOf(item.uuid)}.effects`, undefined, 'delete'),
@@ -1683,7 +1674,7 @@ test.describe('wiretap core write tools', () => {
             expect(preview.text, `${tool} ${form.op}`).not.toContain('GATE_DENIED');
          }
       }
-      // The key-prefix spellings are refused whatever the gates; none reaches Foundry.
+      // The key-prefix spellings are refused whatever the permissions; none reaches Foundry.
       for (const tool of [
          'update_documents',
          'batch',
@@ -1702,18 +1693,19 @@ test.describe('wiretap core write tools', () => {
          effects: 1,
       });
 
-      // A replace whose data leaves out the item needs the delete gate as well; its preview counts what it drops.
+      // A replace whose data leaves out the item needs the delete permission as well; its preview counts what it
+      // drops.
       const data = JSON.stringify({
          name,
          type: actorType,
       });
-      await openGate(page, 'allowReplace');
+      await setPermissions(page, ['worldChanges'], 'allow');
       const refused = await callText('replace_document', {
         uuid: actor.uuid,
         data,
       });
       expect(refused.isError).toBe(true);
-      expect(refused.text).toContain('allowDelete');
+      expect(refused.text).toContain('worldDeletes');
       const preview = await callJson('replace_document', {
          uuid: actor.uuid,
          data,
@@ -1747,8 +1739,8 @@ test.describe('wiretap core write tools', () => {
       }
       expect(await page.evaluate((uuid) => fromUuid(uuid).then((live) => live.name), actor.uuid)).toBe(name);
 
-      // With both gates open op replace empties the collection of the item, then the actor goes.
-      await openGate(page, 'allowDelete');
+      // With both permissions allowed op replace empties the collection of the item, then the actor goes.
+      await setPermissions(page, ['worldDeletes'], 'allow');
       await callJson('update_documents', { updates: [forms[0]] });
       expect(await counts()).toEqual({
          items: 1,
@@ -1776,15 +1768,10 @@ test.describe('wiretap core write tools', () => {
       const tokenId = idOf(token.uuid);
       const tokens = () => page.evaluate((uuid) => fromUuid(uuid).then((live) => live.tokens.size), scene.uuid);
       expect(await tokens()).toBe(1);
-      for (const gate of [
-         'allowDelete',
-         'allowReplace',
-      ]) {
-         await page.evaluate((setting) => game.settings.set('wiretap', setting, false), gate);
-         await expect
-            .poll(() => page.evaluate((setting) => game.settings.get('wiretap', setting), gate), { timeout: POLL_MS })
-            .toBe(false);
-      }
+      await setPermissions(page, [
+         'mapChanges',
+         'mapDeletes',
+      ], 'deny');
       for (const tool of [
          'update_documents',
          'batch',
@@ -1818,7 +1805,7 @@ test.describe('wiretap core write tools', () => {
          }
       }
       expect(await tokens()).toBe(1);
-      await openGate(page, 'allowDelete');
+      await setPermissions(page, ['mapDeletes'], 'allow');
       await callJson('delete_documents', { uuids: [scene.uuid] });
    });
 

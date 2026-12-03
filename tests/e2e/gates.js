@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from '@playwright/test';
+import { chromium, expect } from '@playwright/test';
 import config from '../../playwright.config.mjs';
 import { GATES } from '../../shared/gates.js';
 import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
@@ -16,6 +16,9 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
  * teardown.
  */
 const RECORD_FILE = path.join(repoRoot, 'test', 'state', 'gate-settings.json');
+
+/** @type {number} The longest a stored setting may take to read back in the page, in milliseconds. */
+const SETTING_POLL_MS = 1000;
 
 /** @type {number} The longest a request to the gate observer may take, in milliseconds. */
 const OBSERVER_TIMEOUT_MS = 1000;
@@ -44,6 +47,22 @@ const RECORDED_SETTINGS = [
  * @property {Record<string, unknown>} gateState - The gate snapshot of the endpoint a call would reach now.
  * @property {string[]} socketIds - The ids of the sockets currently connected to the sidecar.
  */
+
+/**
+ * Set write-permission settings on the GM page; `restoreGateSettings` puts them back with the gates.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @param {string[]} names - The permission setting names, from `WRITE_PERMISSIONS`.
+ * @param {'allow' | 'ask' | 'deny'} value - The value to store.
+ * @returns {Promise<void>} Resolves once every setting reads the value in the page.
+ */
+export async function setPermissions(page, names, value) {
+   for (const name of names) {
+      await page.evaluate(([setting, stored]) => game.settings.set('wiretap', setting, stored), [name, value]);
+      await expect
+         .poll(() => page.evaluate((setting) => game.settings.get('wiretap', setting), name), { timeout: SETTING_POLL_MS })
+         .toBe(value);
+   }
+}
 
 /**
  * Read the current value of every recorded setting (the gates and the Backup folder) in the page.

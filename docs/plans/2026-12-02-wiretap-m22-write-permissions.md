@@ -1217,20 +1217,20 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-build-
   `recordGateSettings`, where it opened a removed gate before; a test that asserted a closed delete, replace or
   compendium gate now sets that permission to `'deny'` and asserts `GATE_DENIED` with the setting name in the text.
 
-- [ ] **Step 1: Rewrite** each use of a removed gate as above. Keep every other assertion.
+- [x] **Step 1: Rewrite** each use of a removed gate as above. Keep every other assertion.
 
-- [ ] **Step 2: Check the shared resources are free** – `Get-NetTCPConnection -LocalPort 30000,31416,31417,31418,31419
+- [x] **Step 2: Check the shared resources are free** – `Get-NetTCPConnection -LocalPort 30000,31416,31417,31418,31419
   -State Listen` returns nothing and no other e2e run is active.
 
-- [ ] **Step 3: Run** `npx playwright test tests/e2e/writeTools.spec.js tests/e2e/backupTools.spec.js
+- [x] **Step 3: Run** `npx playwright test tests/e2e/writeTools.spec.js tests/e2e/backupTools.spec.js
   tests/e2e/gates.spec.js tests/e2e/packTools.spec.js tests/e2e/copyTools.spec.js` → all pass. Then `npm run build`,
   recycle the e2e chunks (`trash dist/registerProbe.js dist/registerProbe.js.map dist/TerminalConnection.svelte.js
   dist/TerminalConnection.svelte.js.map`), `npm run check:release` → passes.
 
-- [ ] **Step 4: Verify** – `rg -n "allowDelete|allowReplace|allowCompendiumWrites" tests/e2e` prints nothing;
+- [x] **Step 4: Verify** – `rg -n "allowDelete|allowReplace|allowCompendiumWrites" tests/e2e` prints nothing;
   `npm run eslint` passes.
 
-- [ ] **Step 5: Commit** – message `test: e2e specs set write permissions instead of the removed gates`.
+- [x] **Step 5: Commit** – message `test: e2e specs set write permissions instead of the removed gates`.
 
 ---
 

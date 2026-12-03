@@ -5,7 +5,7 @@ import { login } from './fixtures.js';
 import { createArguments, firstSubtype, idOf, patch } from './writeHelpers.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { readSidecarGateState, recordGateSettings, restoreGateSettings } from './gates.js';
+import { readSidecarGateState, recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
@@ -151,6 +151,8 @@ test.describe('wiretap macro tools', () => {
       await restoreGateSettings(page);
       await teardownRecorded(page);
       await recordGateSettings(page);
+      // An update to a world Macro asks by default and nothing here answers the window.
+      await setPermissions(page, ['worldChanges'], 'allow');
 
       await expect
          .poll(() => page.evaluate(() => game.modules.get('wiretap').api.bridge.identified), { timeout: POLL_MS })
