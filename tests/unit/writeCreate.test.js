@@ -199,18 +199,11 @@ describe('createDocuments: embedded documents and packs', () => {
       expect(error.code).toBe('ARGS_INVALID');
    });
 
-   it('creates in a pack once allowCompendiumWrites is open', async () => {
+   it('creates in a pack whatever the write permissions say', async () => {
       world = installWriteWorld(vi.fn, { packs: { 'world.items': { documentName: 'Item' } } });
       globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
-      const denied = await failure({
-         documentName: 'Item',
-         data: [{ name: 'MOCK_item' }],
-         pack: 'world.items',
-      });
-      expect(denied.code).toBe(GATE_DENIED);
-      expect(denied.message).toContain('allowCompendiumWrites');
-      expect(world.classes.Item.createDocuments).not.toHaveBeenCalled();
-      gates.allowCompendiumWrites = true;
+      gates.compendiumChanges = 'deny';
+      gates.compendiumDeletes = 'deny';
       await createDocuments({
          documentName: 'Item',
          data: [{ name: 'MOCK_item' }],
@@ -222,7 +215,6 @@ describe('createDocuments: embedded documents and packs', () => {
    it('refuses an unknown pack, a pack of another class and a pack with a parent', async () => {
       world = installWriteWorld(vi.fn, { packs: { 'world.actors': { documentName: 'Actor' } } });
       globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
-      gates.allowCompendiumWrites = true;
       expect(
          (await failure({
             documentName: 'Item',
@@ -250,16 +242,15 @@ describe('createDocuments: embedded documents and packs', () => {
       ).toBe('ARGS_INVALID');
    });
 
-   it('gates a create under a parent that lives in a pack', async () => {
+   it('does not judge a create under a parent that lives in a pack', async () => {
       const actor = world.add('Actor', { name: 'MOCK_parent' }, { pack: 'world.actors' });
-      const error = await failure({
+      gates.compendiumChanges = 'deny';
+      await createDocuments({
          documentName: 'Item',
          data: [{ name: 'MOCK_item' }],
          parentUuid: actor.uuid,
       });
-      expect(error.code).toBe(GATE_DENIED);
-      expect(error.message).toContain('allowCompendiumWrites');
-      expect(actor.createEmbeddedDocuments).not.toHaveBeenCalled();
+      expect(actor.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
    });
 });
 
@@ -827,7 +818,6 @@ describe('createDocuments: rows follow the order of the data', () => {
    it('keeps the data order of a pack create when Foundry answers in another order', async () => {
       world = installWriteWorld(vi.fn, { packs: { 'world.items': { documentName: 'Item' } } });
       globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
-      gates.allowCompendiumWrites = true;
       world.createOrder.reverse = true;
       /** @type {{ uuid: string, name: string }[]} What createDocuments acknowledged. */
       const rows = await createDocuments({

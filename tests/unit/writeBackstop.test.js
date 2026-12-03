@@ -6,8 +6,24 @@ import { guardWrite, scanWriteValues } from '~/bridge/scripts/writeGuard.js';
 import { analyzeChanges } from '~/bridge/scripts/writeFields.js';
 import { createDocuments } from '~/bridge/scripts/writes.js';
 import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
+import { createNeedList } from '~/bridge/approvals/needs.js';
 import { installWriteWorld } from './mockWriteWorld.js';
 import { settingsGetter } from './writePermissionsFixture.js';
+
+/**
+ * Run the guard on a change of the intent's targets, the way `guardUpdate` does.
+ * @param {object} intent - The write intent without the action, the subjects and the needs.
+ * @returns {void}
+ * @throws {ScriptError} `GATE_DENIED`.
+ */
+function guardChange(intent) {
+   guardWrite({
+      action: 'change',
+      subjects: (intent.targets ?? []).map((target) => target.document),
+      needs: createNeedList(),
+      ...intent,
+   });
+}
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -183,26 +199,28 @@ describe('scanWriteValues', () => {
 });
 
 describe('guardWrite derives its gates from what the cleaned changes do', () => {
-   it('needs allowDelete for a forced replacement of a token delta collection, whatever spelling made it', () => {
+   it('needs the delete permission for a forced replacement of a token delta collection, whatever spelling made it', () => {
       const changes = { delta: { items: replacement([]) } };
-      const run = () => guardWrite({
+      const run = () => guardChange({
          documentName: 'Token',
          targets: [{
             document: token,
             changes,
          }],
       });
-      expect(run).toThrow(expect.objectContaining({ code: GATE_DENIED }));
-      gates = { allowReplace: true };
-      expect(run).toThrow(expect.objectContaining({ code: GATE_DENIED }));
+      gates = { mapDeletes: 'deny' };
+      expect(run).toThrow(expect.objectContaining({
+         code: GATE_DENIED,
+         message: expect.stringContaining('mapDeletes'),
+      }));
       gates = {
-         allowReplace: true,
-         allowDelete: true,
+         mapChanges: 'allow',
+         mapDeletes: 'allow',
       };
       expect(run).not.toThrow();
    });
 
-   it('needs allowDelete for a forced deletion of the delta itself, and none for a preview', () => {
+   it('needs the delete permission for a forced deletion of the delta itself, and none for a preview', () => {
       const changes = { delta: deletion() };
       const intent = {
          documentName: 'Token',
@@ -211,8 +229,9 @@ describe('guardWrite derives its gates from what the cleaned changes do', () => 
             changes,
          }],
       };
-      expect(() => guardWrite(intent)).toThrow(expect.objectContaining({ code: GATE_DENIED }));
-      expect(() => guardWrite({
+      gates = { mapDeletes: 'deny' };
+      expect(() => guardChange(intent)).toThrow(expect.objectContaining({ code: GATE_DENIED }));
+      expect(() => guardChange({
          ...intent,
          dryRun: true,
       })).not.toThrow();
@@ -227,7 +246,7 @@ describe('guardWrite derives its gates from what the cleaned changes do', () => 
          ['User', user, { password: 'MOCK_secret' }, 'password'],
          ['Actor', actor, { img: 'data:image/png;base64,AAAA' }, 'allowFileUpload'],
       ]) {
-         expect(() => guardWrite({
+         expect(() => guardChange({
             documentName,
             targets: [{ document, changes }],
          }), text).toThrow(expect.objectContaining({ message: expect.stringContaining(text) }));
@@ -235,11 +254,8 @@ describe('guardWrite derives its gates from what the cleaned changes do', () => 
    });
 
    it('reads the Wiretap flag scope inside an operator value of the cleaned changes', () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
-      expect(() => guardWrite({
+      gates = {};
+      expect(() => guardChange({
          documentName: 'Token',
          targets: [{
             document: token,
@@ -249,11 +265,8 @@ describe('guardWrite derives its gates from what the cleaned changes do', () => 
    });
 
    it('does not read the defaults that cleaning adds inside an operator value as a write of that field', () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
-      expect(() => guardWrite({
+      gates = {};
+      expect(() => guardChange({
          documentName: 'Token',
          targets: [{
             document: token,
@@ -269,17 +282,14 @@ describe('guardWrite derives its gates from what the cleaned changes do', () => 
    });
 
    it('refuses an operator at flags or in the wiretap scope, and lets another scope through', () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
+      gates = {};
       for (const changes of [
          { flags: replacement({}) },
          { flags: deletion() },
          { flags: { wiretap: deletion() } },
          { flags: { wiretap: { idem: replacement(1) } } },
       ]) {
-         expect(() => guardWrite({
+         expect(() => guardChange({
             documentName: 'Actor',
             targets: [{
                document: actor,
@@ -292,7 +302,7 @@ describe('guardWrite derives its gates from what the cleaned changes do', () => 
             }),
          );
       }
-      expect(() => guardWrite({
+      expect(() => guardChange({
          documentName: 'Actor',
          targets: [{
             document: actor,

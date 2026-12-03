@@ -8,7 +8,9 @@ import {
   dataWith,
   holdsDocuments,
   dataWithout,
-  gatesFor,
+  actionsFor,
+  permissionStates,
+  settingFor,
   opPatch,
   prefixPatch,
   targetsOf,
@@ -20,8 +22,8 @@ import { settingsGetter } from './writePermissionsFixture.js';
 /**
  * The generated grid. Dimensions: every embedded field the mock schemas hold (nested ones through an embedded
  * document, a token delta and the system data model included) x operation (set, replace, delete) x spelling of the
- * operator (explicit `op`, key prefix, serialized wrapper) x gate state (all closed, each single gate open, all open)
- * x tool (update_documents, batch updates, replace_document, create_documents, batch creates). The expected result of
+ * operator (explicit `op`, key prefix, serialized wrapper) x permission state (each needed write permission
+ * denied alone, asked alone with no approval to ask with, all allowed) x tool (update_documents, batch updates, replace_document, create_documents, batch creates). The expected result of
  * a cell comes from the field type alone, never from the key text.
  */
 
@@ -223,19 +225,6 @@ const DATA_TOOLS = [
    ],
 ];
 
-/**
- * All gate states of a need: everything closed, each single gate open, everything open.
- * @param {string[]} needs - The gates the cell needs.
- * @returns {Array<Record<string, boolean>>} The states, closed first and fully open last.
- */
-function gateStates(needs) {
-   return [
-      {},
-      ...needs.map((name) => ({ [name]: true })),
-      Object.fromEntries(needs.map((name) => [name, true])),
-   ];
-}
-
 describe('the grid is generated from the schemas', () => {
    it('finds the embedded fields of every depth, the system model and the token delta', () => {
       const kinds = (root) => new Map(targetsOf(root).map((target) => [target.path, target.kind]));
@@ -253,7 +242,17 @@ describe('the grid is generated from the schemas', () => {
    });
 });
 
-describe('explicit op: the gates follow the type of the field', () => {
+/** @type {Record<string, string>} Every write permission set to deny. */
+const DENY_ALL = {
+   worldChanges: 'deny',
+   worldDeletes: 'deny',
+   mapChanges: 'deny',
+   mapDeletes: 'deny',
+   compendiumChanges: 'deny',
+   compendiumDeletes: 'deny',
+};
+
+describe('explicit op: the write permissions follow the type of the field', () => {
    for (const [tool, run] of PATCH_TOOLS) {
       for (const rootName of [
          'actor',
@@ -269,20 +268,21 @@ describe('explicit op: the gates follow the type of the field', () => {
                   if (SPECIAL.some((name) => names.includes(name))) {
                      continue;
                   }
-                  /** @type {string[]} The gates this cell needs. */
-                  const needs = gatesFor(kind, op);
+                  /** @type {string[]} The write actions this cell needs. */
+                  const needs = actionsFor(kind, op);
                   for (const state of [
-                     ...gateStates(needs),
+                     ...permissionStates(rootName, needs),
                      'dry',
                   ]) {
                      // A cell that really writes changes the mock documents, so each cell has its own world.
                      const { root, target } = fresh(rootName, path);
                      const dry = state === 'dry';
-                     gates = dry ? {} : state;
+                     gates = dry ? { ...DENY_ALL } : state.values;
                      const error = await outcome(() => run(root, opPatch(target, op), dry));
                      const label = `${tool} ${op} ${path} (${kind}) with ${JSON.stringify(state)}`;
-                     if (!dry && needs.length > 0 && Object.keys(state).length < needs.length) {
+                     if (!dry && state.refused !== null) {
                         expect(error?.code, label).toBe(GATE_DENIED);
+                        expect(error.message, label).toContain(state.refused);
                         expectNoWrites();
                      } else {
                         expect(error, label).toBeNull();
@@ -322,9 +322,9 @@ describe('key prefix and wrapper spellings are refused in every tool, whatever t
                         dottedWrapper: dottedWrapperPatch,
                      }[representation](target, op);
                      for (const [state, dryRun] of [
+                        [{ ...DENY_ALL }, false],
                         [{}, false],
-                        [{ allowReplace: true, allowDelete: true }, false],
-                        [{}, true],
+                        [{ ...DENY_ALL }, true],
                      ]) {
                         gates = state;
                         world.calls.length = 0;
@@ -349,10 +349,7 @@ describe('operators in the data of a create or a replace are refused, whatever t
          'dottedWrapper',
       ]) {
          it(`${tool}, ${representation}: refused at every field, with every gate open`, async () => {
-            gates = {
-               allowReplace: true,
-               allowDelete: true,
-            };
+            gates = {};
             for (const root of [
                actor,
                scene,
@@ -379,7 +376,7 @@ describe('operators in the data of a create or a replace are refused, whatever t
    }
 });
 
-describe('replace_document: dropping any embedded document needs the delete gate', () => {
+describe('replace_document: dropping any embedded document needs the delete permission', () => {
    it('gates every embedded field, single or collection, at every depth', async () => {
       for (const rootName of [
          'actor',
@@ -390,9 +387,9 @@ describe('replace_document: dropping any embedded document needs the delete gate
                continue;
             }
             for (const state of [
-               ...gateStates([
-                  'allowReplace',
-                  'allowDelete',
+               ...permissionStates(rootName, [
+                  'change',
+                  'delete',
                ]),
                'dry',
             ]) {
@@ -402,18 +399,20 @@ describe('replace_document: dropping any embedded document needs the delete gate
                /** @type {boolean} Whether the field holds any live document, so omitting it drops something. */
                const drops = holdsDocuments(target);
                const dry = state === 'dry';
-               gates = dry ? {} : state;
+               gates = dry ? { ...DENY_ALL } : state.values;
                const error = await outcome(() => replaceDocument({
                   uuid: root.uuid,
                   data,
                   dryRun: dry,
                }));
                const label = `${path} ${JSON.stringify(state)}`;
-               const enough = state.allowReplace === true && (state.allowDelete === true || !drops);
-               if (dry || enough) {
+               /** @type {boolean} Whether the state limits the delete permission, which only matters when it drops. */
+               const limitsDelete = !dry && Object.keys(state.values)[0] === settingFor(rootName, 'delete');
+               if (dry || state.refused === null || (limitsDelete && !drops)) {
                   expect(error, label).toBeNull();
                } else {
                   expect(error?.code, label).toBe(GATE_DENIED);
+                  expect(error.message, label).toContain(state.refused);
                   expectNoWrites();
                }
             }
@@ -443,7 +442,7 @@ describe('replace_document: dropping any embedded document needs the delete gate
 
    it('does not count an embedded data model that is not a document as dropped', async () => {
       const { root, target } = fresh('actor', 'system.bio');
-      gates = { allowReplace: true };
+      gates = {};
       expect(target.kind).toBe('single');
       expect(target.document).toBe(false);
       const row = await replaceDocument({
@@ -454,7 +453,7 @@ describe('replace_document: dropping any embedded document needs the delete gate
    });
 
    it('needs only the replace gate when nothing is dropped', async () => {
-      gates = { allowReplace: true };
+      gates = {};
       for (const root of [
          actor,
          scene,
@@ -472,11 +471,7 @@ describe('replace_document: dropping any embedded document needs the delete gate
 
 describe('the flags scope, ownership and the Setting key through every spelling', () => {
    it('refuses op replace and op delete of flags and of the wiretap scope, whatever the gates', async () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-         allowOwnershipWrites: true,
-      };
+      gates = { allowOwnershipWrites: true };
       for (const [tool, run] of PATCH_TOOLS) {
          for (const path of [
             'flags',
@@ -530,10 +525,7 @@ describe('the flags scope, ownership and the Setting key through every spelling'
    });
 
    it('refuses every spelling of a flags or wiretap-scope operator in a patch, a create and a replace', async () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
+      gates = {};
       for (const path of [
          'flags',
          'flags.wiretap',
@@ -580,10 +572,7 @@ describe('the flags scope, ownership and the Setting key through every spelling'
    });
 
    it('denies op replace and op delete of ownership while the ownership gate is closed', async () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
+      gates = {};
       for (const [tool, run] of PATCH_TOOLS) {
          for (const op of [
             'replace',
@@ -608,11 +597,7 @@ describe('the flags scope, ownership and the Setting key through every spelling'
    });
 
    it('judges a Setting rename by the key the change leaves, whatever the spelling', async () => {
-      gates = {
-         allowSettingWrites: true,
-         allowReplace: true,
-         allowDelete: true,
-      };
+      gates = { allowSettingWrites: true };
       const setting = world.add('Setting', {
          key: 'mock.thing',
          value: '1',

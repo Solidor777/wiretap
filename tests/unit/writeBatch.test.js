@@ -37,10 +37,7 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
+   gates = {};
    globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
@@ -450,7 +447,8 @@ describe('batchDocuments: every operation goes through the write guard', () => {
       expect(config.message).toContain('allowModuleConfigWrites');
    });
 
-   it('needs allowOwnershipWrites, allowFileUpload and allowCompendiumWrites', async () => {
+   it('needs allowOwnershipWrites, allowFileUpload and compendiumDeletes', async () => {
+      gates.compendiumDeletes = 'deny';
       const packed = world.add(
          'Actor',
          {
@@ -492,7 +490,7 @@ describe('batchDocuments: every operation goes through the write guard', () => {
          ],
          [
             { deletes: [packed.uuid] },
-            'allowCompendiumWrites',
+            'compendiumDeletes',
          ],
       ];
       for (const [params, gate] of cases) {

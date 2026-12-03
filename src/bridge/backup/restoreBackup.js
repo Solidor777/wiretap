@@ -4,7 +4,9 @@
  * (`prepareReplace` / `runReplace` of `writeReplace.js`); a deleted one is created again with its id (`prepareCreate`
  * / `runCreate` of `writes.js` with `keepId`). Each document therefore meets every gate, the write guard and Foundry
  * validation that the same write through `replace_document` or `create_documents` meets, and a dry run runs the same
- * checks with the gates of a real run.
+ * checks with the gates and write permissions of a real run. A replace needs the GM's approval when its write
+ * permission is `ask` (once per area and action, `approveWrite`); a dry run never asks. Creating a document again
+ * is never judged.
  *
  * Lines are applied in file order, one at a time as their bytes arrive, so memory holds about one piece. The backup
  * puts Folders first, parents first, so a Folder is created before the documents inside it. One document that fails
@@ -19,6 +21,9 @@ import {
 } from '$shared/backup.js';
 import { cleanForLog, describeCause } from '$shared/logText.js';
 import { truncateUtf8 } from '$shared/utf8.js';
+import { APPROVAL_DENIED } from '$shared/writePermissions.js';
+import { approvalService } from '~/bridge/approvals/approvalQueue.js';
+import { approveWrite, checkReason, createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { createLineReader } from '~/bridge/backup/lineReader.js';
 import { carrySecrets } from '~/bridge/backup/secretCarry.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -32,6 +37,7 @@ import { prepareCreate, runCreate } from '~/bridge/scripts/writes.js';
  * @property {string[]} [uuids] - Restore only the documents these uuids name (an embedded uuid names its document).
  * @property {boolean} [dryRun] - Run every check and report the planned state of each document; write nothing.
  * @property {number} timeoutMs - The time limit of the whole restore, in milliseconds.
+ * @property {string} [reason] - Why the agent restores, shown to the GM when a replace needs approval.
  */
 
 /**
@@ -57,6 +63,9 @@ import { prepareCreate, runCreate } from '~/bridge/scripts/writes.js';
 /**
  * @typedef {object} RestoreState
  * @property {boolean} dryRun - Whether nothing is written.
+ * @property {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of this restore,
+ * shared by every replace; once the GM denies, every later replace that needs asking fails the same way.
+ * @property {string | undefined} reason - The agent's reason, shown to the GM with each approval window.
  * @property {Set<string>} plannedFolders - The Folder ids a dry run planned to create.
  * @property {number} secretLost - The documents counted in `RestoreResult.secretLost` so far.
  * @property {Record<'failed' | 'skipped' | 'created' | 'replaced', RestoreRow[]>} rows - The rows of each state.
@@ -229,18 +238,23 @@ async function applyLine(line, state) {
    stripWiretapFlags(data);
    /** @type {{ toObject: () => Record<string, unknown> } | null} The live document, when it still exists. */
    const live = await fromUuid(line.uuid);
-   // A dry run prepares with `dryRun: false`, so it meets every gate the real run would meet.
+   // A dry run prepares with `dryRun: false`, so it meets every gate and deny permission the real run would
+   // meet; `approveWrite` returns before asking on a dry run, so it never asks.
    if (live) {
       if (carrySecrets(data, live.toObject(), line.secretPaths ?? []) > 0) {
          state.secretLost += 1;
       }
       /** @type {Awaited<ReturnType<typeof prepareReplace>>} The checked replace. */
-      const plan = await prepareReplace({
+      const plan = await approveWrite(state.approval, {
+         dryRun: state.dryRun,
+         reason: state.reason,
+      }, (needs) => prepareReplace({
          uuid: line.uuid,
          data,
          dryRun: false,
          restore: true,
-      });
+         needs,
+      }));
       if (!state.dryRun) {
          await runReplace(plan);
       }
@@ -279,6 +293,39 @@ function failedRow(uuid, error) {
 }
 
 /**
+ * Make the approval state of one restore: the call's own approval, which remembers the first deny, so a restore the GM
+ * refused does not open a window for each of its remaining lines.
+ * @param {{ connection?: string, signal?: AbortSignal }} invocation - The op invocation.
+ * @returns {import('~/bridge/approvals/callApproval.js').CallApproval} The approval state.
+ */
+function createRestoreApproval(invocation) {
+   /** @type {import('~/bridge/approvals/callApproval.js').CallApproval} The approval state of the call. */
+   const approval = createCallApproval({
+      connection: invocation.connection,
+      signal: invocation.signal,
+      service: approvalService,
+   });
+   /** @type {ScriptError | null} The first deny of this restore. */
+   let denial = null;
+   return {
+      uncovered: approval.uncovered,
+      async ask(needs, reason) {
+         if (denial !== null) {
+            throw denial;
+         }
+         try {
+            await approval.ask(needs, reason);
+         } catch (error) {
+            if (error instanceof ScriptError && error.code === APPROVAL_DENIED) {
+               denial = error;
+            }
+            throw error;
+         }
+      },
+   };
+}
+
+/**
  * Build the error a restore stopped by its time limit throws, naming the documents already written.
  * @param {RestoreState} state - The restore state.
  * @returns {ScriptError} `SCRIPT_TIMEOUT` with the count of written documents (0 on a dry run).
@@ -295,8 +342,9 @@ function timeoutError(state) {
 /**
  * Restore the documents of a backup. See the file header.
  * @param {RestoreParams} params - The header, the uuids to restore, `dryRun` and the time limit.
- * @param {{ requestId: string, pieces: { receive: (requestId: string) => object } }} invocation - The op invocation,
- * whose piece channel delivers the backup lines.
+ * @param {{ requestId: string, pieces: { receive: (requestId: string) => object }, connection?: string,
+ * signal?: AbortSignal }} invocation - The op invocation, whose piece channel delivers the backup lines; its
+ * connection key and signal belong to the approval state.
  * @returns {Promise<RestoreResult>} The counts and the rows.
  * @throws {ScriptError} `ARGS_INVALID` for a backup of another world, `BACKUP_INCOMPLETE` when the stream does not
  * match its end marker, `SCRIPT_TIMEOUT` at the time limit (the restore is then partly applied).
@@ -309,6 +357,8 @@ export async function restoreBackup(params, invocation) {
       /** @type {number} When the restore must stop. */
       const deadline = Date.now() + params.timeoutMs;
       const { header, uuids, dryRun = false } = params;
+      /** @type {string | undefined} The checked reason, refused before any line is read. */
+      const reason = checkReason(params.reason);
       if (header.worldId !== game.world.id) {
          throw new ScriptError(
             'ARGS_INVALID',
@@ -320,6 +370,8 @@ export async function restoreBackup(params, invocation) {
       /** @type {RestoreState} The restore state. */
       const state = {
          dryRun,
+         approval: createRestoreApproval(invocation),
+         reason,
          plannedFolders: new Set(),
          secretLost: 0,
          rows: {

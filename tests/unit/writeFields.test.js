@@ -358,10 +358,7 @@ describe('walkEmbedded', () => {
 
 describe('replace_document counts what the schema says it drops', () => {
    it('counts a token delta with its items and effects, and each smaller omission exactly', async () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
+      gates = {};
       const scene = world.add('Scene', {
          _id: 'MOCKSCENE0000001',
          name: 'MOCK_scene',

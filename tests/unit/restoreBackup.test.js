@@ -36,8 +36,6 @@ beforeEach(() => {
       },
    });
    gates = {
-      allowDelete: true,
-      allowReplace: true,
       allowOwnershipWrites: true,
    };
    globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
@@ -486,8 +484,8 @@ describe('restoreBackup: applying lines', () => {
       expect(world.calls).toEqual([]);
    });
 
-   it('fails one document denied by a gate with the gate named, and applies the others', async () => {
-      gates.allowReplace = false;
+   it('fails one document denied by a write permission with the setting named, and applies the others', async () => {
+      gates.worldChanges = 'deny';
       addActor('MOCKACTOR0000001');
       const result = await restoreLines([
          actorLine('MOCKACTOR0000001'),
@@ -499,7 +497,7 @@ describe('restoreBackup: applying lines', () => {
       expect(result.rows[0][0]).toBe('Actor.MOCKACTOR0000001');
       expect(result.rows[0][1]).toBe('failed');
       expect(result.rows[0][2]).toContain(GATE_DENIED);
-      expect(result.rows[0][2]).toContain('allowReplace');
+      expect(result.rows[0][2]).toContain('worldChanges');
       expect(Buffer.byteLength(result.rows[0][2])).toBeLessThanOrEqual(160);
    });
 
@@ -524,7 +522,7 @@ describe('restoreBackup: applying lines', () => {
       });
 
    it('a dry run writes nothing and reports the gate denials the real run would meet', async () => {
-      gates.allowReplace = false;
+      gates.worldChanges = 'deny';
       addActor('MOCKACTOR0000001');
       const result = await restoreLines([
          actorLine('MOCKACTOR0000001'),
@@ -542,7 +540,7 @@ describe('restoreBackup: applying lines', () => {
       expect(result.dryRun).toBe(true);
       expect(result.failed).toBe(1);
       expect(result.created).toBe(2);
-      expect(result.rows[0][2]).toContain('allowReplace');
+      expect(result.rows[0][2]).toContain('worldChanges');
       // The planned Folder counts as present, so the actor keeps its folder.
       expect(result.rows.slice(1)).toEqual([
          [

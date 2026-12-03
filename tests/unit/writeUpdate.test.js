@@ -816,7 +816,8 @@ describe('updateDocuments: gates and refusals', () => {
       expect(actor.update).toHaveBeenCalledTimes(1);
    });
 
-   it('needs allowCompendiumWrites for a document that lives in a pack', async () => {
+   it('needs compendiumChanges for a document that lives in a pack', async () => {
+      gates.compendiumChanges = 'deny';
       const packed = world.add('Actor', { name: 'MOCK_packed' }, { pack: 'world.actors' });
       const denied = await failure({
          updates: [update(packed, [{
@@ -824,7 +825,7 @@ describe('updateDocuments: gates and refusals', () => {
             value: 'MOCK_x'
          }])]
       });
-      expect(denied.message).toContain('allowCompendiumWrites');
+      expect(denied.message).toContain('compendiumChanges');
       expect(packed.update).not.toHaveBeenCalled();
    });
 
