@@ -1259,7 +1259,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-build-
 Each test sets the permissions it needs to `'ask'` after `recordGateSettings`, starts the MCP call without awaiting it,
 waits (at most 1,000 ms per wait) for `.wiretap-write-approval` in the GM page, reads it, clicks, then awaits the call.
 
-- [ ] **Step 1: Write the tests**
+- [x] **Step 1: Write the tests**
 
 ```js
 test('asks the GM for a world change, shows the reason, and writes after approve this request', async () => {
@@ -1290,15 +1290,15 @@ test('returns the fixture plugin image to the agent as an image item', async () 
 });
 ```
 
-- [ ] **Step 2: Check the shared resources are free** (as in Task 12, step 2).
+- [x] **Step 2: Check the shared resources are free** (as in Task 12, step 2).
 
-- [ ] **Step 3: Run** `npx playwright test tests/e2e/writeApproval.spec.js tests/e2e/pluginTools.spec.js` → pass.
+- [x] **Step 3: Run** `npx playwright test tests/e2e/writeApproval.spec.js tests/e2e/pluginTools.spec.js` → pass.
   Then `npm run build`, recycle the four e2e chunks with `trash`, `npm run check:release` → passes.
 
-- [ ] **Step 4: Verify** – `npm test` (the fixture's unit tests, `tests/unit/noWallClockBounds.test.js` and the
+- [x] **Step 4: Verify** – `npm test` (the fixture's unit tests, `tests/unit/noWallClockBounds.test.js` and the
   e2e-sidecar store test still pass) and `npm run eslint` pass.
 
-- [ ] **Step 5: Commit** – message `test: e2e for the write approval window and plugin images`.
+- [x] **Step 5: Commit** – message `test: e2e for the write approval window and plugin images`.
 
 ---
 

@@ -1,8 +1,9 @@
 /**
- * The Wiretap e2e fixture module: a separate Foundry module that registers one plugin tool,
- * `wiretap-e2e-plugin__echo`, and two skills, `guide` (plain) and `risky` (frontmatter `allowed-tools`, which the
- * GM must allow), through Wiretap's `wiretap.registerTools` hook. The e2e run installs it into the
- * Foundry data folder and enables it only for the spec that uses it. Plain browser module, no imports.
+ * The Wiretap e2e fixture module: a separate Foundry module that registers two plugin tools,
+ * `wiretap-e2e-plugin__echo` and an image tool `wiretap-e2e-plugin__pixel`, and two skills, `guide` (plain) and
+ * `risky` (frontmatter `allowed-tools`, which the GM must allow), through Wiretap's `wiretap.registerTools` hook.
+ * The e2e run installs it into the Foundry data folder and enables it only for the spec that uses it. Plain browser
+ * module, no imports.
  */
 
 /**
@@ -12,6 +13,8 @@
  * @property {number | null} apiVersion - The `apiVersion` the Wiretap hook passed; null before the hook fires.
  * @property {{ ok: boolean, name?: string, reason?: string } | null} outcome - What `registerTool` returned; null
  * before the hook fires.
+ * @property {{ ok: boolean, name?: string, reason?: string } | null} pixelOutcome - What `registerTool` returned for
+ * the image tool; null before the hook fires.
  */
 
 /**
@@ -34,6 +37,7 @@ const state = {
    hookCalls: 0,
    apiVersion: null,
    outcome: null,
+   pixelOutcome: null,
 };
 
 /** @type {FixtureSkillState} What the spec reads back about the two skill registrations. */
@@ -41,6 +45,25 @@ const skillState = {
    outcome: null,
    riskyOutcome: null,
 };
+
+/** @type {string} A fixed 1x1 PNG as plain base64; the spec compares the image the agent receives with it. */
+const PIXEL_PNG =
+   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+/**
+ * Return a fixed 1x1 PNG beside a small result through Wiretap's image result shape.
+ * @param {object} args - The validated arguments (none).
+ * @param {{ shape: { images: Function } }} ctx - The Wiretap call context.
+ * @returns {object} The result with its image.
+ */
+function pixelHandler(args, ctx) {
+   return ctx.shape.images({ ok: true }, [
+      {
+         data: PIXEL_PNG,
+         mimeType: 'image/png',
+      },
+   ]);
+}
 
 /**
  * Create one Actor named by the call's text through Wiretap's guarded create, and echo the text.
@@ -71,6 +94,7 @@ Hooks.once('init', () => {
    game.modules.get(MODULE_ID).api = {
       state,
       skillState,
+      pixelPng: PIXEL_PNG,
    };
 });
 
@@ -102,6 +126,20 @@ Hooks.on('wiretap.registerTools', (api) => {
       mutates: true,
       requires: 'api',
       handler,
+   });
+   state.pixelOutcome = api.registerTool({
+      moduleId: MODULE_ID,
+      name: 'pixel',
+      version: '1.0.0',
+      description: 'E2E fixture: returns a fixed 1x1 PNG image.',
+      inputSchema: {
+         type: 'object',
+         properties: {},
+         additionalProperties: false,
+      },
+      mutates: false,
+      requires: 'api',
+      handler: pixelHandler,
    });
    api.registerSkill({
       moduleId: MODULE_ID,
