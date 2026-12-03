@@ -1,6 +1,6 @@
 /**
  * The four backup tools on the live world: a backup to the Backup folder setting with a valid header, a restore of
- * changed, deleted and added-to documents to their backed-up export, a dry run and a closed `allowReplace`, the
+ * changed, deleted and added-to documents to their backed-up export, a dry run and a denied `worldChanges`, the
  * `allowBackupAnyFolder` gate for a named folder, no document text in any MCP message, a real recycle-bin delete, and
  * a dry run of the largest compendium pack. Every backup file lives under a scratch root in `test/tmp/`.
  */
@@ -16,7 +16,7 @@ import { e2eLog } from './log.js';
 import { firstSubtype } from './writeHelpers.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { readSidecarGateState, recordGateSettings, restoreGateSettings } from './gates.js';
+import { readSidecarGateState, recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
@@ -435,11 +435,11 @@ test.describe('wiretap backup tools', () => {
       });
       expect(await page.evaluate((uuid) => fromUuidSync(uuid) === null, docs.journalUuid)).toBe(true);
 
-      await openGates(page, [
-         'allowReplace',
-         'allowDelete',
-         'allowOwnershipWrites',
-      ]);
+      await setPermissions(page, [
+         'worldChanges',
+         'worldDeletes',
+      ], 'allow');
+      await openGates(page, ['allowOwnershipWrites']);
       expect(await callJson('restore_backup', { file: result.file })).toMatchObject({
          file: result.file,
          replaced: 1,
@@ -452,9 +452,9 @@ test.describe('wiretap backup tools', () => {
       expect(await page.evaluate((uuid) => fromUuidSync(uuid)?.uuid ?? null, docs.journalUuid)).toBe(docs.journalUuid);
    });
 
-   test('a restore dry run writes nothing, and a closed allowReplace fails the document naming the gate',
+   test('a restore dry run writes nothing, and a denied worldChanges fails the document naming the setting',
       async ({ page }) => {
-         await expectGatesClosed(page, ['allowReplace']);
+         await setPermissions(page, ['worldChanges'], 'deny');
          /** @type {{ file: string }} The backup of the Actor. */
          const result = await backup({ uuids: [docs.actorUuid] });
          /** @type {string} The name the Actor carries after the change. */
@@ -466,7 +466,7 @@ test.describe('wiretap backup tools', () => {
          }, docs.actorUuid);
          await openGates(page, ['allowOwnershipWrites']);
 
-         /** @type {{ rows: string[][] }} The restore with `allowReplace` closed. */
+         /** @type {{ rows: string[][] }} The restore with `worldChanges` denied. */
          const denied = await callJson('restore_backup', { file: result.file });
          expect(denied).toMatchObject({
             replaced: 0,
@@ -476,10 +476,10 @@ test.describe('wiretap backup tools', () => {
          expect(denied.rows[0][0]).toBe(docs.actorUuid);
          expect(denied.rows[0][1]).toBe('failed');
          expect(denied.rows[0][2]).toContain('GATE_DENIED');
-         expect(denied.rows[0][2]).toContain('allowReplace');
+         expect(denied.rows[0][2]).toContain('worldChanges');
          expect(await page.evaluate((uuid) => fromUuidSync(uuid).name, docs.actorUuid)).toBe(renamed);
 
-         await openGates(page, ['allowReplace']);
+         await setPermissions(page, ['worldChanges'], 'allow');
          expect(await callJson('restore_backup', {
             file: result.file,
             dryRun: true,
@@ -538,10 +538,11 @@ test.describe('wiretap backup tools', () => {
       });
       expect(fs.readFileSync(path.join(settingDir, result.file), 'utf8')).toContain(MARKER);
       expect(await callJson('list_backups', {})).toMatchObject({ folder: 'setting' });
-      await openGates(page, [
-         'allowReplace',
-         'allowOwnershipWrites',
-      ]);
+      await setPermissions(page, [
+         'worldChanges',
+         'worldDeletes',
+      ], 'allow');
+      await openGates(page, ['allowOwnershipWrites']);
       expect(await callJson('restore_backup', { file: result.file })).toMatchObject({
          replaced: 2,
          failed: 0,
