@@ -1,6 +1,14 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from 'vitest';
-import { BRIDGE_CANCEL, CONNECTION_KEY_PATTERN } from '../../shared/protocol.js';
+import path from 'node:path';
+import {
+   BRIDGE_CANCEL,
+   BRIDGE_RESTORE_PIECE,
+   CONNECTION_KEY_PATTERN,
+   OP_BACKUP_RESTORE,
+} from '../../shared/protocol.js';
+import { createBackupStore } from '../../server/backups.ts';
+import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { createHarness, entry } from './mcpHarness.js';
 
 /** @type {object} The definition fields of the `echo` test tool: one required text argument. */
@@ -67,6 +75,105 @@ describe('the connection key of an MCP session', () => {
       expect(JSON.stringify(result.content)).toContain('reason');
       expect(gm.invokes).toEqual([]);
    });
+
+   it('carries a valid restore reason to the GM client with the restore', async () => {
+      /** @type {string} The scratch root holding `.wiretap/backups`. */
+      const root = scratchRoot('connectionKey-reason');
+      /** @type {{ root: string, trash: Function }} The backup store options of the sidecar and the test. */
+      const backups = {
+         root,
+         trash: fakeTrash(path.join(root, 'bin')),
+      };
+      const store = createBackupStore(backups);
+      /** @type {import('../../server/backups.ts').ResolvedFolder} The default folder. */
+      const folder = {
+         path: store.defaultFolder,
+         kind: 'default',
+      };
+      store.checkFolder(folder, true);
+      const writer = await store.createFile(folder);
+      writer.append(Buffer.from('{"uuid":"Actor.MOCKACTOR0000001","documentName":"Actor","data":{"name":"MOCK_A"}}\n'));
+      writer.finish({
+         worldId: 'mock-world',
+         foundryVersion: '14.364',
+         systemId: 'mock-system',
+         systemVersion: '1.0.0',
+         note: '',
+         documents: 1,
+      });
+      harness = createHarness();
+      await harness.start({ backups });
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: true,
+            result: {
+               replaced: 1,
+               created: 0,
+               skipped: 0,
+               failed: 0,
+               rows: [],
+               secretLost: 0,
+            },
+         }),
+      });
+      gm.socket.on(BRIDGE_RESTORE_PIECE, (_piece, reply) => {
+         reply({ ok: true });
+      });
+      const { client } = await harness.connectClient();
+      /** @type {{ isError?: boolean, content: Array<{ text: string }> }} What the call returned. */
+      const result = await client.callTool({
+         name: 'restore_backup',
+         arguments: {
+            file: writer.file,
+            reason: 'MOCK_REASON put the actor back',
+         },
+      });
+      expect(result.isError, result.content[0].text).toBeFalsy();
+      expect(gm.invokes).toHaveLength(1);
+      expect(gm.invokes[0].op).toBe(OP_BACKUP_RESTORE);
+      expect(gm.invokes[0].params.reason).toBe('MOCK_REASON put the actor back');
+   });
+
+   it('tells the GM client to cancel a call whose reply wait ran out', async () => {
+      harness = createHarness();
+      await harness.start();
+      /**
+       * Lets the held invoke finish, so no call outlives the test.
+       * @type {Function}
+       */
+      let release = () => undefined;
+      const gm = await harness.connectGm({
+         answer: () => new Promise((resolve) => {
+            release = () => resolve({
+               ok: true,
+               result: 'late',
+            });
+         }),
+      });
+      /** @type {object[]} The cancels the GM client received. */
+      const cancels = [];
+      gm.socket.on(BRIDGE_CANCEL, (payload) => {
+         cancels.push(payload);
+      });
+      await gm.register([entry('slow', {
+         inputSchema: {
+            type: 'object',
+            properties: { timeoutMs: { type: 'integer', minimum: 1 } },
+         },
+      })]);
+      const { client } = await harness.connectClient();
+      await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('slow');
+      // The sidecar waits the call's timeoutMs plus its 2,000 ms reply margin, then answers ENDPOINT_TIMEOUT.
+      /** @type {{ isError?: boolean, content: Array<{ text: string }> }} What the call returned. */
+      const result = await client.callTool({
+         name: 'slow',
+         arguments: { timeoutMs: 1 },
+      });
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain('ENDPOINT_TIMEOUT');
+      await expect.poll(() => cancels, { timeout: 1000 }).toEqual([{ requestId: gm.invokes[0].requestId }]);
+      release();
+   }, 15000);
 
    it('tells the GM client to cancel a call whose MCP request the agent cancelled', async () => {
       harness = createHarness();

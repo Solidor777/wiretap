@@ -889,8 +889,9 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
   `restore_backup`; `create_documents` has none. Every definition stays within 800 B.
 - Bridge protocol 6: the sidecar makes a 22-character connection key per MCP session and sends it on `bridge:invoke`;
   the client sends `bridge:replyWait` while it waits for the GM (30,000 ms asked, renewed every 10,000 ms); the sidecar
-  sends `bridge:cancel` when the MCP call is aborted, and a socket disconnect aborts that socket's invocations. The call
-  time limit stops while the GM is asked.
+  sends `bridge:cancel` when the MCP call is aborted or its reply wait runs out, never sends a call whose MCP request
+  is already cancelled, and stops a restore's pieces at a cancel; a socket disconnect aborts that socket's invocations.
+  The call time limit stops while the GM is asked.
 - Image results: a script returns `images(result, [{ data, mimeType }])`; the client accepts PNG only, plain base64 of
   at most 1,000,000 characters each, and the result with its images within 900,000 bytes (`IMAGE_LIMIT`); the sidecar
   checks the count and side with the existing `checkImages` and returns image items. The example plugin gained
@@ -898,8 +899,11 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
 - Suite (MEASURED, `npm test`): 176 files, 3634 passed, 3 skipped, 0 failed; `npm run eslint` and
   `npm run typecheck` print no findings.
 - e2e (MEASURED, headless, run by the dispatcher): `writeTools`, `backupTools`, `gates`, `packTools`, `copyTools` and
-  `macroTools` 50 passed; `writeApproval` and `pluginTools` 9 passed. The approved wall delete test views a scene
-  first, because the e2e GM client has no canvas until one is viewed.
+  `macroTools` 50 passed; `writeApproval` and `pluginTools` 9 passed. `writeApproval.spec.js` covers Approve this
+  request with the reason shown, Deny, a closed window, a turn grant for one MCP session and not another, a scene wall
+  delete listed under Maps once (denied, nothing deleted), a bulk scene delete approved once, and Always deny. The
+  120 s timeout and a stale target are unit-tested only; the approve path of a wall delete has no e2e test
+  (`docs/TODO.md`).
 - The guide skill's line cap left four facts out of `skills/wiretap/SKILL.md` (a restore dry run checks the real gates
   and permissions and writes nothing; embedded documents below the first level get default ownership on restore;
   `delete_pack` deletes for good; its dry run lists the document count). They now live in

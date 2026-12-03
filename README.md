@@ -1024,7 +1024,10 @@ capped at 10 entries with `failureCount` holding the true total. MCP error resul
 reply timer of every call of that endpoint under that `requestId` to now plus `min(waitMs, max(the call's wait, 30 s))`
 and acks `{ ok: true }`. The client renews it about every 10 s while it waits. A socket that is not a registered GM
 endpoint gets `NOT_GM`; a malformed payload or a `requestId` that nothing waits under gets `OP_FAILED`. When the
-agent cancels its MCP request, the sidecar emits `bridge:cancel` `{ requestId }` once (no ack) so the client can close the window.
+agent cancels its MCP request, or the sidecar's reply wait for the call runs out (`ENDPOINT_TIMEOUT`), the sidecar
+emits `bridge:cancel` `{ requestId }` once (no ack): the client closes an open window as a Deny and the call writes
+nothing more. A call whose MCP request is already cancelled is not sent at all, and a restore sends no further piece
+once its request is cancelled.
 
 A registered script's ack result is shown as text (a string as is, anything else as JSON) behind the result enforcer with
 the script's own `result.budgetBytes`; an ack with no result is shown as `null`.
@@ -1058,6 +1061,9 @@ connection are a Deny too. A call asks once per area and action, however many wr
 queue and open one at a time; put related deletes in one call so the GM is asked once. After the answer, Wiretap plans
 the write again, and if the documents to write changed in the meantime it refuses with `APPROVAL_STALE` and the agent
 reads again and calls again. An Always deny is `GATE_DENIED` naming the setting.
+
+An agent client's own request time limit can end the wait before the 120 seconds (the MCP SDK client's default is 60
+seconds); the client then cancels the request, the window closes as a Deny and nothing is written.
 
 **Who is asked.** The window opens on the GM client that runs the write. An agent browser that nobody watches cannot
 answer, so each Ask there is denied after 120 seconds; set the permissions the agent needs to Always allow for such a
@@ -1103,7 +1109,9 @@ holding `SETTINGS_MODIFY` is trusted at GM level for the gates.
 
 Known limit: any arbitrary-code capability (`allowMacroExecution`, `allowAgentScripts`, the tools of a listed plugin
 module) can call `game.settings.set` directly. While one is enabled, the guarantee is only that no tool of Wiretap's
-own can change a gate.
+own can change a gate. The same holds for the [write permissions](#write-permissions): such code can set a permission
+to Always allow, or change and delete documents through Foundry directly, and no window opens. Only writes made
+through `ctx.core` (the core write functions a script is given) are judged by the permissions and asked about.
 
 ## Documentation
 

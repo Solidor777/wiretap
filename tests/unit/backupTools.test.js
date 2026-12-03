@@ -1335,6 +1335,36 @@ describe('restore_backup', () => {
       expect(fixture.bridge.pieceTimeouts.every((timeoutMs) => timeoutMs === 900_000)).toBe(true);
    });
 
+   it('stops sending restore pieces once the MCP request is cancelled, and sends no end marker', async () => {
+      /** @type {Fixture} The store, fake bridge and tools under test. */
+      const fixture = setup();
+      /** @type {string} The backup. */
+      const file = await writeBackup(fixture.store);
+      /** @type {AbortController} The request's controller, aborted while the first piece is in flight. */
+      const controller = new AbortController();
+      fixture.bridge.onPiece = async () => {
+         controller.abort();
+      };
+      fixture.bridge.behaviour = async () => {
+         await new Promise((resolve) => setImmediate(resolve));
+         return {
+            replaced: 0,
+            created: 0,
+            skipped: 0,
+            failed: 0,
+            rows: [],
+            secretLost: 0,
+         };
+      };
+      /** @type {ToolRegistration} The restore registration. */
+      const restore = fixture.tools.find((tool) => tool.name === 'restore_backup');
+      await restore.handler(/** @type {never} */ ({ file }), { signal: controller.signal });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(fixture.bridge.sentPieces).toHaveLength(1);
+      expect('end' in fixture.bridge.sentPieces[0]).toBe(false);
+      expect(fixture.logs.some((line) => line.includes('restore pump') && line.includes('cancelled'))).toBe(true);
+   });
+
    it('stops the pump on a refused piece, logs it and returns the client outcome', async () => {
       /** @type {Fixture} The store, fake bridge and tools under test. */
       const fixture = setup();
