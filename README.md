@@ -10,8 +10,8 @@ Svelte 5 (runes), SCSS, and Vite.
 - `npm run check:build` — fails when a file named by `module.json` `esmodules` or `styles` does not exist; the e2e build
   (`vite build --mode e2e`, run by `npm run test:e2e`) writes to the same `dist/` with hash-free file names, so nothing
   accumulates and nothing is deleted
-- `npm run check:release` — packaging check: fails while `dist/` holds any file other than `index.js`, `index.js.map` and
-  `style.css`. Package with `npm run build` and then `npm run check:release`; the e2e leftovers (`registerProbe.js`,
+- `npm run check:release` — packaging check: fails while `dist/` holds any file other than `index.js`, `index.js.map`
+  and `style.css`. Package with `npm run build` and then `npm run check:release`; the e2e leftovers (`registerProbe.js`,
   `TerminalConnection.svelte.js` and their `.map` files) must be recycled with `trash` before packaging
 - `npm test` — unit and integration tests (Vitest), including the context-budget test that holds every MCP tool
   definition and representative result to the budgets in `shared/budgets.js`
@@ -33,16 +33,16 @@ deleting); the plugin-tool spec enables it in the world for its run and restores
 after. Foundry reads module folders only when it starts, so a server started before the first install must be
 restarted once.
 
-A spec that creates a world document records it in the running list `test/state/registry.json` (gitignored,
-overwritten, never deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`)
-after the test. Before it deletes anything the teardown checks every recorded entry: an allowed world document type, a
-uuid of the form `<Type>.<16-character id>` (never a compendium or embedded uuid), a resolved document of the recorded
-type that is not in a pack, not embedded and named with the `Wiretap E2E ` prefix; if any entry fails, nothing is
-deleted and the run fails. After the teardown a sweep deletes (through the same checks) every world document named with
-the prefix that no running list recorded, and the run fails when it finds one. A census then counts prefixed documents,
-every combat and every token whose actor no longer resolves; each test and the global teardown fail on a non-empty
-census, and the global setup removes what a crashed run left. The suite refuses to run these steps in any world but
-`FOUNDRY_WORLD` (default `test-titan`), and refuses any world whose id does not start with `test-` unless
+A spec that creates a world document records it in the running list `test/state/registry.json` (gitignored, overwritten,
+never deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`) after the
+test. Before it deletes anything the teardown checks every recorded entry: an allowed world document type, a uuid of the
+form `<Type>.<16-character id>` (never a compendium or embedded uuid), a resolved document of the recorded type that is
+not in a pack, not embedded and named with the `Wiretap E2E ` prefix; if any entry fails, nothing is deleted and the run
+fails. After the teardown a sweep deletes (through the same checks) every world document named with the prefix that no
+running list recorded, and the run fails when it finds one. A census then counts prefixed documents, every combat and
+every token whose actor no longer resolves; each test and the global teardown fail on a non-empty census, and the global
+setup removes what a crashed run left. The suite refuses to run these steps in any world but `FOUNDRY_WORLD` (default
+`test-titan`), and refuses any world whose id does not start with `test-` unless
 `WIRETAP_E2E_ALLOW_WORLD=<exact world id>` is set. A recorded teardown tests each document again immediately before it
 deletes it, and a sweep that finds a prefixed document it must not delete deletes nothing. Risk: the sweep deletes every
 world document whose name starts with `Wiretap E2E ` (a chat message's `flavor`, a setting's key prefix `wiretap-e2e.`),
@@ -66,16 +66,16 @@ once the sidecar is up; until then it shows a "Sidecar not running" panel.
 The sidecar hosts a Streamable-HTTP MCP endpoint (default `http://127.0.0.1:31417/mcp`, loopback only; override the
 port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a GM-identified Foundry client.
 
-- **In-session (default, `full` mode):** when the Wiretap terminal launches `claude` followed only by plain
-  arguments (the default command is bare `claude`), the sidecar writes `.wiretap/mcp-<mcpPort>.json` in the module
-  directory (the parent of `server/`, resolved from the server's own location; the directory is mode 0o700, the file
-  0o600, gitignored) and appends `--mcp-config "<path>"`, so that `claude` sees the Wiretap tools with no setup. Wiring follows an allowlist: every argument must consist solely of
-  `A-Z a-z 0-9 . _ : = / @ + , -`. Any other command line is launched unchanged and the skip is logged: a command
-  that is not exactly `claude`, one that already passes `--mcp-config`, one with a standalone `--`, and one with any
-  other character, which includes **every quoted argument** (for example `claude --append-system-prompt "..."` is
-  not wired). The same applies if the config file cannot be written. The config file is rewritten on every wired
-  launch (a symbolic link at the file path is refused) and is never deleted by the sidecar; a failed write is logged and
-  the command is launched unchanged.
+- **In-session (default, `full` mode):** when the Wiretap terminal launches `claude` followed only by plain arguments
+  (the default command is bare `claude`), the sidecar writes `.wiretap/mcp-<mcpPort>.json` in the module directory (the
+  parent of `server/`, resolved from the server's own location; the directory is mode 0o700, the file 0o600, gitignored)
+  and appends `--mcp-config "<path>"`, so that `claude` sees the Wiretap tools with no setup. Wiring follows an
+  allowlist: every argument must consist solely of `A-Z a-z 0-9 . _ : = / @ + , -`. Any other command line is launched
+  unchanged and the skip is logged: a command that is not exactly `claude`, one that already passes `--mcp-config`, one
+  with a standalone `--`, and one with any other character, which includes **every quoted argument** (for example
+  `claude --append-system-prompt "..."` is not wired). The same applies if the config file cannot be written. The config
+  file is rewritten on every wired launch (a symbolic link at the file path is refused) and is never deleted by the
+  sidecar; a failed write is logged and the command is launched unchanged.
 - **Standalone (`mcp-only` mode):** run the sidecar without the terminal relay and attach any MCP client:
 
   ```
@@ -106,43 +106,43 @@ method `405`.
 - **Registered scripts.** Every tool except the sidecar's built-ins (`read_handle`, `read_skill` (see [Wiretap skill for
   Claude Code](#wiretap-skill-for-claude-code)), the four backup tools (see [Document backups](#document-backups)), and
   `save_script` and `disable_script` (see [Agent-saved scripts](#agent-saved-scripts))) and the agent-saved tools
-  `agent__<name>` is a script a GM client registers.
-  A registered GM client pushes its complete script and skill lists with the Socket.IO
-  event `bridge:registry`, whose payload is `{ apiVersion: 1, scripts: [...], skills: [...] }` (a plain array, or a
-  payload without a `skills` array, is refused whole); each event replaces the endpoint's previous lists. A script definition is `{ name, version,
-  description, inputSchema, result: { budgetBytes }, requires, mutates, gate?, handleArgs?, strictNested?,
-  requiresUserInteraction?, moduleId? }`, documented field by field in `shared/scripts.js`: `version` is a non-empty
-  string (semver-like and at most 32 characters for Wiretap's own tools), `requires` is `'api'` (any client endpoint) or
-  `'dom'` (a DOM-capable endpoint), `mutates` is required and never defaulted, and `requiresUserInteraction` may only be
-  `true`. A tool with that flag, and `delete_pack` whatever its definition says, is listed with `_meta: {
-  "anthropic/requiresUserInteraction": true }`, which the sidecar builds itself; a client cannot attach any other
-  `_meta` to a tool. The sidecar judges every entry with the validator the client uses. An entry without `moduleId` is
-  one of Wiretap's own tools and is refused past any per-tool guideline (a name of 1 to 32 characters without `__`, a
-  description of at most 240 characters, a listed definition of at most 800 bytes, the schema guidelines); an entry with
-  `moduleId` is a plugin tool, which past a guideline is accepted with a logged warning (see [Plugin
-  tools](#plugin-tools-for-module-authors)). An entry that breaks a rule it needs to work (a documented JSON Schema
-  subset among them) is refused for both. Each refusal is logged with its reason, and a changed list tells each session
-  routed to that endpoint with one debounced `notifications/tools/list_changed` (200 ms quiet, 1,000 ms at most). A call
-  to such a tool runs the `callTool` operation on the session's endpoint; each tool is listed with `readOnlyHint` set to
-  the inverse of `mutates`. Every shipped tool is one of these scripts: the Foundry client registers it from
-  `src/bridge/scripts/` and the sidecar has no handler of its own for it. The client sends its registry after every
-  acknowledged identify and whenever a script registers, so a reconnect restores the tool list. The client runs a call
-  only after it has found the script by name, judged the script's declared risk gate from its own world settings, and
-  validated the arguments against the script's own schema (`shared/schemaValidate.js`, the same JSON Schema subset the
-  sidecar converts; every array of Wiretap's own tools declares a `maxItems` of at most 1,000, except the list arguments
-  of the read and write tools, which have no item cap); a script that runs longer than 8 s fails with `SCRIPT_TIMEOUT`,
-  which says the operation may still have applied. A script may declare the shared optional argument `timeoutMs` in its
-  schema (today only `execute_macro` does, 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar
-  waits 2 s longer): a call that sets it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that
-  call's reply instead of its usual 10 s. A client runs at most 8 scripts at once (agent-saved scripts
-  included); a call beyond that fails at once with
+  `agent__<name>` is a script a GM client registers. A registered GM client pushes its complete script and skill lists
+  with the Socket.IO event `bridge:registry`, whose payload is `{ apiVersion: 1, scripts: [...], skills: [...] }` (a
+  plain array, or a payload without a `skills` array, is refused whole); each event replaces the endpoint's previous
+  lists. A script definition is
+  `{ name, version, description, inputSchema, result: { budgetBytes }, requires, mutates, gate?, handleArgs?,
+  strictNested?, requiresUserInteraction?, moduleId? }`,
+  documented field by field in `shared/scripts.js`: `version` is a non-empty string (semver-like and at most 32
+  characters for Wiretap's own tools), `requires` is `'api'` (any client endpoint) or `'dom'` (a DOM-capable endpoint),
+  `mutates` is required and never defaulted, and `requiresUserInteraction` may only be `true`. A tool with that flag,
+  and `delete_pack` whatever its definition says, is listed with `_meta: { "anthropic/requiresUserInteraction": true }`,
+  which the sidecar builds itself; a client cannot attach any other `_meta` to a tool. The sidecar judges every entry
+  with the validator the client uses. An entry without `moduleId` is one of Wiretap's own tools and is refused past any
+  per-tool guideline (a name of 1 to 32 characters without `__`, a description of at most 240 characters, a listed
+  definition of at most 800 bytes, the schema guidelines); an entry with `moduleId` is a plugin tool, which past a
+  guideline is accepted with a logged warning (see [Plugin tools](#plugin-tools-for-module-authors)). An entry that
+  breaks a rule it needs to work (a documented JSON Schema subset among them) is refused for both. Each refusal is
+  logged with its reason, and a changed list tells each session routed to that endpoint with one debounced
+  `notifications/tools/list_changed` (200 ms quiet, 1,000 ms at most). A call to such a tool runs the `callTool`
+  operation on the session's endpoint; each tool is listed with `readOnlyHint` set to the inverse of `mutates`. Every
+  shipped tool is one of these scripts: the Foundry client registers it from `src/bridge/scripts/` and the sidecar has
+  no handler of its own for it. The client sends its registry after every acknowledged identify and whenever a script
+  registers, so a reconnect restores the tool list. The client runs a call only after it has found the script by name,
+  judged the script's declared risk gate from its own world settings, and validated the arguments against the script's
+  own schema (`shared/schemaValidate.js`, the same JSON Schema subset the sidecar converts; every array of Wiretap's own
+  tools declares a `maxItems` of at most 1,000, except the list arguments of the read and write tools, which have no
+  item cap); a script that runs longer than 8 s fails with `SCRIPT_TIMEOUT`, which says the operation may still have
+  applied. A script may declare the shared optional argument `timeoutMs` in its schema (today only `execute_macro` does,
+  1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar waits 2 s longer): a call that sets it
+  runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's reply instead of its usual 10
+  s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond that fails at once with
   `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in it, and one push for
-  everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at
-  most 2 `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the
-  latest is applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is
-  no cap on the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`,
-  `create_pack` and `delete_pack` are listed with `readOnlyHint` false; `open_sheet` and `close_sheet` with true. A tool
-  added during a `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
+  everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at most 2
+  `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the latest is
+  applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on
+  the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack` and
+  `delete_pack` are listed with `readOnlyHint` false; `open_sheet` and `close_sheet` with true. A tool added during a
+  `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -596,21 +596,48 @@ starts with `agent__` (a module whose id is `agent`) is refused: that prefix is 
 
 **The fields.**
 
-| Field | Required | Meaning |
-|---|---|---|
-| `moduleId` | yes | Your module's id; the module must be active |
-| `name` | yes | The short tool name |
-| `version` | yes | A non-empty string; one that is not semver-like (`1.0.0`) or is over 32 characters draws a warning |
-| `description` | yes | One line of text, no control characters; over 160 characters draws a warning, over 240 another |
-| `inputSchema` | yes | A JSON Schema object of the supported subset (below) |
-| `handler` | yes | `(args, ctx) => result`, sync or async; `args` are the validated arguments |
-| `mutates` | yes | `true` or `false`: whether a call can change the world; listed as `readOnlyHint`, never defaulted |
-| `requires` | yes | `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge routing](#bridge-routing-and-identify-protocol-v6)) |
-| `result` | no | `{ budgetBytes }`: the most bytes returned inline; default `{ budgetBytes: 2000 }`, at most 16,000 applied |
-| `gate` | no | A risk gate every call also needs, for example `allowUserWrites`; any gate of [Settings and risk gates](#settings-and-risk-gates) except `allowedPluginModules` |
-| `handleArgs` | no | Names of text arguments (or lists of texts) that may be given as `handle:<id>` of a stored result; more than 4 draws a warning |
-| `strictNested` | no | Only `true`: nested objects also refuse undeclared keys |
-| `requiresUserInteraction` | no | Only `true`: Claude Code asks the human before every call |
+- `moduleId`
+  - Required: yes
+  - Meaning: Your module's id; the module must be active
+- `name`
+  - Required: yes
+  - Meaning: The short tool name
+- `version`
+  - Required: yes
+  - Meaning: A non-empty string; one that is not semver-like (`1.0.0`) or is over 32 characters draws a warning
+- `description`
+  - Required: yes
+  - Meaning: One line of text, no control characters; over 160 characters draws a warning, over 240 another
+- `inputSchema`
+  - Required: yes
+  - Meaning: A JSON Schema object of the supported subset (below)
+- `handler`
+  - Required: yes
+  - Meaning: `(args, ctx) => result`, sync or async; `args` are the validated arguments
+- `mutates`
+  - Required: yes
+  - Meaning: `true` or `false`: whether a call can change the world; listed as `readOnlyHint`, never defaulted
+- `requires`
+  - Required: yes
+  - Meaning: `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge
+    routing](#bridge-routing-and-identify-protocol-v6))
+- `result`
+  - Required: no
+  - Meaning: `{ budgetBytes }`: the most bytes returned inline; default `{ budgetBytes: 2000 }`, at most 16,000 applied
+- `gate`
+  - Required: no
+  - Meaning: A risk gate every call also needs, for example `allowUserWrites`; any gate of [Settings and risk
+    gates](#settings-and-risk-gates) except `allowedPluginModules`
+- `handleArgs`
+  - Required: no
+  - Meaning: Names of text arguments (or lists of texts) that may be given as `handle:<id>` of a stored result; more
+    than 4 draws a warning
+- `strictNested`
+  - Required: no
+  - Meaning: Only `true`: nested objects also refuse undeclared keys
+- `requiresUserInteraction`
+  - Required: no
+  - Meaning: Only `true`: Claude Code asks the human before every call
 
 The supported `inputSchema` subset is a root `object` whose properties are `string` (`enum`, `minLength`,
 `maxLength`), `number` and `integer` (`minimum`, `maximum`), `boolean`, `array` (`items`, `minItems`,
@@ -714,8 +741,8 @@ between modules. A module listed there runs arbitrary code with GM authority, li
 `ctx.shape.images(result, [{ data, mimeType: 'image/png' }])`. Only PNG is accepted, as plain base64 (no `data:` prefix)
 of at most 1,000,000 characters per image; the result and its images together must fit 900,000 bytes, or the call fails
 with `IMAGE_LIMIT`. The sidecar passes each image to the agent as an image item beside the result text, and it logs a
-warning for more than one image in a result (best practice is one) or a side over 1,280 pixels. The result text still goes through the usual
-result budget.
+warning for more than one image in a result (best practice is one) or a side over 1,280 pixels. The result text still
+goes through the usual result budget.
 
 **Example.** `examples/spell-text-plugin/` (not shipped with Wiretap) is a complete module: it registers
 `wiretap-example-spells__create_spell` (listed as `mcp__wiretap__wiretap-example-spells__create_spell`), which maps
@@ -752,9 +779,10 @@ Hooks.once('wiretap.registerTools', async (api) => {
 
 - **The outcome.** `registerSkill` returns a Promise that never rejects. It resolves `{ ok: true, name }` with the
   registered name `<moduleId>__<name>` (here `my-module__actors`), or `{ ok: false, reason }` with a reason that says
-  what to change; each refusal is also written to the browser console. On a GM client Wiretap first reads the files
-  from the Foundry server, so the Promise settles after that read. On a client that is not a GM's the module and name are
-  checked and the Promise resolves `{ ok: true, name }` with nothing read, because only GM clients connect to the sidecar.
+  what to change; each refusal is also written to the browser console. On a GM client Wiretap first reads the files from
+  the Foundry server, so the Promise settles after that read. On a client that is not a GM's the module and name are
+  checked and the Promise resolves `{ ok: true, name }` with nothing read, because only GM clients connect to the
+  sidecar.
 - **Names.** `moduleId` and the short `name` follow the same rules and texts as `registerTool` (an active module, no
   `<moduleId>__` prefix, `A-Z`, `a-z`, `0-9`, `_` and `-`). The whole name may be at most 64 characters. A name
   already registered, compared without case, is refused, so the first registration wins.
@@ -790,12 +818,12 @@ add-on skill's `SKILL.md` and holds back every skill that can:
 - **Hide those keys:** frontmatter YAML syntax Wiretap does not read (a backslash escape, an anchor, alias or tag, a
   flow collection, an explicit `?` key, and the like).
 
-Such a skill is held, not refused: it reaches no agent until the GM allows that exact version (a SHA-256 over its
-files) in **Review add-on skills**. When a skill waits for a choice, a notice at startup opens the window on a click, and
-so does the button in Wiretap's module settings. Each row shows the skill, its module, every reason with the line that
+Such a skill is held, not refused: it reaches no agent until the GM allows that exact version (a SHA-256 over its files)
+in **Review add-on skills**. When a skill waits for a choice, a notice at startup opens the window on a click, and so
+does the button in Wiretap's module settings. Each row shows the skill, its module, every reason with the line that
 caused it, and Allow and Block. A changed skill has a new version and is asked again; Block keeps it held. If two GMs on
-different computers choose at the same moment, one choice may be lost and need to be made again; a lost Allow leaves
-the skill held. The decisions live in the hidden GM-only world setting `wiretap.skillDecisions`. Wiretap's write tools
+different computers choose at the same moment, one choice may be lost and need to be made again; a lost Allow leaves the
+skill held. The decisions live in the hidden GM-only world setting `wiretap.skillDecisions`. Wiretap's write tools
 refuse every write to a `wiretap.` setting, this one included. But any code that runs in a GM's browser can still set
 it: an active module's code, or a macro an agent runs through `execute_macro` while `allowMacroExecution` is open.
 Wiretap's own `wiretap` skill is never held.
@@ -899,8 +927,9 @@ origins, plus `http://localhost:30001` and `http://127.0.0.1:30001`, the Vite de
   64 bytes), at most 10 lines per minute, followed by one `N further origin refusals suppressed` line when the window
   ends (written by the next refusal after the window).
 - **MCP (`/mcp`):** a request with a listed-or-absent `Origin` and a `Host` of `127.0.0.1:<mcpPort>` or
-  `localhost:<mcpPort>` is served; anything else gets `403` (DNS-rebinding defence). MCP clients send no `Origin`. The `Host` is compared with the port the server actually bound,
-  so a server started on an ephemeral port (0) accepts its own Host.
+  `localhost:<mcpPort>` is served; anything else gets `403` (DNS-rebinding defence). MCP clients send no `Origin`. The
+  `Host` is compared with the port the server actually bound, so a server started on an ephemeral port (0) accepts its
+  own Host.
 
 The list is not configurable yet; a Foundry served from another port or host needs the constant edited.
 
@@ -924,18 +953,18 @@ endpoint is connected: enable an agent, or restrict this session to a human tab 
 and `mutates` for the script as the listing did, or the call fails with `TOOL_GONE` without being sent.
 
 **Endpoint health.** Every endpoint is `healthy` or `unresponsive`; routing (the default order and the `endpoint`
-override alike) skips unresponsive endpoints, keeping the order above among the rest. When an invocation gets no ack within
-its reply wait (10 s, or `timeoutMs` + 2 s, see below) the sidecar emits `bridge:ping` to that endpoint (the client acks `{ ok: true }` at once). A ping acked within 1 s
-leaves the endpoint healthy (the operation was slow). A ping that is not acked in 1 s, or cannot be written, marks it
-unresponsive and the sidecar pings it every 5 s, one ping in flight per endpoint, until one is acked; only a ping ack
-restores it (a new identify from an already-registered socket keeps its health and probe), and a disconnect or a refused
-identify removes it and stops its probe. The sidecar waits for that ping (at most 1 s) before answering, so a timed-out
-call reports `ENDPOINT_TIMEOUT` after up to 11 s. Health log lines are throttled to 10 per minute. Concurrent timeouts
-on one endpoint start one probe. When endpoints of the eligible kind are connected but all are unresponsive the call
-fails at once with `ENDPOINT_UNAVAILABLE` (an `endpoint` override never switches kind: it returns `ENDPOINT_UNAVAILABLE`
-when that kind has only unresponsive endpoints and `NO_ENDPOINT` when none of that kind is connected). The sidecar never
-retries a call: it is sent once, and `ENDPOINT_TIMEOUT` reports that the operation may still have applied so the caller
-checks before retrying.
+override alike) skips unresponsive endpoints, keeping the order above among the rest. When an invocation gets no ack
+within its reply wait (10 s, or `timeoutMs` + 2 s, see below) the sidecar emits `bridge:ping` to that endpoint (the
+client acks `{ ok: true }` at once). A ping acked within 1 s leaves the endpoint healthy (the operation was slow). A
+ping that is not acked in 1 s, or cannot be written, marks it unresponsive and the sidecar pings it every 5 s, one ping
+in flight per endpoint, until one is acked; only a ping ack restores it (a new identify from an already-registered
+socket keeps its health and probe), and a disconnect or a refused identify removes it and stops its probe. The sidecar
+waits for that ping (at most 1 s) before answering, so a timed-out call reports `ENDPOINT_TIMEOUT` after up to 11 s.
+Health log lines are throttled to 10 per minute. Concurrent timeouts on one endpoint start one probe. When endpoints of
+the eligible kind are connected but all are unresponsive the call fails at once with `ENDPOINT_UNAVAILABLE` (an
+`endpoint` override never switches kind: it returns `ENDPOINT_UNAVAILABLE` when that kind has only unresponsive
+endpoints and `NO_ENDPOINT` when none of that kind is connected). The sidecar never retries a call: it is sent once, and
+`ENDPOINT_TIMEOUT` reports that the operation may still have applied so the caller checks before retrying.
 
 **Identify contract (for runner authors).** Emit `bridge:identify` on every (re)connect, with an ack callback:
 
@@ -990,32 +1019,32 @@ endpoint change can split the check from the send. `bridge.gateState()` is a dis
 settings; `GATE_DENIED` is not a reserved code (the executing client may send it), so a received one is never proof that
 a sidecar check ran. No write path may write a `Setting` whose key is in the `wiretap` namespace:
 `denyWiretapSettingWrite` refuses it, and callers write the string `resolveSettingKey` returns (resolve a by-id update
-to its key first; pass a namespaced setting as `{ namespace, key }`). The module's own client sends no snapshot, so every
-gate reads closed.
+to its key first; pass a namespaced setting as `{ namespace, key }`). The module's own client sends no snapshot, so
+every gate reads closed.
 
 **Wiretap client.** The module's Foundry client sends this identify (protocol 6, `dom: true`) on every (re)connect, with
-`kind` taken from the client-scope setting `wiretap.endpointKind` (`human` by default; an agent runner sets `agent`). The
-client counts as identified only after an `{ ok: true }` ack: `game.modules.get('wiretap').api.bridge.identified` is
+`kind` taken from the client-scope setting `wiretap.endpointKind` (`human` by default; an agent runner sets `agent`).
+The client counts as identified only after an `{ ok: true }` ack: `game.modules.get('wiretap').api.bridge.identified` is
 `true` from that ack until a disconnect or a refusal, so a runner waits on it before invoking tools. A refused ack is
 logged to the browser console with the sidecar's message; for `PROTOCOL_MISMATCH` reload Foundry. The client has no
 fallback to an older protocol.
 
 **Invocation and errors.** The sidecar emits `bridge:invoke` `{ op, params, requestId, connection? }` (`requestId` is a
-UUID per call and appears in sidecar log lines; `connection` is the random 22-character key of the MCP session that
-made the call, present on registry tool, saved-script and `restore_backup` calls, so the client can tell which agent
-connection a request belongs to). The client acks `{ ok: true, result, images? }` (`images`: PNG items `{ data, mimeType }` that the sidecar passes on
-as MCP image items beside the result text; see Errors and images) or `{ ok: false, error: { code?, message,
-failures? } }`. Failures reach the caller as `{ code, message, failures?, failureCount? }` with codes `NO_ENDPOINT`,
-`ENDPOINT_UNAVAILABLE` (endpoints connected, all unresponsive; refused without sending), `ENDPOINT_TIMEOUT` (no ack
-within the call's reply wait: 10 s, or `timeoutMs` + 2 s for a tool that declares `timeoutMs` when the call sets it;
-the message names that wait and says the operation may still have applied; it is reported after up to the wait plus
-the sidecar's health ping of at most 1 s; the sidecar's own timer holds the wait, so a client can extend it with
-`bridge:replyWait`, below), `ENDPOINT_GONE` (the endpoint disconnected, or could not be written to,
-before it acked; reported at once, not after the wait), `OP_FAILED` (the default when the client gives no code), `PROTOCOL_MISMATCH`,
-`NOT_GM`. All of them except `OP_FAILED` are reserved, as are `TOOL_GONE` and the backup codes
-only the sidecar produces (`BACKUP_NOT_FOUND`, `BACKUP_INVALID`, `BACKUP_BUSY`, `BACKUP_FOLDER_INVALID`,
-`BACKUP_WRITE_FAILED`, `TRASH_FAILED`): a code of that name in a client's failure ack is reported as `OP_FAILED`.
-Messages are at most 512 bytes (256 for `NO_ENDPOINT`), truncated with `…`; `failures` is
+UUID per call and appears in sidecar log lines; `connection` is the random 22-character key of the MCP session that made
+the call, present on registry tool, saved-script and `restore_backup` calls, so the client can tell which agent
+connection a request belongs to). The client acks `{ ok: true, result, images? }` (`images`: PNG items
+`{ data, mimeType }` that the sidecar passes on as MCP image items beside the result text; see Errors and images) or
+`{ ok: false, error: { code?, message, failures? } }`. Failures reach the caller as
+`{ code, message, failures?, failureCount? }` with codes `NO_ENDPOINT`, `ENDPOINT_UNAVAILABLE` (endpoints connected, all
+unresponsive; refused without sending), `ENDPOINT_TIMEOUT` (no ack within the call's reply wait: 10 s, or `timeoutMs` +
+2 s for a tool that declares `timeoutMs` when the call sets it; the message names that wait and says the operation may
+still have applied; it is reported after up to the wait plus the sidecar's health ping of at most 1 s; the sidecar's own
+timer holds the wait, so a client can extend it with `bridge:replyWait`, below), `ENDPOINT_GONE` (the endpoint
+disconnected, or could not be written to, before it acked; reported at once, not after the wait), `OP_FAILED` (the
+default when the client gives no code), `PROTOCOL_MISMATCH`, `NOT_GM`. All of them except `OP_FAILED` are reserved, as
+are `TOOL_GONE` and the backup codes only the sidecar produces (`BACKUP_NOT_FOUND`, `BACKUP_INVALID`, `BACKUP_BUSY`,
+`BACKUP_FOLDER_INVALID`, `BACKUP_WRITE_FAILED`, `TRASH_FAILED`): a code of that name in a client's failure ack is
+reported as `OP_FAILED`. Messages are at most 512 bytes (256 for `NO_ENDPOINT`), truncated with `…`; `failures` is
 capped at 10 entries with `failureCount` holding the true total. MCP error results are at most 512 bytes in total:
 `<code>: <message>`, then as many `path: message` failure lines as fit, then ` (+N more)` for the failures not shown.
 
@@ -1029,18 +1058,16 @@ emits `bridge:cancel` `{ requestId }` once (no ack): the client closes an open w
 nothing more. A call whose MCP request is already cancelled is not sent at all, and a restore sends no further piece
 once its request is cancelled.
 
-A registered script's ack result is shown as text (a string as is, anything else as JSON) behind the result enforcer with
-the script's own `result.budgetBytes`; an ack with no result is shown as `null`.
+A registered script's ack result is shown as text (a string as is, anything else as JSON) behind the result enforcer
+with the script's own `result.budgetBytes`; an ack with no result is shown as `null`.
 ## Write permissions
 
 Changing and deleting documents is not a gate. Six world-scope, GM-only settings decide each case; each holds **Always
 allow**, **Ask** or **Always deny**, and the default is **Ask**. A stored value that is none of the three reads as Ask.
 
-| Setting | Covers |
-|---|---|
-| World changes, World deletes | Documents outside scenes and compendiums: actors, items, journals, folders, and the like |
-| Map changes, Map deletes | A Scene and every document inside one: tokens, walls, lights, tiles, regions |
-| Compendium changes, Compendium deletes | Documents inside a compendium pack |
+- World changes, World deletes: Documents outside scenes and compendiums: actors, items, journals, folders, and the like
+- Map changes, Map deletes: A Scene and every document inside one: tokens, walls, lights, tiles, regions
+- Compendium changes, Compendium deletes: Documents inside a compendium pack
 
 `update_documents` and `replace_document` are changes, `delete_documents` is a delete, and a `batch` is judged by what
 its steps do. An update or replace that removes embedded documents is both a change and a delete. **Creating never
@@ -1075,26 +1102,34 @@ Wiretap registers its settings in Foundry's module settings. The client-scope se
 theme, font size, endpoint kind) belong to each browser. The risk gates are world-scope, GM-only (`restricted`)
 settings, all off by default; each unlocks a class of dangerous operation for agents:
 
-| Setting | Unlocks |
-|---|---|
-| `allowMacroExecution` | Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script (in a region, a scene or an Adventure); a `dryRun` of such a write needs it too |
-| `allowUserWrites` | Creating, updating and deleting User documents |
-| `allowSettingWrites` | Writing Setting documents and world or user settings |
-| `allowFileUpload` | Base64 data in file-path fields and the file upload tool |
-| `allowOwnershipWrites` | Changing the ownership of documents |
-| `allowModuleConfigWrites` | Writing the module configuration (enables and disables modules) |
-| `allowPackDeletion` | Deleting an unlocked world compendium pack and every document in it with `delete_pack`, irreversibly (previews need no gate); arbitrary-code paths (`execute_macro`, plugin tools, agent scripts) can delete a pack without it |
-| `allowBackupAnyFolder` | Writing, listing, restoring and deleting backup files in a folder other than the default (`.wiretap/backups` in the module folder) or the Backup folder setting |
-| `allowAgentScripts` | Saving and running agent-saved scripts (arbitrary code); turning one off needs no gate (see [Agent-saved scripts](#agent-saved-scripts)) |
-| `allowedPluginModules` | Plugin tools of the module ids listed (comma-separated; empty by default; see [Plugin tools](#plugin-tools-for-module-authors)) |
+- `allowMacroExecution`: Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro
+  `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script
+  (in a region, a scene or an Adventure); a `dryRun` of such a write needs it too
+- `allowUserWrites`: Creating, updating and deleting User documents
+- `allowSettingWrites`: Writing Setting documents and world or user settings
+- `allowFileUpload`: Base64 data in file-path fields and the file upload tool
+- `allowOwnershipWrites`: Changing the ownership of documents
+- `allowModuleConfigWrites`: Writing the module configuration (enables and disables modules)
+- `allowPackDeletion`: Deleting an unlocked world compendium pack and every document in it with `delete_pack`,
+  irreversibly (previews need no gate); arbitrary-code paths (`execute_macro`, plugin tools, agent scripts) can delete a
+  pack without it
+- `allowBackupAnyFolder`: Writing, listing, restoring and deleting backup files in a folder other than the default
+  (`.wiretap/backups` in the module folder) or the Backup folder setting
+- `allowAgentScripts`: Saving and running agent-saved scripts (arbitrary code); turning one off needs no gate (see
+  [Agent-saved scripts](#agent-saved-scripts))
+- `allowedPluginModules`: Plugin tools of the module ids listed (comma-separated; empty by default; see [Plugin
+  tools](#plugin-tools-for-module-authors))
 
 Three more world-scope, GM-only settings are not gates:
 
-| Setting | Holds |
-|---|---|
-| `backupFolder` | The absolute path of the folder backups are written to; empty (the default) uses `.wiretap/backups` in the module folder. A GM client sends it to the sidecar with its gate snapshot. |
-| `skillDecisions` | Hidden (not in the settings window). The GM's Allow and Block choices for add-on skills that can run commands, one per skill name with the exact version; written by Review add-on skills (see [Skills that can run commands](#skills-that-can-run-commands)). A GM client sends it to the sidecar with its gate snapshot. |
-| `terminalScrollback` | The terminal's scrollback size in characters, default 65,536. The browser's buffer follows a change at once; the sidecar's replay buffer takes the value at the next terminal launch, and logs one warning line for a value past 1,048,576. |
+- `backupFolder`: The absolute path of the folder backups are written to; empty (the default) uses `.wiretap/backups` in
+  the module folder. A GM client sends it to the sidecar with its gate snapshot.
+- `skillDecisions`: Hidden (not in the settings window). The GM's Allow and Block choices for add-on skills that can run
+  commands, one per skill name with the exact version; written by Review add-on skills (see [Skills that can run
+  commands](#skills-that-can-run-commands)). A GM client sends it to the sidecar with its gate snapshot.
+- `terminalScrollback`: The terminal's scrollback size in characters, default 65,536. The browser's buffer follows a
+  change at once; the sidecar's replay buffer takes the value at the next terminal launch, and logs one warning line for
+  a value past 1,048,576.
 
 The gate definitions live in `shared/gates.js`; the settings are registered from that table. A GM client sends its
 gate snapshot to the sidecar when it identifies and again whenever a gate setting changes. The sidecar uses the snapshot
@@ -1113,9 +1148,10 @@ own can change a gate. The same holds for the [write permissions](#write-permiss
 to Always allow, or change and delete documents through Foundry directly, and no window opens. Only writes made
 through `ctx.core` (the core write functions a script is given) are judged by the permissions and asked about.
 
-Known limit (Foundry 14.364): updating or deleting a wall, light or tile while the GM client is drawing its first
-scene of the session fails with `Cannot read properties of undefined (reading 'OBJECTS')`. This is a Foundry fault,
-fixed in Foundry 14.370; on 14.364, retry once the scene has finished drawing.
+Known limit (Foundry 14.364 and earlier builds): updating or deleting a wall, light or tile while the GM client is
+drawing its first scene of the session fails with `Cannot read properties of undefined (reading 'OBJECTS')`. This is a
+Foundry fault, fixed in Foundry 14.370. The e2e server is 14.370, so the limit applies only to Foundry 14.364 and
+earlier builds; there, retry once the scene has finished drawing.
 
 ## Documentation
 
