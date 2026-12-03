@@ -217,7 +217,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-write-
   - JSDoc typedefs `WriteArea` (`'world' | 'maps' | 'compendiums'`), `WriteAction` (`'change' | 'delete'`),
     `WritePermission` (`'allow' | 'ask' | 'deny'`).
 
-- [ ] **Step 1: Write the failing tests** in `tests/unit/writePermissions.test.js`
+- [x] **Step 1: Write the failing tests** in `tests/unit/writePermissions.test.js`
 
 ```js
 describe('write permissions', () => {
@@ -254,20 +254,20 @@ describe('write permissions', () => {
 });
 ```
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `npx vitest run tests/unit/writePermissions.test.js`
 Expected: FAIL (cannot resolve `$shared/writePermissions.js`).
 
-- [ ] **Step 3: Implement `shared/writePermissions.js`** with the exports above. A file header comment says the module
+- [x] **Step 3: Implement `shared/writePermissions.js`** with the exports above. A file header comment says the module
   is shared by the client and the sidecar and has no dependencies besides `./protocol.js`.
 
-- [ ] **Step 4: Run the tests and see them pass**
+- [x] **Step 4: Run the tests and see them pass**
 
 Run: `npx vitest run tests/unit/writePermissions.test.js` → PASS; then `npm test`, `npm run typecheck`,
 `npm run eslint` → all pass.
 
-- [ ] **Step 5: Commit** – `git add shared/writePermissions.js tests/unit/writePermissions.test.js`;
+- [x] **Step 5: Commit** – `git add shared/writePermissions.js tests/unit/writePermissions.test.js`;
   message `feat: shared write permission registry`.
 
 ---
@@ -370,7 +370,7 @@ drawings, regions, notes, templates, tokens)". Compendium changes / deletes: the
 compendium packs, a scene stored in a pack included". Choices: `Allow` "Always allow", `Ask` "Ask", `Deny` "Always
 deny".
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // tests/unit/writePermissionSettings.test.js
@@ -459,18 +459,18 @@ it('pauses and resumes the call wait around the ask, also when it is denied', as
 
 Fill each commented body with the assertions its comment states; the names above are the test names.
 
-- [ ] **Step 2: Run the tests and see them fail**
+- [x] **Step 2: Run the tests and see them fail**
 
 Run: `npx vitest run tests/unit/writePermissionSettings.test.js tests/unit/writeAreas.test.js
 tests/unit/writeNeeds.test.js tests/unit/approvalGrants.test.js tests/unit/callApproval.test.js`
 Expected: FAIL (modules not found).
 
-- [ ] **Step 3: Implement** the five modules with the signatures above, the `OnceInit.js` call and the lang keys.
+- [x] **Step 3: Implement** the five modules with the signatures above, the `OnceInit.js` call and the lang keys.
   Update `tests/unit/OnceInit.test.js` to assert the six settings are registered during `init`.
 
-- [ ] **Step 4: Run the tests and see them pass**, then `npm test`, `npm run typecheck`, `npm run eslint`.
+- [x] **Step 4: Run the tests and see them pass**, then `npm test`, `npm run typecheck`, `npm run eslint`.
 
-- [ ] **Step 5: Commit** – message `feat: client write permission settings, needs, grants and approval flow`.
+- [x] **Step 5: Commit** – message `feat: client write permission settings, needs, grants and approval flow`.
 
 ---
 
