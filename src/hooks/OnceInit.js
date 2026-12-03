@@ -1,6 +1,7 @@
 import { bridgeState, reidentifyBridge } from '~/bridge/foundryBridge.js';
 import WiretapSidebarTab from '~/apps/WiretapSidebarTab.js';
 import { registerGateSettings } from '~/settings/gates.js';
+import { registerWritePermissionSettings } from '~/settings/writePermissions.js';
 import { registerBridgeSettings } from '~/settings/bridgeSettings.js';
 import { registerSkillReviewMenu } from '~/settings/skillReviewMenu.js';
 import { registerTerminalSettings } from '~/settings/terminalSettings.js';
@@ -101,6 +102,9 @@ export default function onceInit() {
 
    // The risk gates: one GM-only world setting per entry of the shared GATES registry, all closed by default.
    registerGateSettings();
+
+   // The write permissions: six GM-only world settings (allow, ask or deny) judging changes and deletes per area.
+   registerWritePermissionSettings();
 
    // The bridge settings the sidecar acts on: the GM-only world setting naming the backup folder.
    registerBridgeSettings();

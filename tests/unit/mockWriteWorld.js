@@ -14,6 +14,7 @@ import {
    cloneData,
    convertOperators,
 } from './mockFoundryData.js';
+import { ALLOW_WRITES } from './writePermissionsFixture.js';
 
 /** @type {number} The counter that makes generated document ids unique. */
 let idCounter = 0;
@@ -946,7 +947,7 @@ export function installWriteWorld(fn, options = {}) {
       users: Object.assign([...users.values()], {
          get: (id) => users.get(id),
       }),
-      settings: { get: () => false },
+      settings: { get: (module, key) => ALLOW_WRITES[key] ?? false },
       collections: {
          get: (name) =>
             CONST.WORLD_DOCUMENT_TYPES.includes(name)

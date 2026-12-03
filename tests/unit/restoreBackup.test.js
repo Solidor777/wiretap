@@ -1,9 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BACKUP_INCOMPLETE } from '$shared/backup.js';
 import { GATE_DENIED } from '$shared/protocol.js';
+import { APPROVAL_DENIED } from '$shared/writePermissions.js';
 import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
+
+/**
+ * The approval service every restore reaches through the module singleton; a test fills it with a fake.
+ * @type {{ service: { request?: Function, grants?: object } }}
+ */
+const shared = vi.hoisted(() => ({ service: {} }));
+
+vi.mock('~/bridge/approvals/approvalQueue.js', () => ({ approvalService: shared.service }));
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -35,11 +45,9 @@ beforeEach(() => {
       },
    });
    gates = {
-      allowDelete: true,
-      allowReplace: true,
       allowOwnershipWrites: true,
    };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
 });
 
 afterEach(() => {
@@ -176,6 +184,11 @@ function invocationOf(texts, endPatch = {}, onNext = () => undefined) {
       invocation: {
          requestId: REQUEST_ID,
          pieces: { receive: vi.fn(() => receiver) },
+         signal: new AbortController().signal,
+         hold: {
+            begin: vi.fn(),
+            end: vi.fn(),
+         },
       },
       receiver,
       acks,
@@ -372,6 +385,7 @@ describe('restoreBackup: the stream', () => {
             }, {
                requestId: REQUEST_ID,
                pieces: { receive: () => receiver },
+               signal: new AbortController().signal,
             }));
             expect(error.code).toBe('SCRIPT_TIMEOUT');
             expect(error.message).toBe(
@@ -380,6 +394,59 @@ describe('restoreBackup: the stream', () => {
          }
          expect(receiver.close).toHaveBeenCalledTimes(2);
       });
+
+   it('stops at once with the cancel error when the call is cancelled while the next piece is awaited', async () => {
+      for (const when of [
+         'ack',
+         'wait',
+      ]) {
+         /** @type {AbortController} Cancels the call. */
+         const controller = new AbortController();
+         /** @type {Uint8Array} The one piece the receiver hands out. */
+         const data = encoder.encode(piecesOf([actorLine('MOCKDELETED00001')])[0]);
+         /** @type {boolean} Whether the piece was handed out. */
+         let handed = false;
+         /** @type {object} A fake receiver whose second piece never arrives. */
+         const receiver = {
+            next: vi.fn(() => {
+               if (!handed) {
+                  handed = true;
+                  return Promise.resolve({
+                     seq: 0,
+                     data,
+                     // A cancel right after the piece's last line, before the next piece is awaited.
+                     ack: () => {
+                        if (when === 'ack') {
+                           controller.abort();
+                        }
+                     },
+                  });
+               }
+               if (when === 'wait') {
+                  // A cancel while the next piece is awaited.
+                  queueMicrotask(() => controller.abort());
+               }
+               return new Promise(() => undefined);
+            }),
+            close: vi.fn(),
+         };
+         const error = await failure(() => restoreBackup({
+            header: headerOf(),
+            timeoutMs: 120_000,
+         }, {
+            requestId: REQUEST_ID,
+            pieces: { receive: () => receiver },
+            signal: controller.signal,
+            hold: {
+               begin: vi.fn(),
+               end: vi.fn(),
+            },
+         }));
+         expect(error.code).toBe(APPROVAL_DENIED);
+         expect(error.message).toBe('The call was cancelled after 1 documents; the restore is partly applied.');
+         expect(receiver.close).toHaveBeenCalledTimes(1);
+      }
+   });
 });
 
 describe('restoreBackup: applying lines', () => {
@@ -485,8 +552,8 @@ describe('restoreBackup: applying lines', () => {
       expect(world.calls).toEqual([]);
    });
 
-   it('fails one document denied by a gate with the gate named, and applies the others', async () => {
-      gates.allowReplace = false;
+   it('fails one document denied by a write permission with the setting named, and applies the others', async () => {
+      gates.worldChanges = 'deny';
       addActor('MOCKACTOR0000001');
       const result = await restoreLines([
          actorLine('MOCKACTOR0000001'),
@@ -498,8 +565,59 @@ describe('restoreBackup: applying lines', () => {
       expect(result.rows[0][0]).toBe('Actor.MOCKACTOR0000001');
       expect(result.rows[0][1]).toBe('failed');
       expect(result.rows[0][2]).toContain(GATE_DENIED);
-      expect(result.rows[0][2]).toContain('allowReplace');
+      expect(result.rows[0][2]).toContain('worldChanges');
       expect(Buffer.byteLength(result.rows[0][2])).toBeLessThanOrEqual(160);
+   });
+
+   it('remembers a denial per area and action, so a denied world change does not refuse a map row', async () => {
+      gates.worldChanges = 'ask';
+      gates.mapChanges = 'ask';
+      /** @type {import('vitest').Mock} The fake request: denies world changes, approves everything else. */
+      const request = vi.fn(async (asked) => ({ answer: asked.keys.includes('world.change') ? 'deny' : 'once' }));
+      shared.service.request = request;
+      shared.service.grants = {
+         covers: () => false,
+         coversAll: () => false,
+         grant: () => undefined,
+      };
+      addActor('MOCKACTOR0000001');
+      addActor('MOCKACTOR0000002');
+      world.add('Scene', {
+         _id: 'MOCKSCENE000001',
+         name: 'MOCK_live_scene',
+      });
+      const result = await restoreLines([
+         actorLine('MOCKACTOR0000001'),
+         {
+            uuid: 'Scene.MOCKSCENE000001',
+            documentName: 'Scene',
+            data: {
+               _id: 'MOCKSCENE000001',
+               name: 'MOCK_restored_scene',
+            },
+         },
+         actorLine('MOCKACTOR0000002'),
+      ]);
+      expect(request.mock.calls.map(([asked]) => asked.keys)).toEqual([
+         ['world.change'],
+         ['maps.change'],
+      ]);
+      expect(result.replaced).toBe(1);
+      expect(result.failed).toBe(2);
+      expect(result.rows.map(([uuid, state]) => [uuid, state])).toEqual([
+         [
+            'Actor.MOCKACTOR0000001',
+            'failed',
+         ],
+         [
+            'Actor.MOCKACTOR0000002',
+            'failed',
+         ],
+         [
+            'Scene.MOCKSCENE000001',
+            'replaced',
+         ],
+      ]);
    });
 
    it('fails a re-created document with GATE_DENIED while allowOwnershipWrites is closed, and applies the others',
@@ -523,7 +641,7 @@ describe('restoreBackup: applying lines', () => {
       });
 
    it('a dry run writes nothing and reports the gate denials the real run would meet', async () => {
-      gates.allowReplace = false;
+      gates.worldChanges = 'deny';
       addActor('MOCKACTOR0000001');
       const result = await restoreLines([
          actorLine('MOCKACTOR0000001'),
@@ -541,7 +659,7 @@ describe('restoreBackup: applying lines', () => {
       expect(result.dryRun).toBe(true);
       expect(result.failed).toBe(1);
       expect(result.created).toBe(2);
-      expect(result.rows[0][2]).toContain('allowReplace');
+      expect(result.rows[0][2]).toContain('worldChanges');
       // The planned Folder counts as present, so the actor keeps its folder.
       expect(result.rows.slice(1)).toEqual([
          [

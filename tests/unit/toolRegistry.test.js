@@ -498,7 +498,7 @@ describe('sanitizeAgentDefinition', () => {
       /** @type {object} An agent definition that declares a gate. */
       const definition = script('agent__double', {
          version: '2.0.0',
-         gate: 'allowDelete',
+         gate: 'allowUserWrites',
       });
       /** @type {ReturnType<typeof sanitizeAgentDefinition>} The outcome under test. */
       const outcome = sanitizeAgentDefinition(definition, SHA);
@@ -510,7 +510,7 @@ describe('sanitizeAgentDefinition', () => {
          '2.0.0',
          SHA,
       ]));
-      expect(outcome.tool.gates).toEqual([{ gate: 'allowDelete' }]);
+      expect(outcome.tool.gates).toEqual([{ gate: 'allowUserWrites' }]);
       expect(outcome.tool.requiresUserInteraction).toBe(false);
       expect(outcome.tool.handleArgs).toEqual([]);
       expect(outcome.definition).toEqual(validateScriptDefinition(definition, 'agent').definition);
@@ -614,14 +614,14 @@ describe('sanitizeRegistry: plugin entries', () => {
       const { outcome } = run([entry({
          name: 'my-mod__echo',
          moduleId: 'my-mod',
-         gate: 'allowDelete',
+         gate: 'allowUserWrites',
       })]);
       expect(outcome.tools[0].gates).toEqual([
          {
             gate: 'allowedPluginModules',
             moduleId: 'my-mod',
          },
-         { gate: 'allowDelete' },
+         { gate: 'allowUserWrites' },
       ]);
    });
 
@@ -651,7 +651,7 @@ describe('sanitizeRegistry: plugin entries', () => {
       const second = run([entry({
          name: 'my-mod__echo',
          moduleId: 'my-mod',
-         gate: 'allowDelete',
+         gate: 'allowUserWrites',
       })]).outcome.tools[0];
       expect(second.signature).not.toBe(first.signature);
    });

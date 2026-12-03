@@ -1,10 +1,11 @@
 /**
- * The example module's entry: registers `create_spell` and the `spells` guide skill when Wiretap fires
+ * The example module's entry: registers `create_spell`, `spell_card` and the `spells` guide skill when Wiretap fires
  * `wiretap.registerTools`. Wiretap fires the hook once from its `ready` hook on every client, after its own tools are
  * registered, so a module that loads before or after Wiretap registers the same way. The skill reaches agents as
  * `wiretap-example-spells__spells` once the GM lists this module in `allowedPluginModules`.
  */
 
+import { spellCardHandler, spellCardTool } from './spellCardTool.js';
 import { createSpellHandler, createSpellTool } from './spellTool.js';
 
 /** @type {string} This module's id, as `module.json` declares it. */
@@ -14,7 +15,7 @@ const MODULE_ID = 'wiretap-example-spells';
 const SUPPORTED_API_VERSION = 1;
 
 /**
- * Register the spell tool and the guide skill on a Wiretap API this module supports, and report a version it does not
+ * Register the spell tools and the guide skill on a Wiretap API this module supports, and report a version it does not
  * support or a refused registration on the console (an outside module has no Wiretap logger).
  * @param {{ apiVersion: number, registerTool: Function, registerSkill: Function }} api - The hook's Wiretap API.
  * @returns {Promise<void>} Settles once the skill registration has resolved.
@@ -35,6 +36,15 @@ async function registerSpellToolAndSkill(api) {
    });
    if (!outcome.ok) {
       console.warn(`${MODULE_ID} | Wiretap refused create_spell: ${outcome.reason}`);
+   }
+   /** @type {{ ok: boolean, name?: string, reason?: string }} The spell card registration outcome. */
+   const cardOutcome = api.registerTool({
+      ...spellCardTool,
+      moduleId: MODULE_ID,
+      handler: spellCardHandler,
+   });
+   if (!cardOutcome.ok) {
+      console.warn(`${MODULE_ID} | Wiretap refused spell_card: ${cardOutcome.reason}`);
    }
    /** @type {{ ok: boolean, name?: string, reason?: string }} The skill registration outcome. */
    const skillOutcome = await api.registerSkill({

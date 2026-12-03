@@ -287,7 +287,7 @@ describe('createEndpointRegistry change notifications', () => {
       listener.mockClear();
       registry.setGateState('a', {
          ...closedGateState(),
-         allowDelete: true,
+         allowUserWrites: true,
       });
       expect(listener).toHaveBeenCalledTimes(0);
       registry.setGateState('a', {
@@ -455,9 +455,9 @@ describe('validateIdentify', () => {
       expect(result.error.message).toMatch(/reload/i);
    });
 
-   it('speaks protocol 5 and refuses the previous version 4', () => {
-      expect(PROTOCOL_VERSION).toBe(5);
-      expect(validateIdentify(identify({ protocolVersion: 4 })).error.code).toBe(PROTOCOL_MISMATCH);
+   it('speaks protocol 6 and refuses the previous version 5', () => {
+      expect(PROTOCOL_VERSION).toBe(6);
+      expect(validateIdentify(identify({ protocolVersion: 5 })).error.code).toBe(PROTOCOL_MISMATCH);
    });
 
    it('refuses a wrong protocolVersion', () => {
@@ -692,6 +692,7 @@ describe('createRouter', () => {
       endpoints.forEach(([id, kind]) => add(registry, id, kind));
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId, payload) => {
             sent.push({ socketId, payload });
             return respond(socketId, payload);
@@ -841,7 +842,7 @@ describe('createRouter', () => {
       it('denies an unknown gate name', async () => {
          const { router, sent } = setup([['a', 'agent']]);
          await expect(
-            router.invoke(OP_CALL_TOOL, {}, { requireGate: { gate: 'allowDelete' } }),
+            router.invoke(OP_CALL_TOOL, {}, { requireGate: { gate: 'allowUserWrites' } }),
          ).rejects.toMatchObject({ code: GATE_DENIED });
          expect(sent).toEqual([]);
       });
@@ -882,6 +883,7 @@ describe('createRouter', () => {
       add(registry, 'h', 'human');
       const ids = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (_id, payload) => {
             ids.push(payload.requestId);
             return { ok: true, result: null };
@@ -936,6 +938,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new Error('emit blew up');
          },
@@ -951,6 +954,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw 'plain string';
          },
@@ -965,6 +969,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new EndpointGoneError('socket disconnected');
          },
@@ -1009,6 +1014,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ({ ok: true, result: null }),
          log: (line) => lines.push(line),
          newRequestId: () => 'req-9',
@@ -1046,6 +1052,7 @@ describe('createRouter endpoint health', () => {
       const pings = [];
       const lines = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId) => {
             sent.push(socketId);
             if (silent.has(socketId)) {
@@ -1114,6 +1121,7 @@ describe('createRouter endpoint health', () => {
       add(registry, 'a', 'agent');
       const pings = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new EndpointGoneError('socket disconnected');
          },
@@ -1343,6 +1351,7 @@ describe('createRouter endpoint health', () => {
       add(registry, 'a', 'agent');
       const calls = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new EndpointTimeoutError('operation has timed out');
          },
@@ -1386,6 +1395,7 @@ describe('createRouter tools', () => {
          ]);
       }
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ({ ok: true }),
          ping: async () => undefined,
          log: () => undefined,
@@ -1492,6 +1502,7 @@ describe('endpoint skills', () => {
       const listener = vi.fn();
       registry.subscribe(listener);
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ({ ok: true }),
          ping: async () => undefined,
          log: () => undefined,
@@ -1730,6 +1741,7 @@ describe('router invokeTool', () => {
       });
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId, payload) => {
             sent.push({
                socketId,
@@ -1974,13 +1986,13 @@ describe('router invokeTool', () => {
 
    describe('plugin tools', () => {
       /**
-       * Build the plugin tool of module `my-mod` that declares the `allowDelete` gate.
+       * Build the plugin tool of module `my-mod` that declares the `allowUserWrites` gate.
        * @returns {object} The sanitized tool.
        */
       function plugin() {
          return tool('my-mod__echo', {
             moduleId: 'my-mod',
-            gate: 'allowDelete',
+            gate: 'allowUserWrites',
          });
       }
 
@@ -1989,7 +2001,7 @@ describe('router invokeTool', () => {
          const { router, registry, sent } = setup([['a', 'agent', [listed]]]);
          registry.setGateState('a', {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
          });
          const error = await router.invokeTool('my-mod__echo', {}, { listed }).catch((cause) => cause);
          expect(error.code).toBe(GATE_DENIED);
@@ -2006,7 +2018,7 @@ describe('router invokeTool', () => {
          });
          const error = await router.invokeTool('my-mod__echo', {}, { listed }).catch((cause) => cause);
          expect(error.code).toBe(GATE_DENIED);
-         expect(error.message).toContain('allowDelete');
+         expect(error.message).toContain('allowUserWrites');
          expect(sent).toEqual([]);
       });
 
@@ -2017,7 +2029,7 @@ describe('router invokeTool', () => {
          const error = await router.invokeTool('my-mod__echo', {}, { listed }).catch((cause) => cause);
          expect(error.code).toBe(GATE_DENIED);
          expect(error.message).toContain('allowedPluginModules');
-         expect(error.message).not.toContain('allowDelete');
+         expect(error.message).not.toContain('allowUserWrites');
          expect(sent).toEqual([]);
       });
 
@@ -2026,7 +2038,7 @@ describe('router invokeTool', () => {
          const { router, registry, sent } = setup([['a', 'agent', [listed]]]);
          registry.setGateState('a', {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
             allowedPluginModules: ['my-mod'],
          });
          const outcome = await router.invokeTool('my-mod__echo', {}, { listed });
@@ -2039,7 +2051,7 @@ describe('router invokeTool', () => {
          const { router, registry, sent } = setup([['a', 'agent', [plugin()]]]);
          registry.setGateState('a', {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
             allowedPluginModules: ['my-mod'],
          });
          await expect(router.invokeTool('my-mod__echo', {}, { listed })).rejects.toMatchObject({ code: GATE_DENIED });
@@ -2074,7 +2086,7 @@ describe('router invokeTool', () => {
                   gate: 'allowedPluginModules',
                   moduleId: `m${index}`,
                },
-               { gate: 'allowDelete' },
+               { gate: 'allowUserWrites' },
             ],
          }));
          const { router, registry } = setup([['a', 'agent', [
@@ -2136,6 +2148,7 @@ describe('router reply wait', () => {
       /** @type {number[]} The reply wait of each send, in milliseconds. */
       const waits = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (_socketId, _payload, timeoutMs) => {
             waits.push(timeoutMs);
             if (silent) {
@@ -2257,6 +2270,7 @@ describe('router invoke hooks', () => {
       /** @type {object[]} The `{ socketId, payload, timeoutMs }` of each send. */
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: (socketId, payload, timeoutMs) => {
             order.push('send');
             sent.push({
@@ -2333,7 +2347,7 @@ describe('router invoke hooks', () => {
             'op',
             {},
             {
-               requireGate: { gate: 'allowDelete' },
+               requireGate: { gate: 'allowUserWrites' },
                prepare: () => {
                   prepared++;
                   return {};
@@ -2377,6 +2391,7 @@ describe('router invoke hooks', () => {
          /** @type {number[]} The reply wait of each send, in milliseconds. */
          const waits = [];
          const silent = createRouter(registry, {
+            cancel: () => undefined,
             send: (_socketId, _payload, timeoutMs) => {
                waits.push(timeoutMs);
                return new Promise((_resolve, reject) => {
@@ -2409,7 +2424,7 @@ describe('router invoke hooks', () => {
       add(registry, 'a', 'agent');
       registry.setGateState('a', {
          ...closedGateState(),
-         allowDelete: true,
+         allowUserWrites: true,
       });
       registry.setSettings('a', { backupFolder: 'C:/agent' });
       const snapshot = router.snapshot();
@@ -2417,15 +2432,15 @@ describe('router invoke hooks', () => {
          socketId: 'a',
          gateState: {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
          },
          settings: { backupFolder: 'C:/agent' },
          skillsPushed: false,
       });
       snapshot.settings.backupFolder = 'changed';
-      snapshot.gateState.allowDelete = false;
+      snapshot.gateState.allowUserWrites = false;
       expect(registry.get('a').settings.backupFolder).toBe('C:/agent');
-      expect(registry.get('a').gateState.allowDelete).toBe(true);
+      expect(registry.get('a').gateState.allowUserWrites).toBe(true);
       expect(router.snapshot({ endpoint: 'human' })).toEqual({
          socketId: 'h',
          gateState: closedGateState(),
@@ -2465,6 +2480,7 @@ describe('router dom option', () => {
       /** @type {string[]} The socket id of every send. */
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId) => {
             sent.push(socketId);
             return {
@@ -2508,6 +2524,252 @@ describe('router dom option', () => {
       expect(sent).toEqual([
          'a2',
          'a1',
+      ]);
+   });
+});
+
+describe('router connection key and cancel', () => {
+   /**
+    * Build a router over one human endpoint whose transport records every send, holds the ack until the test answers
+    * it, and records every cancel.
+    * @returns {{ router: ReturnType<typeof createRouter>, sent: object[], cancels: object[], answer: Function }} The
+    * router, its sends, its cancels and a function that answers the held send.
+    */
+   function setup() {
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      /** @type {object[]} The payload of each send. */
+      const sent = [];
+      /** @type {object[]} The `{ socketId, requestId }` of each cancel. */
+      const cancels = [];
+      /**
+       * Answers the latest held send with the ack it is given.
+       * @type {Function}
+       */
+      let answer = () => undefined;
+      const router = createRouter(registry, {
+         send: (_socketId, payload) => {
+            sent.push(payload);
+            return new Promise((resolve) => {
+               answer = resolve;
+            });
+         },
+         cancel: (socketId, requestId) => {
+            cancels.push({
+               socketId,
+               requestId,
+            });
+         },
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-7',
+      });
+      return {
+         router,
+         sent,
+         cancels,
+         answer: (ack) => answer(ack),
+      };
+   }
+
+   it('sends the connection key with the invoke, and none when the call has none', async () => {
+      const { router, sent, answer } = setup();
+      const withKey = router.invoke('op', {}, { connection: 'abcdefghijklmnopqrstuv' });
+      answer({ ok: true, result: 1 });
+      await withKey;
+      const without = router.invoke('op', {});
+      answer({ ok: true, result: 2 });
+      await without;
+      expect(sent[0].connection).toBe('abcdefghijklmnopqrstuv');
+      expect('connection' in sent[1]).toBe(false);
+   });
+
+   it('sends the connection key of a registry tool call', async () => {
+      const listed = sanitizeRegistry(
+         registryPayload([script('echo', { inputSchema: { type: 'object' } })]),
+         () => undefined,
+      ).tools[0];
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      registry.setTools('h', [listed]);
+      /** @type {object[]} The payload of each send. */
+      const sent = [];
+      const router = createRouter(registry, {
+         send: async (_socketId, payload) => {
+            sent.push(payload);
+            return {
+               ok: true,
+               result: 'ran',
+            };
+         },
+         cancel: () => undefined,
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-8',
+      });
+      await router.invokeTool('echo', {}, {
+         listed,
+         connection: 'abcdefghijklmnopqrstuv',
+      });
+      expect(sent[0].connection).toBe('abcdefghijklmnopqrstuv');
+   });
+
+   it('emits bridge:cancel once when the MCP request is cancelled before the ack', async () => {
+      const { router, cancels, answer } = setup();
+      const controller = new AbortController();
+      const pending = router.invoke('op', {}, { signal: controller.signal }).catch((error) => error);
+      controller.abort();
+      controller.abort();
+      expect(cancels).toEqual([{ socketId: 'h', requestId: 'req-7' }]);
+      answer({ ok: true, result: 'late' });
+      await pending;
+      controller.abort();
+      expect(cancels).toHaveLength(1);
+   });
+
+   it('sends nothing, prepares nothing and emits no cancel when the signal is already aborted', async () => {
+      const { router, sent, cancels } = setup();
+      /** @type {string[]} The requestIds `prepare` was called with. */
+      const prepared = [];
+      const error = await router
+         .invoke('op', {}, {
+            signal: AbortSignal.abort(),
+            prepare: (_endpoint, requestId) => {
+               prepared.push(requestId);
+               return {};
+            },
+         })
+         .catch((cause) => cause);
+      expect(error).toBeInstanceOf(BridgeError);
+      expect(error.code).toBe('OP_FAILED');
+      expect(error.message).toContain('cancelled');
+      expect(sent).toEqual([]);
+      expect(prepared).toEqual([]);
+      expect(cancels).toEqual([]);
+   });
+
+   it('emits bridge:cancel once when the reply wait runs out', async () => {
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      /** @type {object[]} The `{ socketId, requestId }` of each cancel. */
+      const cancels = [];
+      const router = createRouter(registry, {
+         send: async () => {
+            throw new EndpointTimeoutError('operation has timed out');
+         },
+         cancel: (socketId, requestId) => {
+            cancels.push({
+               socketId,
+               requestId,
+            });
+         },
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-9',
+      });
+      const error = await router.invoke('op', {}).catch((cause) => cause);
+      expect(error.code).toBe('ENDPOINT_TIMEOUT');
+      expect(cancels).toEqual([{ socketId: 'h', requestId: 'req-9' }]);
+   });
+
+   it('emits no cancel when the call settles before the signal aborts', async () => {
+      const { router, cancels, answer } = setup();
+      const controller = new AbortController();
+      const pending = router.invoke('op', {}, { signal: controller.signal });
+      answer({ ok: true, result: 'done' });
+      await pending;
+      controller.abort();
+      expect(cancels).toEqual([]);
+   });
+});
+
+describe('router images of an ack', () => {
+   /**
+    * Build a router over one human endpoint that answers every send with the given ack.
+    * @param {object} ack - What the endpoint's client sends back for every call.
+    * @returns {ReturnType<typeof createRouter>} A router wired to a fake transport and a registry of that endpoint.
+    */
+   function routerAnswering(ack) {
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      return createRouter(registry, {
+         cancel: () => undefined,
+         send: async () => ack,
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-9',
+      });
+   }
+
+   it('keeps the acked images with invokeWithImages and answers none when the ack has none', async () => {
+      /** @type {{ data: string, mimeType: string }[]} The images of the ack. */
+      const images = [
+         {
+            data: 'AAAA',
+            mimeType: 'image/png',
+         },
+      ];
+      expect(await routerAnswering({
+         ok: true,
+         result: 'r',
+         images,
+      }).invokeWithImages('op', {})).toEqual({
+         result: 'r',
+         images,
+      });
+      expect(await routerAnswering({
+         ok: true,
+         result: 'r',
+      }).invokeWithImages('op', {})).toEqual({
+         result: 'r',
+         images: [],
+      });
+   });
+
+   it('refuses a malformed images ack as OP_FAILED on every route', async () => {
+      /** @type {object} The ack with an images field that is not an array. */
+      const ack = {
+         ok: true,
+         result: 'r',
+         images: 'x',
+      };
+      await expect(routerAnswering(ack).invokeWithImages('op', {})).rejects.toMatchObject({
+         code: 'OP_FAILED',
+         message: 'The client acked malformed images.',
+      });
+      await expect(routerAnswering(ack).invoke('op', {})).rejects.toMatchObject({ code: 'OP_FAILED' });
+   });
+
+   it('returns the images of a registry tool call with its result', async () => {
+      const listed = sanitizeRegistry(
+         registryPayload([script('echo', { inputSchema: { type: 'object' } })]),
+         () => undefined,
+      ).tools[0];
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      registry.setTools('h', [listed]);
+      const router = createRouter(registry, {
+         cancel: () => undefined,
+         send: async () => ({
+            ok: true,
+            result: 'ran',
+            images: [
+               {
+                  data: 'AAAA',
+                  mimeType: 'image/png',
+               },
+            ],
+         }),
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-9',
+      });
+      const outcome = await router.invokeTool('echo', {}, { listed });
+      expect(outcome.images).toEqual([
+         {
+            data: 'AAAA',
+            mimeType: 'image/png',
+         },
       ]);
    });
 });

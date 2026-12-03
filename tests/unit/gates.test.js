@@ -21,17 +21,14 @@ const BOOLEAN_GATES = [
    'allowSettingWrites',
    'allowFileUpload',
    'allowOwnershipWrites',
-   'allowCompendiumWrites',
    'allowModuleConfigWrites',
-   'allowDelete',
-   'allowReplace',
    'allowBackupAnyFolder',
    'allowAgentScripts',
    'allowPackDeletion',
 ];
 
 describe('GATES registry', () => {
-   it('holds exactly the twelve boolean gates and the plugin module list', () => {
+   it('holds exactly the nine boolean gates and the plugin module list', () => {
       expect(Object.keys(GATES).sort()).toEqual([...BOOLEAN_GATES, 'allowedPluginModules'].sort());
    });
 
@@ -60,10 +57,11 @@ describe('GATES registry', () => {
       expect(Object.isFrozen(GATES.allowedPluginModules.default)).toBe(true);
    });
 
-   it('has a gate for delete and replace and none for undo', () => {
-      expect(GATES).toHaveProperty('allowDelete');
-      expect(GATES).toHaveProperty('allowReplace');
-      expect(GATES).not.toHaveProperty('allowUndo');
+   it('has no delete, replace, compendium or undo gate', () => {
+      for (const name of ['allowDelete', 'allowReplace', 'allowCompendiumWrites', 'allowUndo']) {
+         expect(Object.hasOwn(GATES, name)).toBe(false);
+      }
+      expect(Object.values(GATES).filter((gate) => gate.type === 'boolean')).toHaveLength(9);
    });
 
    it('defines allowPackDeletion as a boolean gate that is closed by default', () => {
@@ -85,10 +83,7 @@ describe('closedGateState', () => {
          allowSettingWrites: false,
          allowFileUpload: false,
          allowOwnershipWrites: false,
-         allowCompendiumWrites: false,
          allowModuleConfigWrites: false,
-         allowDelete: false,
-         allowReplace: false,
          allowBackupAnyFolder: false,
          allowAgentScripts: false,
          allowPackDeletion: false,
@@ -223,7 +218,7 @@ describe('sanitizeGateState', () => {
    });
 
    it('drops unknown keys and returns only the registry keys', () => {
-      const result = sanitizeGateState({ allowMacroExecution: true, allowDelete: true, extra: { a: 1 } });
+      const result = sanitizeGateState({ allowMacroExecution: true, allowUserWrites: true, extra: { a: 1 } });
       expect(Object.keys(result).sort()).toEqual(Object.keys(GATES).sort());
    });
 

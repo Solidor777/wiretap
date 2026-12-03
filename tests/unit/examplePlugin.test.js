@@ -5,6 +5,9 @@ import { compileSchema } from '../../shared/schemaValidate.js';
 import { definitionBytes, validateScriptDefinition } from '../../shared/scripts.js';
 import { inspectSkill, validateSkillEntry } from '../../shared/skills.js';
 import { createSpellHandler, createSpellTool, mapSpell } from '../../examples/spell-text-plugin/spellTool.js';
+import { spellCardHandler, spellCardTool } from '../../examples/spell-text-plugin/spellCardTool.js';
+import { ImageResult } from '../../src/bridge/scripts/imageResult.js';
+import { shape } from '../../src/bridge/scripts/shape.js';
 
 /**
  * @type {Record<string, unknown>} The example tool as Wiretap registers it: full name, module id and default result.
@@ -19,6 +22,7 @@ const full = {
 describe('the example spell-text plugin', () => {
    afterEach(() => {
       delete globalThis.Hooks;
+      delete globalThis.fromUuid;
       vi.resetModules();
       vi.restoreAllMocks();
    });
@@ -124,6 +128,10 @@ describe('the example spell-text plugin', () => {
       // `vi.resetModules` gives each test a fresh module graph, so the handler is compared with the one `index.js` saw.
       /** @type {typeof import('../../examples/spell-text-plugin/spellTool.js')} The tool module `index.js` imported. */
       const loaded = await import('../../examples/spell-text-plugin/spellTool.js');
+      /**
+       * @type {typeof import('../../examples/spell-text-plugin/spellCardTool.js')} The card module `index.js` imported.
+       */
+      const loadedCard = await import('../../examples/spell-text-plugin/spellCardTool.js');
       expect(globalThis.Hooks.once).toHaveBeenCalledTimes(1);
       expect(globalThis.Hooks.once.mock.calls[0][0]).toBe('wiretap.registerTools');
       /** @type {Function} The registered hook callback. */
@@ -143,7 +151,7 @@ describe('the example spell-text plugin', () => {
          registerTool,
          registerSkill,
       });
-      expect(registerTool).toHaveBeenCalledTimes(1);
+      expect(registerTool).toHaveBeenCalledTimes(2);
       expect(registerSkill).toHaveBeenCalledTimes(1);
       expect(registerSkill.mock.calls[0][0]).toEqual({
          moduleId: 'wiretap-example-spells',
@@ -154,6 +162,12 @@ describe('the example spell-text plugin', () => {
          moduleId: 'wiretap-example-spells',
          name: 'create_spell',
          handler: loaded.createSpellHandler,
+      });
+      expect(registerTool.mock.calls[1][0]).toMatchObject({
+         moduleId: 'wiretap-example-spells',
+         name: 'spell_card',
+         requires: 'dom',
+         handler: loadedCard.spellCardHandler,
       });
       /** @type {import('vitest').Mock} The registration call of an unknown API version. */
       const laterRegisterTool = vi.fn(() => ({ ok: true }));
@@ -186,8 +200,10 @@ describe('the example spell-text plugin', () => {
             name: 'wiretap-example-spells__spells',
          }),
       });
-      expect(console.warn).toHaveBeenCalledTimes(1);
-      expect(console.warn.mock.calls[0][0]).toContain('MOCK reason');
+      // The refusing stub refuses both tools, one warning each.
+      expect(console.warn).toHaveBeenCalledTimes(2);
+      expect(console.warn.mock.calls[0][0]).toContain('create_spell: MOCK reason');
+      expect(console.warn.mock.calls[1][0]).toContain('spell_card: MOCK reason');
    });
 
    it('warns when Wiretap refuses the skill', async () => {
@@ -213,6 +229,75 @@ describe('the example spell-text plugin', () => {
          );
       });
       expect(console.warn).toHaveBeenCalledTimes(1);
+   });
+
+   it('registers a spell card tool that returns one PNG image beside its text', async () => {
+      /** @type {{ ok: boolean }} The spell card definition as the plugin route validates it. */
+      const validated = validateScriptDefinition(
+         {
+            ...spellCardTool,
+            name: 'wiretap-example-spells__spell_card',
+            moduleId: 'wiretap-example-spells',
+            result: { budgetBytes: 2000 },
+         },
+         'plugin',
+      );
+      expect(validated.ok).toBe(true);
+      expect(validated.warnings).toEqual([]);
+      /** @type {ReturnType<typeof compileSchema>} The compile outcome of the card's schema. */
+      const compiled = compileSchema(spellCardTool.inputSchema, { source: 'plugin' });
+      expect(compiled.warnings).toEqual([]);
+      expect(
+         definitionBytes('wiretap-example-spells__spell_card', spellCardTool.description, compiled.listed),
+      ).toBeLessThanOrEqual(800);
+      expect(spellCardTool.description.length).toBeLessThanOrEqual(160);
+      expect(spellCardTool.requires).toBe('dom');
+      expect(spellCardTool.mutates).toBe(false);
+      /** @type {import('vitest').Mock} The canvas context stub that records its calls. */
+      const pen = { fillRect: vi.fn(), fillText: vi.fn() };
+      /** @type {Record<string, unknown>} The canvas stub. */
+      const canvas = {
+         getContext: vi.fn(() => pen),
+         toDataURL: vi.fn(() => 'data:image/png;base64,iVBORw0KGgoAAAA'),
+      };
+      /** @type {import('vitest').Mock} The document stub that makes the canvas. */
+      const createElement = vi.fn(() => canvas);
+      globalThis.fromUuid = vi.fn(async () => ({
+         name: 'MOCK Spark',
+         system: { description: { value: '<p>MOCK text.</p>' } },
+      }));
+      /** @type {unknown} The handler's answer. */
+      const answer = await spellCardHandler(
+         { uuid: 'Item.MOCKITEM00000001' },
+         {
+            shape,
+            dom: { document: { createElement } },
+         },
+      );
+      expect(createElement).toHaveBeenCalledWith('canvas');
+      expect(canvas.width).toBe(512);
+      expect(canvas.height).toBe(256);
+      expect(canvas.toDataURL).toHaveBeenCalledWith('image/png');
+      expect(pen.fillText).toHaveBeenCalledWith('MOCK Spark', 16, 40);
+      expect(pen.fillText).toHaveBeenCalledWith('MOCK text.', 16, 80);
+      expect(answer).toBeInstanceOf(ImageResult);
+      expect(answer.result).toEqual({
+         uuid: 'Item.MOCKITEM00000001',
+         name: 'MOCK Spark',
+      });
+      expect(answer.images).toEqual([
+         {
+            data: 'iVBORw0KGgoAAAA',
+            mimeType: 'image/png',
+         },
+      ]);
+   });
+
+   it('refuses a spell card for a UUID no document has', async () => {
+      globalThis.fromUuid = vi.fn(async () => null);
+      await expect(
+         spellCardHandler({ uuid: 'Item.MISSING' }, { shape, dom: { document: {} } }),
+      ).rejects.toThrow('No document has the UUID');
    });
 
    it('ships a skill Wiretap accepts', () => {

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GATE_DENIED } from '$shared/protocol.js';
 import { createDocuments, deleteDocuments, updateDocuments } from '~/bridge/scripts/writes.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -36,11 +37,8 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   gates = {};
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',

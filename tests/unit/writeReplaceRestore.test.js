@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GATE_DENIED } from '$shared/protocol.js';
 import { prepareReplace, replaceDocument, runReplace } from '~/bridge/scripts/writeReplace.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -14,11 +15,8 @@ let actor;
 
 beforeEach(() => {
    world = installWriteWorld(vi.fn, { userId: 'MOCKGM0000000001' });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   gates = {};
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',
@@ -282,18 +280,18 @@ describe('prepareReplace: restore mode', () => {
       expect(actor.update.mock.calls[0][0].items[0].ownership).toEqual({ default: 2 });
    });
 
-   it('restore mode still needs allowReplace, and allowDelete when it removes an embedded document added since',
+   it('restore mode still needs worldChanges, and worldDeletes when it removes an embedded document added since',
       async () => {
-         gates.allowReplace = false;
+         gates.worldChanges = 'deny';
          const replace = await failure(() => prepareReplace({
             uuid: actor.uuid,
             data: backedUp(),
             restore: true,
          }));
          expect(replace.code).toBe(GATE_DENIED);
-         expect(replace.message).toContain('allowReplace');
-         gates.allowReplace = true;
-         gates.allowDelete = false;
+         expect(replace.message).toContain('worldChanges');
+         gates.worldChanges = 'allow';
+         gates.worldDeletes = 'deny';
          world.addChild(actor, 'Item', {
             _id: 'MOCKITEM00000009',
             name: 'MOCK_added_since',
@@ -304,7 +302,7 @@ describe('prepareReplace: restore mode', () => {
             restore: true,
          }));
          expect(remove.code).toBe(GATE_DENIED);
-         expect(remove.message).toContain('allowDelete');
+         expect(remove.message).toContain('worldDeletes');
          expect(actor.update).not.toHaveBeenCalled();
       });
 });

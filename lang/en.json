@@ -45,6 +45,37 @@
             "Name": "Backup folder",
             "Hint": "Absolute path of the folder the sidecar writes document backups to. Empty uses .wiretap/backups in the module folder."
          },
+         "WritePermissions": {
+            "WorldChanges": {
+               "Name": "World changes",
+               "Hint": "Agent tools that update or replace documents outside scenes and compendium packs (actors, items, journals, and the rest). Ask opens an approval window for the GM."
+            },
+            "WorldDeletes": {
+               "Name": "World deletes",
+               "Hint": "Agent tools that delete such documents, or remove their embedded documents in an update or replace. Deleting cannot be undone. Ask opens an approval window for the GM."
+            },
+            "MapChanges": {
+               "Name": "Map changes",
+               "Hint": "Agent tools that update or replace scenes and everything in a scene (walls, lights, sounds, tiles, drawings, regions, notes, templates, tokens). Ask opens an approval window for the GM."
+            },
+            "MapDeletes": {
+               "Name": "Map deletes",
+               "Hint": "Agent tools that delete scenes and everything in a scene (walls, lights, sounds, tiles, drawings, regions, notes, templates, tokens), or remove their embedded documents in an update or replace. Deleting cannot be undone. Ask opens an approval window for the GM."
+            },
+            "CompendiumChanges": {
+               "Name": "Compendium changes",
+               "Hint": "Agent tools that update or replace documents inside compendium packs, a scene stored in a pack included. Ask opens an approval window for the GM."
+            },
+            "CompendiumDeletes": {
+               "Name": "Compendium deletes",
+               "Hint": "Agent tools that delete documents inside compendium packs, a scene stored in a pack included, or remove their embedded documents in an update or replace. Deleting cannot be undone. Ask opens an approval window for the GM."
+            },
+            "Choices": {
+               "Allow": "Always allow",
+               "Ask": "Ask",
+               "Deny": "Always deny"
+            }
+         },
          "Gates": {
             "AllowMacroExecution": {
                "Name": "Risk gate: run macros",
@@ -66,21 +97,9 @@
                "Name": "Risk gate: write ownership",
                "Hint": "Lets agents change the ownership of documents."
             },
-            "AllowCompendiumWrites": {
-               "Name": "Risk gate: write compendiums",
-               "Hint": "Lets agents write compendium packs and the documents inside them."
-            },
             "AllowModuleConfigWrites": {
                "Name": "Risk gate: write module configuration",
                "Hint": "Lets agents write the module configuration, which enables and disables modules."
-            },
-            "AllowDelete": {
-               "Name": "Risk gate: delete documents",
-               "Hint": "Lets agents delete documents, with their embedded documents, through delete_documents and the deletes of a batch. It is also needed to remove embedded documents any other way: an update that removes an embedded collection or document, and a replace_document whose data leaves out embedded documents that exist (that replace also needs the replace gate). A deletion cannot be undone. Previews (dry runs) work without this gate."
-            },
-            "AllowReplace": {
-               "Name": "Risk gate: replace documents",
-               "Hint": "Lets agents replace whole documents through replace_document, and replace an embedded collection in an update. Fields the new data leaves out reset to their defaults. Embedded documents it leaves out are deleted, which also needs the delete gate. Previews (dry runs) work without this gate."
             },
             "AllowPackDeletion": {
                "Name": "Risk gate: delete compendium packs",
@@ -121,6 +140,26 @@
          },
          "Notice": "Wiretap: {count} add-on skills can run commands on this computer and wait for your choice. Click this notice to review them.",
          "NoticeOne": "Wiretap: 1 add-on skill can run commands on this computer and waits for your choice. Click this notice to review it."
+      },
+      "WriteApproval": {
+         "Title": "Agent write approval",
+         "Reason": "Reason from the agent",
+         "NoReason": "The agent gave no reason.",
+         "Areas": {
+            "World": "World",
+            "Maps": "Maps",
+            "Compendiums": "Compendiums"
+         },
+         "Actions": {
+            "Change": "Change",
+            "Delete": "Delete"
+         },
+         "More": "and {count} more",
+         "In": "In: {names}",
+         "ApproveOnce": "Approve this request",
+         "ApproveTurn": "Approve for this turn (5 minutes)",
+         "Deny": "Deny",
+         "TurnHint": "Covers this agent connection only, for every area listed here."
       }
    }
 }

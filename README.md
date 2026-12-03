@@ -223,25 +223,27 @@ method `405`.
   code, and it returns `{uuid, changed}` per document (`changed` is empty when Foundry applied nothing).
   `delete_documents` takes `uuids` (one or more) and `dryRun`; a dry run returns `{dryRun, rows: [uuid, name, type][],
   total, cut?}` including embedded cascades within 8,000 bytes, and a compendium pack itself cannot be deleted with it
-  (`delete_pack` does that). Deletion is irreversible and needs the `allowDelete` gate (closed by default); put `"ask":
-  ["mcp__wiretap__delete_documents"]` in the Claude Code permissions to confirm each call as well. Every call is guarded
-  as a whole before the first write: a User write needs `allowUserWrites` (password fields are refused whatever the
-  gate, and the signed-in user and the last game master cannot be deleted), a Setting write needs `allowSettingWrites`
-  and never a `wiretap.*` key (a by-id write is judged by the key of the existing document), the module configuration
-  setting also needs `allowModuleConfigWrites`, a base64 data URI needs `allowFileUpload`, an `ownership` field or path
-  needs `allowOwnershipWrites`, macro code needs `allowMacroExecution` (a Macro `command`, a Macro `type` changed to
-  `script`, an Adventure's stored `macros`, or a region behavior of type `executeScript` in a region, a scene or an
-  Adventure; re-stating the `script` type of a Macro that is already a script, or the `executeScript` type of a behavior
-  already of that type, needs no gate, but any write that carries a Macro's `command` or an `executeScript` behavior's
-  `system.source` needs it even when the value is unchanged, and a `dryRun` needs it too), a pack or a document inside
-  one needs `allowCompendiumWrites`, deleting documents needs `allowDelete` (so does any update or replace that removes
-  embedded documents, such as a `replace_document` whose data leaves them out or an update with `op` `replace` or
-  `delete` on an embedded field) and replacing a document needs `allowReplace` (a `dryRun` preview needs neither, and a
-  replace preview reports `dropped`). `keepId` is refused when the `_id` exists. Foundry validates the input without
-  writing (`DataModelValidationError.getAllFailures()`); a failure returns `VALIDATION_FAILED` with at most 10 failures
-  and their true count in 512 bytes, and nothing is written. `dryRun` validates and returns the would-be result and
-  calls no create, update or delete API. A write is not atomic across documents once Foundry starts it; a hook that
-  cancels part of a call reports `WRITE_NOT_APPLIED`.
+  (`delete_pack` does that). Deletion is irreversible and is judged by the [write permissions](#write-permissions) (Ask
+  by default); put `"ask": ["mcp__wiretap__delete_documents"]` in the Claude Code permissions to confirm each call as
+  well. Every call is guarded as a whole before the first write: a User write needs `allowUserWrites` (password fields
+  are refused whatever the gate, and the signed-in user and the last game master cannot be deleted), a Setting write
+  needs `allowSettingWrites` and never a `wiretap.*` key (a by-id write is judged by the key of the existing document),
+  the module configuration setting also needs `allowModuleConfigWrites`, a base64 data URI needs `allowFileUpload`, an
+  `ownership` field or path needs `allowOwnershipWrites`, macro code needs `allowMacroExecution` (a Macro `command`, a
+  Macro `type` changed to `script`, an Adventure's stored `macros`, or a region behavior of type `executeScript` in a
+  region, a scene or an Adventure; re-stating the `script` type of a Macro that is already a script, or the
+  `executeScript` type of a behavior already of that type, needs no gate, but any write that carries a Macro's `command`
+  or an `executeScript` behavior's `system.source` needs it even when the value is unchanged, and a `dryRun` needs it
+  too), and changing, replacing or deleting documents (an update or replace that removes embedded documents counts as
+  both, such as a `replace_document` whose data leaves them out or an update with `op` `replace` or `delete` on an
+  embedded field) is judged by the [write permissions](#write-permissions) (a `dryRun` preview is never asked or
+  refused, and a replace preview reports `dropped`). `update_documents`, `delete_documents`, `replace_document` and
+  `batch` take an optional `reason` of at most 500 characters, shown to the GM in the approval window. `keepId` is
+  refused when the `_id` exists. Foundry validates the input without writing
+  (`DataModelValidationError.getAllFailures()`); a failure returns `VALIDATION_FAILED` with at most 10 failures and
+  their true count in 512 bytes, and nothing is written. `dryRun` validates and returns the would-be result and calls no
+  create, update or delete API. A write is not atomic across documents once Foundry starts it; a hook that cancels part
+  of a call reports `WRITE_NOT_APPLIED`.
 - **Replacing, batching, `actAs`, idempotency and handle inputs.** An argument a tool does not declare (for example a
   misspelled `dryrun`) is refused with `ARGS_INVALID` instead of being ignored. `replace_document` takes `uuid` and
   `data` (one JSON object text, the shape of a full read) plus `dryRun`, `actAs` and `paths`. It follows Foundry's JSON
@@ -309,11 +311,11 @@ method `405`.
   **Deletion is irreversible**: Foundry's `deleteCompendium` asks the Foundry server, which removes the pack's files
   itself; Wiretap removes no file. Only world packs can be created or deleted (`delete_pack` refuses a system or module
   pack with `ARGS_INVALID`); an unknown id is `PACK_NOT_FOUND`; a locked pack is refused with `PACK_LOCKED`, and the GM
-  unlocks it in Foundry (Wiretap never changes a lock). A real `create_pack` needs `allowCompendiumWrites` and a real
-  `delete_pack` needs `allowPackDeletion`; each checks its gate first, so a closed gate reveals nothing about the
-  world's packs, and a dry run needs no gate. Wiretap makes each of these refusals before Foundry is called, so it shows
-  no error on the GM screen. Both results are at most 256 bytes (a long label is cut). **Asking the human before
-  `delete_pack`.** Measured here (integration and e2e tests): the sidecar lists `delete_pack` with
+  unlocks it in Foundry (Wiretap never changes a lock). A real `delete_pack` needs `allowPackDeletion`, which it checks
+  first, so a closed gate reveals nothing about the world's packs, and a dry run needs no gate; `create_pack` needs no
+  gate (creating never asks). Wiretap makes each of these refusals before Foundry is called, so it shows no error on the
+  GM screen. Both results are at most 256 bytes (a long label is cut). **Asking the human before `delete_pack`.**
+  Measured here (integration and e2e tests): the sidecar lists `delete_pack` with
   `_meta["anthropic/requiresUserInteraction"]: true` whatever the GM client's definition says. Documented by Claude
   Code, not tested in this project: Claude Code shows the permission prompt of such a tool on every call, even in the
   `acceptEdits`, `auto` and `bypassPermissions` modes, and an allow rule that matches the tool does not skip it ([Claude
@@ -372,17 +374,18 @@ password, no secret-named keys in flags); a restore copies the live value of eac
 
 **Restoring.** A restore is refused for a backup of another world. It is **not atomic**: documents are applied one by
 one in file order, and each runs Foundry's hooks and the game system's side effects, which are not reverted; a restore
-stopped by its time limit or a disconnect is partly applied. Each document goes through the write gates exactly as the
-write tools would: a document that still exists is replaced (`allowReplace`; `allowOwnershipWrites` when its
-ownership differs; `allowDelete` when embedded documents were added since, because they are removed), and a deleted one
-is created again with its id (`allowOwnershipWrites`, as for `create_documents` with that ownership). A replaced
-document gets back its own ownership and that of its first-level embedded documents; deeper embedded documents (for
-example the Items in a token's ActorDelta) come back with default ownership. A compendium
-target needs `allowCompendiumWrites` and an unlocked pack. A document that fails (a closed gate, a pack or type that no
-longer exists, invalid data) is reported in its row and does not stop the others. `dryRun` runs every check with the
-gates of a real run and writes nothing. The result counts `replaced`, `created`, `skipped`, `failed` and `secretLost`,
-shows up to 20 rows (failures first) and lists `differences` when the Foundry or system version differs from the
-backup's.
+stopped by its time limit or a disconnect is partly applied. Each document goes through the write guard exactly as the
+write tools would: a document that still exists is replaced (a change of its area, and also a delete when embedded
+documents were added since, because they are removed; `allowOwnershipWrites` when its ownership differs), and a deleted
+one is created again with its id (`allowOwnershipWrites`, as for `create_documents` with that ownership).
+`restore_backup` takes an optional `reason` for the approval window. A replaced document gets back its own ownership and
+that of its first-level embedded documents; deeper embedded documents (for example the Items in a token's ActorDelta)
+come back with default ownership. A compendium target needs an unlocked pack. A document that fails (a closed gate, a
+permission set to Always deny, a denied approval, a pack or type that no longer exists, invalid data) is reported in its
+row and does not stop the others. `dryRun` runs every check with the gates and the Always deny permissions of a real
+run, never asks the GM, and writes nothing. The result counts `replaced`, `created`, `skipped`, `failed` and
+`secretLost`, shows up to 20 rows (failures first) and lists `differences` when the Foundry or system version differs
+from the backup's.
 
 **Recycle bin only.** Wiretap never deletes a file permanently: `delete_backup`, and a partial file left by a failed
 backup, go through the recycle bin (the `trash` package). If the recycle bin refuses, the file stays. `delete_backup`
@@ -504,7 +507,9 @@ take a saved tool's name.
 `mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`,
 `mcp__wiretap__delete_backup`, `mcp__wiretap__save_script`, `mcp__wiretap__disable_script`,
 `mcp__wiretap__read_handle`, `mcp__wiretap__read_skill`) and how to use them,
-including when to make or offer a backup. Wiretap delivers it to agents itself, the same way as the guide skills of
+including when to make or offer a backup. Its `skills/wiretap/reference.md` holds the details that do not fit the main
+file (what deleting a pack and a restore's dry run do, and the ownership a restore gives nested embedded documents);
+the main file points to it. Wiretap delivers both files to agents itself, the same way as the guide skills of
 add-on modules (see [Guide skills](#guide-skills)):
 
 - **A `claude` that Wiretap's terminal launches** gets the skill as a file. When Wiretap wires its MCP config into the
@@ -600,9 +605,9 @@ starts with `agent__` (a module whose id is `agent`) is refused: that prefix is 
 | `inputSchema` | yes | A JSON Schema object of the supported subset (below) |
 | `handler` | yes | `(args, ctx) => result`, sync or async; `args` are the validated arguments |
 | `mutates` | yes | `true` or `false`: whether a call can change the world; listed as `readOnlyHint`, never defaulted |
-| `requires` | yes | `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge routing](#bridge-routing-and-identify-protocol-v5)) |
+| `requires` | yes | `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge routing](#bridge-routing-and-identify-protocol-v6)) |
 | `result` | no | `{ budgetBytes }`: the most bytes returned inline; default `{ budgetBytes: 2000 }`, at most 16,000 applied |
-| `gate` | no | A risk gate every call also needs, for example `allowDelete`; any gate of [Settings and risk gates](#settings-and-risk-gates) except `allowedPluginModules` |
+| `gate` | no | A risk gate every call also needs, for example `allowUserWrites`; any gate of [Settings and risk gates](#settings-and-risk-gates) except `allowedPluginModules` |
 | `handleArgs` | no | Names of text arguments (or lists of texts) that may be given as `handle:<id>` of a stored result; more than 4 draws a warning |
 | `strictNested` | no | Only `true`: nested objects also refuse undeclared keys |
 | `requiresUserInteraction` | no | Only `true`: Claude Code asks the human before every call |
@@ -705,13 +710,20 @@ size: register the tools your users need, and keep each one small.
 can register tools under any active module's id. `allowedPluginModules` controls what the agent sees; it is not a wall
 between modules. A module listed there runs arbitrary code with GM authority, like a macro.
 
+**Images from plugin tools.** A handler can send pictures beside its result: return
+`ctx.shape.images(result, [{ data, mimeType: 'image/png' }])`. Only PNG is accepted, as plain base64 (no `data:` prefix)
+of at most 1,000,000 characters per image; the result and its images together must fit 900,000 bytes, or the call fails
+with `IMAGE_LIMIT`. The sidecar passes each image to the agent as an image item beside the result text, and it logs a
+warning for more than one image in a result (best practice is one) or a side over 1,280 pixels. The result text still goes through the usual
+result budget.
+
 **Example.** `examples/spell-text-plugin/` (not shipped with Wiretap) is a complete module: it registers
 `wiretap-example-spells__create_spell` (listed as `mcp__wiretap__wiretap-example-spells__create_spell`), which maps
-parsed spell text to Item data through one field table, previews the create with `dryRun` and then creates the Item, and
-it registers its guide skill `skills/wiretap-example-spells/SKILL.md` as `wiretap-example-spells__spells` with
-`registerSkill`. To try it, copy the folder into Foundry's
-`Data/modules/` as `wiretap-example-spells`, enable it in the world and add `wiretap-example-spells` to
-`allowedPluginModules`.
+parsed spell text to Item data through one field table, previews the create with `dryRun` and then creates the Item; it
+registers `wiretap-example-spells__spell_card`, which returns a spell Item as a card image (an image result); and it
+registers its guide skill `skills/wiretap-example-spells/SKILL.md` as `wiretap-example-spells__spells` with
+`registerSkill`. To try it, copy the folder into Foundry's `Data/modules/` as `wiretap-example-spells`, enable it in the
+world and add `wiretap-example-spells` to `allowedPluginModules`.
 
 ### Guide skills
 
@@ -892,7 +904,7 @@ origins, plus `http://localhost:30001` and `http://127.0.0.1:30001`, the Vite de
 
 The list is not configurable yet; a Foundry served from another port or host needs the constant edited.
 
-## Bridge routing and identify (protocol v5)
+## Bridge routing and identify (protocol v6)
 
 Foundry GM clients register with the sidecar as **endpoints** over Socket.IO. Each endpoint has a `kind`: `human` (a
 person's tab) or `agent` (an agent-runner browser).
@@ -929,7 +941,7 @@ checks before retrying.
 
 ```js
 socket.emit('bridge:identify', {
-   protocolVersion: 5,
+   protocolVersion: 6,
    userId,
    userName,
    isGM: true,
@@ -950,24 +962,23 @@ line. Refused-identify log lines are throttled to 10 per minute in total; the ac
 
 **Risk gates.** A gate is a world-scope GM setting that unlocks a class of dangerous operation. The registry is
 `shared/gates.js` (`GATES`): the boolean gates `allowMacroExecution`, `allowUserWrites`, `allowSettingWrites`,
-`allowFileUpload`, `allowOwnershipWrites`, `allowCompendiumWrites`, `allowModuleConfigWrites`, `allowDelete`,
-`allowReplace`, `allowPackDeletion`, `allowBackupAnyFolder` and `allowAgentScripts` (all default `false`) and
-`allowedPluginModules` (an array of module ids, default empty). There is no undo gate. The client reports its gate
-values as a snapshot object with exactly those keys: in the identify's optional `gateState`, and again by emitting
-`bridge:gateState` `{ gateState, settings }` (ack callback optional) whenever a gate or a bridge setting changes; a
-payload without `gateState` closes every gate. `settings` carries the world settings the sidecar acts on, today only
-`backupFolder` (a string of at most 1,024 bytes with no control characters; anything else is treated as unset, and the
-GM's browser logs once that the default folder is used instead), kept per endpoint. The sidecar sanitizes every
-snapshot: only the registry names are read, each only as an own property and only with its registry type (booleans;
-`allowedPluginModules` is a list of any length of Foundry module ids, one or more of `A-Z`, `a-z`, `0-9`, `_` and `-`,
-matched exactly, duplicates removed; the GM's browser logs once each stored entry it ignores); every other key and every
-wrong-typed value is dropped and the gate stays closed. An absent or non-object snapshot closes every gate. The snapshot
-belongs to the sending endpoint: a repeated identify replaces it, a `bridge:gateState` from a registered GM endpoint
-replaces only that endpoint's snapshot and acks `{ ok: true }`, and one from a socket that is not a registered endpoint
-(never identified, refused, disconnected) changes nothing and acks `{ ok: false, error: { code: 'NOT_GM', message } }`;
-those refusals are logged at most 10 per minute. If handling a snapshot throws, that endpoint's gates are all closed and
-the sender gets `{ ok: false, error: { code: 'OP_FAILED', message } }`. Snapshots never appear in a tool result or a log
-line.
+`allowFileUpload`, `allowOwnershipWrites`, `allowModuleConfigWrites`, `allowPackDeletion`, `allowBackupAnyFolder` and
+`allowAgentScripts` (all default `false`) and `allowedPluginModules` (an array of module ids, default empty). There is
+no undo gate. The client reports its gate values as a snapshot object with exactly those keys: in the identify's
+optional `gateState`, and again by emitting `bridge:gateState` `{ gateState, settings }` (ack callback optional)
+whenever a gate or a bridge setting changes; a payload without `gateState` closes every gate. `settings` carries the
+world settings the sidecar acts on, today only `backupFolder` (a string of at most 1,024 bytes with no control
+characters; anything else is treated as unset, and the GM's browser logs once that the default folder is used instead),
+kept per endpoint. The sidecar sanitizes every snapshot: only the registry names are read, each only as an own property
+and only with its registry type (booleans; `allowedPluginModules` is a list of any length of Foundry module ids, one or
+more of `A-Z`, `a-z`, `0-9`, `_` and `-`, matched exactly, duplicates removed; the GM's browser logs once each stored
+entry it ignores); every other key and every wrong-typed value is dropped and the gate stays closed. An absent or
+non-object snapshot closes every gate. The snapshot belongs to the sending endpoint: a repeated identify replaces it, a
+`bridge:gateState` from a registered GM endpoint replaces only that endpoint's snapshot and acks `{ ok: true }`, and one
+from a socket that is not a registered endpoint (never identified, refused, disconnected) changes nothing and acks
+`{ ok: false, error: { code: 'NOT_GM', message } }`; those refusals are logged at most 10 per minute. If handling a
+snapshot throws, that endpoint's gates are all closed and the sender gets
+`{ ok: false, error: { code: 'OP_FAILED', message } }`. Snapshots never appear in a tool result or a log line.
 
 The sidecar snapshot is a **pre-check only**. The executing browser re-enforces every gate from its own world settings
 and never from a parameter, because the identify payload is self-declared and same-machine processes are trusted until
@@ -982,20 +993,24 @@ a sidecar check ran. No write path may write a `Setting` whose key is in the `wi
 to its key first; pass a namespaced setting as `{ namespace, key }`). The module's own client sends no snapshot, so every
 gate reads closed.
 
-**Wiretap client.** The module's Foundry client sends this identify (protocol 5, `dom: true`) on every (re)connect, with
+**Wiretap client.** The module's Foundry client sends this identify (protocol 6, `dom: true`) on every (re)connect, with
 `kind` taken from the client-scope setting `wiretap.endpointKind` (`human` by default; an agent runner sets `agent`). The
 client counts as identified only after an `{ ok: true }` ack: `game.modules.get('wiretap').api.bridge.identified` is
 `true` from that ack until a disconnect or a refusal, so a runner waits on it before invoking tools. A refused ack is
 logged to the browser console with the sidecar's message; for `PROTOCOL_MISMATCH` reload Foundry. The client has no
 fallback to an older protocol.
 
-**Invocation and errors.** The sidecar emits `bridge:invoke` `{ op, params, requestId }` (`requestId` is a UUID per call
-and appears in sidecar log lines). The client acks `{ ok: true, result }` or `{ ok: false, error: { code?, message,
+**Invocation and errors.** The sidecar emits `bridge:invoke` `{ op, params, requestId, connection? }` (`requestId` is a
+UUID per call and appears in sidecar log lines; `connection` is the random 22-character key of the MCP session that
+made the call, present on registry tool, saved-script and `restore_backup` calls, so the client can tell which agent
+connection a request belongs to). The client acks `{ ok: true, result, images? }` (`images`: PNG items `{ data, mimeType }` that the sidecar passes on
+as MCP image items beside the result text; see Errors and images) or `{ ok: false, error: { code?, message,
 failures? } }`. Failures reach the caller as `{ code, message, failures?, failureCount? }` with codes `NO_ENDPOINT`,
 `ENDPOINT_UNAVAILABLE` (endpoints connected, all unresponsive; refused without sending), `ENDPOINT_TIMEOUT` (no ack
 within the call's reply wait: 10 s, or `timeoutMs` + 2 s for a tool that declares `timeoutMs` when the call sets it;
 the message names that wait and says the operation may still have applied; it is reported after up to the wait plus
-the sidecar's health ping of at most 1 s), `ENDPOINT_GONE` (the endpoint disconnected, or could not be written to,
+the sidecar's health ping of at most 1 s; the sidecar's own timer holds the wait, so a client can extend it with
+`bridge:replyWait`, below), `ENDPOINT_GONE` (the endpoint disconnected, or could not be written to,
 before it acked; reported at once, not after the wait), `OP_FAILED` (the default when the client gives no code), `PROTOCOL_MISMATCH`,
 `NOT_GM`. All of them except `OP_FAILED` are reserved, as are `TOOL_GONE` and the backup codes
 only the sidecar produces (`BACKUP_NOT_FOUND`, `BACKUP_INVALID`, `BACKUP_BUSY`, `BACKUP_FOLDER_INVALID`,
@@ -1003,8 +1018,56 @@ only the sidecar produces (`BACKUP_NOT_FOUND`, `BACKUP_INVALID`, `BACKUP_BUSY`, 
 Messages are at most 512 bytes (256 for `NO_ENDPOINT`), truncated with `…`; `failures` is
 capped at 10 entries with `failureCount` holding the true total. MCP error results are at most 512 bytes in total:
 `<code>: <message>`, then as many `path: message` failure lines as fit, then ` (+N more)` for the failures not shown.
+
+**Holding a reply and cancelling.** A client that must wait for a person (an approval window) keeps the call alive with
+`bridge:replyWait` `{ requestId, waitMs }` (ack callback; `waitMs` a positive integer): the sidecar moves the
+reply timer of every call of that endpoint under that `requestId` to now plus `min(waitMs, max(the call's wait, 30 s))`
+and acks `{ ok: true }`. The client renews it about every 10 s while it waits. A socket that is not a registered GM
+endpoint gets `NOT_GM`; a malformed payload or a `requestId` that nothing waits under gets `OP_FAILED`. When the
+agent cancels its MCP request, or the sidecar's reply wait for the call runs out (`ENDPOINT_TIMEOUT`), the sidecar
+emits `bridge:cancel` `{ requestId }` once (no ack): the client closes an open window as a Deny and the call writes
+nothing more. A call whose MCP request is already cancelled is not sent at all, and a restore sends no further piece
+once its request is cancelled.
+
 A registered script's ack result is shown as text (a string as is, anything else as JSON) behind the result enforcer with
 the script's own `result.budgetBytes`; an ack with no result is shown as `null`.
+## Write permissions
+
+Changing and deleting documents is not a gate. Six world-scope, GM-only settings decide each case; each holds **Always
+allow**, **Ask** or **Always deny**, and the default is **Ask**. A stored value that is none of the three reads as Ask.
+
+| Setting | Covers |
+|---|---|
+| World changes, World deletes | Documents outside scenes and compendiums: actors, items, journals, folders, and the like |
+| Map changes, Map deletes | A Scene and every document inside one: tokens, walls, lights, tiles, regions |
+| Compendium changes, Compendium deletes | Documents inside a compendium pack |
+
+`update_documents` and `replace_document` are changes, `delete_documents` is a delete, and a `batch` is judged by what
+its steps do. An update or replace that removes embedded documents is both a change and a delete. **Creating never
+asks**, and a `dryRun` never asks and is never refused by a permission (the restore of a backup prepares as a real run
+even for its dry run, so a restore preview meets Always deny but never asks).
+
+**The window.** When a write meets an Ask, a window opens on the GM client that runs the write. It lists each area and
+action with a count and sample names, and shows the agent's `reason` as plain text. The GM answers with one of three
+buttons:
+
+- **Approve this request** lets the rest of that one call write.
+- **Approve for this turn** lets every area and action the window lists through for 5 minutes, for that agent
+  connection only (one MCP session); the grant lives in the GM client's memory and is gone when the page reloads.
+- **Deny** writes nothing. The agent gets `APPROVAL_DENIED` and is told not to retry without asking the user.
+
+The window waits 120 seconds, then counts as a Deny; closing it, cancelling the call in the agent and a dropped
+connection are a Deny too. A call asks once per area and action, however many writes it makes, and several windows
+queue and open one at a time; put related deletes in one call so the GM is asked once. After the answer, Wiretap plans
+the write again, and if the documents to write changed in the meantime it refuses with `APPROVAL_STALE` and the agent
+reads again and calls again. An Always deny is `GATE_DENIED` naming the setting.
+
+An agent client's own request time limit can end the wait before the 120 seconds (the MCP SDK client's default is 60
+seconds); the client then cancels the request, the window closes as a Deny and nothing is written.
+
+**Who is asked.** The window opens on the GM client that runs the write. An agent browser that nobody watches cannot
+answer, so each Ask there is denied after 120 seconds; set the permissions the agent needs to Always allow for such a
+client, or run the agent against a GM tab that someone watches.
 
 ## Settings and risk gates
 
@@ -1019,10 +1082,7 @@ settings, all off by default; each unlocks a class of dangerous operation for ag
 | `allowSettingWrites` | Writing Setting documents and world or user settings |
 | `allowFileUpload` | Base64 data in file-path fields and the file upload tool |
 | `allowOwnershipWrites` | Changing the ownership of documents |
-| `allowCompendiumWrites` | Writing compendium packs and their documents |
 | `allowModuleConfigWrites` | Writing the module configuration (enables and disables modules) |
-| `allowDelete` | Deleting documents with `delete_documents` or the deletes of a `batch` (previews need no gate) |
-| `allowReplace` | Replacing whole documents with `replace_document` (previews need no gate) |
 | `allowPackDeletion` | Deleting an unlocked world compendium pack and every document in it with `delete_pack`, irreversibly (previews need no gate); arbitrary-code paths (`execute_macro`, plugin tools, agent scripts) can delete a pack without it |
 | `allowBackupAnyFolder` | Writing, listing, restoring and deleting backup files in a folder other than the default (`.wiretap/backups` in the module folder) or the Backup folder setting |
 | `allowAgentScripts` | Saving and running agent-saved scripts (arbitrary code); turning one off needs no gate (see [Agent-saved scripts](#agent-saved-scripts)) |
@@ -1049,7 +1109,13 @@ holding `SETTINGS_MODIFY` is trusted at GM level for the gates.
 
 Known limit: any arbitrary-code capability (`allowMacroExecution`, `allowAgentScripts`, the tools of a listed plugin
 module) can call `game.settings.set` directly. While one is enabled, the guarantee is only that no tool of Wiretap's
-own can change a gate.
+own can change a gate. The same holds for the [write permissions](#write-permissions): such code can set a permission
+to Always allow, or change and delete documents through Foundry directly, and no window opens. Only writes made
+through `ctx.core` (the core write functions a script is given) are judged by the permissions and asked about.
+
+Known limit (Foundry 14.364): updating or deleting a wall, light or tile while the GM client is drawing its first
+scene of the session fails with `Cannot read properties of undefined (reading 'OBJECTS')`. This is a Foundry fault,
+fixed in Foundry 14.370; on 14.364, retry once the scene has finished drawing.
 
 ## Documentation
 

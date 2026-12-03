@@ -1,0 +1,199 @@
+import {
+   APPROVAL_DENIED,
+   APPROVAL_STALE,
+   REASON_MAX_CHARS,
+   TURN_GRANT_MS,
+   permissionSetting,
+   sanitizePermission,
+} from '$shared/writePermissions.js';
+import { GATE_DENIED } from '$shared/protocol.js';
+import { ScriptError } from '~/bridge/scripts/registry.js';
+import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/needs.js';
+
+/**
+ * @typedef {object} ApprovalRequest
+ * @property {string | undefined} connection - The connection key of the asking MCP session.
+ * @property {string[]} keys - The need keys the window asks about.
+ * @property {import('~/bridge/approvals/needs.js').SummaryRow[]} rows - The summary rows the window shows.
+ * @property {string | undefined} reason - The agent's reason, shown as plain text.
+ * @property {AbortSignal | undefined} signal - Aborts the request, which counts as a deny.
+ */
+
+/**
+ * @typedef {object} ApprovalAnswer
+ * @property {'once' | 'turn' | 'deny' | 'covered'} answer - What the GM chose; `covered` means a grant already
+ * covered every key by the time the window came up.
+ * @property {'denied' | 'closed' | 'timeout' | 'cancelled'} [cause] - Why a deny happened.
+ */
+
+/**
+ * @typedef {object} ApprovalService
+ * @property {(request: ApprovalRequest) => Promise<ApprovalAnswer>} request - Ask the GM.
+ * @property {import('~/bridge/approvals/grants.js').GrantStore} grants - The turn grants.
+ */
+
+/**
+ * @typedef {object} CallWait
+ * @property {() => void} pause - Stop the call's time limit while the GM is asked.
+ * @property {() => void} resume - Start the call's time limit again.
+ */
+
+/**
+ * @typedef {object} CallApproval
+ * @property {Function} uncovered - Takes needs and returns those the GM has not approved for this call and no turn
+ * grant covers.
+ * @property {Function} ask - Takes needs and an optional reason, asks the GM about them and throws
+ * `APPROVAL_DENIED` on any deny.
+ * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
+ * call runs it right before it writes, whatever the permission of its area.
+ */
+
+/**
+ * The error text of each deny cause.
+ * @type {Readonly<Record<string, string>>}
+ */
+const DENY_TEXT = Object.freeze({
+   denied: 'The GM denied this write; nothing was written.',
+   closed: 'The GM closed the approval window; nothing was written.',
+   timeout: 'The GM did not answer within 120 s; nothing was written.',
+   cancelled: 'The call was cancelled while it waited for the GM; nothing was written.',
+});
+
+/**
+ * The error text of a write stopped because its call was cancelled.
+ * @type {string}
+ */
+const CANCELLED_TEXT = 'The call was cancelled; nothing more was written.';
+
+/**
+ * Read the permission of an area and action from this client's settings. A missing, unreadable or unknown value is
+ * `ask`.
+ * @param {import('$shared/writePermissions.js').WriteArea} area - The area of the write.
+ * @param {import('$shared/writePermissions.js').WriteAction} action - The action of the write.
+ * @returns {import('$shared/writePermissions.js').WritePermission} `allow`, `ask` or `deny`.
+ */
+export function readPermission(area, action) {
+   try {
+      return sanitizePermission(game.settings.get('wiretap', permissionSetting(area, action)));
+   } catch {
+      return 'ask';
+   }
+}
+
+/**
+ * Check the optional `reason` argument of a write tool.
+ * @param {unknown} reason - The argument value.
+ * @returns {string | undefined} The reason, or undefined when none was given.
+ * @throws {ScriptError} `ARGS_INVALID` when the value is not text of at most `REASON_MAX_CHARS` characters.
+ */
+export function checkReason(reason) {
+   if (reason === undefined) {
+      return undefined;
+   }
+   if (typeof reason !== 'string' || reason.length > REASON_MAX_CHARS) {
+      throw new ScriptError('ARGS_INVALID', `reason must be text of at most ${REASON_MAX_CHARS} characters.`);
+   }
+   return reason;
+}
+
+/**
+ * Make the approval state of one tool call: the keys the GM approved during the call, and the way to ask.
+ * @param {object} options - The call's approval inputs.
+ * @param {string | undefined} options.connection - The connection key of the asking MCP session.
+ * @param {AbortSignal | undefined} options.signal - The call's invocation signal.
+ * @param {CallWait} [options.wait] - Pauses the call's time limit while the GM decides.
+ * @param {ApprovalService} options.service - Asks the GM and holds the turn grants.
+ * @param {() => number} [options.now] - The clock in milliseconds (default `Date.now`).
+ * @returns {CallApproval} The approval state, shared by every write the call makes.
+ */
+export function createCallApproval({ connection, signal, wait, service, now = Date.now }) {
+   /** @type {Set<string>} The need keys approved earlier in this call. */
+   const approved = new Set();
+   return {
+      uncovered(needs) {
+         return needs.filter((need) => {
+            const key = needKey(need.area, need.action);
+            return !approved.has(key) && !service.grants.covers(connection, key);
+         });
+      },
+      async ask(needs, reason) {
+         /** @type {string[]} The distinct keys asked about, sorted. */
+         const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))].sort();
+         wait?.pause();
+         /** @type {ApprovalAnswer} */
+         let result;
+         try {
+            result = await service.request({
+               connection,
+               keys,
+               rows: summarizeNeeds(needs),
+               reason,
+               signal,
+            });
+         } finally {
+            wait?.resume();
+         }
+         if (result.answer === 'deny') {
+            throw new ScriptError(APPROVAL_DENIED, DENY_TEXT[result.cause ?? 'denied']);
+         }
+         for (const key of keys) {
+            approved.add(key);
+         }
+         if (result.answer === 'turn') {
+            service.grants.grant(connection, keys, now() + TURN_GRANT_MS);
+         }
+      },
+      // A cancelled call is a failed call to the agent, so nothing it writes after the cancel may happen.
+      stopIfCancelled() {
+         if (signal?.aborted === true) {
+            throw new ScriptError(APPROVAL_DENIED, CANCELLED_TEXT);
+         }
+      },
+   };
+}
+
+/**
+ * Run a write's planning around the GM's approval. The order is the safety property: plan and collect needs, return
+ * at once for a dry run or when nothing needs the GM, ask for what is not yet approved, then plan again and refuse
+ * when the documents to write are no longer the ones the GM approved, or when the call was cancelled while the GM
+ * was asked. Nothing is written here; the caller writes with the returned plan, and checks the cancel again right
+ * before each write (`stopIfCancelled`).
+ * @template T
+ * @param {CallApproval | undefined} approval - The call's approval, or undefined when the caller cannot ask.
+ * @param {object} options - The write's approval inputs.
+ * @param {boolean} options.dryRun - True for a preview, which never asks.
+ * @param {string | undefined} options.reason - The agent's reason for the window.
+ * @param {(needs: import('~/bridge/approvals/needs.js').NeedList) => Promise<T>} prepare - Plans the write and adds
+ * every need to the list; runs twice when the GM is asked.
+ * @returns {Promise<T>} The plan to write.
+ * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
+ * `APPROVAL_STALE` when the re-plan differs.
+ */
+export async function approveWrite(approval, { dryRun, reason }, prepare) {
+   const first = createNeedList();
+   const plan = await prepare(first);
+   if (dryRun || first.size === 0) {
+      return plan;
+   }
+   if (approval === undefined) {
+      throw new ScriptError(
+         GATE_DENIED,
+         "This write needs the GM's approval, and this caller cannot ask for it; nothing was written.",
+      );
+   }
+   const missing = approval.uncovered(first.list());
+   if (missing.length === 0) {
+      return plan;
+   }
+   await approval.ask(missing, reason);
+   const second = createNeedList();
+   const replanned = await prepare(second);
+   if (second.signature() !== first.signature() || approval.uncovered(second.list()).length > 0) {
+      throw new ScriptError(
+         APPROVAL_STALE,
+         'The documents to write changed while the GM was asked; nothing was written. Call again.',
+      );
+   }
+   approval.stopIfCancelled();
+   return replanned;
+}

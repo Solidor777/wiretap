@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import http from 'node:http';
 import type net from 'node:net';
 import type { AddressInfo } from 'node:net';
@@ -28,8 +28,15 @@ import {
 import { createLogThrottle } from './logThrottle.ts';
 import { describeCause } from './logText.ts';
 import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
-import { failureResult, withResultBudget, type ResultBudgetOptions, type ToolHandler } from './resultBudget.ts';
+import {
+   failureResult,
+   requestSignal,
+   withResultBudget,
+   type ResultBudgetOptions,
+   type ToolHandler,
+} from './resultBudget.ts';
 import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
+import { toolContent } from './resultContent.ts';
 import { createSkillTool, type SkillBridge } from './skillTool.ts';
 import { argumentSchema, type RegistryTool } from './toolRegistry.ts';
 
@@ -37,6 +44,9 @@ import { argumentSchema, type RegistryTool } from './toolRegistry.ts';
 interface FoundryBridge extends BackupBridge, SkillBridge {
    // Runs a registry tool on the picked endpoint, resolving it by name there (see `Router.invokeTool`).
    invokeTool: Router['invokeTool'];
+   // Sends an op to the picked endpoint and answers the result with the images the client acked (see
+   // `Router.invokeWithImages`).
+   invokeWithImages: Router['invokeWithImages'];
    // The tools the endpoint a call with the same `endpoint` option would reach has registered.
    tools: (options?: InvokeOptions) => RegistryTool[];
    // Calls the listener after each endpoint-set, health, tool, skill, allowed-module or skill-decision change; returns
@@ -335,6 +345,8 @@ interface McpSession extends ManagedSession {
    endpoint: EndpointKind | undefined;
    /** The registry tools registered on the server, keyed by name. */
    registered: Map<string, RegisteredRegistryTool>;
+   /** The random key of this session, sent with every call it makes to a GM client (22 base64url characters). */
+   connection: string;
 }
 
 /**
@@ -347,13 +359,16 @@ interface McpSession extends ManagedSession {
  * @param {EndpointKind | undefined} endpoint - The endpoint kind the session routes to.
  * @param {ResultBudgetOptions} enforcer - The store, owner and liveness check of the session's result enforcer; its
  *        `budgetBytes` is replaced by the picked endpoint's.
- * @returns {ToolHandler<Record<string, unknown>>} The enforcing handler; a BridgeError becomes an error result.
+ * @param {string} connection - The session's connection key, sent with each call.
+ * @returns {ToolHandler<Record<string, unknown>>} The enforcing handler; a BridgeError becomes an error result. The
+ *          request's abort signal is passed on so a cancelled request cancels the call at the client.
  */
 function makeRegistryToolHandler(
    bridge: FoundryBridge,
    tool: RegistryTool,
    endpoint: EndpointKind | undefined,
    enforcer: ResultBudgetOptions,
+   connection: string,
 ): ToolHandler<Record<string, unknown>> {
    return async (args, extra) => {
       // The arguments sent to the client: those given, with the handle references of the tool's text arguments
@@ -387,19 +402,14 @@ function makeRegistryToolHandler(
          outcome = await bridge.invokeTool(tool.name, sent, {
             ...routeOptions(endpoint),
             listed: tool,
+            connection,
+            signal: requestSignal(extra),
          });
       } catch (cause) {
          return failureResult(cause);
       }
       return withResultBudget(
-         async () => ({
-            content: [
-               {
-                  type: 'text',
-                  text: typeof outcome.result === 'string' ? outcome.result : JSON.stringify(outcome.result ?? null),
-               },
-            ],
-         }),
+         async () => ({ content: toolContent(outcome.result, outcome.images) }),
          {
             ...enforcer,
             budgetBytes: outcome.tool.budgetBytes,
@@ -756,8 +766,12 @@ export function startMcpServer(
    const extraTools: ToolRegistration[] = options.tools ?? [];
    // The instructions text every session receives.
    const instructions: string = options.instructions ?? WIRETAP_INSTRUCTIONS;
-   // Builds a session's backup tools for its endpoint kind; one store and one busy lock serve every session.
-   const backupTools: (endpoint: EndpointKind | undefined) => ToolRegistration[] = createBackupTools({
+   // Builds a session's backup tools for its endpoint kind and connection key; one store and one busy lock serve every
+   // session.
+   const backupTools: (
+      endpoint: EndpointKind | undefined,
+      connection: string,
+   ) => ToolRegistration[] = createBackupTools({
       bridge,
       store: createBackupStore({
          log,
@@ -810,7 +824,8 @@ export function startMcpServer(
     * `SYNC_SKIP_LOG_LIMIT` per minute over every session); every other tool is listed, however many there are. A saved
     * tool cannot repeat a GM client's tool, because the shared definition check refuses a client tool whose name starts
     * with `agent__`. The tools are looked up by name in a map, so one sync costs time linear in the held and wanted
-    * tools; every session re-syncs on each change the bridge or the agent script store announces. The server's own change notifications are withheld; the caller notifies once.
+    * tools; every session re-syncs on each change the bridge or the agent script store announces. The server's own
+    * change notifications are withheld; the caller notifies once.
     * @param {McpSession} session - The session.
     * @param {RegistryTool[]} wanted - The tools of the endpoint the session routes to.
     * @param {RegistryTool[]} saved - The saved tools the session lists.
@@ -887,8 +902,8 @@ export function startMcpServer(
                },
                // A saved tool runs through the agent script route; a GM client's tool through `callTool`.
                isSaved
-                  ? withResultBudget(agentTools.handler(tool, session.endpoint), enforcer)
-                  : makeRegistryToolHandler(bridge, tool, session.endpoint, enforcer),
+                  ? withResultBudget(agentTools.handler(tool, session.endpoint, session.connection), enforcer)
+                  : makeRegistryToolHandler(bridge, tool, session.endpoint, enforcer, session.connection),
             ),
          });
          changed = true;
@@ -957,11 +972,13 @@ export function startMcpServer(
    function createSession(id: string, endpoint: EndpointKind | undefined, onInitialized: () => void): McpSession {
       // Set while the session closes, so a transport close that the close itself causes does not close it again.
       let closing: boolean = false;
+      // The key this session's calls carry to the GM client; 16 random bytes, so another session cannot guess it.
+      const connection: string = randomBytes(16).toString('base64url');
       const server: SessionMcpServer = buildServer(
          bridge,
          store,
          skillTool(endpoint),
-         backupTools(endpoint),
+         backupTools(endpoint, connection),
          agentTools.fixed(endpoint),
          extraTools,
          instructions,
@@ -980,6 +997,7 @@ export function startMcpServer(
          transport,
          endpoint,
          registered: new Map(),
+         connection,
          close: async () => {
             if (closing) {
                return;

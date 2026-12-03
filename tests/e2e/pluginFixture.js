@@ -21,6 +21,9 @@ const RECORD_FILE = path.join(repoRoot, 'test', 'state', 'plugin-fixture.json');
 /** @type {string} The plugin tool the fixture module registers. */
 export const FIXTURE_TOOL_NAME = 'wiretap-e2e-plugin__echo';
 
+/** @type {string} The plugin tool that returns the fixture's 1x1 PNG. */
+export const FIXTURE_IMAGE_TOOL_NAME = 'wiretap-e2e-plugin__pixel';
+
 /**
  * @typedef {object} FixtureRecord
  * @property {boolean} pending - True while the prior entry still has to be put back.

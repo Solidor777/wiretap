@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { readSidecarGateState, recordGateSettings, restoreGateSettings } from './gates.js';
+import { recordGateSettings, restoreGateSettings } from './gates.js';
 import { e2eLog } from './log.js';
 import { createArguments, firstSubtype, idOf } from './writeHelpers.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
@@ -21,9 +21,6 @@ const POLL_MS = 1000;
 
 /** @type {number} The most bytes the ack of a multi-document write may take (`ACK_BATCH_MAX_BYTES`). */
 const ACK_BATCH_MAX = 4000;
-
-/** @type {string} The gate that guards writing into a compendium pack. */
-const PACK_GATE = 'allowCompendiumWrites';
 
 /** @type {string} The `createdBy` value of every entry this spec records. */
 const CREATED_BY = 'copyTools.spec';
@@ -122,20 +119,6 @@ async function createRecorded(page, documentName, data, extra = {}) {
    expect(rows).toHaveLength(1);
    await record(page, documentName, rows[0].uuid);
    return rows[0];
-}
-
-/**
- * Open a gate on the GM page, and wait until both the page and the sidecar's snapshot hold it open; the spec's
- * afterEach restores it.
- * @param {import('@playwright/test').Page} page - The GM page.
- * @param {string} name - The setting key of the gate to open, from the GATES registry.
- * @returns {Promise<void>} Resolves once the gate reads open in the page and in the sidecar.
- */
-async function openGate(page, name) {
-   await page.evaluate((gate) => game.settings.set('wiretap', gate, true), name);
-   await expect.poll(() => page.evaluate((gate) => game.settings.get('wiretap', gate), name), { timeout: POLL_MS })
-      .toBe(true);
-   await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ [name]: true });
 }
 
 /**
@@ -302,7 +285,6 @@ test.describe('wiretap create_documents fromUuids', () => {
       /** @type {number} The timestamp that makes the names unique. */
       const stamp = Date.now();
 
-      await openGate(page, PACK_GATE);
       /** @type {{ id: string }} The ack of the new pack. */
       const pack = await callJson('create_pack', {
          label: `${E2E_PREFIX}Copy ${stamp}`,

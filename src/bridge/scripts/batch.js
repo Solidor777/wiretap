@@ -113,6 +113,7 @@ export async function batchHandler(args, ctx) {
       deletes,
       dryRun: args.dryRun === true,
       actAs: args.actAs,
+      reason: args.reason,
    });
    return ackBatch({
       ...result,

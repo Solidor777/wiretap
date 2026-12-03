@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GATE_DENIED } from '$shared/protocol.js';
 import { updateDocuments } from '~/bridge/scripts/writes.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -24,7 +25,7 @@ let glow;
 beforeEach(() => {
    world = installWriteWorld(vi.fn);
    gates = {};
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc'
@@ -815,7 +816,8 @@ describe('updateDocuments: gates and refusals', () => {
       expect(actor.update).toHaveBeenCalledTimes(1);
    });
 
-   it('needs allowCompendiumWrites for a document that lives in a pack', async () => {
+   it('needs compendiumChanges for a document that lives in a pack', async () => {
+      gates.compendiumChanges = 'deny';
       const packed = world.add('Actor', { name: 'MOCK_packed' }, { pack: 'world.actors' });
       const denied = await failure({
          updates: [update(packed, [{
@@ -823,7 +825,7 @@ describe('updateDocuments: gates and refusals', () => {
             value: 'MOCK_x'
          }])]
       });
-      expect(denied.message).toContain('allowCompendiumWrites');
+      expect(denied.message).toContain('compendiumChanges');
       expect(packed.update).not.toHaveBeenCalled();
    });
 

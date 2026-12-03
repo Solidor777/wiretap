@@ -4,6 +4,7 @@ import { BRIDGE_INVOKE, GATE_DENIED, OP_CALL_TOOL, OP_FAILED } from '$shared/pro
 import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /**
  * Build a fake Socket.IO socket whose handlers can be fired.
@@ -94,7 +95,7 @@ describe('bridge ops cannot write settings', () => {
 
    it('refuses a create_documents write of a wiretap Setting with the gate open, and writes nothing', async () => {
       const world = installWriteWorld(vi.fn);
-      globalThis.game.settings.get = (module, key) => (key === 'allowSettingWrites' ? true : false);
+      globalThis.game.settings.get = settingsGetter({ allowSettingWrites: true });
       globalThis.game.settings.set = writeSpy;
       const socket = makeFakeSocket();
       initFoundryBridge({ onSocket: (listener) => listener(socket) }, { scripts: shippedRegistry() });
@@ -121,7 +122,7 @@ describe('bridge ops cannot write settings', () => {
 
    it('refuses an update_documents write that renames a Setting into the wiretap namespace', async () => {
       const world = installWriteWorld(vi.fn);
-      globalThis.game.settings.get = (module, key) => (key === 'allowSettingWrites' ? true : false);
+      globalThis.game.settings.get = settingsGetter({ allowSettingWrites: true });
       const setting = world.add('Setting', {
          key: 'mock.setting',
          value: '1',

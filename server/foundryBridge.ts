@@ -1,15 +1,18 @@
 import type { Socket } from 'socket.io';
 import {
    BRIDGE_BACKUP_PIECE,
+   BRIDGE_CANCEL,
    BRIDGE_GATE_STATE,
    BRIDGE_IDENTIFY,
    BRIDGE_INVOKE,
    BRIDGE_PING,
    BRIDGE_REGISTRY,
+   BRIDGE_REPLY_WAIT,
    BRIDGE_RESTORE_PIECE,
    NOT_GM,
    OP_FAILED,
    PIECE_REFUSED,
+   REPLY_HOLD_MS,
 } from '../shared/protocol.js';
 import { getBudget } from '../shared/budgets.js';
 import { BACKUP_PIECE_MAX_BYTES } from '../shared/backup.js';
@@ -49,6 +52,12 @@ const GATE_REFUSAL_LOG_WINDOW_MS: number = 60_000;
 
 // Maximum refused-gate-state log lines inside one window, across all sockets.
 const GATE_REFUSAL_LOG_LIMIT: number = 10;
+
+// Length in milliseconds of the window that bounds refused-reply-wait log lines.
+const REPLY_WAIT_REFUSAL_LOG_WINDOW_MS: number = 60_000;
+
+// Maximum refused-reply-wait log lines inside one window, across all sockets.
+const REPLY_WAIT_REFUSAL_LOG_LIMIT: number = 10;
 
 // Length in milliseconds of the window that bounds refused-registry-socket log lines.
 const REGISTRY_REFUSAL_LOG_WINDOW_MS: number = 60_000;
@@ -108,6 +117,16 @@ export interface PieceSink {
 export type OutgoingPiece =
    | { requestId: string; seq: number; data: Buffer }
    | { requestId: string; seq: number; end: true; pieces: number; bytes: number };
+
+/** The reply timer of one emit that awaits an ack. */
+interface ReplyTimer {
+   // The reply wait the emit was made with, in milliseconds; a hold may reach the larger of this and `REPLY_HOLD_MS`.
+   baseMs: number;
+   // The pending timer, undefined only while the emit is being set up.
+   handle: ReturnType<typeof setTimeout> | undefined;
+   // Fails the emit with an EndpointTimeoutError and releases it.
+   expire: () => void;
+}
 
 /** A registered sink and whether it is handling a piece. */
 interface SinkEntry {
@@ -201,12 +220,15 @@ export interface FoundryBridgeOptions {
  * operation to the chosen endpoint and awaits its ack. Knows nothing about which operations exist — callers pass an
  * op name and params.
  * @param {FoundryBridgeOptions} [options] - Injectable logger and clock.
- * @returns {{ handleConnection: (socket: Socket) => void, invoke: Function, invokeTool: Function,
+ * @returns {{ handleConnection: (socket: Socket) => void, invoke: Function, invokeWithImages: Function,
+ *          invokeTool: Function,
  *          gateState: Function, snapshot: Function, tools: Function, skills: Function, subscribe: Function,
- *          expectPieces: Function,
- *          sendPiece: Function, dispose: () => void }} The bridge with a per-socket connection handler, the router's
- *          `invoke(op, params, options?)`, the router's `invokeTool(name, args, { endpoint?, listed })` (a registry
- *          tool call that resolves the tool by name on the picked endpoint), the router's `gateState({ endpoint? })`
+ *          expectPieces: Function, sendPiece: Function, heldUntil: Function, dispose: () => void }} The bridge with a
+ *          per-socket connection handler, the router's
+ *          `invoke(op, params, options?)`, the router's `invokeWithImages(op, params, options?)` (the same call,
+ *          answering the images the client acked too), the router's `invokeTool(name, args, { endpoint?, listed })`
+ *          (a registry tool call that resolves the tool by name on the picked endpoint), the router's
+ *          `gateState({ endpoint? })`
  *          (a copy of the risk-gate snapshot of the endpoint such a call would reach, every gate closed when none is
  *          eligible; never part of a tool result), the router's `snapshot({ endpoint? })` (copies of that endpoint's
  *          socket id, gate snapshot, settings and pushed-skills mark, or undefined), the router's
@@ -214,12 +236,14 @@ export interface FoundryBridgeOptions {
  *          (that endpoint's skills the module gate and its skill decisions let through), `subscribe` (listener for
  *          endpoint-set, health, tool, skill, allowed module and skill decision changes; returns its unsubscribe
  *          function), `expectPieces` (routes one socket's backup pieces of one requestId to a sink),
- *          `sendPiece` (sends one restore piece and awaits its ack), and `dispose`, which stops every endpoint health
- *          probe.
+ *          `sendPiece` (sends one restore piece and awaits its ack), `heldUntil` (the deadline of the latest
+ *          `bridge:replyWait` of a call, or undefined when none holds it), and `dispose`, which stops every endpoint
+ *          health probe and reply timer.
  */
 export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    handleConnection: (socket: Socket) => void;
    invoke: (op: string, params: object, options?: InvokeOptions) => Promise<unknown>;
+   invokeWithImages: Router['invokeWithImages'];
    invokeTool: Router['invokeTool'];
    gateState: (options?: InvokeOptions) => GateState;
    snapshot: Router['snapshot'];
@@ -228,6 +252,7 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    subscribe: (listener: () => void) => () => void;
    expectPieces: (socketId: string, requestId: string, sink: PieceSink) => () => void;
    sendPiece: (socketId: string, piece: OutgoingPiece, timeoutMs: number) => Promise<void>;
+   heldUntil: (socketId: string, requestId: string) => number | undefined;
    dispose: () => void;
 } {
    // The sidecar log sink.
@@ -238,6 +263,12 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    const sockets: Map<string, Socket> = new Map();
    // Rejectors of the invocations awaiting an ack, keyed by socket id, so a disconnect fails them at once.
    const pending: Map<string, Set<(reason: Error) => void>> = new Map();
+   // The reply timers of the calls awaiting an ack, keyed by socket id and then by requestId; an invoke and the restore
+   // pieces of one requestId wait at once, so a requestId can hold several.
+   const replyTimers: Map<string, Map<string, Set<ReplyTimer>>> = new Map();
+   // The deadline of the latest `bridge:replyWait` of each requestId, keyed by socket id and then by requestId; it goes
+   // with the last reply timer of its requestId.
+   const heldDeadlines: Map<string, Map<string, number>> = new Map();
    // Writes a refused-identify log line subject to the per-window limit, with one summary line per window.
    const logRefusal: (line: string) => void = createLogThrottle({
       log,
@@ -253,6 +284,14 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       limit: GATE_REFUSAL_LOG_LIMIT,
       windowMs: GATE_REFUSAL_LOG_WINDOW_MS,
       noun: 'gate state refusals',
+   });
+   // Writes a refused-reply-wait log line subject to the per-window limit, with one summary line per window.
+   const logReplyWaitRefusal: (line: string) => void = createLogThrottle({
+      log,
+      now,
+      limit: REPLY_WAIT_REFUSAL_LOG_LIMIT,
+      windowMs: REPLY_WAIT_REFUSAL_LOG_WINDOW_MS,
+      noun: 'reply wait refusals',
    });
    // Writes a refused-registry-socket log line subject to the per-window limit, with one summary line per window.
    const logRegistryRefusal: (line: string) => void = createLogThrottle({
@@ -296,22 +335,13 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
 
    /**
     * Emit an event to a registered socket and resolve with its ack. Rejects with an EndpointGoneError when the socket
-    * is missing or the write throws, and with an EndpointTimeoutError when no ack arrives within the window. When
-    * `track` is set, a disconnect of the socket also rejects the call (through `pending`).
+    * is missing or the write throws, and with an EndpointTimeoutError when no ack arrives within the window.
     * @param {string} socketId - The endpoint's socket id.
     * @param {string} event - The event name.
     * @param {number} timeoutMs - The ack window in milliseconds.
-    * @param {object | undefined} payload - The event payload, or undefined for an event with none.
-    * @param {boolean} track - Whether a disconnect of the socket fails the call at once.
     * @returns {Promise<unknown>} The ack value.
     */
-   function emitWithAck(
-      socketId: string,
-      event: string,
-      timeoutMs: number,
-      payload: object | undefined,
-      track: boolean,
-   ): Promise<unknown> {
+   function emitWithAck(socketId: string, event: string, timeoutMs: number): Promise<unknown> {
       return new Promise((resolve, reject) => {
          // The endpoint's socket, absent when it already disconnected.
          const socket: Socket | undefined = sockets.get(socketId);
@@ -319,17 +349,8 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
             reject(new EndpointGoneError('Endpoint socket is gone.'));
             return;
          }
-         // This socket's pending-invocation rejectors; tracked calls register theirs so a disconnect can fail them.
-         const waiting: Set<(reason: Error) => void> = pending.get(socketId) ?? new Set();
-         if (track) {
-            pending.set(socketId, waiting);
-            waiting.add(reject);
-         }
-         // The emit arguments: the optional payload followed by the ack callback.
-         const args: unknown[] = payload === undefined ? [] : [payload];
          try {
-            socket.timeout(timeoutMs).emit(event, ...args, (err: unknown, ack: unknown) => {
-               waiting.delete(reject);
+            socket.timeout(timeoutMs).emit(event, (err: unknown, ack: unknown) => {
                if (err) {
                   // Socket.IO's timeout wrapper passes its timeout error as the first ack argument.
                   reject(new EndpointTimeoutError(err instanceof Error ? err.message : String(err)));
@@ -338,10 +359,179 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
                }
             });
          } catch (cause) {
-            waiting.delete(reject);
             reject(new EndpointGoneError(cause instanceof Error ? cause.message : String(cause)));
          }
       });
+   }
+
+   /**
+    * Remove one reply timer from its socket's table; the requestId's held deadline goes with its last timer.
+    * @param {string} socketId - The endpoint's socket id.
+    * @param {string} requestId - The invocation's requestId.
+    * @param {ReplyTimer} timer - The timer to remove.
+    * @returns {void}
+    */
+   function settleTimer(socketId: string, requestId: string, timer: ReplyTimer): void {
+      clearTimeout(timer.handle);
+      // The socket's timers by requestId.
+      const byRequest: Map<string, Set<ReplyTimer>> | undefined = replyTimers.get(socketId);
+      // The timers of this requestId.
+      const timers: Set<ReplyTimer> | undefined = byRequest?.get(requestId);
+      timers?.delete(timer);
+      if (timers !== undefined && timers.size === 0) {
+         byRequest?.delete(requestId);
+         heldDeadlines.get(socketId)?.delete(requestId);
+         if (byRequest?.size === 0) {
+            replyTimers.delete(socketId);
+            heldDeadlines.delete(socketId);
+         }
+      }
+   }
+
+   /**
+    * Emit an event that carries a requestId to a registered socket and resolve with its ack. The reply wait is the
+    * bridge's own timer, registered under (socket id, requestId), so a `bridge:replyWait` of the endpoint can move it.
+    * Rejects with an EndpointGoneError when the socket is missing, the write throws or the socket disconnects, and with
+    * an EndpointTimeoutError when no ack arrives before the timer fires.
+    * @param {string} socketId - The endpoint's socket id.
+    * @param {string} event - The event name.
+    * @param {number} waitMs - The base reply wait in milliseconds.
+    * @param {{ requestId: string }} payload - The event payload.
+    * @returns {Promise<unknown>} The ack value.
+    */
+   function emitHeld(
+      socketId: string,
+      event: string,
+      waitMs: number,
+      payload: { requestId: string },
+   ): Promise<unknown> {
+      return new Promise((resolve, reject) => {
+         // The endpoint's socket, absent when it already disconnected.
+         const socket: Socket | undefined = sockets.get(socketId);
+         if (!socket) {
+            reject(new EndpointGoneError('Endpoint socket is gone.'));
+            return;
+         }
+         // The invocation's requestId.
+         const { requestId } = payload;
+         // This socket's pending-invocation rejectors, so a disconnect fails the call at once.
+         const waiting: Set<(reason: Error) => void> = pending.get(socketId) ?? new Set();
+         pending.set(socketId, waiting);
+         // The timer of this emit.
+         const timer: ReplyTimer = {
+            baseMs: waitMs,
+            handle: undefined,
+            expire: () => undefined,
+         };
+         /**
+          * Release everything this emit registered.
+          * @returns {void}
+          */
+         const finish = (): void => {
+            waiting.delete(failed);
+            settleTimer(socketId, requestId, timer);
+         };
+         /**
+          * Fail the call because its socket went away.
+          * @param {Error} reason - The failure.
+          * @returns {void}
+          */
+         const failed = (reason: Error): void => {
+            finish();
+            reject(reason);
+         };
+         timer.expire = (): void => {
+            finish();
+            reject(new EndpointTimeoutError('operation has timed out'));
+         };
+         timer.handle = setTimeout(timer.expire, waitMs);
+         // This socket's timers by requestId.
+         const byRequest: Map<string, Set<ReplyTimer>> = replyTimers.get(socketId) ?? new Map();
+         replyTimers.set(socketId, byRequest);
+         byRequest.set(requestId, (byRequest.get(requestId) ?? new Set()).add(timer));
+         waiting.add(failed);
+         try {
+            socket.emit(event, payload, (ack: unknown) => {
+               finish();
+               resolve(ack);
+            });
+         } catch (cause) {
+            finish();
+            reject(new EndpointGoneError(cause instanceof Error ? cause.message : String(cause)));
+         }
+      });
+   }
+
+   /**
+    * Apply a `bridge:replyWait` of a registered endpoint: every reply timer of the requestId moves to now plus the
+    * asked wait, at most the larger of the timer's base wait and `REPLY_HOLD_MS`.
+    * @param {Socket} socket - The sending socket.
+    * @param {unknown} payload - The event payload, untrusted.
+    * @param {unknown} ack - The callback the client passed, if any.
+    * @returns {void}
+    */
+   function holdReply(socket: Socket, payload: unknown, ack?: unknown): void {
+      // The ack to give.
+      let answer: { ok: true } | { ok: false; error: { code: string; message: string } } = { ok: true };
+      // The payload viewed as the two fields it must carry.
+      const asked: { requestId?: unknown; waitMs?: unknown } | null =
+         typeof payload === 'object' && payload !== null ? payload : null;
+      if (registry.get(socket.id) === undefined) {
+         logReplyWaitRefusal(`Wiretap sidecar | refused reply wait from ${socket.id}: ${NOT_GM}`);
+         answer = {
+            ok: false,
+            error: {
+               code: NOT_GM,
+               message: 'Only a registered GM endpoint may hold a reply.',
+            },
+         };
+      } else if (
+         typeof asked?.requestId !== 'string'
+         || asked.requestId === ''
+         || !Number.isSafeInteger(asked.waitMs)
+         || (asked.waitMs as number) <= 0
+      ) {
+         answer = {
+            ok: false,
+            error: {
+               code: OP_FAILED,
+               message: 'replyWait needs { requestId, waitMs } with a positive integer waitMs.',
+            },
+         };
+      } else {
+         // The timers of this endpoint's calls under the requestId.
+         const timers: Set<ReplyTimer> | undefined = replyTimers.get(socket.id)?.get(asked.requestId);
+         if (timers === undefined || timers.size === 0) {
+            answer = {
+               ok: false,
+               error: {
+                  code: OP_FAILED,
+                  message: 'No call of this endpoint waits under that requestId.',
+               },
+            };
+         } else {
+            // The latest deadline any of the timers now has.
+            let latest: number = 0;
+            for (const timer of timers) {
+               // The wait this timer gets from now.
+               const waitMs: number = Math.min(asked.waitMs as number, Math.max(timer.baseMs, REPLY_HOLD_MS));
+               clearTimeout(timer.handle);
+               timer.handle = setTimeout(timer.expire, waitMs);
+               latest = Math.max(latest, now() + waitMs);
+            }
+            // The socket's held deadlines by requestId.
+            const held: Map<string, number> = heldDeadlines.get(socket.id) ?? new Map();
+            heldDeadlines.set(socket.id, held);
+            held.set(asked.requestId, latest);
+         }
+      }
+      if (typeof ack === 'function') {
+         try {
+            ack(answer);
+         } catch {
+            // The sender's ack callback failed; the timers are already moved, so nothing more is done.
+         }
+      }
    }
 
    // The router that picks an endpoint and runs an invocation through the socket transport.
@@ -349,9 +539,16 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       log,
       logHealth,
       ping: async (socketId) => {
-         await emitWithAck(socketId, BRIDGE_PING, PING_TIMEOUT_MS, undefined, false);
+         await emitWithAck(socketId, BRIDGE_PING, PING_TIMEOUT_MS);
       },
-      send: (socketId, payload, timeoutMs) => emitWithAck(socketId, BRIDGE_INVOKE, timeoutMs, payload, true),
+      send: (socketId, payload, timeoutMs) => emitHeld(socketId, BRIDGE_INVOKE, timeoutMs, payload),
+      cancel: (socketId, requestId) => {
+         try {
+            sockets.get(socketId)?.emit(BRIDGE_CANCEL, { requestId });
+         } catch {
+            // The socket cannot be written to; its disconnect fails the call, so there is nothing left to cancel.
+         }
+      },
    });
 
    /**
@@ -714,6 +911,9 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
          socket.on(BRIDGE_BACKUP_PIECE, (payload: unknown, ack?: unknown) => {
             void receivePiece(socket, payload, ack);
          });
+         socket.on(BRIDGE_REPLY_WAIT, (payload: unknown, ack?: unknown) => {
+            holdReply(socket, payload, ack);
+         });
          socket.on('disconnect', () => {
             dropEndpoint(socket.id);
             dropSinks(socket.id);
@@ -726,6 +926,8 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       },
 
       invoke: router.invoke,
+
+      invokeWithImages: router.invokeWithImages,
 
       invokeTool: router.invokeTool,
 
@@ -781,7 +983,7 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
        */
       async sendPiece(socketId: string, piece: OutgoingPiece, timeoutMs: number): Promise<void> {
          // The client's answer to the piece.
-         const ack: unknown = await emitWithAck(socketId, BRIDGE_RESTORE_PIECE, timeoutMs, piece, true);
+         const ack: unknown = await emitHeld(socketId, BRIDGE_RESTORE_PIECE, timeoutMs, piece);
          if ((ack as { ok?: unknown } | undefined)?.ok === true) {
             return;
          }
@@ -792,10 +994,28 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       },
 
       /**
-       * Stop every endpoint health probe so no timer outlives the bridge.
+       * Read the deadline the endpoint's latest `bridge:replyWait` gave a call.
+       * @param {string} socketId - The endpoint's socket id.
+       * @param {string} requestId - The call's requestId.
+       * @returns {number | undefined} The deadline in epoch milliseconds, or undefined when the call was never held or
+       *          no longer waits.
+       */
+      heldUntil(socketId: string, requestId: string): number | undefined {
+         return heldDeadlines.get(socketId)?.get(requestId);
+      },
+
+      /**
+       * Stop every endpoint health probe and reply timer so no timer outlives the bridge.
        * @returns {void}
        */
       dispose(): void {
+         for (const byRequest of replyTimers.values()) {
+            for (const timers of byRequest.values()) {
+               for (const timer of timers) {
+                  clearTimeout(timer.handle);
+               }
+            }
+         }
          for (const socketId of [...pushStates.keys()]) {
             forgetPushState(socketId);
          }

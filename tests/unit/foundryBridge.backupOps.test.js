@@ -87,8 +87,11 @@ describe('the backup ops through the client bridge', () => {
       expect(passedParams).toBe(params);
       expect(invocation.requestId).toBe('r1');
       expect(Object.keys(invocation).sort()).toEqual([
+         'connection',
+         'hold',
          'pieces',
          'requestId',
+         'signal',
       ]);
       expect(typeof invocation.pieces.send).toBe('function');
       expect(typeof invocation.pieces.end).toBe('function');

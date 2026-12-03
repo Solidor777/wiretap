@@ -97,15 +97,15 @@ test.describe('wiretap risk gates', () => {
    test('resetting a gate to its default deletes the Setting document and closes the sidecar snapshot', async ({
       page,
    }) => {
-      await page.evaluate(() => game.settings.set('wiretap', 'allowCompendiumWrites', true));
-      await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowCompendiumWrites: true });
+      await page.evaluate(() => game.settings.set('wiretap', 'allowPackDeletion', true));
+      await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowPackDeletion: true });
 
       // Deleting the world Setting document is how Foundry resets a setting to its registered default.
       await page.evaluate(async () => {
-         await game.settings.storage.get('world').getSetting('wiretap.allowCompendiumWrites').delete();
+         await game.settings.storage.get('world').getSetting('wiretap.allowPackDeletion').delete();
       });
-      expect(await page.evaluate(() => game.settings.get('wiretap', 'allowCompendiumWrites'))).toBe(false);
-      await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowCompendiumWrites: false });
+      expect(await page.evaluate(() => game.settings.get('wiretap', 'allowPackDeletion'))).toBe(false);
+      await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowPackDeletion: false });
    });
 
    test('the identify after a reload carries the stored gate state', async ({ page }) => {

@@ -3,6 +3,7 @@ import { GATE_DENIED } from '$shared/protocol.js';
 import { getBudget } from '$shared/budgets.js';
 import { deleteDocuments } from '~/bridge/scripts/writes.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -49,11 +50,8 @@ beforeEach(() => {
       users: USERS,
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   gates = {};
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc'
@@ -294,7 +292,7 @@ describe('deleteDocuments: User documents', () => {
          users: USERS,
          userId: 'MOCKPLAYER000001',
       });
-      globalThis.game.settings.get = (module, key) => gates[key];
+      globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
       const first = userDocument(0);
       const second = userDocument(1);
       const error = await failure({ uuids: [first.uuid, second.uuid] });
@@ -312,7 +310,7 @@ describe('deleteDocuments: User documents', () => {
          ],
          userId: 'MOCKPLAYER000001',
       });
-      globalThis.game.settings.get = (module, key) => gates[key];
+      globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
       const only = userDocument(0);
       expect((await failure({ uuids: [only.uuid] })).code).toBe('DELETE_REFUSED');
    });
@@ -355,12 +353,13 @@ describe('deleteDocuments: Setting documents', () => {
 });
 
 describe('deleteDocuments: compendium documents', () => {
-   it('needs allowCompendiumWrites for a document that lives in a pack', async () => {
+   it('needs compendiumDeletes for a document that lives in a pack', async () => {
       const packed = world.add('Actor', { name: 'MOCK_packed' }, { pack: 'world.actors' });
+      gates.compendiumDeletes = 'deny';
       const error = await failure({ uuids: [packed.uuid] });
-      expect(error.message).toContain('allowCompendiumWrites');
+      expect(error.message).toContain('compendiumDeletes');
       expect(world.classes.Actor.deleteDocuments).not.toHaveBeenCalled();
-      gates.allowCompendiumWrites = true;
+      gates.compendiumDeletes = 'allow';
       await deleteDocuments({ uuids: [packed.uuid] });
       expect(world.classes.Actor.deleteDocuments.mock.calls[0][1]).toMatchObject({ pack: 'world.actors' });
    });

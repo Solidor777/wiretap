@@ -20,10 +20,7 @@ import { GATE_DENIED } from './protocol.js';
  * @property {boolean} allowSettingWrites - Setting documents and world/user settings.
  * @property {boolean} allowFileUpload - Base64 data in file-path fields and the file upload tool.
  * @property {boolean} allowOwnershipWrites - Writes to the ownership of documents.
- * @property {boolean} allowCompendiumWrites - Writes to compendium packs and their documents.
  * @property {boolean} allowModuleConfigWrites - Writes to the module configuration setting.
- * @property {boolean} allowDelete - Deleting documents (delete_documents and the deletes of a batch).
- * @property {boolean} allowReplace - Replacing whole documents (replace_document).
  * @property {boolean} allowPackDeletion - Deleting a world compendium pack and every document in it (delete_pack).
  * @property {boolean} allowBackupAnyFolder - Backup files in a folder other than the default or the Backup folder
  * setting.
@@ -79,18 +76,7 @@ export const GATES = Object.freeze({
    allowSettingWrites: entry('boolean', false, 'Writing Setting documents and world or user settings.'),
    allowFileUpload: entry('boolean', false, 'Base64 data in file-path fields and the file upload tool.'),
    allowOwnershipWrites: entry('boolean', false, 'Changing the ownership of documents.'),
-   allowCompendiumWrites: entry('boolean', false, 'Writing compendium packs and the documents inside them.'),
    allowModuleConfigWrites: entry('boolean', false, 'Writing the module configuration (enables and disables modules).'),
-   allowDelete: entry(
-      'boolean',
-      false,
-      'Deleting documents or removing embedded documents in any tool (not undoable).',
-   ),
-   allowReplace: entry(
-      'boolean',
-      false,
-      'Replacing documents or embedded collections; fields left out reset to defaults.',
-   ),
    allowPackDeletion: entry(
       'boolean',
       false,

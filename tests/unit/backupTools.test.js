@@ -13,6 +13,7 @@ import {
    parseHeaderLine,
 } from '../../shared/backup.js';
 import { ENDPOINT_GONE, OP_BACKUP_EXPORT, OP_BACKUP_RESTORE } from '../../shared/protocol.js';
+import { REASON_MAX_CHARS } from '../../shared/writePermissions.js';
 import { closedGateState } from '../../shared/gates.js';
 import { defaultBridgeSettings } from '../../shared/bridgeSettings.js';
 import { fakeTrash, scratchRoot } from './backupTestHelpers.js';
@@ -48,9 +49,14 @@ import { getBudget } from '../../shared/budgets.js';
  * @property {number} sinkCount - How many sinks were registered.
  * @property {Map<string, PieceSink>} sinks - The registered sinks by `<socketId>/<requestId>`.
  * @property {OutgoingPiece[]} sentPieces - Every restore piece sent, in order.
+ * @property {number[]} pieceTimeouts - The ack wait each restore piece was sent with.
+ * @property {Map<string, number>} held - The held deadlines by `<socketId>/<requestId>`.
  * @property {(piece: OutgoingPiece) => Promise<void>} onPiece - Answers each restore piece; resolves by default.
  * @property {Promise<void>} ended - Resolves once the restore end marker was sent.
  */
+
+/** @type {string} The connection key the tools under test are built with: 22 base64url characters. */
+const CONNECTION = 'abcdefghijklmnopqrstuv';
 
 /** @type {number} Counter that keeps the fake clock moving and every file suffix unique. */
 let tick = 0;
@@ -90,6 +96,8 @@ function makeBridge() {
       sinkCount: 0,
       sinks: new Map(),
       sentPieces: [],
+      pieceTimeouts: [],
+      held: new Map(),
       onPiece: async () => {},
       ended: new Promise((resolve) => {
          resolveEnded = resolve;
@@ -135,8 +143,12 @@ function makeBridge() {
             bridge.sinks.delete(`${socketId}/${requestId}`);
          };
       },
-      async sendPiece(socketId, piece) {
+      heldUntil(socketId, requestId) {
+         return bridge.held.get(`${socketId}/${requestId}`);
+      },
+      async sendPiece(socketId, piece, timeoutMs) {
          bridge.sentPieces.push(piece);
+         bridge.pieceTimeouts.push(timeoutMs);
          await bridge.onPiece(piece);
          if ('end' in piece) {
             resolveEnded?.();
@@ -184,7 +196,7 @@ function setup(options = {}) {
       store,
       log: (line) => logs.push(line),
       now: options.now,
-   })(undefined);
+   })(undefined, CONNECTION);
    return {
       root,
       trash,
@@ -698,7 +710,7 @@ describe('backup_documents', () => {
       const tools = createBackupTools({
          bridge: fixture.bridge,
          store: fixture.store,
-      })('human');
+      })('human', CONNECTION);
       fixture.bridge.behaviour = async () => ({
          documents: 1,
          bytes: 3000,
@@ -1238,6 +1250,121 @@ describe('restore_backup', () => {
          expect(closes).toBe(1);
       });
 
+   it('sends the reason with the restore, and none when the call has none', async () => {
+      /** @type {Fixture} The store, fake bridge and tools under test. */
+      const fixture = setup();
+      /** @type {string} The backup. */
+      const file = await writeBackup(fixture.store);
+      fixture.bridge.behaviour = async () => ({
+         replaced: 1,
+         created: 0,
+         skipped: 0,
+         failed: 0,
+         rows: [],
+         secretLost: 0,
+      });
+      await fixture.call('restore_backup', {
+         file,
+         reason: 'Undo the bad edit.',
+      });
+      await fixture.call('restore_backup', { file });
+      expect(fixture.bridge.calls[0].params).toMatchObject({ reason: 'Undo the bad edit.' });
+      expect('reason' in fixture.bridge.calls[1].params).toBe(false);
+   });
+
+   it('limits the reason to REASON_MAX_CHARS characters', () => {
+      /** @type {Fixture} The store, fake bridge and tools under test. */
+      const fixture = setup();
+      /** @type {ToolRegistration} The restore registration. */
+      const restore = fixture.tools.find((tool) => tool.name === 'restore_backup');
+      /** @type {z.ZodObject<z.ZodRawShape>} The argument object. */
+      const schema = z.object(/** @type {z.ZodRawShape} */ (restore.inputSchema));
+      expect(schema.safeParse({
+         file: 'a',
+         reason: 'r'.repeat(REASON_MAX_CHARS),
+      }).success).toBe(true);
+      expect(schema.safeParse({
+         file: 'a',
+         reason: 'r'.repeat(REASON_MAX_CHARS + 1),
+      }).success).toBe(false);
+   });
+
+   it('sends the session connection key and the request signal with the restore', async () => {
+      /** @type {Fixture} The store, fake bridge and tools under test. */
+      const fixture = setup();
+      /** @type {string} The backup. */
+      const file = await writeBackup(fixture.store);
+      fixture.bridge.behaviour = async () => ({
+         replaced: 1,
+         created: 0,
+         skipped: 0,
+         failed: 0,
+         rows: [],
+         secretLost: 0,
+      });
+      /** @type {ToolRegistration} The restore registration. */
+      const restore = fixture.tools.find((tool) => tool.name === 'restore_backup');
+      /** @type {AbortController} The request's controller. */
+      const controller = new AbortController();
+      await restore.handler(/** @type {never} */ ({ file }), { signal: controller.signal });
+      expect(fixture.bridge.calls[0].options.connection).toBe(CONNECTION);
+      expect(fixture.bridge.calls[0].options.signal).toBe(controller.signal);
+   });
+
+   it('waits for each piece ack until the later of the reply deadline and the held deadline', async () => {
+      /** @type {number} The fixed clock. */
+      const clock = 1_000_000;
+      /** @type {Fixture} The store, fake bridge and tools under test. */
+      const fixture = setup({ now: () => clock });
+      /** @type {string} The backup. */
+      const file = await writeBackup(fixture.store);
+      fixture.bridge.held.set('socket-1/request-1', clock + 900_000);
+      fixture.bridge.behaviour = async () => {
+         await fixture.bridge.ended;
+         return {
+            replaced: 1,
+            created: 0,
+            skipped: 0,
+            failed: 0,
+            rows: [],
+            secretLost: 0,
+         };
+      };
+      await fixture.call('restore_backup', { file });
+      expect(fixture.bridge.pieceTimeouts.length).toBeGreaterThan(0);
+      expect(fixture.bridge.pieceTimeouts.every((timeoutMs) => timeoutMs === 900_000)).toBe(true);
+   });
+
+   it('stops sending restore pieces once the MCP request is cancelled, and sends no end marker', async () => {
+      /** @type {Fixture} The store, fake bridge and tools under test. */
+      const fixture = setup();
+      /** @type {string} The backup. */
+      const file = await writeBackup(fixture.store);
+      /** @type {AbortController} The request's controller, aborted while the first piece is in flight. */
+      const controller = new AbortController();
+      fixture.bridge.onPiece = async () => {
+         controller.abort();
+      };
+      fixture.bridge.behaviour = async () => {
+         await new Promise((resolve) => setImmediate(resolve));
+         return {
+            replaced: 0,
+            created: 0,
+            skipped: 0,
+            failed: 0,
+            rows: [],
+            secretLost: 0,
+         };
+      };
+      /** @type {ToolRegistration} The restore registration. */
+      const restore = fixture.tools.find((tool) => tool.name === 'restore_backup');
+      await restore.handler(/** @type {never} */ ({ file }), { signal: controller.signal });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(fixture.bridge.sentPieces).toHaveLength(1);
+      expect('end' in fixture.bridge.sentPieces[0]).toBe(false);
+      expect(fixture.logs.some((line) => line.includes('restore pump') && line.includes('cancelled'))).toBe(true);
+   });
+
    it('stops the pump on a refused piece, logs it and returns the client outcome', async () => {
       /** @type {Fixture} The store, fake bridge and tools under test. */
       const fixture = setup();
@@ -1486,7 +1613,7 @@ describe('list_backups and delete_backup', () => {
                unread: 500,
             }),
          },
-      })(undefined);
+      })(undefined, CONNECTION);
       /** @type {Record<string, unknown>} The `list_backups` reply over the stopped listing. */
       const listing = await callTool(tools, 'list_backups', {});
       expect(listing).toMatchObject({

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { settle } from '~/bridge/scripts/writeBatchSettle.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -32,7 +33,7 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   globalThis.game.settings.get = (module, key) => key === 'allowDelete';
+   globalThis.game.settings.get = settingsGetter({});
    first = world.add('Actor', {
       name: 'MOCK_first',
       type: 'npc',

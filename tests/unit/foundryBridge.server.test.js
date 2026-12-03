@@ -20,7 +20,8 @@ import {
 /**
  * Build a fake Socket.IO server socket whose ack-emit is controllable, recording emitted events.
  * @param {string} id - The id the fake socket reports.
- * @param {(payload: object) => *} ackResponder - Maps the emitted payload to the ack response (or 'timeout').
+ * @param {(payload: object) => *} ackResponder - Maps the emitted payload to the ack response; 'timeout', 'timer' and
+ * 'hang' leave an invoke unanswered, and 'throw' makes the write throw.
  * @param {(payload: object) => *} [pingResponder] - Maps a BRIDGE_PING emit to its ack response (same markers).
  * @returns {object} The fake socket, a `fire` helper to trigger registered handlers, and the `emitted` log.
  */
@@ -31,6 +32,17 @@ function makeSocket(id, ackResponder = () => ({ ok: true, result: {} }), pingRes
       id,
       on: (event, fn) => {
          handlers[event] = fn;
+      },
+      // An invoke or piece emit: the markers 'timeout', 'timer' and 'hang' leave the ack unanswered, so the bridge's
+      // own reply timer decides.
+      emit: (event, payload, ack) => {
+         emitted.push({ event, payload });
+         const response = ackResponder(payload);
+         if (response === 'throw') {
+            throw new Error('write after end');
+         } else if (response !== 'timeout' && response !== 'timer' && response !== 'hang') {
+            ack(response);
+         }
       },
       timeout: (ms) => ({
          emit: (event, ...args) => {
@@ -249,11 +261,18 @@ describe('createFoundryBridge invoke', () => {
    });
 
    it('rejects with ENDPOINT_TIMEOUT on ack timeout', async () => {
-      const { bridge } = makeBridge();
-      const { socket, fire } = makeSocket('a', () => 'timeout');
-      bridge.handleConnection(socket);
-      fire(BRIDGE_IDENTIFY, identify(), () => undefined);
-      await expect(bridge.invoke(OP_CALL_TOOL, {})).rejects.toMatchObject({ code: ENDPOINT_TIMEOUT });
+      vi.useFakeTimers();
+      try {
+         const { bridge } = makeBridge();
+         const { socket, fire } = makeSocket('a', () => 'timeout');
+         bridge.handleConnection(socket);
+         fire(BRIDGE_IDENTIFY, identify(), () => undefined);
+         const pending = bridge.invoke(OP_CALL_TOOL, {}).catch((error) => error);
+         await vi.advanceTimersByTimeAsync(10_000);
+         await expect(pending).resolves.toMatchObject({ code: ENDPOINT_TIMEOUT });
+      } finally {
+         vi.useRealTimers();
+      }
    });
 
    it('keeps servicing invocations when one of several endpoints disconnects', async () => {
@@ -282,18 +301,16 @@ describe('createFoundryBridge invoke', () => {
       /** @type {(ack: unknown) => void} Completes the pending client ack. */
       let complete;
       const { socket, fire } = makeSocket('a');
-      socket.timeout = () => ({
-         emit: (_event, _payload, ack) => {
-            complete = (response) => ack(null, response);
-         },
-      });
+      socket.emit = (_event, _payload, ack) => {
+         complete = ack;
+      };
       bridge.handleConnection(socket);
       fire(BRIDGE_IDENTIFY, identify({ kind: 'human' }), () => undefined);
       const pending = bridge.invoke(OP_CALL_TOOL, {});
       fire(BRIDGE_IDENTIFY, identify({ kind: 'agent' }), () => undefined);
       complete({ ok: true, result: { uuid: 'Actor.late' } });
       await expect(pending).resolves.toEqual({ uuid: 'Actor.late' });
-      socket.timeout = makeSocket('b', () => ({ ok: true, result: { uuid: 'Actor.next' } })).socket.timeout;
+      socket.emit = makeSocket('b', () => ({ ok: true, result: { uuid: 'Actor.next' } })).socket.emit;
       await expect(bridge.invoke(OP_CALL_TOOL, {}, { endpoint: 'agent' })).resolves.toEqual({
          uuid: 'Actor.next',
       });
@@ -335,7 +352,7 @@ describe('createFoundryBridge invoke', () => {
          const pending = bridge.invoke(OP_CALL_TOOL, {}).catch((error) => {
             outcome = error;
          });
-         expect(emitted[0].timeoutMs).toBe(10_000);
+         expect(emitted[0].event).toBe(BRIDGE_INVOKE);
          await vi.advanceTimersByTimeAsync(9_999);
          expect(outcome).toBeUndefined();
          await vi.advanceTimersByTimeAsync(1);

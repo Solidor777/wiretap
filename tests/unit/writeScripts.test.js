@@ -4,6 +4,7 @@ import { getBudget } from '$shared/budgets.js';
 import { definitionBytes, validateScriptDefinition } from '$shared/scripts.js';
 import { compileSchema } from '$shared/schemaValidate.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
+import { createGrantStore } from '~/bridge/approvals/grants.js';
 import {
    createDocumentsDefinition,
    deleteDocumentsDefinition,
@@ -12,6 +13,7 @@ import {
 import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof createScriptRegistry>} A registry holding the shipped scripts. */
 let registry;
@@ -51,11 +53,8 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   gates = {};
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc'
@@ -186,6 +185,86 @@ describe.each([
 
    it('registers in the shipped registry', () => {
       expect(registry.definitions().map((entry) => entry.name)).toContain(name);
+   });
+});
+
+describe('the reason argument', () => {
+   /**
+    * Build valid dry-run arguments for each write tool that can ask, plus a reason.
+    * @param {string} name - The tool name.
+    * @param {string} reason - The reason text.
+    * @returns {object} The arguments.
+    */
+   function argsWithReason(name, reason) {
+      /** @type {Record<string, object>} The valid arguments of each tool. */
+      const base = {
+         update_documents: {
+            updates: [
+               {
+                  uuid: actor.uuid,
+                  path: 'name',
+                  value: '"MOCK_renamed"',
+               },
+            ],
+         },
+         delete_documents: { uuids: [shield.uuid] },
+         replace_document: {
+            uuid: actor.uuid,
+            data: JSON.stringify({
+               name: 'MOCK_replaced',
+               type: 'npc',
+            }),
+         },
+         batch: { deletes: [shield.uuid] },
+      };
+      return {
+         ...base[name],
+         dryRun: true,
+         reason,
+      };
+   }
+
+   it('is accepted on each write tool that can ask at 500 characters and refused at 501', async () => {
+      for (const name of [
+         'update_documents',
+         'delete_documents',
+         'replace_document',
+         'batch',
+      ]) {
+         const refused = await failure(name, argsWithReason(name, 'x'.repeat(501)));
+         expect(refused.code, name).toBe('ARGS_INVALID');
+         expect(refused.message, name).toContain('reason');
+         await expect(call(name, argsWithReason(name, 'x'.repeat(500))), name).resolves.toBeDefined();
+      }
+   });
+
+   it('reaches the GM window', async () => {
+      gates.worldChanges = 'ask';
+      /** @type {import('vitest').Mock} The fake approval service's request. */
+      const request = vi.fn(async () => ({ answer: 'once' }));
+      callTool = createCallTool({
+         registry,
+         approvals: {
+            request,
+            grants: createGrantStore({ now: () => 1000 }),
+         },
+      });
+      await call('update_documents', {
+         updates: [
+            {
+               uuid: actor.uuid,
+               path: 'name',
+               value: '"MOCK_renamed"',
+            },
+         ],
+         reason: 'Rename for the session',
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(request.mock.calls[0][0].reason).toBe('Rename for the session');
+   });
+
+   it('is not an argument of create_documents', () => {
+      expect(createDocumentsDefinition.inputSchema.properties).not.toHaveProperty('reason');
    });
 });
 

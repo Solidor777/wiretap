@@ -1,5 +1,20 @@
 # Closed bugs
 
+## Placeable writes fail during the GM client's first canvas draw on Foundry 14.364
+
+- **Was:** updating or deleting a placeable (wall, light, tile) while the GM client draws its first canvas of the
+  session failed with `OP_FAILED: Cannot read properties of undefined (reading 'OBJECTS')`. The fault is in Foundry
+  14.364: `RenderFlags#set` and `RenderFlags#clear` (`client/canvas/interaction/render-flags.mjs:99` and `:70` of the
+  14.364 install the e2e server runs) read `canvas.pendingRenderFlags[this.priority]`, which exists only after the
+  first `Canvas#draw` activates the ticker. MEASURED on the e2e world: a direct `scene.deleteEmbeddedDocuments('Wall',
+  ids)`, `wall.delete()` and wall or light updates throw the same error during the first draw, with no Wiretap code on
+  the stack; once `canvas.ready` is true the same `delete_documents` call succeeds; a wall delete on a scene that is
+  not viewed succeeds.
+- **Resolution (2026-12-03, dispatcher under the owner's delegated authority):** an upstream Foundry defect, already
+  fixed in Foundry 14.370 (the same lines read `canvas.pendingRenderFlags?.[...]`). No Wiretap change: a Wiretap-side
+  wait or refusal would be a workaround around a Foundry bug. README "Known limits" states it. Moving the shared e2e
+  Foundry install (also used by the titan project) to 14.370 is logged in `docs/TODO.md` for the owner.
+
 ## E2E build wrote into the repo root and accumulated stale hashed chunks
 
 - **Was:** `tests/e2e/global-setup.js` runs `npm run build:e2e` (`vite build --mode e2e`); `vite.config.mjs` set
@@ -459,3 +474,27 @@
   raised.
 - **Verified:** `npm test` 152 files, 3,392 passed, 3 skipped; `npm run typecheck` and `npm run eslint` clean;
   `tests/e2e/backupTools.spec.js` 7 passed in 52.1 s; `npm run check:release` passes.
+
+## Write approval e2e: no test approved a wall delete
+
+- **Was:** `tests/e2e/writeApproval.spec.js` tested only the denied wall delete. Deleting walls needs a drawn canvas
+  (measured: approving a wall delete on a scene the page does not view fails with
+  `OP_FAILED: Cannot read properties of undefined (reading 'OBJECTS')`), and a scene draw in the e2e client takes 770
+  to 1,430 ms, past the 1,000 ms in-page wait rule. The approve path for Maps deletes was covered only by a bulk scene
+  delete.
+- **Owner ruling (2026-12-03):** waits on Foundry drawing a scene's canvas are exempt from the 1,000 ms rule
+  (`.claude/CLAUDE.md`, "Test Waits").
+- **Fix:** a new test, "deletes the walls of a viewed scene after approve this request and lists them in the ack",
+  creates a recorded throwaway scene, views it and waits for the draw (`CANVAS_DRAW_MS` 5,000 ms, commented as the
+  canvas-draw exemption), creates two walls, sets Maps deletes to Ask, calls `delete_documents` with a reason,
+  checks the window (reason, Maps, scene name, count 2), answers Approve this request, and checks the ack lists both
+  wall uuids and the scene holds no walls. The finally restarts the render loop and returns the page to its prior view;
+  the afterEach teardown deletes the recorded scene. The denied wall-delete test stays.
+- **Render loop paused (measured, 2026-12-03):** with the canvas drawn, the software-rendered e2e browser ran the
+  canvas ticker at 10 FPS, page round trips took 28 to 381 ms and the click on Approve this request took 1,175 ms,
+  past the 1,000 ms click limit. The test stops `canvas.app.ticker` after the draw (the window and the wall deletion
+  do not use it) and starts it again in the finally; every other in-page wait stays at 1,000 ms.
+- **Verified (2026-12-03):** `tests/e2e/writeApproval.spec.js` alone, ports 30000 and 31416 to 31419 free before each
+  run, three runs in a row: 8 passed each (45.5 s, 37.1 s, 37.2 s); full `npx playwright test`: 103 passed, 1 skipped
+  (the opt-in key-field measure spec); `npm test` 176 files, 3,649 passed, 3 skipped; `npm run eslint` clean;
+  `npm run check:release` passes after the e2e chunks were recycled.
