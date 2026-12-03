@@ -531,7 +531,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-client
     request", ApproveTurn "Approve for this turn (5 minutes)", Deny "Deny", TurnHint "Covers this agent connection
     only, for every area listed here.").
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // tests/unit/approvalQueue.test.js (fake open records calls and exposes the onAnswer it got; vi.useFakeTimers())
@@ -570,15 +570,15 @@ it('answers once and does not answer again when it then closes', async () => { /
    _onClose -> onAnswer called exactly once with 'once' */ });
 ```
 
-- [ ] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/approvalQueue.test.js
+- [x] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/approvalQueue.test.js
   tests/unit/WriteApproval.test.js tests/unit/WriteApprovalApp.test.js` → FAIL (modules missing).
 
-- [ ] **Step 3: Implement** the queue, the app and the component with the interfaces above, and the lang keys.
+- [x] **Step 3: Implement** the queue, the app and the component with the interfaces above, and the lang keys.
 
-- [ ] **Step 4: Run them and see them pass**, then `npm test`, `npm run typecheck`, `npm run eslint`,
+- [x] **Step 4: Run them and see them pass**, then `npm test`, `npm run typecheck`, `npm run eslint`,
   `npm run stylelint`, `npm run build` (the component compiles in the shipping build).
 
-- [ ] **Step 5: Commit** – message `feat: write approval window and queue`.
+- [x] **Step 5: Commit** – message `feat: write approval window and queue`.
 
 ---
 

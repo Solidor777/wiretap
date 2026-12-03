@@ -152,6 +152,26 @@
          },
          "Notice": "Wiretap: {count} add-on skills can run commands on this computer and wait for your choice. Click this notice to review them.",
          "NoticeOne": "Wiretap: 1 add-on skill can run commands on this computer and waits for your choice. Click this notice to review it."
+      },
+      "WriteApproval": {
+         "Title": "Agent write approval",
+         "Reason": "Reason from the agent",
+         "NoReason": "The agent gave no reason.",
+         "Areas": {
+            "World": "World",
+            "Maps": "Maps",
+            "Compendiums": "Compendiums"
+         },
+         "Actions": {
+            "Change": "Change",
+            "Delete": "Delete"
+         },
+         "More": "and {count} more",
+         "In": "In: {names}",
+         "ApproveOnce": "Approve this request",
+         "ApproveTurn": "Approve for this turn (5 minutes)",
+         "Deny": "Deny",
+         "TurnHint": "Covers this agent connection only, for every area listed here."
       }
    }
 }
