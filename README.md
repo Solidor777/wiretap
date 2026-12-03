@@ -1113,6 +1113,10 @@ own can change a gate. The same holds for the [write permissions](#write-permiss
 to Always allow, or change and delete documents through Foundry directly, and no window opens. Only writes made
 through `ctx.core` (the core write functions a script is given) are judged by the permissions and asked about.
 
+Known limit (Foundry 14.364): updating or deleting a wall, light or tile while the GM client is drawing its first
+scene of the session fails with `Cannot read properties of undefined (reading 'OBJECTS')`. This is a Foundry fault,
+fixed in Foundry 14.370; on 14.364, retry once the scene has finished drawing.
+
 ## Documentation
 
 See [`docs/README.md`](docs/README.md) for the index. Key files: [`docs/PLAN.md`](docs/PLAN.md) (plan and design),
