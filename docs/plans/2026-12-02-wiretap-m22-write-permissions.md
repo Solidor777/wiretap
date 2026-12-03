@@ -1167,7 +1167,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-script
     `ImageResult` with the JSON round-tripped result. Plain results are unchanged.
   - The `bridge:invoke` listener acks an `ImageResult` as `{ ok: true, result, images }` and anything else as today.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // tests/unit/imageResult.test.js and tests/unit/callTool.test.js
@@ -1186,13 +1186,13 @@ it('lets an agent-saved script return an image', async () => { /* runAgentScript
    'return ctx.shape.images({}, [{ data: args.png, mimeType: "image/png" }]);' -> an ImageResult */ });
 ```
 
-- [ ] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/imageResult.test.js tests/unit/callTool.test.js`.
+- [x] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/imageResult.test.js tests/unit/callTool.test.js`.
 
-- [ ] **Step 3: Implement** the class, `shape.images`, the `callTool` checks and the ack.
+- [x] **Step 3: Implement** the class, `shape.images`, the `callTool` checks and the ack.
 
-- [ ] **Step 4: Verify** – `npm test`, `npm run typecheck`, `npm run eslint`, `npm run build` pass.
+- [x] **Step 4: Verify** – `npm test`, `npm run typecheck`, `npm run eslint`, `npm run build` pass.
 
-- [ ] **Step 5: Commit** – message `feat: client tools return PNG images through ctx.shape.images`.
+- [x] **Step 5: Commit** – message `feat: client tools return PNG images through ctx.shape.images`.
 
 ---
 

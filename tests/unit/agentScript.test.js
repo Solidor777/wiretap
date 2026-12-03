@@ -5,6 +5,7 @@ import { AGENT_SCRIPT_HASH_MISMATCH, AGENT_SCRIPT_INVALID, GATE_DENIED, OP_FAILE
 import { sha256Hex } from '$shared/skills.js';
 import { createRunAgentScript } from '~/bridge/scripts/agentScript.js';
 import { SCRIPT_TIMEOUT_MS } from '~/bridge/scripts/callTool.js';
+import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { script } from './scriptFixtures.js';
 
@@ -308,6 +309,35 @@ describe('runAgentScript', () => {
       // The compile failure gives the same code, so the message prefix proves the definition check was reached.
       expect(errors[2].code).toBe(AGENT_SCRIPT_INVALID);
       expect(errors[2].message.startsWith('The saved definition is refused: ')).toBe(true);
+   });
+});
+
+describe('runAgentScript: images', () => {
+   it('lets a saved script return an image through ctx.shape.images', async () => {
+      /** @type {string} The base64 of a PNG signature and the start of a header chunk. */
+      const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52));
+      /** @type {unknown} The op's outcome. */
+      const outcome = await run(
+         params({
+            code: 'return ctx.shape.images({}, [{ data: args.png, mimeType: "image/png" }]);',
+            definition: script('agent__double', {
+               inputSchema: {
+                  type: 'object',
+                  properties: { png: { type: 'string' } },
+                  required: ['png'],
+                  additionalProperties: false,
+               },
+            }),
+            args: { png },
+         }),
+      );
+      expect(outcome).toBeInstanceOf(ImageResult);
+      expect(outcome.images).toEqual([
+         {
+            data: png,
+            mimeType: 'image/png',
+         },
+      ]);
    });
 });
 

@@ -5,6 +5,7 @@ import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { script } from './scriptFixtures.js';
 import { settingsGetter } from './writePermissionsFixture.js';
 
 // The real callTool runs; each handler it builds is wrapped in a spy so a test can see the arguments the bridge passes.
@@ -139,6 +140,55 @@ describe('op handler invocation', () => {
       expect(typeof firstCall[1].pieces.receive).toBe('function');
       expect(secondCall[1].requestId).toBe('r2');
       expect(secondCall[1].pieces).toBe(firstCall[1].pieces);
+   });
+});
+
+describe('image results through the client bridge', () => {
+   it('acks a handler image beside its result', async () => {
+      /** @type {string} The base64 of a PNG signature and the start of a header chunk. */
+      const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52));
+      /** @type {ReturnType<typeof createScriptRegistry>} The registry holding one image tool. */
+      const registry = createScriptRegistry({ log: () => {} });
+      registry.register(script('pic', {
+         inputSchema: {
+            type: 'object',
+            properties: {},
+         },
+      }), async (args, ctx) =>
+         ctx.shape.images({ ok: true }, [
+            {
+               data: png,
+               mimeType: 'image/png',
+            },
+         ]));
+      const socket = makeFakeSocket();
+      initFoundryBridge(
+         { onSocket: (listener) => listener(socket) },
+         { scripts: registry },
+      );
+      const ack = vi.fn();
+      await socket.fire(
+         BRIDGE_INVOKE,
+         {
+            op: OP_CALL_TOOL,
+            params: {
+               name: 'pic',
+               arguments: {},
+            },
+            requestId: 'r1',
+         },
+         ack,
+      );
+      expect(ack.mock.calls[0][0]).toEqual({
+         ok: true,
+         result: { ok: true },
+         images: [
+            {
+               data: png,
+               mimeType: 'image/png',
+            },
+         ],
+      });
    });
 });
 
