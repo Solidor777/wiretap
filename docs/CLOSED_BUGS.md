@@ -1,5 +1,20 @@
 # Closed bugs
 
+## Placeable writes fail during the GM client's first canvas draw on Foundry 14.364
+
+- **Was:** updating or deleting a placeable (wall, light, tile) while the GM client draws its first canvas of the
+  session failed with `OP_FAILED: Cannot read properties of undefined (reading 'OBJECTS')`. The fault is in Foundry
+  14.364: `RenderFlags#set` and `RenderFlags#clear` (`client/canvas/interaction/render-flags.mjs:99` and `:70` of the
+  14.364 install the e2e server runs) read `canvas.pendingRenderFlags[this.priority]`, which exists only after the
+  first `Canvas#draw` activates the ticker. MEASURED on the e2e world: a direct `scene.deleteEmbeddedDocuments('Wall',
+  ids)`, `wall.delete()` and wall or light updates throw the same error during the first draw, with no Wiretap code on
+  the stack; once `canvas.ready` is true the same `delete_documents` call succeeds; a wall delete on a scene that is
+  not viewed succeeds.
+- **Resolution (2026-12-03, dispatcher under the owner's delegated authority):** an upstream Foundry defect, already
+  fixed in Foundry 14.370 (the same lines read `canvas.pendingRenderFlags?.[...]`). No Wiretap change: a Wiretap-side
+  wait or refusal would be a workaround around a Foundry bug. README "Known limits" states it. Moving the shared e2e
+  Foundry install (also used by the titan project) to 14.370 is logged in `docs/TODO.md` for the owner.
+
 ## E2E build wrote into the repo root and accumulated stale hashed chunks
 
 - **Was:** `tests/e2e/global-setup.js` runs `npm run build:e2e` (`vite build --mode e2e`); `vite.config.mjs` set

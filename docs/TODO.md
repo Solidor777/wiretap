@@ -157,6 +157,9 @@ Wiretap is done.
 
 ## Deferred (later)
 
+- [ ] Owner decision: move the shared e2e Foundry install (`C:/FoundryVTT/V14/dev/foundry`, 14.364; also used by the
+      titan e2e) to 14.370, which fixes placeable writes during the first canvas draw (`docs/CLOSED_BUGS.md`).
+
 - [ ] A script that declares a `gate` is gated by the `callTool` dispatcher (`requireGate`, ack `GATE_DENIED`). Each
       core operation in `ctx.core` that touches a gated category must also call `requireGate` itself, because a script
       can call a core operation outside the gate of its own category. The write operations, `replace_document` and
