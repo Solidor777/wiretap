@@ -1,5 +1,23 @@
-import { describe, it, expect } from 'vitest';
-import { ERROR_MESSAGE_MAX_BYTES, scriptCore } from '~/bridge/scripts/core.js';
+import { describe, it, expect, vi } from 'vitest';
+import { bindCore, ERROR_MESSAGE_MAX_BYTES, scriptCore } from '~/bridge/scripts/core.js';
+import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
+import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
+import { createDocuments, deleteDocuments, updateDocuments } from '~/bridge/scripts/writes.js';
+
+// The four approval-aware writes are replaced by spies, so a test sees the params the bound core passes them.
+vi.mock('~/bridge/scripts/writes.js', async (importOriginal) => {
+   /** @type {typeof import('~/bridge/scripts/writes.js')} The real module. */
+   const actual = await importOriginal();
+   return {
+      ...actual,
+      updateDocuments: vi.fn(async () => 'updated'),
+      deleteDocuments: vi.fn(async () => 'deleted'),
+   };
+});
+
+vi.mock('~/bridge/scripts/writeBatch.js', () => ({ batchDocuments: vi.fn(async () => 'batched') }));
+
+vi.mock('~/bridge/scripts/writeReplace.js', () => ({ replaceDocument: vi.fn(async () => 'replaced') }));
 
 describe('scriptCore', () => {
    it('is a frozen table, so a script cannot replace an operation', () => {
@@ -22,5 +40,65 @@ describe('scriptCore', () => {
 
    it('bounds the error text a core operation builds to the ack budget', () => {
       expect(ERROR_MESSAGE_MAX_BYTES).toBe(256);
+   });
+});
+
+describe('bindCore', () => {
+   /** @type {{ uncovered: () => never[], ask: () => Promise<void> }} The approval a call owns. */
+   const approval = {
+      uncovered: () => [],
+      ask: async () => undefined,
+   };
+
+   it('returns a frozen table with the same members as scriptCore', () => {
+      const bound = bindCore(approval);
+      expect(Object.isFrozen(bound)).toBe(true);
+      expect(Object.keys(bound).sort()).toEqual(Object.keys(scriptCore).sort());
+   });
+
+   it('keeps every member that does not write with approval as the original', () => {
+      const bound = bindCore(approval);
+      for (const name of [
+         'createDocuments',
+         'describeSchema',
+         'documentTypes',
+         'readDocument',
+         'searchDocuments',
+      ]) {
+         expect(bound[name]).toBe(scriptCore[name]);
+      }
+      expect(bound.createDocuments).toBe(createDocuments);
+   });
+
+   it('gives the four approval-aware writes the call approval, which wins over one in the params', async () => {
+      const bound = bindCore(approval);
+      /** @type {{ uncovered: () => never[], ask: () => Promise<void> }} An approval a script tries to pass in. */
+      const foreign = {
+         uncovered: () => [],
+         ask: async () => undefined,
+      };
+      await expect(bound.updateDocuments({
+         updates: [],
+         approval: foreign,
+      })).resolves.toBe('updated');
+      await expect(bound.deleteDocuments({ uuids: [] })).resolves.toBe('deleted');
+      await expect(bound.replaceDocument({ uuid: 'Actor.x' })).resolves.toBe('replaced');
+      await expect(bound.batchDocuments({ updates: [] })).resolves.toBe('batched');
+      expect(updateDocuments).toHaveBeenCalledWith({
+         updates: [],
+         approval,
+      });
+      expect(deleteDocuments).toHaveBeenCalledWith({
+         uuids: [],
+         approval,
+      });
+      expect(replaceDocument).toHaveBeenCalledWith({
+         uuid: 'Actor.x',
+         approval,
+      });
+      expect(batchDocuments).toHaveBeenCalledWith({
+         updates: [],
+         approval,
+      });
    });
 });

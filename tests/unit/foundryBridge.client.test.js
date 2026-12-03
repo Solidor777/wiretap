@@ -128,8 +128,11 @@ describe('op handler invocation', () => {
       expect(firstCall[0]).toBe(params);
       expect(firstCall[1].requestId).toBe('r1');
       expect(Object.keys(firstCall[1]).sort()).toEqual([
+         'connection',
+         'hold',
          'pieces',
          'requestId',
+         'signal',
       ]);
       expect(typeof firstCall[1].pieces.send).toBe('function');
       expect(typeof firstCall[1].pieces.end).toBe('function');

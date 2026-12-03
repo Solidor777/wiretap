@@ -74,11 +74,12 @@ function isRunRequest(params) {
  * then runs as the body of an async function of `ctx` and `args` through `callTool`, which applies the entry's
  * own gate, argument validation, `SCRIPT_BUSY`, the time limit and the result checks exactly as for any script.
  * @param {RunAgentScriptOptions} options - The log sink, shared running count and time limit.
- * @returns {(params: unknown) => Promise<unknown>} The op handler: resolves with the plain-data result and rejects
- * with a `ScriptError` (its code is acked) or the code's own error.
+ * @returns {(params: unknown, invocation?: import('~/bridge/pieces.js').OpInvocation) => Promise<unknown>} The op
+ * handler: resolves with the plain-data result and rejects with a `ScriptError` (its code is acked) or the code's own
+ * error.
  */
 export function createRunAgentScript({ log, slots, timeoutMs = SCRIPT_TIMEOUT_MS }) {
-   return async function runAgentScript(params) {
+   return async function runAgentScript(params, invocation) {
       if (!isRunRequest(params)) {
          throw new ScriptError(OP_FAILED, 'runAgentScript needs { name, version, sha256, code, definition, args }.');
       }
@@ -129,9 +130,12 @@ export function createRunAgentScript({ log, slots, timeoutMs = SCRIPT_TIMEOUT_MS
          registry,
          timeoutMs,
          slots,
-      })({
-         name: params.name,
-         arguments: params.args,
-      });
+      })(
+         {
+            name: params.name,
+            arguments: params.args,
+         },
+         invocation,
+      );
    };
 }

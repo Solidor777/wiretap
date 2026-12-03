@@ -310,3 +310,27 @@ describe('runAgentScript', () => {
       expect(errors[2].message.startsWith('The saved definition is refused: ')).toBe(true);
    });
 });
+
+describe('runAgentScript: invocation', () => {
+   it('passes the invocation to the call, so its signal reaches ctx.signal', async () => {
+      const controller = new AbortController();
+      const code = 'return { aborted: ctx.signal.aborted };';
+      controller.abort();
+      await expect(run(
+         params({
+            code,
+            definition: emptySchemaScript(),
+            args: {},
+         }),
+         {
+            requestId: 'r1',
+            pieces: {},
+            signal: controller.signal,
+            hold: {
+               begin: vi.fn(),
+               end: vi.fn(),
+            },
+         },
+      )).resolves.toEqual({ aborted: true });
+   });
+});

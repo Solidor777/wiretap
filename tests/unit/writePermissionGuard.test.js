@@ -550,6 +550,11 @@ describe('restoreBackup asks once per area and action', () => {
          requestId: REQUEST_ID,
          pieces: { receive: vi.fn(() => receiver) },
          connection: CONNECTION,
+         signal: new AbortController().signal,
+         hold: {
+            begin: vi.fn(),
+            end: vi.fn(),
+         },
       });
    }
 

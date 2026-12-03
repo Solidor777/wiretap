@@ -965,7 +965,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-script
     `invocation.hold.begin()`, and `wait.resume` moves the restore's deadline later by the paused time and calls
     `invocation.hold.end(<deadline − now>)` (the deadline becomes a mutable field of the restore state).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // tests/unit/callDeadline.test.js (fake timers)
@@ -1002,15 +1002,15 @@ it('moves the restore deadline by the time the GM took', async () => { /* restor
    line asks; the service answers after 60000 fake ms; the remaining lines still apply, no SCRIPT_TIMEOUT */ });
 ```
 
-- [ ] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/callDeadline.test.js
+- [x] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/callDeadline.test.js
   tests/unit/replyHold.test.js tests/unit/callApprovalWiring.test.js`.
 
-- [ ] **Step 3: Implement** the modules and changes above. Update the JSDoc of `SCRIPT_TIMEOUT_MS` to say the limit
+- [x] **Step 3: Implement** the modules and changes above. Update the JSDoc of `SCRIPT_TIMEOUT_MS` to say the limit
   does not count time spent waiting for the GM.
 
-- [ ] **Step 4: Verify** – the new tests pass; `npm test`, `npm run typecheck`, `npm run eslint`, `npm run build` pass.
+- [x] **Step 4: Verify** – the new tests pass; `npm test`, `npm run typecheck`, `npm run eslint`, `npm run build` pass.
 
-- [ ] **Step 5: Commit** – message `feat: one GM approval per tool call through ctx.core, with hold and cancel`.
+- [x] **Step 5: Commit** – message `feat: one GM approval per tool call through ctx.core, with hold and cancel`.
 
 ---
 

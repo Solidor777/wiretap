@@ -175,6 +175,11 @@ function invocationOf(texts, endPatch = {}, onNext = () => undefined) {
       invocation: {
          requestId: REQUEST_ID,
          pieces: { receive: vi.fn(() => receiver) },
+         signal: new AbortController().signal,
+         hold: {
+            begin: vi.fn(),
+            end: vi.fn(),
+         },
       },
       receiver,
       acks,
