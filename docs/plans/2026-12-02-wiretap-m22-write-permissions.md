@@ -1322,7 +1322,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-plugin
   canvas.toDataURL('image/png').slice('data:image/png;base64,'.length), mimeType: 'image/png' }])`. Its definition
   passes the plugin checks (description at most 240 characters; listed at most 800 bytes).
 
-- [ ] **Step 1: Write the failing test** in `tests/unit/examplePlugin.test.js`
+- [x] **Step 1: Write the failing test** in `tests/unit/examplePlugin.test.js`
 
 ```js
 it('registers a spell card tool that returns one PNG image beside its text', async () => {
@@ -1333,14 +1333,14 @@ it('registers a spell card tool that returns one PNG image beside its text', asy
 });
 ```
 
-- [ ] **Step 2: Run it and see it fail** – `npx vitest run tests/unit/examplePlugin.test.js`.
+- [x] **Step 2: Run it and see it fail** – `npx vitest run tests/unit/examplePlugin.test.js`.
 
-- [ ] **Step 3: Implement** the tool and add a short README section "Returning an image" (the call, PNG only, one
+- [x] **Step 3: Implement** the tool and add a short README section "Returning an image" (the call, PNG only, one
   image, longest side 1,280 px or less, the Socket.IO bound and `IMAGE_LIMIT`).
 
-- [ ] **Step 4: Verify** – `npm test`, `npm run eslint` pass.
+- [x] **Step 4: Verify** – `npm test`, `npm run eslint` pass.
 
-- [ ] **Step 5: Commit** – message `docs: example plugin returns a spell card image`.
+- [x] **Step 5: Commit** – message `docs: example plugin returns a spell card image`.
 
 ---
 
