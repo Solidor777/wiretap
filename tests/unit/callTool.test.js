@@ -5,7 +5,7 @@ import { gateDenial, closedGateState } from '$shared/gates.js';
 import { createCallTool, RESULT_WIRE_MAX_BYTES, SCRIPT_BUSY, SCRIPT_TIMEOUT_MS } from '~/bridge/scripts/callTool.js';
 import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js';
 import { ImageResult } from '~/bridge/scripts/imageResult.js';
-import { script } from './scriptFixtures.js';
+import { PNG_BASE64 as PNG, script } from './scriptFixtures.js';
 
 /** @type {Record<string, unknown>} The stored gate setting values the fake game returns. */
 let stored;
@@ -667,8 +667,8 @@ describe('callTool: shared slots', () => {
 describe('callTool: invocation', () => {
    /**
     * Build an invocation with a hold spy and a controllable signal.
-    * @returns {{ invocation: object, controller: AbortController, hold: { begin: import('vitest').Mock, end: import('vitest').Mock } }}
-    * The invocation, the controller of its signal and the hold spies.
+    * @returns {{ invocation: object, controller: AbortController, hold: { begin: Function, end: Function } }} The
+    * invocation, the controller of its signal and the hold spies.
     */
    function invocationOf() {
       const controller = new AbortController();
@@ -736,8 +736,6 @@ describe('callTool: invocation', () => {
 });
 
 describe('callTool: image results', () => {
-   /** @type {string} The base64 of a PNG signature and the start of a header chunk. */
-   const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52));
 
    /**
     * Register a script that returns one image result and call it.

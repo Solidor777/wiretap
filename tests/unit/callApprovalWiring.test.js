@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { BRIDGE_CANCEL, BRIDGE_INVOKE, BRIDGE_REPLY_WAIT, OP_CALL_TOOL, OP_RUN_AGENT_SCRIPT } from '$shared/protocol.js';
+import { BRIDGE_CANCEL, BRIDGE_INVOKE, BRIDGE_REPLY_WAIT, OP_CALL_TOOL } from '$shared/protocol.js';
 import { sha256Hex } from '$shared/skills.js';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
 import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
@@ -422,8 +422,12 @@ describe('the reply hold', () => {
 describe('an agent-saved script', () => {
    it('writes through the same approval and the same hold', async () => {
       const code = [
-         'await ctx.core.updateDocuments({ updates: [{ uuid: "' + actors[0].uuid + '", patches: [{ path: "name", value: "MOCK_saved" }] }] });',
-         'await ctx.core.updateDocuments({ updates: [{ uuid: "' + actors[1].uuid + '", patches: [{ path: "name", value: "MOCK_saved" }] }] });',
+         'await ctx.core.updateDocuments({',
+         '   updates: [{ uuid: "' + actors[0].uuid + '", patches: [{ path: "name", value: "MOCK_saved" }] }],',
+         '});',
+         'await ctx.core.updateDocuments({',
+         '   updates: [{ uuid: "' + actors[1].uuid + '", patches: [{ path: "name", value: "MOCK_saved" }] }],',
+         '});',
          'return "saved";',
       ].join('\n');
       const run = createRunAgentScript({
@@ -453,7 +457,6 @@ describe('an agent-saved script', () => {
       expect(request.mock.calls[0][0].keys).toEqual(['world.change']);
       expect(request.mock.calls[0][0].connection).toBe(KEY);
       expect(socket.emitted.filter((entry) => entry.event === BRIDGE_REPLY_WAIT).length).toBeGreaterThanOrEqual(2);
-      expect(OP_RUN_AGENT_SCRIPT).toBe('runAgentScript');
    });
 });
 

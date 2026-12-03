@@ -22,6 +22,7 @@ const full = {
 describe('the example spell-text plugin', () => {
    afterEach(() => {
       delete globalThis.Hooks;
+      delete globalThis.fromUuid;
       vi.resetModules();
       vi.restoreAllMocks();
    });
@@ -127,7 +128,9 @@ describe('the example spell-text plugin', () => {
       // `vi.resetModules` gives each test a fresh module graph, so the handler is compared with the one `index.js` saw.
       /** @type {typeof import('../../examples/spell-text-plugin/spellTool.js')} The tool module `index.js` imported. */
       const loaded = await import('../../examples/spell-text-plugin/spellTool.js');
-      /** @type {typeof import('../../examples/spell-text-plugin/spellCardTool.js')} The card module `index.js` imported. */
+      /**
+       * @type {typeof import('../../examples/spell-text-plugin/spellCardTool.js')} The card module `index.js` imported.
+       */
       const loadedCard = await import('../../examples/spell-text-plugin/spellCardTool.js');
       expect(globalThis.Hooks.once).toHaveBeenCalledTimes(1);
       expect(globalThis.Hooks.once.mock.calls[0][0]).toBe('wiretap.registerTools');
@@ -271,7 +274,6 @@ describe('the example spell-text plugin', () => {
             dom: { document: { createElement } },
          },
       );
-      delete globalThis.fromUuid;
       expect(createElement).toHaveBeenCalledWith('canvas');
       expect(canvas.width).toBe(512);
       expect(canvas.height).toBe(256);
@@ -296,7 +298,6 @@ describe('the example spell-text plugin', () => {
       await expect(
          spellCardHandler({ uuid: 'Item.MISSING' }, { shape, dom: { document: {} } }),
       ).rejects.toThrow('No document has the UUID');
-      delete globalThis.fromUuid;
    });
 
    it('ships a skill Wiretap accepts', () => {

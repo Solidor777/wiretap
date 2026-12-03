@@ -109,8 +109,8 @@ function checkImages(images) {
  * approval window as a deny.
  * @param {CallToolOptions} options - The registry, time limit, shared running count and approval service.
  * @returns {(params: unknown, invocation?: import('~/bridge/pieces.js').OpInvocation) => Promise<unknown>} The op
- * handler: resolves with the plain-data result and rejects with a `ScriptError` (its code is acked) or the handler's
- * own error.
+ * handler: resolves with the plain-data result, or an `ImageResult` of it and its checked images, and rejects with a
+ * `ScriptError` (its code is acked) or the handler's own error.
  */
 export function createCallTool({
    registry,
@@ -124,7 +124,7 @@ export function createCallTool({
     * @param {Record<string, unknown>} args - The validated arguments.
     * @param {import('~/bridge/pieces.js').OpInvocation | undefined} invocation - The op invocation, when the call came
     * over the bridge.
-    * @returns {Promise<unknown>} The plain-data result.
+    * @returns {Promise<unknown>} The plain-data result, or an `ImageResult` of it and its checked images.
     */
    async function run(registered, args, invocation) {
       /** @type {import('$shared/scripts.js').ScriptDefinition} The script's definition. */

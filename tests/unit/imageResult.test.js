@@ -1,10 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { getBudget } from '$shared/budgets.js';
 import { IMAGE_LIMIT, ImageResult, PNG_BASE64_PREFIX } from '~/bridge/scripts/imageResult.js';
 import { shape } from '~/bridge/scripts/shape.js';
+import { PNG_BASE64 as PNG } from './scriptFixtures.js';
 
-/** @type {string} The base64 of a PNG signature and the start of a header chunk. */
-const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52));
 
 describe('ImageResult', () => {
    it('names the PNG signature prefix and the limit code', () => {
@@ -40,6 +38,5 @@ describe('ImageResult', () => {
             mimeType: 'image/jpeg',
          },
       ])).not.toThrow();
-      expect(getBudget('IMAGE_DATA_MAX_BYTES').value).toBe(1_000_000);
    });
 });

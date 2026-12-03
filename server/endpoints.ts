@@ -1245,7 +1245,8 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
        * @param {ToolInvokeOptions} options - `endpoint` restricts the kind; `listed` is the listed definition;
        *        `connection` and `signal` are the MCP session key and the request's abort signal.
        * @returns {Promise<{ result: unknown, tool: RegistryTool, images: AckImage[] }>} The result, the picked
-       *          endpoint's declaration of the tool and the images the client acked; rejects as `invoke` does, plus TOOL_GONE and the GATE_DENIED of a changed declaration.
+       *          endpoint's declaration of the tool and the images the client acked; rejects as `invoke` does, plus
+       *          TOOL_GONE and the GATE_DENIED of a changed declaration.
        */
       async invokeTool(
          name: string,

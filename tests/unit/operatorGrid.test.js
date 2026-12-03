@@ -23,8 +23,9 @@ import { settingsGetter } from './writePermissionsFixture.js';
  * The generated grid. Dimensions: every embedded field the mock schemas hold (nested ones through an embedded
  * document, a token delta and the system data model included) x operation (set, replace, delete) x spelling of the
  * operator (explicit `op`, key prefix, serialized wrapper) x permission state (each needed write permission
- * denied alone, asked alone with no approval to ask with, all allowed) x tool (update_documents, batch updates, replace_document, create_documents, batch creates). The expected result of
- * a cell comes from the field type alone, never from the key text.
+ * denied alone, asked alone with no approval to ask with, all allowed) x tool (update_documents, batch updates,
+ * replace_document, create_documents, batch creates). The expected result of a cell comes from the field type alone,
+ * never from the key text.
  */
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
@@ -452,7 +453,7 @@ describe('replace_document: dropping any embedded document needs the delete perm
       expect(row.dropped).toBeUndefined();
    });
 
-   it('needs only the replace gate when nothing is dropped', async () => {
+   it('needs no open gate when nothing is dropped', async () => {
       gates = {};
       for (const root of [
          actor,

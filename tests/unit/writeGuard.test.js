@@ -432,7 +432,7 @@ describe('guardWrite: Setting documents', () => {
    });
 });
 
-describe('guardWrite: file upload, ownership and compendium gates', () => {
+describe('guardWrite: file upload and ownership gates, and the compendium permission', () => {
    it('denies a data URI while allowFileUpload is closed and passes it when open', () => {
       const intent = {
          documentName: 'Actor',

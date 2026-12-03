@@ -178,3 +178,8 @@ export function paddedSchema(targetBytes) {
    }
    return schema;
 }
+
+/** @type {string} The base64 of a PNG signature and the start of a header chunk. */
+export const PNG_BASE64 = btoa(
+   String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52),
+);

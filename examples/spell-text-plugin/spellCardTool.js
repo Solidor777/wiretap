@@ -117,7 +117,9 @@ export function wrapLines(text) {
  * @returns {Promise<unknown>} The text result `{ uuid, name }` paired with one PNG image.
  */
 export async function spellCardHandler(args, ctx) {
-   /** @type {{ name: string, system?: { description?: unknown } } | null} The spell Item, or null when none has the UUID. */
+   /**
+    * @type {{ name: string, system?: { description?: unknown } } | null} The spell Item, or null for an unknown UUID.
+    */
    const item = await globalThis.fromUuid(args.uuid);
    if (item === null || item === undefined) {
       throw new Error(`No document has the UUID ${args.uuid}`);
