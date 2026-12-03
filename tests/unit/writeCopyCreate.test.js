@@ -8,6 +8,7 @@ import { createDocumentsDefinition } from '~/bridge/scripts/definitions.js';
 import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {(params: unknown) => Promise<unknown>} The callTool handler over the shipped scripts. */
 let callTool;
@@ -47,7 +48,7 @@ beforeEach(() => {
       },
    });
    gates = {};
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
 });
 
 afterEach(() => {

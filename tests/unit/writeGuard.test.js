@@ -3,6 +3,7 @@ import { GATE_DENIED } from '$shared/protocol.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { guardWrite, scanWriteValues } from '~/bridge/scripts/writeGuard.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {Record<string, unknown>} Stored world setting values keyed by gate name. */
 let stored;
@@ -18,7 +19,7 @@ beforeEach(() => {
    installWriteWorld(vi.fn);
    globalThis.game.settings.get = (module, key) => {
       reads += 1;
-      return stored[key];
+      return settingsGetter(stored)(module, key);
    };
 });
 

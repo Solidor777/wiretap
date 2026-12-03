@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GATE_DENIED } from '$shared/protocol.js';
 import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -32,7 +33,7 @@ beforeEach(() => {
       allowDelete: true,
       allowReplace: true,
    };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    globalThis.game.version = '14.364';
    globalThis.CONST.PRIMARY_DOCUMENT_TYPES = [
       'Actor',

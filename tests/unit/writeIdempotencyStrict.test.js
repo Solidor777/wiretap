@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createDocuments } from '~/bridge/scripts/writes.js';
 import { BEST_PRACTICE, SizeNotes } from '~/bridge/scripts/sizeNotes.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -22,7 +23,7 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   globalThis.game.settings.get = () => false;
+   globalThis.game.settings.get = settingsGetter({});
 });
 
 afterEach(() => {

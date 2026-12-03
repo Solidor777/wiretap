@@ -3,6 +3,7 @@ import { GATE_DENIED } from '$shared/protocol.js';
 import { getBudget } from '$shared/budgets.js';
 import { deleteDocuments } from '~/bridge/scripts/writes.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -53,7 +54,7 @@ beforeEach(() => {
       allowDelete: true,
       allowReplace: true,
    };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc'
@@ -294,7 +295,7 @@ describe('deleteDocuments: User documents', () => {
          users: USERS,
          userId: 'MOCKPLAYER000001',
       });
-      globalThis.game.settings.get = (module, key) => gates[key];
+      globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
       const first = userDocument(0);
       const second = userDocument(1);
       const error = await failure({ uuids: [first.uuid, second.uuid] });
@@ -312,7 +313,7 @@ describe('deleteDocuments: User documents', () => {
          ],
          userId: 'MOCKPLAYER000001',
       });
-      globalThis.game.settings.get = (module, key) => gates[key];
+      globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
       const only = userDocument(0);
       expect((await failure({ uuids: [only.uuid] })).code).toBe('DELETE_REFUSED');
    });

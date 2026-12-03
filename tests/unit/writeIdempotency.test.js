@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createDocuments } from '~/bridge/scripts/writes.js';
 import { IDEMPOTENCY_RETENTION_MS, requestHash } from '~/bridge/scripts/writeIdempotency.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -11,7 +12,7 @@ let actor;
 
 beforeEach(() => {
    world = installWriteWorld(vi.fn);
-   globalThis.game.settings.get = () => false;
+   globalThis.game.settings.get = settingsGetter({});
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',
