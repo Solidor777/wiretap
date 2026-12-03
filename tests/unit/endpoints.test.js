@@ -692,6 +692,7 @@ describe('createRouter', () => {
       endpoints.forEach(([id, kind]) => add(registry, id, kind));
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId, payload) => {
             sent.push({ socketId, payload });
             return respond(socketId, payload);
@@ -882,6 +883,7 @@ describe('createRouter', () => {
       add(registry, 'h', 'human');
       const ids = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (_id, payload) => {
             ids.push(payload.requestId);
             return { ok: true, result: null };
@@ -936,6 +938,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new Error('emit blew up');
          },
@@ -951,6 +954,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw 'plain string';
          },
@@ -965,6 +969,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new EndpointGoneError('socket disconnected');
          },
@@ -1009,6 +1014,7 @@ describe('createRouter', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ({ ok: true, result: null }),
          log: (line) => lines.push(line),
          newRequestId: () => 'req-9',
@@ -1046,6 +1052,7 @@ describe('createRouter endpoint health', () => {
       const pings = [];
       const lines = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId) => {
             sent.push(socketId);
             if (silent.has(socketId)) {
@@ -1114,6 +1121,7 @@ describe('createRouter endpoint health', () => {
       add(registry, 'a', 'agent');
       const pings = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new EndpointGoneError('socket disconnected');
          },
@@ -1343,6 +1351,7 @@ describe('createRouter endpoint health', () => {
       add(registry, 'a', 'agent');
       const calls = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => {
             throw new EndpointTimeoutError('operation has timed out');
          },
@@ -1386,6 +1395,7 @@ describe('createRouter tools', () => {
          ]);
       }
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ({ ok: true }),
          ping: async () => undefined,
          log: () => undefined,
@@ -1492,6 +1502,7 @@ describe('endpoint skills', () => {
       const listener = vi.fn();
       registry.subscribe(listener);
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ({ ok: true }),
          ping: async () => undefined,
          log: () => undefined,
@@ -1730,6 +1741,7 @@ describe('router invokeTool', () => {
       });
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId, payload) => {
             sent.push({
                socketId,
@@ -2136,6 +2148,7 @@ describe('router reply wait', () => {
       /** @type {number[]} The reply wait of each send, in milliseconds. */
       const waits = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (_socketId, _payload, timeoutMs) => {
             waits.push(timeoutMs);
             if (silent) {
@@ -2257,6 +2270,7 @@ describe('router invoke hooks', () => {
       /** @type {object[]} The `{ socketId, payload, timeoutMs }` of each send. */
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: (socketId, payload, timeoutMs) => {
             order.push('send');
             sent.push({
@@ -2377,6 +2391,7 @@ describe('router invoke hooks', () => {
          /** @type {number[]} The reply wait of each send, in milliseconds. */
          const waits = [];
          const silent = createRouter(registry, {
+            cancel: () => undefined,
             send: (_socketId, _payload, timeoutMs) => {
                waits.push(timeoutMs);
                return new Promise((_resolve, reject) => {
@@ -2465,6 +2480,7 @@ describe('router dom option', () => {
       /** @type {string[]} The socket id of every send. */
       const sent = [];
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async (socketId) => {
             sent.push(socketId);
             return {
@@ -2611,12 +2627,49 @@ describe('router connection key and cancel', () => {
       expect(cancels).toHaveLength(1);
    });
 
-   it('emits bridge:cancel at the send when the signal is already aborted', async () => {
-      const { router, cancels, answer } = setup();
-      const pending = router.invoke('op', {}, { signal: AbortSignal.abort() });
-      answer({ ok: true, result: 'x' });
-      await pending;
-      expect(cancels).toEqual([{ socketId: 'h', requestId: 'req-7' }]);
+   it('sends nothing, prepares nothing and emits no cancel when the signal is already aborted', async () => {
+      const { router, sent, cancels } = setup();
+      /** @type {string[]} The requestIds `prepare` was called with. */
+      const prepared = [];
+      const error = await router
+         .invoke('op', {}, {
+            signal: AbortSignal.abort(),
+            prepare: (_endpoint, requestId) => {
+               prepared.push(requestId);
+               return {};
+            },
+         })
+         .catch((cause) => cause);
+      expect(error).toBeInstanceOf(BridgeError);
+      expect(error.code).toBe('OP_FAILED');
+      expect(error.message).toContain('cancelled');
+      expect(sent).toEqual([]);
+      expect(prepared).toEqual([]);
+      expect(cancels).toEqual([]);
+   });
+
+   it('emits bridge:cancel once when the reply wait runs out', async () => {
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      /** @type {object[]} The `{ socketId, requestId }` of each cancel. */
+      const cancels = [];
+      const router = createRouter(registry, {
+         send: async () => {
+            throw new EndpointTimeoutError('operation has timed out');
+         },
+         cancel: (socketId, requestId) => {
+            cancels.push({
+               socketId,
+               requestId,
+            });
+         },
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-9',
+      });
+      const error = await router.invoke('op', {}).catch((cause) => cause);
+      expect(error.code).toBe('ENDPOINT_TIMEOUT');
+      expect(cancels).toEqual([{ socketId: 'h', requestId: 'req-9' }]);
    });
 
    it('emits no cancel when the call settles before the signal aborts', async () => {
@@ -2640,6 +2693,7 @@ describe('router images of an ack', () => {
       const registry = createEndpointRegistry();
       add(registry, 'h', 'human');
       return createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ack,
          ping: async () => undefined,
          log: () => undefined,
@@ -2695,6 +2749,7 @@ describe('router images of an ack', () => {
       add(registry, 'h', 'human');
       registry.setTools('h', [listed]);
       const router = createRouter(registry, {
+         cancel: () => undefined,
          send: async () => ({
             ok: true,
             result: 'ran',

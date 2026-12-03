@@ -785,22 +785,44 @@ export function createBackupTools(
    /**
     * Send a backup file's document bytes to a GM client in pieces, then the end marker. Each ack is awaited until the
     * reply deadline or the later deadline the client's `bridge:replyWait` gave the call. A failure is logged and stops
-    * the pump; the invoke's outcome decides the call. Never rejects.
+    * the pump; the invoke's outcome decides the call. Once the MCP request is cancelled no further piece and no end
+    * marker is sent, so the client applies no more lines. Never rejects.
     * @param {BackupFileReader} reader - The open file.
     * @param {string} socketId - The endpoint's socket id.
     * @param {string} requestId - The invocation's requestId.
     * @param {number} deadline - The clock time after which no ack is awaited, unless the client held the reply later.
+    * @param {AbortSignal} [signal] - The MCP request's abort signal.
     * @returns {Promise<void>} Resolves once the pump ends.
     */
-   async function pump(reader: BackupFileReader, socketId: string, requestId: string, deadline: number): Promise<void> {
+   async function pump(
+      reader: BackupFileReader,
+      socketId: string,
+      requestId: string,
+      deadline: number,
+      signal?: AbortSignal,
+   ): Promise<void> {
       // The next piece's seq.
       let seq: number = 0;
       // Data bytes sent.
       let bytes: number = 0;
+      /**
+       * Find whether the MCP request is cancelled, logging the stop when it is.
+       * @returns {boolean} True when the pump must send nothing more.
+       */
+      const cancelled = (): boolean => {
+         if (signal?.aborted !== true) {
+            return false;
+         }
+         log(`Wiretap sidecar | restore pump of ${reader.file} stopped at piece ${seq}: the MCP request was cancelled`);
+         return true;
+      };
       try {
          // The next piece, or null at the end of the file.
          let data: Buffer | null = reader.readPiece(BACKUP_PIECE_MAX_BYTES);
          while (data !== null) {
+            if (cancelled()) {
+               return;
+            }
             await bridge.sendPiece(socketId, {
                requestId,
                seq,
@@ -809,6 +831,9 @@ export function createBackupTools(
             seq += 1;
             bytes += data.length;
             data = reader.readPiece(BACKUP_PIECE_MAX_BYTES);
+         }
+         if (cancelled()) {
+            return;
          }
          await bridge.sendPiece(socketId, {
             requestId,
@@ -875,7 +900,7 @@ export function createBackupTools(
             onSent: (): void => {
                // `prepare` set both before the send.
                const sent: { socketId: string; requestId: string } = target as { socketId: string; requestId: string };
-               pumping = pump(reader as BackupFileReader, sent.socketId, sent.requestId, deadline);
+               pumping = pump(reader as BackupFileReader, sent.socketId, sent.requestId, deadline, routing.signal);
             },
          });
       } catch (error) {

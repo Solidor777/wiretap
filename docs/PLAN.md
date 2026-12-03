@@ -805,7 +805,7 @@ window when the setting says Ask; add-on tools can send an image to the agent. *
   with `APPROVAL_STALE` when it changed. An Always deny is `GATE_DENIED` naming the setting.
 - `reason` on `update_documents`, `delete_documents`, `replace_document`, `batch` and `restore_backup`.
 - Bridge protocol 6: a per-session connection key on `bridge:invoke`, `bridge:replyWait` so the sidecar keeps
-  waiting while the GM decides, `bridge:cancel` when the agent cancels.
+  waiting while the GM decides, `bridge:cancel` when the agent cancels or the sidecar's reply wait runs out.
 - Image results: `ImageResult` on the client (PNG only, size bounds, `IMAGE_LIMIT`) and image items on the sidecar.
 - The example plugin returns an image.
 - README, user-facing skill, `wiretap-*` skills and graph updated.
@@ -823,7 +823,8 @@ the GM was asked is refused as stale); the reply hold (renewed, capped, refused 
 unknown request, moves a pending restore piece ack), the connection key (22 characters per MCP session) and
 `bridge:cancel`; the call deadline (paused while the GM is asked, pauses nest, a restore deadline moves by the time
 taken, one approval covers later writes of the same area and action in a call, a plugin cannot pass its own approval, an
-agent-saved script write goes through the same approval); image checks (none or a valid list, text first and images
+agent-saved script write made through `ctx.core` goes through the same approval, while code that writes through
+Foundry directly or sets a permission is not judged); image checks (none or a valid list, text first and images
 after, a registry tool or agent-saved script image reaches the agent, a non-PNG, non-base64 or oversize image and a
 message past the Socket.IO bound are refused, a malformed images ack passes nothing on); integration: connection key,
 wait extension, cancel, image items over the real sidecar; e2e: the write specs run on permissions set to Always allow,

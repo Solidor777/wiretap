@@ -824,7 +824,8 @@ export function startMcpServer(
     * `SYNC_SKIP_LOG_LIMIT` per minute over every session); every other tool is listed, however many there are. A saved
     * tool cannot repeat a GM client's tool, because the shared definition check refuses a client tool whose name starts
     * with `agent__`. The tools are looked up by name in a map, so one sync costs time linear in the held and wanted
-    * tools; every session re-syncs on each change the bridge or the agent script store announces. The server's own change notifications are withheld; the caller notifies once.
+    * tools; every session re-syncs on each change the bridge or the agent script store announces. The server's own
+    * change notifications are withheld; the caller notifies once.
     * @param {McpSession} session - The session.
     * @param {RegistryTool[]} wanted - The tools of the endpoint the session routes to.
     * @param {RegistryTool[]} saved - The saved tools the session lists.

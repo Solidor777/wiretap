@@ -1031,6 +1031,11 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             throw new BridgeError(GATE_DENIED, truncateUtf8(denial.message, MAX_GATE_DENIAL_BYTES));
          }
       }
+      if (options.signal?.aborted === true) {
+         // A call the agent cancelled before the send is never sent, so it cannot write anything at the client.
+         deps.log(`Wiretap sidecar | invoke ${op} not sent: its MCP request was already cancelled`);
+         throw new BridgeError(OP_FAILED, 'The MCP request was cancelled before the call was sent; nothing was sent.');
+      }
       const requestId: string = newRequestId();
       // The parameters sent: the object `prepare` returned, else the caller's own.
       const sentParams: object = options.prepare?.(endpoint, requestId) ?? params;
@@ -1063,15 +1068,16 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             waitMs,
          );
          options.onSent?.();
-         if (options.signal?.aborted === true) {
-            cancelOnce();
-         } else {
-            options.signal?.addEventListener('abort', cancelOnce, { once: true });
-         }
+         // The signal was checked before the send and nothing between can abort it, so a listener covers every
+         // later cancel.
+         options.signal?.addEventListener('abort', cancelOnce, { once: true });
          ack = await replied;
       } catch (cause) {
          if (cause instanceof EndpointTimeoutError) {
             deps.log(`Wiretap sidecar | invoke ${op} requestId=${requestId} timed out`);
+            // The agent is told the call failed, so the client must stop it: a write approved later would land after
+            // that answer.
+            cancelOnce();
             // The health check finishes before the error is thrown, so the next call already sees its outcome.
             await check(endpoint.socketId);
             throw new BridgeError(ENDPOINT_TIMEOUT, timeoutMessage(waitMs));
