@@ -1100,7 +1100,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-mcp-br
   - `makeRegistryToolHandler` and `callSaved` return `{ content: toolContent(result, images) }` through their
     existing `withResultBudget` (`callSaved` uses `invokeWithImages`).
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // tests/unit/resultContent.test.js
@@ -1125,14 +1125,14 @@ it('refuses a malformed images ack without passing anything on', async () => { /
    'OP_FAILED: The client acked malformed images.' */ });
 ```
 
-- [ ] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/resultContent.test.js
+- [x] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/resultContent.test.js
   tests/integration/clientImages.test.js`.
 
-- [ ] **Step 3: Implement** the module and the changes above.
+- [x] **Step 3: Implement** the module and the changes above.
 
-- [ ] **Step 4: Verify** – the new tests pass; `npm test`, `npm run typecheck`, `npm run eslint` pass.
+- [x] **Step 4: Verify** – the new tests pass; `npm test`, `npm run typecheck`, `npm run eslint` pass.
 
-- [ ] **Step 5: Commit** – message `feat: pass client tool images to the agent as image items`.
+- [x] **Step 5: Commit** – message `feat: pass client tool images to the agent as image items`.
 
 ---
 

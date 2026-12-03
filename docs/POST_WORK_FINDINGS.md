@@ -231,7 +231,7 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   than M7, which throttled the new warning lines only. Status: Needs review.
 
 - Title: The dropped-result-fields line has no Foundry source today. Summary: the sidecar builds a Foundry tool's result
-  itself as one text item (`server/mcp.ts`, the registry tool handler), so the enforcer drops fields only for the
+  itself as a text item plus the images the client acked (`server/mcp.ts`, the registry tool handler), so the enforcer drops fields only for the
   sidecar's own tools and extra tools; the line is throttled either way (INFERRED from reading the code). Status:
   Informational.
 

@@ -2629,3 +2629,92 @@ describe('router connection key and cancel', () => {
       expect(cancels).toEqual([]);
    });
 });
+
+describe('router images of an ack', () => {
+   /**
+    * Build a router over one human endpoint that answers every send with the given ack.
+    * @param {object} ack - What the endpoint's client sends back for every call.
+    * @returns {ReturnType<typeof createRouter>} A router wired to a fake transport and a registry of that endpoint.
+    */
+   function routerAnswering(ack) {
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      return createRouter(registry, {
+         send: async () => ack,
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-9',
+      });
+   }
+
+   it('keeps the acked images with invokeWithImages and answers none when the ack has none', async () => {
+      /** @type {{ data: string, mimeType: string }[]} The images of the ack. */
+      const images = [
+         {
+            data: 'AAAA',
+            mimeType: 'image/png',
+         },
+      ];
+      expect(await routerAnswering({
+         ok: true,
+         result: 'r',
+         images,
+      }).invokeWithImages('op', {})).toEqual({
+         result: 'r',
+         images,
+      });
+      expect(await routerAnswering({
+         ok: true,
+         result: 'r',
+      }).invokeWithImages('op', {})).toEqual({
+         result: 'r',
+         images: [],
+      });
+   });
+
+   it('refuses a malformed images ack as OP_FAILED on every route', async () => {
+      /** @type {object} The ack with an images field that is not an array. */
+      const ack = {
+         ok: true,
+         result: 'r',
+         images: 'x',
+      };
+      await expect(routerAnswering(ack).invokeWithImages('op', {})).rejects.toMatchObject({
+         code: 'OP_FAILED',
+         message: 'The client acked malformed images.',
+      });
+      await expect(routerAnswering(ack).invoke('op', {})).rejects.toMatchObject({ code: 'OP_FAILED' });
+   });
+
+   it('returns the images of a registry tool call with its result', async () => {
+      const listed = sanitizeRegistry(
+         registryPayload([script('echo', { inputSchema: { type: 'object' } })]),
+         () => undefined,
+      ).tools[0];
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      registry.setTools('h', [listed]);
+      const router = createRouter(registry, {
+         send: async () => ({
+            ok: true,
+            result: 'ran',
+            images: [
+               {
+                  data: 'AAAA',
+                  mimeType: 'image/png',
+               },
+            ],
+         }),
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-9',
+      });
+      const outcome = await router.invokeTool('echo', {}, { listed });
+      expect(outcome.images).toEqual([
+         {
+            data: 'AAAA',
+            mimeType: 'image/png',
+         },
+      ]);
+   });
+});

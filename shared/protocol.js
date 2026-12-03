@@ -324,6 +324,8 @@ export const AGENT_SCRIPT_INVALID = 'AGENT_SCRIPT_INVALID';
  * @typedef {object} BridgeAck
  * @property {boolean} ok - Whether the operation succeeded.
  * @property {*} [result] - The operation result when ok is true.
+ * @property {{ data: string, mimeType: string }[]} [images] - Images beside the result when ok is true: base64
+ * data with its MIME type; the sidecar turns each into an MCP image item.
  * @property {BridgeAckError} [error] - The failure when ok is false; the sidecar normalizes it into a BridgeError.
  */
 

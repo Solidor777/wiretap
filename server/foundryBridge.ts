@@ -220,12 +220,15 @@ export interface FoundryBridgeOptions {
  * operation to the chosen endpoint and awaits its ack. Knows nothing about which operations exist — callers pass an
  * op name and params.
  * @param {FoundryBridgeOptions} [options] - Injectable logger and clock.
- * @returns {{ handleConnection: (socket: Socket) => void, invoke: Function, invokeTool: Function,
+ * @returns {{ handleConnection: (socket: Socket) => void, invoke: Function, invokeWithImages: Function,
+ *          invokeTool: Function,
  *          gateState: Function, snapshot: Function, tools: Function, skills: Function, subscribe: Function,
  *          expectPieces: Function, sendPiece: Function, heldUntil: Function, dispose: () => void }} The bridge with a
  *          per-socket connection handler, the router's
- *          `invoke(op, params, options?)`, the router's `invokeTool(name, args, { endpoint?, listed })` (a registry
- *          tool call that resolves the tool by name on the picked endpoint), the router's `gateState({ endpoint? })`
+ *          `invoke(op, params, options?)`, the router's `invokeWithImages(op, params, options?)` (the same call,
+ *          answering the images the client acked too), the router's `invokeTool(name, args, { endpoint?, listed })`
+ *          (a registry tool call that resolves the tool by name on the picked endpoint), the router's
+ *          `gateState({ endpoint? })`
  *          (a copy of the risk-gate snapshot of the endpoint such a call would reach, every gate closed when none is
  *          eligible; never part of a tool result), the router's `snapshot({ endpoint? })` (copies of that endpoint's
  *          socket id, gate snapshot, settings and pushed-skills mark, or undefined), the router's
@@ -240,6 +243,7 @@ export interface FoundryBridgeOptions {
 export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    handleConnection: (socket: Socket) => void;
    invoke: (op: string, params: object, options?: InvokeOptions) => Promise<unknown>;
+   invokeWithImages: Router['invokeWithImages'];
    invokeTool: Router['invokeTool'];
    gateState: (options?: InvokeOptions) => GateState;
    snapshot: Router['snapshot'];
@@ -922,6 +926,8 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       },
 
       invoke: router.invoke,
+
+      invokeWithImages: router.invokeWithImages,
 
       invokeTool: router.invokeTool,
 
