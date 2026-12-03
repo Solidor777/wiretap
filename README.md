@@ -507,7 +507,9 @@ take a saved tool's name.
 `mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`,
 `mcp__wiretap__delete_backup`, `mcp__wiretap__save_script`, `mcp__wiretap__disable_script`,
 `mcp__wiretap__read_handle`, `mcp__wiretap__read_skill`) and how to use them,
-including when to make or offer a backup. Wiretap delivers it to agents itself, the same way as the guide skills of
+including when to make or offer a backup. Its `skills/wiretap/reference.md` holds the details that do not fit the main
+file (what deleting a pack and a restore's dry run do, and the ownership a restore gives nested embedded documents);
+the main file points to it. Wiretap delivers both files to agents itself, the same way as the guide skills of
 add-on modules (see [Guide skills](#guide-skills)):
 
 - **A `claude` that Wiretap's terminal launches** gets the skill as a file. When Wiretap wires its MCP config into the

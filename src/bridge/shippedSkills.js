@@ -6,10 +6,14 @@ import { skillRegistry } from '~/bridge/skillRegistry.js';
  */
 
 /**
- * The files of the shipped `wiretap` skill, relative to the Wiretap module folder, `SKILL.md` first.
+ * The files of the shipped `wiretap` skill, relative to the Wiretap module folder: `SKILL.md` first, then the
+ * reference file it points to.
  * @type {readonly string[]}
  */
-export const SHIPPED_SKILL_FILES = Object.freeze(['skills/wiretap/SKILL.md']);
+export const SHIPPED_SKILL_FILES = Object.freeze([
+   'skills/wiretap/SKILL.md',
+   'skills/wiretap/reference.md',
+]);
 
 /**
  * Read the shipped `wiretap` skill from the Wiretap module folder and register it as a shipped skill, so it reaches

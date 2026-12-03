@@ -5,6 +5,7 @@ description: Use when working with the live Foundry VTT world through the Wireta
 # Wiretap: Foundry VTT tools
 Wiretap acts on the live Foundry world via a connected GM's browser; with none, a call fails with `NO_ENDPOINT`,
 naming what to start. Undeclared arguments are refused. `mcp__wiretap__read_skill` lists and reads the add-on guides.
+Deletes, packs, restores: see `reference.md` beside this file (`read_skill` `name: "wiretap"`, `file: "reference.md"`).
 - **Read a document.** `mcp__wiretap__get_document` with `uuid`, or `documentName` and `id` (plus `parentUuid` if
 embedded, `pack` if in a compendium). The default is a compact view (name, type, `version`, key fields, embedded `[id,
 name, type]` rows; `cut: true`: data left out, not just a name shortened with "…"); `paths` (like `items.*.name`, keyed
@@ -57,9 +58,8 @@ no GM (default folder only). Another `folder` needs `allowBackupAnyFolder`. `mcp
 `uuids`, `dryRun`) only if the user asks: not atomic, hooks run. `allowOwnershipWrites` if ownership differs or to
 re-create a deleted document; a pack must be unlocked. Whole world: Foundry's setup screen, world shut down.
 - **Save a script.** Code sent twice: `mcp__wiretap__save_script` (`name`, `description`, `inputSchema`: a JSON Schema
-object, `code`: an async function body of ctx, args, `requires`, `mutates`) makes the tool `agent__<name>`; saving again
-makes a version. Needs `allowAgentScripts`; the human sees the code. `mcp__wiretap__disable_script` (`name`) turns one
-off.
+object, `code`: async function body of ctx, args, `requires`, `mutates`) makes the tool `agent__<name>`; each save makes
+a version. Needs `allowAgentScripts`; the human sees the code. `mcp__wiretap__disable_script` (`name`) turns one off.
 - **Read a large result.** A result over 8,000 bytes is returned as `{"handle", "bytes", "summary"}`. Call
 `mcp__wiretap__read_handle` with that `handle` and `paths` (`*` is one wildcard over a list), or `offset` and `length`
 for non-JSON text, or a larger `maxBytes`. A handle expires after 30 minutes unused (`HANDLE_NOT_FOUND`). To write a
