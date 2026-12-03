@@ -1,5 +1,21 @@
 # Closed bugs
 
+## E2E setup fails on the join screen after the e2e Foundry moved to 14.370
+
+- **Was:** `npx playwright test` failed in the global setup at `login` (`tests/e2e/fixtures.js`): `page.selectOption`
+  timed out at 30000 ms waiting for `select[name="userid"]` on `/join`. Two causes, MEASURED with a headless probe
+  of `/join` and the server log:
+  1. The 14.370 server did not auto-launch the `test-titan` world (log: `The requested World "test-titan" is not
+     available to auto-launch`), so `/join` showed "There is currently no active game session". 14.370's
+     `World#canAutoLaunch` (`dist/packages/world.mjs`) is false when the world's `compatibility.verified` is older
+     than the running build; `world.json` of `test-titan` said `14.364`.
+  2. With the world launched, the 14.370 join form names its user select `userId` (14.364: `userid`), and
+     `dist/sessions.mjs` `authenticateUser` reads `userId` from the `POST /join` body.
+- **Fix:** (1) `compatibility.verified` of `worlds/test-titan/world.json` set to `14.370` (the world data is outside this
+  repository and shared with the titan project; a Foundry upgrade needs this once per world, and Foundry migrated the
+  world to 14.370 on that launch); (2) `login` waits for `select[name="userId"]`, and PLAN.md names the `POST /join`
+  field `userId`. The full e2e suite then passed on 14.370 (103 passed, 1 skipped).
+
 ## Placeable writes fail during the GM client's first canvas draw on Foundry 14.364
 
 - **Was:** updating or deleting a placeable (wall, light, tile) while the GM client draws its first canvas of the
