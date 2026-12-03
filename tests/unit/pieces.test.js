@@ -353,6 +353,24 @@ describe('piece channel receive', () => {
       expect(err.message).toBe('The restore waited too long for the next piece.');
    });
 
+   it('close ends a pending wait without a later rejection', async () => {
+      vi.useFakeTimers();
+      const socket = makeFakeSocket();
+      const channel = createPieceChannel(socket);
+      const receiver = channel.receive('r1');
+      /** @type {boolean} Whether the pending wait settled. */
+      let settled = false;
+      receiver.next(1000).then(() => {
+         settled = true;
+      }, () => {
+         settled = true;
+      });
+      receiver.close();
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(settled).toBe(false);
+   });
+
    it('close refuses a held piece and removes the receiver', () => {
       const socket = makeFakeSocket();
       const channel = createPieceChannel(socket);

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { BACKUP_INCOMPLETE } from '$shared/backup.js';
 import { GATE_DENIED } from '$shared/protocol.js';
+import { APPROVAL_DENIED } from '$shared/writePermissions.js';
 import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
@@ -393,6 +394,59 @@ describe('restoreBackup: the stream', () => {
          }
          expect(receiver.close).toHaveBeenCalledTimes(2);
       });
+
+   it('stops at once with the cancel error when the call is cancelled while the next piece is awaited', async () => {
+      for (const when of [
+         'ack',
+         'wait',
+      ]) {
+         /** @type {AbortController} Cancels the call. */
+         const controller = new AbortController();
+         /** @type {Uint8Array} The one piece the receiver hands out. */
+         const data = encoder.encode(piecesOf([actorLine('MOCKDELETED00001')])[0]);
+         /** @type {boolean} Whether the piece was handed out. */
+         let handed = false;
+         /** @type {object} A fake receiver whose second piece never arrives. */
+         const receiver = {
+            next: vi.fn(() => {
+               if (!handed) {
+                  handed = true;
+                  return Promise.resolve({
+                     seq: 0,
+                     data,
+                     // A cancel right after the piece's last line, before the next piece is awaited.
+                     ack: () => {
+                        if (when === 'ack') {
+                           controller.abort();
+                        }
+                     },
+                  });
+               }
+               if (when === 'wait') {
+                  // A cancel while the next piece is awaited.
+                  queueMicrotask(() => controller.abort());
+               }
+               return new Promise(() => undefined);
+            }),
+            close: vi.fn(),
+         };
+         const error = await failure(() => restoreBackup({
+            header: headerOf(),
+            timeoutMs: 120_000,
+         }, {
+            requestId: REQUEST_ID,
+            pieces: { receive: () => receiver },
+            signal: controller.signal,
+            hold: {
+               begin: vi.fn(),
+               end: vi.fn(),
+            },
+         }));
+         expect(error.code).toBe(APPROVAL_DENIED);
+         expect(error.message).toBe('The call was cancelled after 1 documents; the restore is partly applied.');
+         expect(receiver.close).toHaveBeenCalledTimes(1);
+      }
+   });
 });
 
 describe('restoreBackup: applying lines', () => {
