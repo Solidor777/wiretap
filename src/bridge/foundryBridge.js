@@ -26,6 +26,7 @@ import { createReplyHold } from '~/bridge/replyHold.js';
 import { createRunAgentScript } from '~/bridge/scripts/agentScript.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { ERROR_MESSAGE_MAX_BYTES } from '~/bridge/scripts/core.js';
+import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { ScriptError, scriptRegistry } from '~/bridge/scripts/registry.js';
 import { buildRegistryPayload } from '~/bridge/scripts/registryPayload.js';
 import { skillRegistry } from '~/bridge/skillRegistry.js';
@@ -262,19 +263,30 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
             const controller = new AbortController();
             running.set(request.requestId, controller);
             try {
-               replyInvoke(ack, {
-                  ok: true,
-                  result: await handler(request.params, {
-                     requestId: request.requestId,
-                     pieces,
-                     connection:
-                        typeof request.connection === 'string' && CONNECTION_KEY_PATTERN.test(request.connection)
-                           ? request.connection
-                           : undefined,
-                     signal: controller.signal,
-                     hold: createReplyHold(socket, request.requestId),
-                  }),
+               /** @type {unknown} The op's outcome; an `ImageResult` is acked as its result and images. */
+               const outcome = await handler(request.params, {
+                  requestId: request.requestId,
+                  pieces,
+                  connection:
+                     typeof request.connection === 'string' && CONNECTION_KEY_PATTERN.test(request.connection)
+                        ? request.connection
+                        : undefined,
+                  signal: controller.signal,
+                  hold: createReplyHold(socket, request.requestId),
                });
+               replyInvoke(
+                  ack,
+                  outcome instanceof ImageResult
+                     ? {
+                          ok: true,
+                          result: outcome.result,
+                          images: outcome.images,
+                       }
+                     : {
+                          ok: true,
+                          result: outcome,
+                       },
+               );
             } catch (err) {
                replyInvoke(ack, {
                   ok: false,

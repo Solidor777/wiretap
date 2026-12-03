@@ -8,6 +8,7 @@ import { requireGate } from '~/bridge/gates.js';
 import { createCallDeadline } from '~/bridge/scripts/callDeadline.js';
 import { ERROR_MESSAGE_MAX_BYTES } from '~/bridge/scripts/core.js';
 import { buildContext } from '~/bridge/scripts/ctx.js';
+import { IMAGE_LIMIT, ImageResult, PNG_BASE64_PREFIX } from '~/bridge/scripts/imageResult.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 
 /**
@@ -26,6 +27,12 @@ export const SCRIPT_TIMEOUT_MS = 8000;
  * @type {number}
  */
 export const RESULT_WIRE_MAX_BYTES = 900_000;
+
+/**
+ * Plain base64 text: the standard alphabet with up to two `=` pad characters, and no data-URL prefix.
+ * @type {RegExp}
+ */
+const PLAIN_BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 /**
  * Longest caller-supplied script name echoed in an error, in UTF-8 bytes.
@@ -55,6 +62,38 @@ export const SCRIPT_BUSY = 'SCRIPT_BUSY';
  * @typedef {object} CallSlots
  * @property {number} running - The handlers running now, from the start of a handler until its call ends.
  */
+
+/**
+ * Check the images of an image result: PNG only, plain base64 starting with the PNG signature, each within
+ * `IMAGE_DATA_MAX_BYTES` characters.
+ * @param {import('~/bridge/scripts/imageResult.js').ResultImage[]} images - The images the handler returned.
+ * @returns {void}
+ * @throws {ScriptError} `IMAGE_LIMIT` for the first image that fails a check.
+ */
+function checkImages(images) {
+   /** @type {number} The most base64 characters one image may hold. */
+   const max = getBudget('IMAGE_DATA_MAX_BYTES').value;
+   for (const [index, image] of images.entries()) {
+      /** @type {number} The image's position counted from 1, as the error texts name it. */
+      const number = index + 1;
+      if (image.mimeType !== 'image/png') {
+         throw new ScriptError(IMAGE_LIMIT, 'Only image/png images are accepted.');
+      }
+      if (
+         typeof image.data !== 'string' ||
+         !image.data.startsWith(PNG_BASE64_PREFIX) ||
+         !PLAIN_BASE64.test(image.data)
+      ) {
+         throw new ScriptError(IMAGE_LIMIT, `Image ${number} is not PNG data in plain base64.`);
+      }
+      if (image.data.length > max) {
+         throw new ScriptError(
+            IMAGE_LIMIT,
+            `Image ${number} is ${image.data.length} characters of base64; at most ${max}.`,
+         );
+      }
+   }
+}
 
 /**
  * Create the `callTool` op handler. A call finds the named script, enforces from THIS client's settings the module
@@ -148,12 +187,31 @@ export function createCallTool({
          deadline.clear();
          invocation?.signal.removeEventListener('abort', abortHandler);
       }
+      /** @type {import('~/bridge/scripts/imageResult.js').ResultImage[] | undefined} The images of an image result. */
+      let images;
+      if (result instanceof ImageResult) {
+         images = result.images;
+         result = result.result;
+         checkImages(images);
+      }
       /** @type {string | undefined} The result as JSON text; undefined for no value. */
       let text;
       try {
          text = JSON.stringify(result);
       } catch {
          throw new ScriptError('RESULT_INVALID', 'The script result could not be serialized.');
+      }
+      if (images !== undefined) {
+         // The bridge message carries the result and the images together, so the bound covers both.
+         /** @type {unknown} The result as it is acked; null for no value. */
+         const plain = text === undefined ? null : JSON.parse(text);
+         if (utf8Bytes(JSON.stringify({ result: plain, images })) > RESULT_WIRE_MAX_BYTES) {
+            throw new ScriptError(
+               IMAGE_LIMIT,
+               `The result with its images is over ${RESULT_WIRE_MAX_BYTES} bytes; send a smaller image.`,
+            );
+         }
+         return new ImageResult(plain, images);
       }
       if (text === undefined) {
          return null;

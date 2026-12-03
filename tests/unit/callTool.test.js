@@ -4,6 +4,7 @@ import { GATE_DENIED, OP_FAILED, TOOL_GONE } from '$shared/protocol.js';
 import { gateDenial, closedGateState } from '$shared/gates.js';
 import { createCallTool, RESULT_WIRE_MAX_BYTES, SCRIPT_BUSY, SCRIPT_TIMEOUT_MS } from '~/bridge/scripts/callTool.js';
 import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js';
+import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { script } from './scriptFixtures.js';
 
 /** @type {Record<string, unknown>} The stored gate setting values the fake game returns. */
@@ -731,5 +732,101 @@ describe('callTool: invocation', () => {
          name: 'echo',
          arguments: { text: 'x' },
       })).resolves.toBe('done');
+   });
+});
+
+describe('callTool: image results', () => {
+   /** @type {string} The base64 of a PNG signature and the start of a header chunk. */
+   const PNG = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52));
+
+   /**
+    * Register a script that returns one image result and call it.
+    * @param {{ data: string, mimeType: string }[]} images - The images the handler returns.
+    * @returns {Promise<unknown>} The call's outcome.
+    */
+   function callWithImages(images) {
+      registry.register(script('pic', {
+         inputSchema: {
+            type: 'object',
+            properties: {},
+         },
+      }), async (args, ctx) => ctx.shape.images({ ok: true }, images));
+      return callTool({
+         name: 'pic',
+         arguments: {},
+      });
+   }
+
+   it('resolves an ImageResult holding the round-tripped result and the images', async () => {
+      const outcome = await callWithImages([
+         {
+            data: PNG,
+            mimeType: 'image/png',
+         },
+      ]);
+      expect(outcome).toBeInstanceOf(ImageResult);
+      expect(outcome.result).toEqual({ ok: true });
+      expect(outcome.images).toEqual([
+         {
+            data: PNG,
+            mimeType: 'image/png',
+         },
+      ]);
+   });
+
+   it('refuses a non-PNG image', async () => {
+      await expect(callWithImages([
+         {
+            data: PNG,
+            mimeType: 'image/jpeg',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: 'Only image/png images are accepted.',
+      });
+   });
+
+   it('refuses data that is not plain base64 PNG', async () => {
+      await expect(callWithImages([
+         {
+            data: `data:image/png;base64,${PNG}`,
+            mimeType: 'image/png',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: 'Image 1 is not PNG data in plain base64.',
+      });
+   });
+
+   it('refuses an image over the data bound', async () => {
+      /** @type {number} The data bound. */
+      const max = getBudget('IMAGE_DATA_MAX_BYTES').value;
+      await expect(callWithImages([
+         {
+            data: PNG.replace(/=+$/, '') + 'A'.repeat(max),
+            mimeType: 'image/png',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: expect.stringMatching(/^Image 1 is \d+ characters of base64; at most 1000000\.$/),
+      });
+   });
+
+   it('refuses images that push the bridge message past the Socket.IO bound', async () => {
+      /** @type {string} An image of 460,000 characters. */
+      const data = PNG.replace(/=+$/, '') + 'A'.repeat(460_000 - PNG.length);
+      await expect(callWithImages([
+         {
+            data,
+            mimeType: 'image/png',
+         },
+         {
+            data,
+            mimeType: 'image/png',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: 'The result with its images is over 900000 bytes; send a smaller image.',
+      });
    });
 });
