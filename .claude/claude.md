@@ -109,8 +109,8 @@ Only one task at a time may use each of these. Tasks run in parallel only when t
 ### Skills (plugin `wiretap@personal-skills`)
 The skills and agents ship in the user-scope plugin at `~/.claude/plugins/local/personal-skills/wiretap/`, enabled for
 this workspace in `.claude/settings.json` and shared with Wiretap's add-on module workspaces. They activate by
-description only (no `paths:`, because an add-on workspace's own files would match the same globs); the Owns column
-says which files each covers.
+description only (no `paths:`, because an add-on workspace's own files would match the same globs); each list
+entry says which files its skill covers.
 
 - `wiretap:wiretap-codebase-core`
   - Owns: everything (entry point)
@@ -196,9 +196,9 @@ says which files each covers.
   is not complete until this is done. The skill files live in the plugin folder, outside this repository, so their edits
   are not in Wiretap commits.
 - **Growth:** when a change adds a top-level directory or subsystem, or a skill outgrows roughly 250 lines, create a new
-  domain or sub-domain skill in the plugin (no `paths:`; its description names the files it owns) and update this table
-  and the core skill's subsystem map. Add `wiretap-<domain>-coder` / `-code-reviewer` agent variants if the domain needs
-  specialized context. Run `/reload-plugins` or start a new session to load them.
+  domain or sub-domain skill in the plugin (no `paths:`; its description names the files it owns) and add it to the
+  skills list and the core skill's subsystem map. Add `wiretap-<domain>-coder` / `-code-reviewer` agent variants if the
+  domain needs specialized context. Run `/reload-plugins` or start a new session to load them.
 - `graphify` complements the skills for cross-file questions; it does not replace them.
 
 ### Agents (plugin `wiretap@personal-skills`)
