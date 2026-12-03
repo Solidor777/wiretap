@@ -900,6 +900,11 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
 - e2e (MEASURED, headless, run by the dispatcher): `writeTools`, `backupTools`, `gates`, `packTools`, `copyTools` and
   `macroTools` 50 passed; `writeApproval` and `pluginTools` 9 passed. The approved wall delete test views a scene
   first, because the e2e GM client has no canvas until one is viewed.
+- The guide skill's line cap left four facts out of `skills/wiretap/SKILL.md` (a restore dry run checks the real gates
+  and permissions and writes nothing; embedded documents below the first level get default ownership on restore;
+  `delete_pack` deletes for good; its dry run lists the document count). They now live in
+  `skills/wiretap/reference.md`, shipped as the skill's second file (`SHIPPED_SKILL_FILES`); `SKILL.md` stays at 86
+  lines with one line pointing to it.
 
 ## Decision provenance (moved from PLAN.md section 3)
 

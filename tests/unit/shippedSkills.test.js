@@ -15,25 +15,33 @@ beforeEach(() => {
 });
 
 describe('registerShippedSkills', () => {
-   it('lists the shipped skill file', () => {
-      expect(SHIPPED_SKILL_FILES).toEqual(['skills/wiretap/SKILL.md']);
+   it('lists the shipped skill files, SKILL.md first, then its reference file', () => {
+      expect(SHIPPED_SKILL_FILES).toEqual([
+         'skills/wiretap/SKILL.md',
+         'skills/wiretap/reference.md',
+      ]);
       expect(Object.isFrozen(SHIPPED_SKILL_FILES)).toBe(true);
    });
 
-   it('reads the wiretap skill from the wiretap module and registers it as shipped', async () => {
+   it('reads the wiretap skill and its reference file from the wiretap module and registers them as shipped', async () => {
       /** @type {string[]} The paths read. */
       const reads = [];
+      /** @type {string} The text the fake server serves for the reference file. */
+      const referenceText = '# MOCK_REFERENCE\n';
       await expect(registerShippedSkills({
          skills,
          readText: async (path) => {
             reads.push(path);
-            return skillText('wiretap');
+            return path.endsWith('/reference.md') ? referenceText : skillText('wiretap');
          },
       })).resolves.toEqual({
          ok: true,
          name: 'wiretap',
       });
-      expect(reads).toEqual(['modules/wiretap/skills/wiretap/SKILL.md']);
+      expect(reads).toEqual([
+         'modules/wiretap/skills/wiretap/SKILL.md',
+         'modules/wiretap/skills/wiretap/reference.md',
+      ]);
       expect(skills.skills()).toEqual([
          {
             name: 'wiretap',
@@ -41,6 +49,10 @@ describe('registerShippedSkills', () => {
                {
                   path: 'SKILL.md',
                   text: skillText('wiretap'),
+               },
+               {
+                  path: 'reference.md',
+                  text: referenceText,
                },
             ],
          },
