@@ -369,6 +369,38 @@ function cancelledError(state) {
 }
 
 /**
+ * Wait for the next piece of the stream, ending at once when the call is cancelled. After a cancel the sidecar sends
+ * no more pieces, so without this the wait would last until the time limit while the sidecar holds its backup lock.
+ * @param {import('~/bridge/pieces.js').PieceReceiver} receiver - The receiver of the backup lines.
+ * @param {number} waitMs - How long to wait for the piece.
+ * @param {AbortSignal} signal - The call's signal; it aborts at a cancel.
+ * @param {RestoreState} state - The restore state, for the cancel error.
+ * @returns {Promise<import('~/bridge/pieces.js').ReceivedPiece>} The next piece or the end marker.
+ * @throws {ScriptError} `APPROVAL_DENIED` at a cancel; `SCRIPT_TIMEOUT` when no piece arrives within `waitMs`.
+ */
+function nextPiece(receiver, waitMs, signal, state) {
+   if (signal.aborted) {
+      return Promise.reject(cancelledError(state));
+   }
+   return new Promise((resolve, reject) => {
+      /**
+       * Reject the wait with the cancel error.
+       * @returns {void}
+       */
+      const onAbort = () => reject(cancelledError(state));
+      signal.addEventListener('abort', onAbort, { once: true });
+      // A wait left pending by a cancel ends when the restore closes its receiver.
+      receiver.next(waitMs).then((piece) => {
+         signal.removeEventListener('abort', onAbort);
+         resolve(piece);
+      }, (error) => {
+         signal.removeEventListener('abort', onAbort);
+         reject(error);
+      });
+   });
+}
+
+/**
  * Restore the documents of a backup. See the file header.
  * @param {RestoreParams} params - The header, the uuids to restore, `dryRun` and the time limit.
  * @param {import('~/bridge/pieces.js').OpInvocation} invocation - The op invocation, whose piece channel delivers the
@@ -381,7 +413,7 @@ function cancelledError(state) {
  */
 export async function restoreBackup(params, invocation) {
    // Registered before any await, so a piece the sidecar sends right after the invoke has a receiver.
-   /** @type {{ next: (waitMs: number) => Promise<object>, close: () => void }} The receiver of the backup lines. */
+   /** @type {import('~/bridge/pieces.js').PieceReceiver} The receiver of the backup lines. */
    const receiver = invocation.pieces.receive(invocation.requestId);
    try {
       const { header, uuids, dryRun = false } = params;
@@ -440,7 +472,7 @@ export async function restoreBackup(params, invocation) {
           */
          let piece;
          try {
-            piece = await receiver.next(Math.max(1, state.deadline - Date.now()));
+            piece = await nextPiece(receiver, Math.max(1, state.deadline - Date.now()), invocation.signal, state);
          } catch (error) {
             // The wait lasts until the deadline, so the receiver's own timeout means the time limit passed.
             if (error instanceof ScriptError && error.code === 'SCRIPT_TIMEOUT') {

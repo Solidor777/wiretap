@@ -20,7 +20,8 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @typedef {object} PieceReceiver
  * @property {(waitMs: number) => Promise<ReceivedPiece>} next - Resolves with the held piece, or the next to arrive;
  * rejects `SCRIPT_TIMEOUT` when none arrives within `waitMs`.
- * @property {() => void} close - Removes the receiver and refuses a held, unacked piece.
+ * @property {() => void} close - Removes the receiver, refuses a held, unacked piece and ends a pending `next` wait,
+ * which then never settles.
  */
 
 /**
@@ -277,6 +278,10 @@ export function createPieceChannel(socket) {
                });
             },
             close: () => {
+               // A wait still pending (the restore stopped on a cancel) ends here and never settles, so its timer
+               // cannot reject later with no one awaiting it.
+               clearTimeout(state.timer);
+               state.waiter = null;
                if (receivers.get(requestId) === state) {
                   receivers.delete(requestId);
                }

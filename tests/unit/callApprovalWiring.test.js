@@ -524,6 +524,14 @@ describe('a call the agent no longer waits for', () => {
                   type: 'npc',
                }],
             }),
+            () => ctx.core.replaceDocument({
+               uuid: actors[2].uuid,
+               data: {
+                  name: 'MOCK_replaced',
+                  type: 'npc',
+               },
+            }),
+            () => ctx.core.batchDocuments({ updates: [rename(actors[2])] }),
          ]) {
             try {
                await write();
@@ -535,13 +543,17 @@ describe('a call the agent no longer waits for', () => {
       });
       await invoke(socket, 'writer', vi.fn());
       expect(request).toHaveBeenCalledTimes(1);
-      expect(world.calls).toContain('Actor.update');
+      // The one update is the rename before the cancel; the replace after it writes nothing.
+      expect(world.calls.filter((call) => call === 'Actor.update')).toHaveLength(1);
       expect(codes).toEqual([
+         'APPROVAL_DENIED',
+         'APPROVAL_DENIED',
          'APPROVAL_DENIED',
          'APPROVAL_DENIED',
       ]);
       expect(world.calls).not.toContain('Actor.deleteDocuments');
       expect(world.calls).not.toContain('Actor.createDocuments');
+      expect(world.calls).not.toContain('modifyBatch');
    });
 });
 
