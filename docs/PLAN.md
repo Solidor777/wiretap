@@ -292,7 +292,7 @@ Budgets are the result cap in serialized bytes. "Replaces" counts the calls a ge
 | `get_document(uuid, paths? \| fields? \| mode?, derived?, ifChanged?)` | Compact view by default; path slices (§2.8); full export. The compact, `paths` and `fields` results carry a content `version` (a hash of the export the read returns, §4.4); `ifChanged` equal to it returns `{unchanged:true}` | api | 2 KB compact; 256 B unchanged ack; hard cap otherwise | — | full re-reads |
 | `create_documents(documentName, data[] \| fromUuids[], parentUuid?, pack?, keepId?, dryRun?, idempotencyKey?)` | Create from data, or copy world, embedded or compendium documents by uuid (`fromUuids`, one or more) into the world, a parent or a pack; the source body never enters context, and a copy meets every check the same data would | api | 256 B ack per document, 4 KB per call | per category | read + create with the body in context |
 | `update_documents(updates[], dryRun?)` | Path-scoped writes incl. embedded paths and `op` (§2.8) | api | 256 B ack per document | per category | read + update + re-read |
-| `delete_documents(uuids[], dryRun?)` | Document deletion through Foundry document calls (D12) | api | 256 B ack; `dryRun` lists names | `allowDelete` (D12a) | — |
+| `delete_documents(uuids[], dryRun?, reason?)` | Document deletion through Foundry document calls (D12) | api | 256 B ack; `dryRun` lists names | write permissions (D36) | — |
 | `open_sheet(uuid, userId?)` | Render a sheet on the client of the connected user named by `userId` via the `wiretap.openSheet` query, else on the client running the call; never broadcast | api | 128 B `{ok, appId}` | — | — |
 | `close_sheet(uuid, userId?)` | Close it the same way, via the `wiretap.closeSheet` query (READ `client/applications/api/application.mjs:950` `close`) | api | 128 B | — | — |
 | `element_size(uuid, selector)` | `{x, y, w, h, scrollW, scrollH, visible}` of a selector inside the rendered sheet (`element` getter READ `application.mjs:327`) | dom | 256 B | — | screenshot |
@@ -319,12 +319,12 @@ entries of the same registry with the budgets of §2.6.
 | D5 | Routing: prefer an agent endpoint, fall back to a human GM tab, per-call `endpoint` override | DECIDED |
 | D6 | Trust: loopback unauthenticated (same machine is trusted). External access is an opt-in bind that requires a bearer token on `/mcp` and a token on socket identify, plus TLS/reverse-proxy guidance. Reopens the loopback-only rule when enabled | DECIDED |
 | D7 | Acting user: optional advisory `actAs` pre-check (`testUserPermission` / `canUserModify`); the write runs as the endpoint user | DECIDED |
-| D8 | Every risky operation has a GM-only world setting (a gate), default OFF; gate settings can never be changed by any skill. Risky = irreversible, overwriting, arbitrary code, privilege or ownership escalation, file removal, external exposure or data at rest (rule in §4.6) | DECIDED |
+| D8 | Every risky operation has a GM-only world setting (a gate), default OFF; gate settings can never be changed by any skill. Risky = irreversible, overwriting, arbitrary code, privilege or ownership escalation, file removal, external exposure or data at rest (rule in §4.6). Changing and deleting documents is judged by the six write permissions instead of boolean gates (D36) | DECIDED |
 | D9 | Plugin handlers run client-side only, in the GM's browser; no Node plugin code runs in the sidecar. An add-on module ships its tools as browser code and its skills as text files | DECIDED |
 | D10 | Plugin surface: `Hooks.callAll('wiretap.registerTools', api)`, integer `apiVersion`, names `<moduleId>__<name>`, no dots; `api.registerTool` for tools and `api.registerSkill` for guide skills (M20) | DECIDED |
 | D11 | MCP transport moves to stateful Streamable HTTP sessions with `notifications/tools/list_changed`; no sampling | DECIDED |
 | D12 | Deletion: the ban is on deleting **files**. Foundry documents may be created, updated and deleted through Foundry document calls | DECIDED |
-| D12a | Deletion is risky and gated: `delete_documents` needs `allowDelete` (default OFF); `User` deletion additionally needs `allowUserWrites`, `Setting` deletion `allowSettingWrites`; `dryRun` previews; Claude Code `ask` rules remain a second layer (README shows `"ask": ["mcp__wiretap__delete_documents"]`); compendium **pack** deletion is D30 | DECIDED |
+| D12a | Deletion is risky and judged by the write permissions (D36, default Ask); `User` deletion additionally needs `allowUserWrites`, `Setting` deletion `allowSettingWrites`; `dryRun` previews; Claude Code `ask` rules remain a second layer (README shows `"ask": ["mcp__wiretap__delete_documents"]`); compendium **pack** deletion is D30 | DECIDED |
 | D13 | Replace semantics fire normal update hooks (not `importFromJSON`'s `noHook: true`) | DECIDED |
 | D14 | Canonical document representation = the `toCompendium` export format (as used by `exportToJSON`), with `keepId: true` for reads | DECIDED |
 | D15 | `describe_schema` = "schema by example" (blank export per type/subtype) first; DataModel field-walker for constraints second, scoped by path (§2.8 grammar). **E8-driven design (M4):** without `path` it returns the blank export (titan Actor 4.85 KB, Items ≤ 648 B) plus a one-level outline of the schema; full constraints only with `path`, because the walker output for an Actor is 19.9 KB (above the 16 KB maximum cap) and Adventure 26.5 KB. For the 7 classes whose blank construction fails (ActorDelta, Drawing, Folder, Setting, TableResult, Tile, Wall) the example is built with the minimal required fields (parent, `type`, `key`) or omitted with the walker output only (approach INFERRED; M4 tests it) | DECIDED |
@@ -341,13 +341,14 @@ entries of the same registry with the budgets of §2.6.
 | D26 | Path-scoped reads and writes (§2.8): `paths` parameter on `get_document`, same grammar in `update_documents`, `read_handle`, `describe_schema`; no new tools; `edit` merged into `update_documents` | DECIDED |
 | D27 | The raw-socket executor (M11) is not built; it is logged in `docs/TODO.md`. It could only serve source reads and valid system-field updates when no client is live, and the sidecar cannot tell valid from invalid values without the system's DataModels, which exist only in a client (§4.3); the agent runner (M9) provides a client at a measured 440 MB and 1.8 s | DROPPED |
 | D28 | Screenshot default expressed as pixel area (≤ 480,000 px, the 800×600 area, aspect kept) instead of an 800×600 box ( in §2.6) | DECIDED |
-| D29 | No undo history (M17 is not built; it is logged in `docs/TODO.md`). Write previews (`dryRun`), the default-closed `allowDelete` and `allowReplace` gates, Claude Code `ask` rules and Foundry's world backups cover the risk; the gap is ordinary updates, which are ungated. An undo would need a pre-write copy of every touched document, turn boundaries the MCP connection does not carry, drift checks, and still could not reverse macros, chat messages or system side effects | DROPPED |
-| D30 | Compendium pack tools `create_pack` and `delete_pack` for any unlocked world pack, behind `allowCompendiumWrites` (creation) and `allowPackDeletion` (deletion), with `dryRun`; `delete_pack` carries `_meta["anthropic/requiresUserInteraction"]: true` so Claude Code prompts on every call at every permission level; the Foundry server, not Wiretap code, removes pack files (M18) | DECIDED |
+| D29 | No undo history (M17 is not built; it is logged in `docs/TODO.md`). Write previews (`dryRun`), the write permissions (D36) that ask the GM before a change or delete, Claude Code `ask` rules and Foundry's world backups cover the risk. An undo would need a pre-write copy of every touched document, turn boundaries the MCP connection does not carry, drift checks, and still could not reverse macros, chat messages or system side effects | DROPPED |
+| D30 | Compendium pack tools `create_pack` and `delete_pack` for any unlocked world pack, with `create_pack` needing no gate (creating never asks, D36) and `delete_pack` behind `allowPackDeletion`, with `dryRun`; `delete_pack` carries `_meta["anthropic/requiresUserInteraction"]: true` so Claude Code prompts on every call at every permission level; the Foundry server, not Wiretap code, removes pack files (M18) | DECIDED |
 | D31 | Add-on skills reach agents as files in the folder a terminal-launched `claude` receives with `--add-dir`, and through the sidecar tool `read_skill`, behind `allowedPluginModules`; a risky skill (one that can run commands, §4.6) reaches them only once the GM allows its exact version (M20) | DECIDED |
 | D32 | Handle persistence is opt-in (`persistHandles`, default OFF): a protected file under `.wiretap/`, overwrite-only, with the same size and idle bounds; the at-rest protection is specified at the M19 start (M19) | DECIDED |
 | D33 | Document backups instead of undo: `backup_documents`, `list_backups`, `restore_backup`, `delete_backup`; the GM client exports and applies, the sidecar writes JSON Lines files to `<module root>/.wiretap/backups/` (changeable by the `backupFolder` world setting) or any folder the call names behind `allowBackupAnyFolder`; new files only; the user-facing skill tells the agent to make or offer a backup before bulk or risky changes. Design: [`specs/2026-11-21-wiretap-backups-design.md`](specs/2026-11-21-wiretap-backups-design.md) (M21) | DECIDED |
 | D34 | Wiretap code removes a file only by moving it to the recycle bin through the `trash` npm package; no permanent-delete API appears in product code or tests | DECIDED |
 | D35 | M15a fills gaps only: `fromUuids` on `create_documents`, a content `version` with `ifChanged` on `get_document`, no composite tools (`build_actor`, `copy_document`, `add_embedded`, `export_to_handle`, `import_from_handle`; their jobs are documented recipes over the generic tools), no `diff_since`. Design: [`plans/2026-11-21-wiretap-m15a-design.md`](plans/2026-11-21-wiretap-m15a-design.md) | DECIDED |
+| D36 | Changing and deleting documents is judged by six three-way write permissions, not boolean gates: world, maps and compendiums, each for changes and for deletes (GM-only world settings, default Ask, choices Always allow, Ask, Always deny; a stored value that is none of the three reads as Ask). An Ask opens a window on the GM client that runs the write, with "Approve this request", "Approve for this turn" and "Deny", the agent's optional `reason` (at most 500 characters, plain text, never stored or logged) and a summary of what is touched. "Approve for this turn" lasts 5 minutes, covers every area and action the window lists, and applies only to that MCP session's connection. Creating never asks; a `dryRun` never asks and is never refused by a permission. The window waits 120 s and then denies; a closed window, a cancelled call and a dropped socket also deny. Targets are planned again after the answer, and the write is refused when they changed. Add-on tools can return one PNG image beside their result, so a plugin can show the agent a picture. There are no gates for deletes, replaces or compendium writes, and `create_pack` needs no gate (M22) | DECIDED |
 
 ## 4. Architecture
 
@@ -454,20 +455,19 @@ World-scope settings, `restricted: true` (GM only), `config: true`, default off 
 | Gate | Unlocks | Notes |
 |---|---|---|
 | `allowMacroExecution` | `execute_macro`; any write that sets a Macro's `command`, changes a Macro's `type` to script, writes an Adventure's stored `macros`, or stores an `executeScript` RegionBehavior's code (directly or in an Adventure's `scenes`) | Arbitrary code; see the known limit below |
-| `allowDelete` | `delete_documents` | Irreversible; `dryRun` previews; Claude Code `ask` rules are a second layer |
-| `allowReplace` | `replace_document` | Overwrites the document; omitted fields reset to defaults |
 | `allowBackupAnyFolder` | `backup_documents`, `list_backups`, `restore_backup`, `delete_backup` with a `folder` other than the default or `backupFolder` | Writes, reads and trashes Wiretap backup files only; new files only (D33) |
 | `allowPackDeletion` | `delete_pack` | Removes pack files through the Foundry server; always prompts (D30) |
 | `allowUserWrites` | Create/update/delete of `User` documents (incl. role) | Password fields always refused |
 | `allowSettingWrites` | `Setting` documents and world/user settings via skills | `wiretap.*` always refused |
 | `allowFileUpload` | Base64 data in `FilePathField`s; file upload tool | Server also requires `FILES_UPLOAD` (READ `dist/database/sanitization.mjs`) |
 | `allowOwnershipWrites` | Writes to `ownership` | Escalation-capable |
-| `allowCompendiumWrites` | Writes into compendium packs | Escalation-capable |
 | `allowModuleConfigWrites` | `core.moduleConfiguration` | Escalation-capable |
 | `allowedPluginModules` | Plugin tools per module id | Default: none enabled |
 | `skillDecisions` | A risky add-on skill (shell-command line, `allowed-tools`, `hooks`, or YAML that can hide them), per skill and exact version | `config: false`, written by Review add-on skills; judged by the sidecar, not by `requireGate` |
 | `allowAgentScripts` | `save_script` and running agent-saved scripts; `disable_script` is ungated | Only with D21 option (b); arbitrary-code caveat |
 
+
+**Write permissions (D36).** Changing and deleting documents is not a boolean gate. Six world-scope, GM-only String settings (`worldChanges`, `worldDeletes`, `mapChanges`, `mapDeletes`, `compendiumChanges`, `compendiumDeletes`) hold Always allow, Ask or Always deny, default Ask. The area of a write is `compendiums` for a document inside a pack, `maps` for a Scene or a document whose parent chain reaches a world Scene, else `world`; `update_documents` and `replace_document` are changes, `delete_documents` is a delete, and an update or replace that removes embedded documents is both. Creating never asks and a `dryRun` never asks. The gates `allowUserWrites`, `allowSettingWrites`, `allowOwnershipWrites`, `allowFileUpload`, `allowModuleConfigWrites`, `allowMacroExecution` and the rest above still apply.
 
 **Risky-operation rule (D8).** Any tool, option or capability that is irreversible, overwrites data, runs arbitrary code, escalates privilege or ownership, removes files, exposes the sidecar externally or stores world data at rest has a world-scope `restricted` setting, default OFF, with a label and hint in `lang/en.json`, enforced on the executing client by `requireGate`. A milestone that adds such an operation adds its gate in the same milestone, and a test fails when a mutating script of a risky class declares no gate. Operations that only read, or write ordinary document data that a later `update_documents` can restore, need no gate. A capability that runs outside the browser, as a delivered skill's shell lines, `allowed-tools` and `hooks` do, is held by the sidecar until the GM allows that exact version, because no Foundry client runs it.
 
@@ -572,7 +572,7 @@ Test tiers:
 - **Live e2e:** Playwright against Foundry on `:30000`, only where real Foundry behaviour is the subject; documents
   recorded and torn down per §4.8.
 
-**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M8 → M9 → M15b → M10 → M19 → M12. M11 is dropped
+**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M8 → M9 → M15b → M10 → M19 → M12. M11 is dropped
 (D27); M17 is dropped (D29).
 
 ### M5 — Core write tools
@@ -660,8 +660,8 @@ apart from documented system side effects; no document text appears in any MCP m
 **Depends on:** M5. **In:**
 
 - Pack creation through Foundry's compendium creation call; deletion through `deleteCompendium` of an unlocked pack; a
-  locked pack is refused with `PACK_LOCKED` and the GM unlocks it (Wiretap never changes a lock); `create_pack` behind
-  `allowCompendiumWrites`, `delete_pack` behind `allowPackDeletion`; both refused for system and module packs.
+  locked pack is refused with `PACK_LOCKED` and the GM unlocks it (Wiretap never changes a lock); `create_pack` needing no
+  gate (D36), `delete_pack` behind `allowPackDeletion`; both refused for system and module packs.
 - `delete_pack` always prompts the human, at every Claude Code permission level: the tool carries
   `_meta["anthropic/requiresUserInteraction"]: true` (§2.5 safeguard 2), carried by the script definition's
   `requiresUserInteraction` flag, which the sidecar maps to `_meta` and forces for the name `delete_pack`. A test asserts the annotation is present and cannot be removed by a
@@ -790,6 +790,51 @@ script appears via `list_changed` and runs; (b) gate OFF → refused with a ≤ 
 → the tool disappears). **Acceptance:** each invariant of the chosen option has a test. **Context budget:**
 `save_script` ack ≤ 256 B; the saved script's code is never echoed back in any result; saved scripts obey §2.6 like
 plugin scripts. **Risks:** §2.5 residual risks of the chosen option.
+
+### M22 — Write permissions with GM approval, and images from add-on tools
+
+**Goal:** D36. The GM decides, per area and action, whether an agent may change or delete documents, and answers a
+window when the setting says Ask; add-on tools can send an image to the agent. **Depends on:** M5, M7, M18, M21.
+**Consent at start:** the six settings replace three gates, protocol version 6, `reason` on the write tools. **In:**
+
+- `shared/writePermissions.js`: the areas, actions, choices, limits and codes; `src/settings/writePermissions.js`:
+  the six settings and their lang group.
+- `src/bridge/approvals/`: the area of each document, the need list of a write, the turn grants, the per-call
+  approval and the window queue; `WriteApprovalApp` and `WriteApproval.svelte`: the window, sized to its content.
+- `guardWrite` judges the permissions; a plan is made, asked about, then planned again (`approveWrite`) and refused
+  with `APPROVAL_STALE` when it changed. An Always deny is `GATE_DENIED` naming the setting.
+- `reason` on `update_documents`, `delete_documents`, `replace_document`, `batch` and `restore_backup`.
+- Bridge protocol 6: a per-session connection key on `bridge:invoke`, `bridge:replyWait` so the sidecar keeps
+  waiting while the GM decides, `bridge:cancel` when the agent cancels.
+- Image results: `ImageResult` on the client (PNG only, size bounds, `IMAGE_LIMIT`) and image items on the sidecar.
+- The example plugin returns an image.
+- README, user-facing skill, `wiretap-*` skills and graph updated.
+
+**Tests:** unit: the permission registry (one world-scope GM setting each, default Ask, a missing or unknown value read
+as Ask, the lang texts); the area rules (a document in a pack is compendiums, a world scene and anything under it is
+maps, the rest is world); the need list (one need per key and uuid, order-independent signature, a summary of five names
+per area and action); the turn grant (covers its own connection for 5 minutes, none for a call with no key); the reason
+bound (500 accepted, 501 or a non-string refused); the window and queue (one window at a time, a queued request covered
+by a later grant opens none, 120 s deny, a cancelled call, a closed window and a second answer, the reason shown as
+text, the three buttons); guard judgement (a change asks and writes only after approval, Always deny names the setting
+and writes nothing, a dry run and a create never ask, an update or replace that drops embedded documents asks for both
+change and delete, a batch asks once for both areas, a restore asks once per area and action, a plan that changed while
+the GM was asked is refused as stale); the reply hold (renewed, capped, refused from an unregistered socket or for an
+unknown request, moves a pending restore piece ack), the connection key (22 characters per MCP session) and
+`bridge:cancel`; the call deadline (paused while the GM is asked, pauses nest, a restore deadline moves by the time
+taken, one approval covers later writes of the same area and action in a call, a plugin cannot pass its own approval, an
+agent-saved script write goes through the same approval); image checks (none or a valid list, text first and images
+after, a registry tool or agent-saved script image reaches the agent, a non-PNG, non-base64 or oversize image and a
+message past the Socket.IO bound are refused, a malformed images ack passes nothing on); integration: connection key,
+wait extension, cancel, image items over the real sidecar; e2e: the write specs run on permissions set to Always allow,
+and the approval window specs (the reason shown and a write after Approve this request, nothing written after Deny,
+closing the window counts as Deny, a turn grant covers the same MCP session and not another, a scene wall delete listed
+under Maps once for the whole list, Always deny refuses without a window, the fixture plugin image returned as an image
+item) with the 120 s timeout. **Acceptance:** no write that changes or deletes a document reaches Foundry while its
+permission is Ask and the GM has not approved, a deny writes nothing, and the three removed gates appear nowhere.
+**Context budget:** each definition stays within 800 B with the `reason` argument; an image result adds one image item.
+**Risks:** an unattended agent browser denies every Ask after 120 s; a turn grant is held in the GM client's memory
+only.
 
 ### M8 — Agent users and credentials
 

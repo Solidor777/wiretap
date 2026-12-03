@@ -1367,7 +1367,7 @@ before editing it.
 - Consumes: everything above.
 - Produces: documentation only.
 
-- [ ] **Step 1: `docs/PLAN.md`** (forward-looking only: no counts, dates, results or "as built" notes):
+- [x] **Step 1: `docs/PLAN.md`** (forward-looking only: no counts, dates, results or "as built" notes):
   - Add decision `D36`: write permissions are six three-way settings (world, maps, compendiums × changes, deletes),
     default Ask, answered in a GM window with Approve this request / Approve for this turn (5 minutes, that MCP
     session's connection only, every area and action listed) / Deny; creates never ask; a dry run never asks; the
@@ -1376,26 +1376,26 @@ before editing it.
     superseded by D36; `create_pack` needs no gate).
   - Add the M22 milestone section in the format of M16 (goal, scope, the exit criteria: the tests of Tasks 2, 3, 5, 7,
     8, 10, 11, 13) and put M22 in the Order line right after M16.
-- [ ] **Step 2: `docs/PROGRESS.md`** – the M22 entry: what shipped, test counts from the final `npm test` run and the
+- [x] **Step 2: `docs/PROGRESS.md`** – the M22 entry: what shipped, test counts from the final `npm test` run and the
   e2e specs run, the new codes and the protocol version 6.
-- [ ] **Step 3: `README.md`** – a "Write permissions" section (the six settings and what each covers, the three
+- [x] **Step 3: `README.md`** – a "Write permissions" section (the six settings and what each covers, the three
   choices, the window and its three answers, the 5-minute per-session grant, 120 s then Deny, dry runs never ask,
   creates never ask, the window opens on the GM client that runs the write – an unattended agent browser denies after
   120 s); remove the three gates from the gate list; a "Images from plugin tools" paragraph in the plugin section.
-- [ ] **Step 4: `skills/wiretap/SKILL.md`** – tell the agent: changes and deletes may wait for the GM; pass a short
+- [x] **Step 4: `skills/wiretap/SKILL.md`** – tell the agent: changes and deletes may wait for the GM; pass a short
   `reason` (at most 500 characters) on `update_documents`, `delete_documents`, `replace_document`, `batch` and
   `restore_backup`; `APPROVAL_DENIED` means do not retry without asking the user; `APPROVAL_STALE` means read again,
   then call again; put related deletes in one call so the GM is asked once. The file must stay at 86 lines or fewer
   (`tests/unit/shippedSkill.test.js`); move detail into a reference file of the skill if needed.
-- [ ] **Step 5: Codebase skills** – rewrite each listed skill to the current state (no history), including: the
+- [x] **Step 5: Codebase skills** – rewrite each listed skill to the current state (no history), including: the
   guard's permission judgement and the removed gates; `approveWrite` and the per-call approval; `bindCore`; the
   window and queue; the invocation fields; protocol 6, `bridge:replyWait`, `bridge:cancel`, the connection key; the
   `reason` arguments; image results on both sides; the new tests. Measure each `SKILL.md` after editing (under
   20,000 characters, and about 250 lines per the project's growth rule).
-- [ ] **Step 6: Graph** – run `graphify update .` in the module root → it ends without an error.
-- [ ] **Step 7: Verify** – `npm test` passes (the guide skill line cap, lang key tests); `rg -n "allowDelete|allowReplace|
+- [x] **Step 6: Graph** – run `graphify update .` in the module root → it ends without an error.
+- [x] **Step 7: Verify** – `npm test` passes (the guide skill line cap, lang key tests); `rg -n "allowDelete|allowReplace|
   allowCompendiumWrites" README.md docs/PLAN.md skills` prints nothing.
-- [ ] **Step 8: Commit** (the plugin skill files are outside the repository and are not in the commit) – message
+- [x] **Step 8: Commit** (the plugin skill files are outside the repository and are not in the commit) – message
   `docs: M22 write permissions and add-on images`.
 
 ---

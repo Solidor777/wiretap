@@ -42,24 +42,24 @@ run in that order; an unlisted key (`parent` for `parentUuid`) is refused. Not a
 at the first failure and keeps what it did; `WRITE_NOT_APPLIED` says "N of M operations applied". Rows follow the
 entries. `actAs` (a user id) on a write only checks that user's permission first (`ACT_AS_DENIED`).
 - **Compendium packs.** `mcp__wiretap__create_pack` (`label`, `type` a document type like `Actor`, optional `name`)
-makes an empty world pack; needs `allowCompendiumWrites`. `mcp__wiretap__delete_pack` (`id` is `world.<name>`) removes
-an unlocked world pack and every document in it for good; needs `allowPackDeletion`; marked so Claude Code (per its
-docs; untested here) prompts the human on every call. `dryRun` on both works with every gate closed (delete's lists the
-count). Locked: `PACK_LOCKED` (the GM unlocks it); absent: `PACK_NOT_FOUND`; system, module packs refused.
+makes an empty world pack. `mcp__wiretap__delete_pack` (`id` is `world.<name>`) removes an unlocked world pack and every
+document in it; needs `allowPackDeletion`; Claude Code prompts on every call (per its docs; untested here). `dryRun`
+works with every gate closed. `PACK_LOCKED`: the GM unlocks it; `PACK_NOT_FOUND`; system and module packs refused.
+- **Changes and deletes may wait for the GM.** `update_documents`, `delete_documents`, `replace_document`, `batch` and
+`restore_backup` may open an approval window (creates and `dryRun` never; up to 120 s). Pass a short `reason` (at most
+500 characters); delete related items in one call.
 - **Backups.** Before a bulk update (about 10+ documents), any `replace_document`, delete or `delete_pack`, or a
 document-changing `execute_macro`, make or offer `mcp__wiretap__backup_documents`: `uuids` (an embedded one saves its
 parent) or one `folderUuid`, `documentName` or `pack` (`pack` before `delete_pack`), and a `note`. Tell the user its
-`file` and `folder` (`default`: the module's `.wiretap/backups`; `setting`: the GM's Backup folder).
+`file` and `folder` (`default`: the module's `.wiretap/backups`; `setting`: the GM's folder).
 `mcp__wiretap__list_backups` lists them and `mcp__wiretap__delete_backup` moves one to the recycle bin, both also with
 no GM (default folder only). Another `folder` needs `allowBackupAnyFolder`. `mcp__wiretap__restore_backup` (`file`,
-`uuids`, `dryRun`) only if the user asks: not atomic, hooks run. Needs `allowReplace`; `allowOwnershipWrites` if
-ownership differs or to re-create a deleted document; `allowDelete` if embedded ones were added since; for a pack,
-`allowCompendiumWrites` and an unlocked pack. `dryRun` checks the real gates, writes nothing. Embedded documents below
-the first level get default ownership. Whole world: Foundry's setup screen, world shut down.
-- **Save a script.** Code you would send twice: `mcp__wiretap__save_script` (`name`, `description`, `inputSchema`: a
-JSON Schema object, `code`: the body of an async function of ctx and args, `requires`, `mutates`) makes the tool
-`agent__<name>`; saving again makes a new version. Needs `allowAgentScripts`; the human sees the code.
-`mcp__wiretap__disable_script` (`name`) turns one off.
+`uuids`, `dryRun`) only if the user asks: not atomic, hooks run. `allowOwnershipWrites` if ownership differs or to
+re-create a deleted document; a pack must be unlocked. Whole world: Foundry's setup screen, world shut down.
+- **Save a script.** Code sent twice: `mcp__wiretap__save_script` (`name`, `description`, `inputSchema`: a JSON Schema
+object, `code`: an async function body of ctx, args, `requires`, `mutates`) makes the tool `agent__<name>`; saving again
+makes a version. Needs `allowAgentScripts`; the human sees the code. `mcp__wiretap__disable_script` (`name`) turns one
+off.
 - **Read a large result.** A result over 8,000 bytes is returned as `{"handle", "bytes", "summary"}`. Call
 `mcp__wiretap__read_handle` with that `handle` and `paths` (`*` is one wildcard over a list), or `offset` and `length`
 for non-JSON text, or a larger `maxBytes`. A handle expires after 30 minutes unused (`HANDLE_NOT_FOUND`). To write a
@@ -80,7 +80,7 @@ run), `USER_OFFLINE`, `SHEET_DENIED` (no OBSERVER), `SHEET_UNAVAILABLE`, `SHEET_
 signed-in user or last GM), `BACKUP_NOT_FOUND`, `BACKUP_BUSY` (one at a time; retry). `RESULT_TOO_LARGE`: read with
 `paths`. `WRITE_NOT_APPLIED`, `SCRIPT_TIMEOUT`, `ENDPOINT_TIMEOUT`, or your MCP client giving up before `timeoutMs` (a
 macro may run on): it may still have applied; check before retrying. `GATE_DENIED`: a GM setting is closed
-(`allowDelete`: delete_documents, batch deletes, removing embedded documents; `allowReplace`: replace_document;
-`allowMacroExecution`: execute_macro, writing macro code (a Macro command, a type set to script, an Adventure's macros);
-others), or the write is never allowed (a `wiretap.*` setting, a User password, the `flags.wiretap` scope, erasing
-`flags`). Tell the user which gate; you cannot open it.
+(`allowMacroExecution`: execute_macro, writing macro code; a write permission set to Always deny; others), or the write
+is never allowed (a `wiretap.*` setting, a User password, the `flags.wiretap` scope, erasing `flags`). Tell the user
+which setting; you cannot open it. `APPROVAL_DENIED`: the GM said no; do not retry without asking the user.
+`APPROVAL_STALE`: the targets changed while the GM was asked; read again, then call again.
