@@ -76,7 +76,8 @@ Only one task at a time may use each of these. Tasks run in parallel only when t
 ### Test Waits
 - Every wait on something inside an already-loaded page is at most 1000 ms: `expect.poll`, `waitForFunction`, `titanWait`, `toPass`, and explicit `timeout:` values on assertions and actions. The e2e suite runs on one machine, so replicated updates and renders land at once.
 - A wait that needs longer is a defect to find and fix, not a ceiling to raise.
-- Exempt (they wait on a process starting): world boot, login, page reload, the build, the `actionTimeout` safety net, and per-test limits. Also exempt: the one real-hover test, which waits out the product's own hover-delay timer.
+- Exempt (they wait on a process starting): world boot, login, page reload, the build, the `actionTimeout` safety net, and per-test limits. Also exempt: the one real-hover test, which waits out the product's own hover-delay timer, and waits on Foundry
+  drawing a scene's canvas (770-1,430 ms in the e2e client), which wait on Foundry, not on Wiretap code.
 
 ## Planning
 - Ensure the `foundry-vtt:foundry-vtt` and `wiretap:wiretap-codebase-core` skills are loaded, plus the `wiretap:wiretap-*` subsystem skill for every area the spec touches. If the spec touches Svelte files, also load `web-ui:svelte-5` and `foundry-vtt:foundry-svelte`.
