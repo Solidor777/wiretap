@@ -7,7 +7,7 @@ import { createRunAgentScript } from '~/bridge/scripts/agentScript.js';
 import { SCRIPT_TIMEOUT_MS } from '~/bridge/scripts/callTool.js';
 import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
-import { script } from './scriptFixtures.js';
+import { PNG_BASE64, script } from './scriptFixtures.js';
 
 /**
  * The saved code most cases run: it doubles `args.n` and reports whether `ctx.core` is the script core.
@@ -314,8 +314,6 @@ describe('runAgentScript', () => {
 
 describe('runAgentScript: images', () => {
    it('lets a saved script return an image through ctx.shape.images', async () => {
-      /** @type {string} The base64 of a PNG signature and the start of a header chunk. */
-      const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52));
       /** @type {unknown} The op's outcome. */
       const outcome = await run(
          params({
@@ -328,13 +326,13 @@ describe('runAgentScript: images', () => {
                   additionalProperties: false,
                },
             }),
-            args: { png },
+            args: { png: PNG_BASE64 },
          }),
       );
       expect(outcome).toBeInstanceOf(ImageResult);
       expect(outcome.images).toEqual([
          {
-            data: png,
+            data: PNG_BASE64,
             mimeType: 'image/png',
          },
       ]);

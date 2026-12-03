@@ -84,8 +84,8 @@ globalThis.foundry = {
 };
 
 // Minimal game mock: i18n.localize/format return the key so components render deterministically in tests;
-// settings.get answers 'allow' for the six write permissions and the sidecar default otherwise, so the offline panel can
-// render its target URL and a write never meets an approval window.
+// settings.get answers 'allow' for the six write permissions and the sidecar default otherwise, so the offline panel
+// can render its target URL and a write never meets an approval window.
 globalThis.game = {
    i18n: {
       localize: (key) => key,

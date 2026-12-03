@@ -5,7 +5,7 @@ import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { installWriteWorld } from './mockWriteWorld.js';
-import { script } from './scriptFixtures.js';
+import { PNG_BASE64, script } from './scriptFixtures.js';
 import { settingsGetter } from './writePermissionsFixture.js';
 
 // The real callTool runs; each handler it builds is wrapped in a spy so a test can see the arguments the bridge passes.
@@ -145,8 +145,6 @@ describe('op handler invocation', () => {
 
 describe('image results through the client bridge', () => {
    it('acks a handler image beside its result', async () => {
-      /** @type {string} The base64 of a PNG signature and the start of a header chunk. */
-      const png = btoa(String.fromCharCode(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52));
       /** @type {ReturnType<typeof createScriptRegistry>} The registry holding one image tool. */
       const registry = createScriptRegistry({ log: () => {} });
       registry.register(script('pic', {
@@ -157,7 +155,7 @@ describe('image results through the client bridge', () => {
       }), async (args, ctx) =>
          ctx.shape.images({ ok: true }, [
             {
-               data: png,
+               data: PNG_BASE64,
                mimeType: 'image/png',
             },
          ]));
@@ -184,7 +182,7 @@ describe('image results through the client bridge', () => {
          result: { ok: true },
          images: [
             {
-               data: png,
+               data: PNG_BASE64,
                mimeType: 'image/png',
             },
          ],

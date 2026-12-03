@@ -25,8 +25,8 @@ const OBSERVER_TIMEOUT_MS = 1000;
 
 /**
  * @type {string[]} The world settings the record holds: every gate, every write permission, the Backup folder
- * setting, which `backupTools.spec.js` points at a `test/tmp/` scratch folder for each test, and the skill decisions, which
- * `addonSkills.spec.js` empties for each test and fills through the review window.
+ * setting, which `backupTools.spec.js` points at a `test/tmp/` scratch folder for each test, and the skill decisions,
+ * which `addonSkills.spec.js` empties for each test and fills through the review window.
  */
 const RECORDED_SETTINGS = [
    ...Object.keys(GATES),
@@ -59,7 +59,10 @@ export async function setPermissions(page, names, value) {
    for (const name of names) {
       await page.evaluate(([setting, stored]) => game.settings.set('wiretap', setting, stored), [name, value]);
       await expect
-         .poll(() => page.evaluate((setting) => game.settings.get('wiretap', setting), name), { timeout: SETTING_POLL_MS })
+         .poll(
+            () => page.evaluate((setting) => game.settings.get('wiretap', setting), name),
+            { timeout: SETTING_POLL_MS },
+         )
          .toBe(value);
    }
 }

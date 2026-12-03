@@ -5,7 +5,8 @@ import { shape } from '~/bridge/scripts/shape.js';
  * @typedef {object} ScriptContext
  * @property {typeof scriptCore} core - The core operations; gated categories apply their gates inside and a write that
  * needs the GM's approval asks through the call's own approval.
- * @property {typeof shape} shape - Result shaping: compact view, projection, path slices and ack.
+ * @property {typeof shape} shape - Result shaping: compact view, projection, path slices, ack and `images` (pairs a
+ * result with PNG images).
  * @property {AbortSignal} signal - Aborts when the call times out; a long handler should stop on it.
  * @property {(line: string) => void} log - Writes one line to the registry's log sink; never throws.
  * @property {{ document: Document }} [dom] - Present only for a script that declares `requires: 'dom'`.
@@ -16,8 +17,8 @@ import { shape } from '~/bridge/scripts/shape.js';
  * @param {import('$shared/scripts.js').ScriptDefinition} definition - The called script's definition.
  * @param {AbortSignal} signal - The call's abort signal.
  * @param {(line: string) => void} log - The registry's log sink.
- * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; when given,
- * `core` is the core table bound to it, else the plain `scriptCore`.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; when
+ * given, `core` is the core table bound to it, else the plain `scriptCore`.
  * @returns {Readonly<ScriptContext>} The context; `dom` exists only when the script requires the DOM.
  */
 export function buildContext(definition, signal, log, approval) {

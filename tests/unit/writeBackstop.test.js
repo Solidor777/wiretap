@@ -199,7 +199,7 @@ describe('scanWriteValues', () => {
 });
 
 describe('guardWrite derives its gates from what the cleaned changes do', () => {
-   it('needs the delete permission for a forced replacement of a token delta collection, whatever spelling made it', () => {
+   it('needs the delete permission for a forced replacement of a token delta collection, whatever its spelling', () => {
       const changes = { delta: { items: replacement([]) } };
       const run = () => guardChange({
          documentName: 'Token',

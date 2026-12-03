@@ -365,7 +365,8 @@ describe('writing Macro code needs allowMacroExecution', () => {
    });
 
    it('create of an Adventure whose macros list is empty needs no macro gate', async () => {
-      // An Adventure lives only in a compendium pack, so the compendium gate is the one gate open.
+      // An Adventure lives only in a compendium pack, so the write falls under the compendium change permission, which
+      // the test settings allow.
       expect(
          await outcome(() => createDocuments({
             documentName: 'Adventure',
@@ -431,7 +432,8 @@ describe('writing Macro code needs allowMacroExecution', () => {
    });
 
    it('update of an Adventure deleting its macros is denied while the gate is closed', async () => {
-      // An op delete on the macros set reaches embedded data, so it also needs the delete gate.
+      // An op delete on the macros set reaches embedded data, so it is also a delete; the write permissions are allowed
+      // here, so only the macro gate denies.
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',

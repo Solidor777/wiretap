@@ -75,8 +75,8 @@ function isRunRequest(params) {
  * own gate, argument validation, `SCRIPT_BUSY`, the time limit and the result checks exactly as for any script.
  * @param {RunAgentScriptOptions} options - The log sink, shared running count and time limit.
  * @returns {(params: unknown, invocation?: import('~/bridge/pieces.js').OpInvocation) => Promise<unknown>} The op
- * handler: resolves with the plain-data result and rejects with a `ScriptError` (its code is acked) or the code's own
- * error.
+ * handler: resolves with the plain-data result, or an `ImageResult` of it and its checked images, and rejects with a
+ * `ScriptError` (its code is acked) or the code's own error.
  */
 export function createRunAgentScript({ log, slots, timeoutMs = SCRIPT_TIMEOUT_MS }) {
    return async function runAgentScript(params, invocation) {

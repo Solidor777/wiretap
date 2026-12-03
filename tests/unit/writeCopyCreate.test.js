@@ -548,8 +548,9 @@ describe('create_documents with fromUuids', () => {
       expect(rows[0].missing).toEqual(['system.missing']);
    });
 
-   it('copies an Adventure whose macros set is empty with every gate but the compendium gate closed', async () => {
-      // An Adventure lives only in a compendium pack, so the compendium gate is the one gate open.
+   it('copies an Adventure whose macros set is empty while every gate is closed', async () => {
+      // An Adventure lives only in a compendium pack, so the write falls under the compendium change permission, which
+      // the test settings allow.
       /** @type {object} An Adventure with no macros; its data still holds the `macros` key. */
       const adventure = addAdventure([]);
       /** @type {Record<string, unknown>[]} The acknowledgement. */
