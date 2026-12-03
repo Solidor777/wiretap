@@ -233,6 +233,10 @@ export const updateDocumentsDefinition = {
          },
          dryRun: { type: 'boolean' },
          actAs: { type: 'string' },
+         reason: {
+            type: 'string',
+            maxLength: 500,
+         },
          paths: {
             type: 'array',
             items: {
@@ -268,6 +272,10 @@ export const deleteDocumentsDefinition = {
          },
          dryRun: { type: 'boolean' },
          actAs: { type: 'string' },
+         reason: {
+            type: 'string',
+            maxLength: 500,
+         },
       },
       required: ['uuids'],
       additionalProperties: false,
@@ -294,6 +302,10 @@ export const replaceDocumentDefinition = {
          data: { type: 'string' },
          dryRun: { type: 'boolean' },
          actAs: { type: 'string' },
+         reason: {
+            type: 'string',
+            maxLength: 500,
+         },
          paths: {
             type: 'array',
             items: {
@@ -361,6 +373,10 @@ export const batchDefinition = {
          },
          dryRun: { type: 'boolean' },
          actAs: { type: 'string' },
+         reason: {
+            type: 'string',
+            maxLength: 500,
+         },
       },
       additionalProperties: false,
    },

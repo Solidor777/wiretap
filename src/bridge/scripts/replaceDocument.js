@@ -37,6 +37,7 @@ export async function replaceDocumentHandler(args, ctx) {
       dryRun: args.dryRun === true,
       readback: args.paths !== undefined && args.dryRun !== true,
       actAs: args.actAs,
+      reason: args.reason,
    });
    /** @type {Record<string, unknown>[]} The one acknowledgement row. */
    const rows = ackReplaced(replaced);

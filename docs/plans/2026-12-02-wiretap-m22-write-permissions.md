@@ -1035,7 +1035,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-script
   `description`: the guide skill explains it, and the definitions are near the 800-byte limit); each handler passes
   `reason: args.reason` to its `ctx.core` call.
 
-- [ ] **Step 1: Write the failing tests** in `tests/unit/writeScripts.test.js`
+- [x] **Step 1: Write the failing tests** in `tests/unit/writeScripts.test.js`
 
 ```js
 it('accepts a reason on each write tool that can ask and refuses one over 500 characters', async () => {
@@ -1051,18 +1051,18 @@ it('gives create_documents no reason argument', () => {
 });
 ```
 
-- [ ] **Step 2: Run it and see it fail** – `npx vitest run tests/unit/writeScripts.test.js`.
+- [x] **Step 2: Run it and see it fail** – `npx vitest run tests/unit/writeScripts.test.js`.
 
-- [ ] **Step 3: Implement.** Then run `npx tsx tests/measure/measureContext.mjs`. If `batch` (listed at 795 bytes
+- [x] **Step 3: Implement.** Then run `npx tsx tests/measure/measureContext.mjs`. If `batch` (listed at 795 bytes
   before this change) or any of the other three is over 800 bytes listed, shorten that tool's description until it
   fits, keeping every fact it states (for `batch`: creates, then updates, then deletes, in that order; not atomic;
   Foundry validates all; the first failure stops it; earlier writes stay applied). Do not drop the `maxLength`.
 
-- [ ] **Step 4: Verify** – `npx tsx tests/measure/measureContext.mjs` shows the four tools at most 800 bytes listed;
+- [x] **Step 4: Verify** – `npx tsx tests/measure/measureContext.mjs` shows the four tools at most 800 bytes listed;
   `npm test` (update any pinned size in `contextBudget.test.js` to the measured value), `npm run typecheck`,
   `npm run eslint` pass. Report the measured sizes and any new description text.
 
-- [ ] **Step 5: Commit** – message `feat: optional reason on the write tools that can ask the GM`.
+- [x] **Step 5: Commit** – message `feat: optional reason on the write tools that can ask the GM`.
 
 ---
 
