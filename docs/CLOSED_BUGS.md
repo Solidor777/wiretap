@@ -12,8 +12,8 @@
   not viewed succeeds.
 - **Resolution (2026-12-03, dispatcher under the owner's delegated authority):** an upstream Foundry defect, already
   fixed in Foundry 14.370 (the same lines read `canvas.pendingRenderFlags?.[...]`). No Wiretap change: a Wiretap-side
-  wait or refusal would be a workaround around a Foundry bug. README "Known limits" states it. Moving the shared e2e
-  Foundry install (also used by the titan project) to 14.370 is logged in `docs/TODO.md` for the owner.
+  wait or refusal would be a workaround around a Foundry bug. README "Known limits" states it. The shared e2e
+  Foundry install (also used by the titan project) is now 14.370.
 
 ## E2E build wrote into the repo root and accumulated stale hashed chunks
 
