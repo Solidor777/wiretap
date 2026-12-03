@@ -45,6 +45,37 @@
             "Name": "Backup folder",
             "Hint": "Absolute path of the folder the sidecar writes document backups to. Empty uses .wiretap/backups in the module folder."
          },
+      "WritePermissions": {
+            "WorldChanges": {
+               "Name": "World changes",
+               "Hint": "Agent tools that update or replace documents outside scenes and compendium packs (actors, items, journals, and the rest). Ask opens an approval window for the GM."
+            },
+            "WorldDeletes": {
+               "Name": "World deletes",
+               "Hint": "Agent tools that delete such documents, or remove their embedded documents in an update or replace. Deleting cannot be undone. Ask opens an approval window for the GM."
+            },
+            "MapChanges": {
+               "Name": "Map changes",
+               "Hint": "Agent tools that update or replace scenes and everything in a scene (walls, lights, sounds, tiles, drawings, regions, notes, templates, tokens). Ask opens an approval window for the GM."
+            },
+            "MapDeletes": {
+               "Name": "Map deletes",
+               "Hint": "Agent tools that delete scenes and everything in a scene (walls, lights, sounds, tiles, drawings, regions, notes, templates, tokens), or remove their embedded documents in an update or replace. Deleting cannot be undone. Ask opens an approval window for the GM."
+            },
+            "CompendiumChanges": {
+               "Name": "Compendium changes",
+               "Hint": "Agent tools that update or replace documents inside compendium packs, a scene stored in a pack included. Ask opens an approval window for the GM."
+            },
+            "CompendiumDeletes": {
+               "Name": "Compendium deletes",
+               "Hint": "Agent tools that delete documents inside compendium packs, a scene stored in a pack included, or remove their embedded documents in an update or replace. Deleting cannot be undone. Ask opens an approval window for the GM."
+            },
+            "Choices": {
+               "Allow": "Always allow",
+               "Ask": "Ask",
+               "Deny": "Always deny"
+            }
+         },
          "Gates": {
             "AllowMacroExecution": {
                "Name": "Risk gate: run macros",
