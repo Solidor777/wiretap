@@ -410,7 +410,7 @@ describe('copyDataFromUuids', () => {
    it('refuses a credential Setting and a wiretap.* Setting with DOC_EXCLUDED', async () => {
       for (const key of [
          'mockmodule.apiKey',
-         'wiretap.allowDelete',
+         'wiretap.allowUserWrites',
       ]) {
          /** @type {object} A Setting no read may see. */
          const setting = world.add('Setting', {

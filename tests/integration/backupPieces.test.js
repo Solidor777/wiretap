@@ -111,14 +111,14 @@ describe('backup pieces over Socket.IO', () => {
       await client.emitWithAck(
          BRIDGE_IDENTIFY,
          identify({
-            gateState: { allowDelete: true },
+            gateState: { allowUserWrites: true },
             settings: { backupFolder: 'C:/from-identify' },
          }),
       );
       expect(server.bridge.snapshot()).toMatchObject({
          gateState: {
             ...closedGateState(),
-            allowDelete: true,
+            allowUserWrites: true,
          },
          settings: { backupFolder: 'C:/from-identify' },
       });

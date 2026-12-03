@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from '@playwright/test';
 import config from '../../playwright.config.mjs';
 import { GATES } from '../../shared/gates.js';
+import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
 import { login } from './fixtures.js';
 import { GATE_OBSERVER_PORT } from './ports.js';
 
@@ -20,12 +21,13 @@ const RECORD_FILE = path.join(repoRoot, 'test', 'state', 'gate-settings.json');
 const OBSERVER_TIMEOUT_MS = 1000;
 
 /**
- * @type {string[]} The world settings the record holds: every gate, the Backup folder setting, which
- * `backupTools.spec.js` points at a `test/tmp/` scratch folder for each test, and the skill decisions, which
+ * @type {string[]} The world settings the record holds: every gate, every write permission, the Backup folder
+ * setting, which `backupTools.spec.js` points at a `test/tmp/` scratch folder for each test, and the skill decisions, which
  * `addonSkills.spec.js` empties for each test and fills through the review window.
  */
 const RECORDED_SETTINGS = [
    ...Object.keys(GATES),
+   ...Object.keys(WRITE_PERMISSIONS),
    'backupFolder',
    'skillDecisions',
 ];

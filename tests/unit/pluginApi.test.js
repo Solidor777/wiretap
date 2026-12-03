@@ -114,7 +114,7 @@ describe('plugin API', () => {
       api.registerTool(
          tool({
             result: { budgetBytes: 500 },
-            gate: 'allowDelete',
+            gate: 'allowUserWrites',
             strictNested: true,
             requiresUserInteraction: true,
             handleArgs: ['text'],
@@ -122,7 +122,7 @@ describe('plugin API', () => {
       );
       expect(registry.get('my-mod__echo').definition).toMatchObject({
          result: { budgetBytes: 500 },
-         gate: 'allowDelete',
+         gate: 'allowUserWrites',
          strictNested: true,
          requiresUserInteraction: true,
          handleArgs: ['text'],

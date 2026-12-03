@@ -1,6 +1,6 @@
 /**
- * Helpers shared by the `create_pack` and `delete_pack` handlers: the gate check of a real run and the bound on the
- * ack row.
+ * Helpers shared by the `create_pack` and `delete_pack` handlers: the gate check of a real `delete_pack` run and the
+ * bound on the ack row.
  */
 
 import { getBudget } from '$shared/budgets.js';
@@ -10,8 +10,8 @@ import { requireGate } from '~/bridge/gates.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 
 /**
- * Judge a gate from this client's world settings and refuse the call while it is closed. The pack handlers call it on
- * a real run only, before any pack is looked up, so a closed gate reveals nothing about the world's packs.
+ * Judge a gate from this client's world settings and refuse the call while it is closed. `delete_pack` calls it on a
+ * real run only, before any pack is looked up, so a closed gate reveals nothing about the world's packs.
  * @param {string} name - A gate name from the GATES registry.
  * @returns {void}
  * @throws {ScriptError} `GATE_DENIED`, with the denial text that names the gate, while the gate is closed.
