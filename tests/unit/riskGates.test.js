@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GATES } from '$shared/gates.js';
 import { GATE_DENIED } from '$shared/protocol.js';
+import { WRITE_PERMISSIONS } from '$shared/writePermissions.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { deletePackHandler } from '~/bridge/scripts/deletePack.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
@@ -83,20 +84,24 @@ async function outcome(call) {
    return null;
 }
 
+/** @type {Record<string, string>} Every write permission set to deny. */
+const DENY_ALL = Object.fromEntries(Object.keys(WRITE_PERMISSIONS).map((name) => [name, 'deny']));
+
 /**
- * How each risky script is run, and the gate it needs.
- * @type {Record<string, { gate: string, run: (dryRun: boolean) => Promise<unknown> }>}
+ * How each risky script is run, and what judges it: a write permission setting (`permission`) or a boolean gate
+ * (`gate`).
+ * @type {Record<string, { permission?: string, gate?: string, run: (dryRun: boolean) => Promise<unknown> }>}
  */
 const RISKY = {
    delete_documents: {
-      gate: 'allowDelete',
+      permission: 'worldDeletes',
       run: (dryRun) => deleteDocuments({
          uuids: [actor.uuid],
          dryRun,
       }),
    },
    replace_document: {
-      gate: 'allowReplace',
+      permission: 'worldChanges',
       run: (dryRun) => replaceDocument({
          uuid: actor.uuid,
          data: {
@@ -107,7 +112,7 @@ const RISKY = {
       }),
    },
    batch: {
-      gate: 'allowDelete',
+      permission: 'worldDeletes',
       run: (dryRun) => batchDocuments({
          deletes: [actor.uuid],
          dryRun,
@@ -122,29 +127,51 @@ const RISKY = {
    },
 };
 
-describe('the delete and replace gates', () => {
-   it('exist, default closed, and are boolean world settings', () => {
+/**
+ * The settings that close a risky script.
+ * @param {{ permission?: string, gate?: string }} risky - The risky script.
+ * @returns {Record<string, unknown>} The stored values that deny it.
+ */
+function closed(risky) {
+   return risky.permission === undefined ? {} : { [risky.permission]: 'deny' };
+}
+
+/**
+ * The settings that open a risky script.
+ * @param {{ permission?: string, gate?: string }} risky - The risky script.
+ * @returns {Record<string, unknown>} The stored values that let it through.
+ */
+function opened(risky) {
+   return risky.permission === undefined ? { [risky.gate]: true } : {};
+}
+
+describe('the delete and replace permissions', () => {
+   it('are three-way world settings that default to ask, and the pack gate stays a closed boolean', () => {
       for (const name of [
-         'allowDelete',
-         'allowReplace',
+         'worldChanges',
+         'worldDeletes',
       ]) {
-         expect(GATES[name].type, name).toBe('boolean');
-         expect(GATES[name].default, name).toBe(false);
+         expect(WRITE_PERMISSIONS[name], name).toBeDefined();
       }
+      expect(GATES.allowPackDeletion.type).toBe('boolean');
+      expect(GATES.allowPackDeletion.default).toBe(false);
    });
 
    for (const [name, risky] of Object.entries(RISKY)) {
-      it(`${name} is denied naming ${risky.gate} while the gate is closed, and changes nothing`, async () => {
+      const needed = risky.permission ?? risky.gate;
+      it(`${name} is denied naming ${needed} while it is closed, and changes nothing`, async () => {
+         gates = closed(risky);
          const error = await outcome(() => risky.run(false));
          expect(error?.code).toBe(GATE_DENIED);
-         expect(error.message).toContain(risky.gate);
+         expect(error.message).toContain(needed);
          expect(world.byUuid.has(actor.uuid)).toBe(true);
          expect(actor.update).not.toHaveBeenCalled();
          expect(foundry.documents.modifyBatch).not.toHaveBeenCalled();
          expect(pack.deleteCompendium).not.toHaveBeenCalled();
       });
 
-      it(`${name} previews with a dry run while the gate is closed, calling no write API`, async () => {
+      it(`${name} previews with a dry run while it is closed, calling no write API`, async () => {
+         gates = risky.permission === undefined ? {} : { ...DENY_ALL };
          expect(await outcome(() => risky.run(true))).toBeNull();
          expect(world.byUuid.has(actor.uuid)).toBe(true);
          expect(actor.update).not.toHaveBeenCalled();
@@ -155,25 +182,40 @@ describe('the delete and replace gates', () => {
          expect(pack.deleteCompendium).not.toHaveBeenCalled();
       });
 
-      it(`${name} runs once ${risky.gate} is open`, async () => {
-         gates[risky.gate] = true;
+      it(`${name} runs once ${needed} is open`, async () => {
+         gates = opened(risky);
          expect(await outcome(() => risky.run(false))).toBeNull();
       });
+
+      if (risky.permission !== undefined) {
+         it(`${name} is refused while ${needed} is ask and the caller has no approval to ask with`, async () => {
+            gates = { [risky.permission]: 'ask' };
+            const error = await outcome(() => risky.run(false));
+            expect(error?.code).toBe(GATE_DENIED);
+            expect(error.message).toContain('cannot ask');
+            expect(world.byUuid.has(actor.uuid)).toBe(true);
+            expect(actor.update).not.toHaveBeenCalled();
+         });
+      }
    }
 
-   it('keeps the delete gate and the replace gate apart', async () => {
-      gates.allowDelete = true;
+   it('keeps the delete permission and the change permission apart', async () => {
+      gates = { worldDeletes: 'deny' };
+      expect(await outcome(() => RISKY.replace_document.run(false))).toBeNull();
+      gates = {
+         worldDeletes: 'allow',
+         worldChanges: 'deny',
+      };
       expect((await outcome(() => RISKY.replace_document.run(false)))?.code).toBe(GATE_DENIED);
-      gates.allowDelete = false;
-      gates.allowReplace = true;
-      expect((await outcome(() => RISKY.delete_documents.run(false)))?.code).toBe(GATE_DENIED);
+      expect(await outcome(() => RISKY.delete_documents.run(false))).toBeNull();
    });
 
    it(
-      'a plugin tool whose handler deletes is denied naming allowDelete while it is closed, though its module is ' +
+      'a plugin tool whose handler deletes is denied naming worldDeletes while it is deny, though its module is ' +
          'listed',
       async () => {
          gates.allowedPluginModules = 'mock-plugin';
+         gates.worldDeletes = 'deny';
          /** @type {ReturnType<typeof createScriptRegistry>} A registry holding only the plugin tool. */
          const registry = createScriptRegistry({ log: () => undefined });
          expect(
@@ -192,7 +234,7 @@ describe('the delete and replace gates', () => {
          ).toBe(true);
          const error = await outcome(() => createCallTool({ registry })({ name: 'mock-plugin__wipe' }));
          expect(error?.code).toBe(GATE_DENIED);
-         expect(error.message).toContain('allowDelete');
+         expect(error.message).toContain('worldDeletes');
          expect(world.byUuid.has(actor.uuid)).toBe(true);
          expect(actor.update).not.toHaveBeenCalled();
          expect(foundry.documents.modifyBatch).not.toHaveBeenCalled();
@@ -227,7 +269,12 @@ describe('every risky script is gated', () => {
       expect(needed.length).toBeGreaterThan(0);
       for (const definition of needed) {
          if (Object.hasOwn(RISKY, definition.name)) {
-            expect(GATES, definition.name).toHaveProperty(RISKY[definition.name].gate);
+            const risky = RISKY[definition.name];
+            if (risky.permission === undefined) {
+               expect(GATES, definition.name).toHaveProperty(risky.gate);
+            } else {
+               expect(WRITE_PERMISSIONS, definition.name).toHaveProperty(risky.permission);
+            }
          } else {
             expect(
                Object.hasOwn(GATES, definition.gate ?? ''),
@@ -242,7 +289,7 @@ describe('every risky script is gated', () => {
    });
 });
 
-describe('op replace and op delete on embedded collections are deletes and replaces', () => {
+describe('op replace and op delete on embedded collections are changes and deletes', () => {
    /** @type {object} An item of the actor. */
    let sword;
 
@@ -260,8 +307,8 @@ describe('op replace and op delete on embedded collections are deletes and repla
    }
 
    /**
-    * The patches that remove or replace an embedded collection of an item, with the gates each needs.
-    * @returns {Array<{ patch: object, needs: string[] }>} A patch for each form, with the gates it needs.
+    * The patches that remove or replace an embedded collection of an item, with the permissions each needs.
+    * @returns {Array<{ patch: object, needs: string[] }>} A patch for each form, with the permissions it needs.
     */
    function cases() {
       /** @type {Array<{ patch: object, needs: string[] }>} The cases built so far. */
@@ -275,8 +322,8 @@ describe('op replace and op delete on embedded collections are deletes and repla
                   value: [],
                },
                needs: [
-                  'allowReplace',
-                  'allowDelete',
+                  'worldChanges',
+                  'worldDeletes',
                ],
             },
             {
@@ -284,7 +331,10 @@ describe('op replace and op delete on embedded collections are deletes and repla
                   path: `items.${sword.id}.${collection}`,
                   op: 'delete',
                },
-               needs: ['allowDelete'],
+               needs: [
+                  'worldChanges',
+                  'worldDeletes',
+               ],
             },
          );
       }
@@ -335,8 +385,9 @@ describe('op replace and op delete on embedded collections are deletes and repla
    });
 
    for (const [tool, run] of TOOLS) {
-      it(`${tool} denies each form while the gates are closed, and writes nothing`, async () => {
+      it(`${tool} denies each form while the delete permission is deny, and writes nothing`, async () => {
          fill();
+         gates = { worldDeletes: 'deny' };
          for (const { patch } of cases()) {
             const error = await outcome(() => run(patch, false));
             expect(error?.code, `${tool} ${patch.path}`).toBe(GATE_DENIED);
@@ -344,44 +395,51 @@ describe('op replace and op delete on embedded collections are deletes and repla
          }
       });
 
-      it(`${tool} denies a form while one of its gates is still closed`, async () => {
+      it(`${tool} denies a form while any one of its permissions is deny or ask`, async () => {
          fill();
          for (const { patch, needs } of cases()) {
-            for (const open of needs) {
-               gates = { [open]: true };
-               if (needs.length === 1) {
-                  continue;
+            for (const limited of needs) {
+               for (const [value, text] of [
+                  [
+                     'deny',
+                     limited,
+                  ],
+                  [
+                     'ask',
+                     'cannot ask',
+                  ],
+               ]) {
+                  gates = { [limited]: value };
+                  const error = await outcome(() => run(patch, false));
+                  expect(error?.code, `${tool} ${patch.path} with ${limited} ${value}`).toBe(GATE_DENIED);
+                  expect(error.message).toContain(text);
+                  expectNoWrites();
                }
-               const error = await outcome(() => run(patch, false));
-               expect(error?.code, `${tool} ${patch.path} with only ${open}`).toBe(GATE_DENIED);
-               expectNoWrites();
             }
          }
       });
 
-      it(`${tool} previews each form with every gate closed, and writes nothing`, async () => {
+      it(`${tool} previews each form with every permission deny, and writes nothing`, async () => {
          fill();
+         gates = { ...DENY_ALL };
          for (const { patch } of cases()) {
             expect(await outcome(() => run(patch, true)), `${tool} ${patch.path}`).toBeNull();
             expectNoWrites();
          }
       });
 
-      it(`${tool} runs each form once its gates are open`, async () => {
+      it(`${tool} runs each form once its permissions are allow`, async () => {
          fill();
          for (const { patch, needs } of cases()) {
-            gates = Object.fromEntries(needs.map((name) => [name, true]));
+            gates = Object.fromEntries(needs.map((name) => [name, 'allow']));
             expect(await outcome(() => run(patch, false)), `${tool} ${patch.path}`).toBeNull();
          }
       });
    }
 
-   it('refuses every operator-prefixed collection key as an operator, with every gate open', async () => {
+   it('refuses every operator-prefixed collection key as an operator, with every permission allow', async () => {
       fill();
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
+      gates = {};
       for (const collection of Object.values(world.classes.Actor.metadata.embedded)) {
          for (const patch of [
             {
@@ -480,32 +538,30 @@ describe('a replace that drops embedded documents is also a delete', () => {
       });
    }
 
-   it('needs allowDelete as well as allowReplace, and writes nothing without it', async () => {
-      gates = { allowReplace: true };
+   it('needs worldDeletes as well as worldChanges, and writes nothing without it', async () => {
+      gates = { worldDeletes: 'deny' };
       const error = await outcome(() => replaceWithoutChildren());
       expect(error?.code).toBe(GATE_DENIED);
-      expect(error.message).toContain('allowDelete');
+      expect(error.message).toContain('worldDeletes');
       expect(actor.update).not.toHaveBeenCalled();
    });
 
-   it('needs allowReplace as well as allowDelete', async () => {
-      gates = { allowDelete: true };
+   it('needs worldChanges as well as worldDeletes', async () => {
+      gates = { worldChanges: 'deny' };
       const error = await outcome(() => replaceWithoutChildren());
       expect(error?.code).toBe(GATE_DENIED);
-      expect(error.message).toContain('allowReplace');
+      expect(error.message).toContain('worldChanges');
       expect(actor.update).not.toHaveBeenCalled();
    });
 
-   it('runs once both gates are open', async () => {
-      gates = {
-         allowReplace: true,
-         allowDelete: true,
-      };
+   it('runs once both permissions are allow', async () => {
+      gates = {};
       await replaceWithoutChildren();
       expect(actor.update).toHaveBeenCalledTimes(1);
    });
 
-   it('reports the dropped documents on a dry run, nested ones included, without any gate', async () => {
+   it('reports the dropped documents on a dry run, nested ones included, with every permission deny', async () => {
+      gates = { ...DENY_ALL };
       const row = await replaceWithoutChildren(true);
       expect(row).toMatchObject({
          dryRun: true,
@@ -515,8 +571,8 @@ describe('a replace that drops embedded documents is also a delete', () => {
       expect(foundry.documents.modifyBatch).not.toHaveBeenCalled();
    });
 
-   it('needs no allowDelete when every embedded document is kept', async () => {
-      gates = { allowReplace: true };
+   it('needs no delete permission when every embedded document is kept', async () => {
+      gates = { worldDeletes: 'deny' };
       const row = await replaceDocument({
          uuid: actor.uuid,
          data: {

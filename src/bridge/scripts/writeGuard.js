@@ -10,15 +10,18 @@
  * 3. The User password rule: password-named fields of a `User` are refused, whatever the gates.
  * 4. The Wiretap setting rule: a `Setting` whose key lies in the `wiretap.` namespace is refused, whatever the gates
  * (`denyWiretapSettingWrite`); a `Setting` write with no resolvable key is refused.
- * 5. The category gates, judged from THIS client's world settings at call time (`requireGate`): User documents,
- * Setting documents, the module configuration setting, base64 data URIs, ownership changes, macro code
+ * 5. The write permissions, for a call that is not a `dryRun` and does not create: each changed or deleted document
+ * (`subjects`) is placed in an area (`areaOf`) and judged by the permission of that area and each action it performs.
+ * A `deny` permission refuses the write; an `ask` permission adds a need to the call's need list, which the caller
+ * puts to the GM (`approveWrite`); `allow` passes. An update or replace is a change; it is also a delete when it
+ * removes embedded documents (`drops`, or an operator of the cleaned `targets` that lands on embedded documents,
+ * judged by the schema field it lands on in `writeFields.js`). A delete is a delete. Creating is never judged.
+ * 6. The category gates, judged from THIS client's world settings at call time (`requireGate`): User documents,
+ * Setting documents, the module configuration setting, base64 data URIs, ownership changes and macro code
  * (`allowMacroExecution`: a Macro `command`, a Macro `type` changed to `script`, an Adventure's stored `macros` that
- * hold a macro, a region behavior of type `executeScript` at any nesting, all code that later runs), compendium writes
- * and, for a call that is not a `dryRun`, deleting (`allowDelete`) and replacing (`allowReplace`) documents. The risky
- * operations come from the `operations` the caller names and from the operators of the cleaned `targets`, judged by
- * the schema field they land on (`writeFields.js`).
+ * hold a macro, a region behavior of type `executeScript` at any nesting, all code that later runs).
  *
- * The first refusal is thrown as a `GATE_DENIED` script error whose text names the rule or the gate.
+ * The first refusal is thrown as a `GATE_DENIED` script error whose text names the rule, the gate or the permission.
  */
 
 import {
@@ -30,7 +33,11 @@ import {
    keyNames,
 } from '$shared/writeKeys.js';
 import { GATE_DENIED } from '$shared/protocol.js';
+import { permissionDenial } from '$shared/writePermissions.js';
 import { denyWiretapSettingWrite, normalizeSettingKey, resolveSettingKey } from '$shared/gates.js';
+import { areaOf } from '~/bridge/approvals/writeAreas.js';
+import { readPermission } from '~/bridge/approvals/callApproval.js';
+import { needOf } from '~/bridge/approvals/needs.js';
 import { requireGate } from '~/bridge/gates.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { analyzeChanges, isOperatorObject, isPlainObject, walkEmbedded } from '~/bridge/scripts/writeFields.js';
@@ -253,10 +260,13 @@ export const WRITE_SCAN_NODES_MAX = 200_000;
  * document written and its changes after `cleanChanges`, which carry the operators of the patches as operator objects.
  * @property {unknown[]} [settingTargets] - For a `Setting` write: every key the write would touch, each the key text
  * alone (a value that is not text is refused).
- * @property {boolean} [inPack] - Whether the write lands in a compendium pack.
- * @property {Array<'delete' | 'replace'>} [operations] - The risky operations the call performs; each needs its own
- * gate (`allowDelete`, `allowReplace`).
- * @property {boolean} [dryRun] - Whether the call only previews; a preview needs none of the `operations` gates.
+ * @property {'create' | 'change' | 'delete'} action - What the call does to the documents. Only a change or a delete
+ * is judged by the write permissions.
+ * @property {object[]} [subjects] - The live documents a change or delete writes; required for both.
+ * @property {boolean} [drops] - Whether a replace removes embedded documents, which makes it a delete as well.
+ * @property {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives a need for each document and action
+ * whose permission is `ask`; required for a change or delete.
+ * @property {boolean} [dryRun] - Whether the call only previews; a preview is never judged by the write permissions.
  */
 
 /**
@@ -380,28 +390,57 @@ function requireOpen(name) {
 }
 
 /**
+ * Judge the write permissions of a change or delete: place each subject in its area and read the permission of that
+ * area for each action the write performs. `deny` refuses; `ask` records a need for the caller to put to the GM.
+ * A preview and a create are never judged.
+ * @param {WriteIntent} intent - What the call is about to write.
+ * @param {boolean} removes - Whether a change also removes embedded documents, which makes it a delete as well.
+ * @returns {void}
+ * @throws {ScriptError} `GATE_DENIED` naming the permission setting that is `deny`.
+ */
+function judgePermissions(intent, removes) {
+   if (intent.dryRun === true || intent.action === 'create') {
+      return;
+   }
+   /** @type {Array<'change' | 'delete'>} The actions the write performs on each subject. */
+   const actions = intent.action === 'delete' ? ['delete'] : removes ? ['change', 'delete'] : ['change'];
+   for (const subject of intent.subjects) {
+      /** @type {import('$shared/writePermissions.js').WriteArea} The area the subject lies in. */
+      const area = areaOf(subject);
+      for (const action of actions) {
+         /** @type {import('$shared/writePermissions.js').WritePermission} What the GM set for this pair. */
+         const permission = readPermission(area, action);
+         if (permission === 'deny') {
+            throw refuse(permissionDenial(area, action));
+         }
+         if (permission === 'ask') {
+            intent.needs.add(needOf(subject, area, action));
+         }
+      }
+   }
+}
+
+/**
  * Judge a write. Returns when the write may go ahead and throws the first refusal otherwise; it never writes.
  * @param {WriteIntent} intent - What the call is about to write.
  * @returns {void}
  * @throws {ScriptError} `GATE_DENIED`: an operator spelling, a password field, the reserved flag scope, a Wiretap
- * setting, or a closed gate (a category gate, `allowMacroExecution` for macro or region script code, `allowDelete` or
- * `allowReplace`).
+ * setting, a write permission set to deny, or a closed gate (a category gate, `allowMacroExecution` for macro or region
+ * script code).
  */
 export function guardWrite(intent) {
    /** @type {string} The class written. */
    const documentName = intent.documentName;
    /** @type {WriteScan} What the written values contain. */
    const scan = scanWriteValues(intent.values ?? []);
-   /** @type {Set<string>} The risky operations the call performs. */
-   const risky = new Set(intent.operations ?? []);
+   /** @type {boolean} Whether an operator of the cleaned changes removes embedded documents. */
+   let removes = intent.drops === true;
    /** @type {boolean} Whether the cleaned changes rewrite `flags` or the reserved scope. */
    let reservedFlags = false;
    for (const target of intent.targets ?? []) {
       /** @type {ReturnType<typeof analyzeChanges>} What the operators of the cleaned changes do. */
       const analysis = analyzeChanges(target.document, target.changes);
-      for (const operation of analysis.operations) {
-         risky.add(operation);
-      }
+      removes ||= analysis.operations.size > 0;
       reservedFlags ||= analysis.reservedFlags;
       // The cleaned changes are read twice. The flag scope is read through operator values, where it can hide. The
       // other keys are read outside them, because cleaning fills the defaults of a field inside an operator value.
@@ -442,14 +481,7 @@ export function guardWrite(intent) {
          }
       }
    }
-   /** @type {Set<string>} The risky operations that need a gate now: none for a preview. */
-   const operations = intent.dryRun === true ? new Set() : risky;
-   if (operations.has('delete')) {
-      requireOpen('allowDelete');
-   }
-   if (operations.has('replace')) {
-      requireOpen('allowReplace');
-   }
+   judgePermissions(intent, removes);
    if (documentName === 'User') {
       requireOpen('allowUserWrites');
    }
@@ -467,8 +499,5 @@ export function guardWrite(intent) {
    }
    if (writesMacroCode(intent) || writesRegionScript(intent)) {
       requireOpen('allowMacroExecution');
-   }
-   if (intent.inPack === true) {
-      requireOpen('allowCompendiumWrites');
    }
 }

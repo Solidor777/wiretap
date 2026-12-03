@@ -29,10 +29,7 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
+   gates = {};
    globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    globalThis.game.version = '14.364';
    globalThis.CONST.PRIMARY_DOCUMENT_TYPES = [
@@ -384,7 +381,8 @@ describe('replaceDocument: the write guard', () => {
       expect(error.message).toContain('allowFileUpload');
    });
 
-   it('needs allowCompendiumWrites for a document inside a pack', async () => {
+   it('needs compendiumChanges for a document inside a pack', async () => {
+      gates.compendiumChanges = 'deny';
       const inPack = world.add(
          'Actor',
          {
@@ -397,7 +395,7 @@ describe('replaceDocument: the write guard', () => {
          uuid: inPack.uuid,
          data: { name: 'MOCK_x' },
       });
-      expect(error.message).toContain('allowCompendiumWrites');
+      expect(error.message).toContain('compendiumChanges');
    });
 
    it('refuses a dotted key that reaches the reserved wiretap flag scope', async () => {

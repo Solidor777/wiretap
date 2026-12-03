@@ -44,10 +44,7 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
+   gates = {};
    globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    globalThis.game.version = '14.364';
    globalThis.CONST.PRIMARY_DOCUMENT_TYPES = [

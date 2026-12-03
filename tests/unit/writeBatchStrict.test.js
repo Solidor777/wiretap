@@ -33,7 +33,7 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   globalThis.game.settings.get = settingsGetter({ allowDelete: true });
+   globalThis.game.settings.get = settingsGetter({});
    first = world.add('Actor', {
       name: 'MOCK_first',
       type: 'npc',

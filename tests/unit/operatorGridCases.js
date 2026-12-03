@@ -5,6 +5,7 @@
  */
 
 import { OPERATOR_IDENTIFIER } from '$shared/writeKeys.js';
+import { permissionSetting } from '$shared/writePermissions.js';
 
 /**
  * @typedef {object} Target
@@ -143,22 +144,58 @@ export function targetsOf(root, withTop = false) {
 }
 
 /**
- * The gates an operation needs on a target kind. A `set` needs none; replacing or deleting embedded documents (or a
- * field that holds them) needs the delete gate, and a replace the replace gate as well.
+ * The write actions an operation needs on a target kind. Every update is a change; replacing or deleting embedded
+ * documents (or a field that holds them) is a delete as well.
  * @param {Target['kind']} kind - The target kind.
  * @param {'set' | 'replace' | 'delete'} op - The operation.
- * @returns {string[]} The gate names.
+ * @returns {Array<'change' | 'delete'>} The actions, the change first.
  */
-export function gatesFor(kind, op) {
+export function actionsFor(kind, op) {
    if (kind === 'plain' || op === 'set') {
-      return [];
+      return ['change'];
    }
-   return op === 'replace'
-      ? [
-         'allowReplace',
-         'allowDelete',
-      ]
-      : ['allowDelete'];
+   return [
+      'change',
+      'delete',
+   ];
+}
+
+/**
+ * Name the write permission setting a root document's action is judged by: the world settings for the actor, the map
+ * settings for the scene.
+ * @param {'actor' | 'scene'} rootName - Which root.
+ * @param {'change' | 'delete'} action - Whether the cell changes or deletes.
+ * @returns {string} The setting name, such as `worldChanges` or `mapDeletes`.
+ */
+export function settingFor(rootName, action) {
+   return permissionSetting(rootName === 'scene' ? 'maps' : 'world', action);
+}
+
+/**
+ * Every permission state of a cell that needs the given actions. Each needed permission is denied alone, asked alone
+ * (with no approval, the caller cannot ask), and all are allowed.
+ * @param {'actor' | 'scene'} rootName - Which root.
+ * @param {Array<'change' | 'delete'>} actions - The actions the cell needs.
+ * @returns {Array<{ values: Record<string, string>, refused: string | null }>} The states: the settings to store and
+ * the text the refusal holds, or null when the write goes through.
+ */
+export function permissionStates(rootName, actions) {
+   /** @type {string[]} The settings the cell needs. */
+   const settings = actions.map((action) => settingFor(rootName, action));
+   return [
+      ...settings.map((name) => ({
+         values: { [name]: 'deny' },
+         refused: name,
+      })),
+      ...settings.map((name) => ({
+         values: { [name]: 'ask' },
+         refused: 'cannot ask',
+      })),
+      {
+         values: Object.fromEntries(settings.map((name) => [name, 'allow'])),
+         refused: null,
+      },
+   ];
 }
 
 /**

@@ -211,7 +211,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
    });
 
    it('replace of a Macro is denied even when its data omits command', async () => {
-      gates.allowReplace = true;
       const error = await outcome(() => replaceDocument({
          uuid: macro.uuid,
          data: {
@@ -265,8 +264,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
 
    it('every write above runs once allowMacroExecution is open', async () => {
       gates.allowMacroExecution = true;
-      gates.allowReplace = true;
-      gates.allowCompendiumWrites = true;
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',
@@ -352,7 +349,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
    });
 
    it('create of an Adventure holding macros is denied while the gate is closed', async () => {
-      gates.allowCompendiumWrites = true;
       const error = await outcome(() => createDocuments({
          documentName: 'Adventure',
          pack: ADVENTURE_PACK,
@@ -370,7 +366,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
 
    it('create of an Adventure whose macros list is empty needs no macro gate', async () => {
       // An Adventure lives only in a compendium pack, so the compendium gate is the one gate open.
-      gates.allowCompendiumWrites = true;
       expect(
          await outcome(() => createDocuments({
             documentName: 'Adventure',
@@ -388,10 +383,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
       'set',
       'replace',
    ])('update of an Adventure\'s macros to an empty list with op %s needs no macro gate', async (op) => {
-      gates.allowCompendiumWrites = true;
-      // An op replace on the macros set reaches embedded data, so it also needs the replace and delete gates.
-      gates.allowReplace = op === 'replace';
-      gates.allowDelete = op === 'replace';
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',
@@ -413,9 +404,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
    });
 
    it('update of an Adventure\'s macros with op replace and a macro is denied while the gate is closed', async () => {
-      gates.allowCompendiumWrites = true;
-      gates.allowReplace = true;
-      gates.allowDelete = true;
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',
@@ -443,9 +431,7 @@ describe('writing Macro code needs allowMacroExecution', () => {
    });
 
    it('update of an Adventure deleting its macros is denied while the gate is closed', async () => {
-      gates.allowCompendiumWrites = true;
       // An op delete on the macros set reaches embedded data, so it also needs the delete gate.
-      gates.allowDelete = true;
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',
@@ -470,7 +456,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
 
    it('update of an Adventure at a dotted path into its macros is denied while the gate is closed', async () => {
       // The raw patch key is dotted and the cleaned change expands it into a `macros` object; both count as macros.
-      gates.allowCompendiumWrites = true;
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',
@@ -494,7 +479,6 @@ describe('writing Macro code needs allowMacroExecution', () => {
    });
 
    it('update of an Adventure\'s macros is denied while the gate is closed', async () => {
-      gates.allowCompendiumWrites = true;
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',
@@ -732,9 +716,6 @@ describe('writing a region script behavior needs allowMacroExecution', () => {
    };
 
    it.each(Object.keys(storing))('%s is denied while the gate is closed', async (name) => {
-      gates.allowDelete = true;
-      gates.allowReplace = true;
-      gates.allowCompendiumWrites = true;
       expectMacroDenial(await outcome(storing[name]));
       for (const document of [
          scene,
@@ -748,9 +729,6 @@ describe('writing a region script behavior needs allowMacroExecution', () => {
 
    it.each(Object.keys(storing))('%s runs once allowMacroExecution is open', async (name) => {
       gates.allowMacroExecution = true;
-      gates.allowDelete = true;
-      gates.allowReplace = true;
-      gates.allowCompendiumWrites = true;
       /** @type {number} How many calls the mock world logged before the write. */
       const start = world.calls.length;
       expect(await outcome(storing[name])).toBeNull();
@@ -855,8 +833,6 @@ describe('writing a region script behavior needs allowMacroExecution', () => {
    };
 
    it.each(Object.keys(malformed))('%s with a behavior that is not an object fails validation', async (name) => {
-      gates.allowDelete = true;
-      gates.allowReplace = true;
       /** @type {Error | null} What the call threw. */
       const error = await outcome(malformed[name]);
       expect(error?.code, error?.message).toBe(VALIDATION_FAILED);

@@ -3,7 +3,9 @@
  * Every operation follows one order, so nothing is written unless the whole call is acceptable:
  *
  * 1. The arguments are checked and every target is resolved.
- * 2. `guardWrite` judges the whole call (password rule, Wiretap setting rule, category gates).
+ * 2. `guardWrite` judges the whole call (password rule, Wiretap setting rule, write permissions, category gates).
+ * A change or delete whose permission is `ask` is not refused by the guard: the planner collects it as a need and
+ * `approveWrite` puts it to the GM before any write, then plans again and refuses when the targets changed.
  * 3. The input is validated by Foundry without writing (`DataModelValidationError.getAllFailures()`, see
  * `common/data/validation-failure.mjs:374`); failures return as one `VALIDATION_FAILED` error that carries at most
  * 10 failures and the true count.
@@ -32,6 +34,7 @@ import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { FLAGS_KEY } from '$shared/writeKeys.js';
 import { cleanChanges } from '~/bridge/scripts/writeFields.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
+import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 
 /**
  * Longest created or deleted name echoed in a row, in UTF-8 bytes; longer text is cut and control characters removed.
@@ -296,8 +299,7 @@ export function refuseUnsafeData(item) {
  * @param {string} documentName - The class to create.
  * @param {string | undefined} parentUuid - The parent uuid, for embedded documents.
  * @param {string | undefined} pack - The pack id, for documents created in a pack.
- * @returns {Promise<{ parent: object | null, pack: string | null, inPack: boolean }>}
- * The parent, the pack and whether the write lands in a pack.
+ * @returns {Promise<{ parent: object | null, pack: string | null }>} The parent and the pack the documents land in.
  * @throws {ScriptError} `ARGS_INVALID` or `DOC_NOT_FOUND`.
  */
 async function resolveCreateTarget(documentName, parentUuid, pack) {
@@ -316,7 +318,6 @@ async function resolveCreateTarget(documentName, parentUuid, pack) {
       return {
          parent,
          pack: null,
-         inPack: Boolean(parent.pack),
       };
    }
    if (pack !== undefined) {
@@ -331,7 +332,6 @@ async function resolveCreateTarget(documentName, parentUuid, pack) {
       return {
          parent: null,
          pack,
-         inPack: true,
       };
    }
    if (!CONST.WORLD_DOCUMENT_TYPES.includes(documentName)) {
@@ -340,7 +340,6 @@ async function resolveCreateTarget(documentName, parentUuid, pack) {
    return {
       parent: null,
       pack: null,
-      inPack: false,
    };
 }
 
@@ -459,9 +458,9 @@ export async function prepareCreate({
    const target = await resolveCreateTarget(documentName, parentUuid, pack);
    guardWrite({
       documentName,
+      action: 'create',
       values: data,
       ...(documentName === 'Setting' ? { settingTargets: data.map((item) => settingKeyOf(item.key)) } : {}),
-      inPack: target.inPack,
    });
    /** @type {Record<string, unknown>[]} The data with the idempotency record added. */
    let records = data;
@@ -560,9 +559,9 @@ export async function prepareCreate({
    // The cleaned data is judged again: whatever spelling reached an operator, it is an operator object now.
    guardWrite({
       documentName,
+      action: 'create',
       values: cleanedItems,
       ...(documentName === 'Setting' ? { settingTargets: cleanedItems.map((item) => settingKeyOf(item.key)) } : {}),
-      inPack: target.inPack,
    });
    if (failures.length > 0) {
       throw validationError(failures, invalid, data.length);
@@ -738,6 +737,9 @@ async function createChecked({
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {boolean} [readback] - Add the canonical export of each updated document as `exported`.
  * @property {string} [actAs] - The id of a user whose permission to update is checked in advance (advisory).
+ * @property {string} [reason] - Why the agent writes, shown to the GM when the write needs approval.
+ * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * write that needs the GM's approval is refused without it.
  */
 
 /**
@@ -865,11 +867,12 @@ async function planUpdate(entry) {
 /**
  * Judge an update plan with the write guard.
  * @param {UpdatePlan} plan - The resolved update plan of one document.
- * @param {boolean} dryRun - Whether the update is only previewed, which needs no `allowDelete` or `allowReplace`.
+ * @param {boolean} dryRun - Whether the update is only previewed, which the write permissions never judge.
+ * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs the GM's approval.
  * @returns {void}
  * @throws {ScriptError} `GATE_DENIED`.
  */
-function guardUpdate(plan, dryRun) {
+function guardUpdate(plan, dryRun, needs) {
    /** @type {string} The class of the document. */
    const documentName = plan.document.documentName;
    // Each document written with its changes cleaned as the database backend cleans them, so the guard sees every
@@ -888,6 +891,9 @@ function guardUpdate(plan, dryRun) {
    }
    guardWrite({
       documentName,
+      action: 'change',
+      subjects: [plan.document],
+      needs,
       targets,
       dryRun,
       // Each patch is judged as the dotted-key object it writes (a delete writes null), so a password, ownership or
@@ -903,7 +909,6 @@ function guardUpdate(plan, dryRun) {
             ],
          }
          : {}),
-      inPack: Boolean(plan.document.pack),
    });
 }
 
@@ -990,11 +995,13 @@ async function applyUpdate(plan) {
  * @param {object | null} [options.actAsUser] - The user whose permission is checked in advance, if any.
  * @param {string} [options.prefix] - The path prefix of reported failures, for example `updates`.
  * @param {boolean} [options.dryRun] - Whether the updates are only previewed.
+ * @param {import('~/bridge/approvals/needs.js').NeedList} [options.needs] - Receives what needs the GM's approval;
+ * required for a call that is not a preview.
  * @returns {Promise<UpdatePlan[]>} The plans, in the order given.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `GATE_DENIED`, `VALIDATION_FAILED` or
  * `ACT_AS_DENIED`.
  */
-export async function prepareUpdates(updates, { actAsUser = null, prefix = '', dryRun = false } = {}) {
+export async function prepareUpdates(updates, { actAsUser = null, prefix = '', dryRun = false, needs } = {}) {
    checkObjects(updates, 'updates');
    /** @type {UpdatePlan[]} The plans, in the order given. */
    const plans = [];
@@ -1018,7 +1025,7 @@ export async function prepareUpdates(updates, { actAsUser = null, prefix = '', d
       plans.push(plan);
    }
    for (const plan of plans) {
-      guardUpdate(plan, dryRun);
+      guardUpdate(plan, dryRun, needs);
    }
    /** @type {ValidationFailure[]} Every failure found. */
    const failures = [];
@@ -1116,15 +1123,21 @@ export async function runUpdates(plans, { dryRun = false, readback = false } = {
  * and a dry run stops before it. A database error at a later update leaves the earlier ones applied.
  * @param {UpdateParams} params - What to update.
  * @returns {Promise<UpdatedRow[]>} One row per update, in the order given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `GATE_DENIED`, `VALIDATION_FAILED`,
- * `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `GATE_DENIED`, `APPROVAL_DENIED`,
+ * `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
-export async function updateDocuments({ updates, dryRun = false, readback = false, actAs }) {
+export async function updateDocuments({ updates, dryRun = false, readback = false, actAs, reason, approval }) {
+   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   const checkedReason = checkReason(reason);
    /** @type {UpdatePlan[]} The checked plans. */
-   const plans = await prepareUpdates(updates, {
+   const plans = await approveWrite(approval, {
+      dryRun,
+      reason: checkedReason,
+   }, (needs) => prepareUpdates(updates, {
       actAsUser: resolveActAs(actAs),
       dryRun,
-   });
+      needs,
+   }));
    return runUpdates(plans, {
       dryRun,
       readback,
@@ -1154,6 +1167,9 @@ const PACK_UUID = /^Compendium\.[^.]+\.[^.]+$/;
  * @property {string[]} uuids - The documents to delete: world, embedded or pack documents.
  * @property {boolean} [dryRun] - List what would be deleted; delete nothing.
  * @property {string} [actAs] - The id of a user whose permission to delete is checked in advance (advisory).
+ * @property {string} [reason] - Why the agent deletes, shown to the GM when the delete needs approval.
+ * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * delete that needs the GM's approval is refused without it.
  */
 
 /**
@@ -1289,20 +1305,23 @@ function previewDeletion(documents) {
  * the rules that keep the world usable and against the `actAs` user.
  * @param {unknown} uuids - The uuids the call asked to delete.
  * @param {object | null} [actAsUser] - The user whose permission is checked in advance, if any.
- * @param {boolean} [dryRun] - Whether the deletion is only previewed, which needs no `allowDelete` gate.
+ * @param {boolean} [dryRun] - Whether the deletion is only previewed, which the write permissions never judge.
+ * @param {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives what needs the GM's approval; required
+ * for a call that is not a preview.
  * @returns {Promise<object[]>} The live documents, in the order given.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `DELETE_REFUSED` or `ACT_AS_DENIED`.
  */
-export async function prepareDeletes(uuids, actAsUser = null, dryRun = false) {
+export async function prepareDeletes(uuids, actAsUser = null, dryRun = false, needs) {
    /** @type {object[]} The documents to delete. */
    const documents = await resolveDeletions(uuids);
    for (const document of documents) {
       guardWrite({
          documentName: document.documentName,
-         operations: ['delete'],
+         action: 'delete',
+         subjects: [document],
+         needs,
          dryRun,
          ...(document.documentName === 'Setting' ? { settingTargets: [settingKeyOf(document.key)] } : {}),
-         inPack: Boolean(document.pack),
       });
    }
    checkUserDeletions(documents);
@@ -1411,12 +1430,17 @@ export async function runDeletes(documents) {
  * @param {DeleteParams} params - What to delete.
  * @returns {Promise<CreatedRow[] | DeletePreview>} The rows `{ uuid, name, type }` of the deleted documents, or the
  * preview of a dry run.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `DELETE_REFUSED`, `ACT_AS_DENIED` or
- * `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `APPROVAL_DENIED`, `APPROVAL_STALE`,
+ * `DELETE_REFUSED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
-export async function deleteDocuments({ uuids, dryRun = false, actAs }) {
+export async function deleteDocuments({ uuids, dryRun = false, actAs, reason, approval }) {
+   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   const checkedReason = checkReason(reason);
    /** @type {object[]} The documents to delete. */
-   const documents = await prepareDeletes(uuids, resolveActAs(actAs), dryRun);
+   const documents = await approveWrite(approval, {
+      dryRun,
+      reason: checkedReason,
+   }, (needs) => prepareDeletes(uuids, resolveActAs(actAs), dryRun, needs));
    if (dryRun) {
       return previewDeletion(documents);
    }

@@ -691,7 +691,7 @@ Skills to invoke first: `wiretap:wiretap-codebase-core`, `wiretap:wiretap-write-
     state.reason }, (needs) => prepareReplace({ uuid, data, dryRun: false, restore: true, needs }))`. The create
     branch is unchanged (creates never ask). A denied line becomes a failed row `APPROVAL_DENIED: …`.
 
-- [ ] **Step 1: Write the failing tests** in `tests/unit/writePermissionGuard.test.js` (over `installWriteWorld` of
+- [x] **Step 1: Write the failing tests** in `tests/unit/writePermissionGuard.test.js` (over `installWriteWorld` of
   `tests/unit/mockWriteWorld.js`; settings through `settingsGetter` of Task 4; approvals from `createCallApproval`
   with a fake service that records requests and answers as scripted):
 
@@ -736,12 +736,12 @@ it('refuses a reason over 500 characters before resolving anything', async () =>
 The restore cases replace the queue's service with `vi.mock('~/bridge/approvals/approvalQueue.js', …)` returning
 the fake `approvalService`; the other cases pass the approval directly.
 
-- [ ] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/writePermissionGuard.test.js`.
+- [x] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/writePermissionGuard.test.js`.
 
-- [ ] **Step 3: Implement** the guard, planner and top-level changes above. Fix every comment in the touched scope that
+- [x] **Step 3: Implement** the guard, planner and top-level changes above. Fix every comment in the touched scope that
   names the old gates (file headers of `writeGuard.js`, `writes.js`, `writeReplace.js`, JSDoc `@throws` lines).
 
-- [ ] **Step 4: Run the whole suite** – `npm test`. Rewrite each failing test that asserted a closed `allowDelete`,
+- [x] **Step 4: Run the whole suite** – `npm test`. Rewrite each failing test that asserted a closed `allowDelete`,
   `allowReplace` or `allowCompendiumWrites` to the permission rule it now meets: the needed permission at `deny`
   refuses with `GATE_DENIED` naming it; at `ask` with no approval refuses with the Task 2 step-3 text; at `allow`
   passes. `operatorGrid`: replace its gate dimension (closed / each open / all open) with the permission dimension
@@ -749,7 +749,7 @@ the fake `approvalService`; the other cases pass the approval directly.
   `riskGates`: its "a mutating risky script has an entry" check stays, judged against permissions. Then
   `npm run typecheck`, `npm run eslint` → pass.
 
-- [ ] **Step 5: Commit** – message `feat: judge write permissions in the write guard and ask through approveWrite`.
+- [x] **Step 5: Commit** – message `feat: judge write permissions in the write guard and ask through approveWrite`.
 
 ---
 

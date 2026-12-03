@@ -199,7 +199,6 @@ describe('create_documents with fromUuids', () => {
       expect(target.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
       expect(embedded[0].uuid.startsWith(`${target.uuid}.Item.`)).toBe(true);
       expect(embedded[0].name).toBe('MOCK_item');
-      gates.allowCompendiumWrites = true;
       /** @type {Record<string, unknown>[]} The pack acknowledgement. */
       const packed = await create({
          documentName: 'Item',
@@ -236,6 +235,7 @@ describe('create_documents with fromUuids', () => {
       const source = world.add('Item', {
          name: 'MOCK_item',
          type: 'weapon',
+         img: 'data:image/png;base64,AAAA',
       });
       /** @type {Error} The refusal of the copy. */
       const copied = await failure({
@@ -246,11 +246,11 @@ describe('create_documents with fromUuids', () => {
       /** @type {Error} The refusal of the same create from data. */
       const given = await failure({
          documentName: 'Item',
-         data: ['{"name":"MOCK_item","type":"weapon"}'],
+         data: ['{"name":"MOCK_item","type":"weapon","img":"data:image/png;base64,AAAA"}'],
          pack: 'world.items',
       });
       expect(copied.code).toBe(GATE_DENIED);
-      expect(copied.message).toContain('allowCompendiumWrites');
+      expect(copied.message).toContain('allowFileUpload');
       expect(copied.message).toBe(given.message);
       expect(world.calls).toEqual([]);
    });
@@ -550,7 +550,6 @@ describe('create_documents with fromUuids', () => {
 
    it('copies an Adventure whose macros set is empty with every gate but the compendium gate closed', async () => {
       // An Adventure lives only in a compendium pack, so the compendium gate is the one gate open.
-      gates.allowCompendiumWrites = true;
       /** @type {object} An Adventure with no macros; its data still holds the `macros` key. */
       const adventure = addAdventure([]);
       /** @type {Record<string, unknown>[]} The acknowledgement. */
@@ -563,7 +562,6 @@ describe('create_documents with fromUuids', () => {
    });
 
    it('refuses an Adventure whose macros set holds command text while allowMacroExecution is closed', async () => {
-      gates.allowCompendiumWrites = true;
       /** @type {object} An Adventure holding a script macro. */
       const adventure = addAdventure([
          {
