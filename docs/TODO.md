@@ -157,10 +157,6 @@ Wiretap is done.
 
 ## Deferred (later)
 
-- [ ] Approve-path e2e for a wall delete: deleting walls needs a drawn canvas, and a scene draw in the e2e client takes
-      770 to 1,430 ms, past the 1,000 ms in-page wait rule, so `writeApproval.spec.js` denies instead. Needs an owner
-      ruling on exempting scene draws, or a faster draw.
-
 - [ ] A script that declares a `gate` is gated by the `callTool` dispatcher (`requireGate`, ack `GATE_DENIED`). Each
       core operation in `ctx.core` that touches a gated category must also call `requireGate` itself, because a script
       can call a core operation outside the gate of its own category. The write operations, `replace_document` and
