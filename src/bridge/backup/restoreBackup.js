@@ -63,6 +63,8 @@ import { prepareCreate, runCreate } from '~/bridge/scripts/writes.js';
 /**
  * @typedef {object} RestoreState
  * @property {boolean} dryRun - Whether nothing is written.
+ * @property {number} deadline - When the restore must stop, as a `Date.now()` value; it moves later by the time the
+ * GM takes to answer an approval window.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of this restore,
  * shared by every replace; once the GM denies, every later replace that needs asking fails the same way.
  * @property {string | undefined} reason - The agent's reason, shown to the GM with each approval window.
@@ -295,14 +297,17 @@ function failedRow(uuid, error) {
 /**
  * Make the approval state of one restore: the call's own approval, which remembers the first deny, so a restore the GM
  * refused does not open a window for each of its remaining lines.
- * @param {{ connection?: string, signal?: AbortSignal }} invocation - The op invocation.
+ * @param {import('~/bridge/pieces.js').OpInvocation} invocation - The op invocation.
+ * @param {import('~/bridge/approvals/callApproval.js').CallWait} wait - Pauses the restore's time limit while the GM
+ * is asked.
  * @returns {import('~/bridge/approvals/callApproval.js').CallApproval} The approval state.
  */
-function createRestoreApproval(invocation) {
+function createRestoreApproval(invocation, wait) {
    /** @type {import('~/bridge/approvals/callApproval.js').CallApproval} The approval state of the call. */
    const approval = createCallApproval({
       connection: invocation.connection,
       signal: invocation.signal,
+      wait,
       service: approvalService,
    });
    /** @type {ScriptError | null} The first deny of this restore. */
@@ -342,9 +347,9 @@ function timeoutError(state) {
 /**
  * Restore the documents of a backup. See the file header.
  * @param {RestoreParams} params - The header, the uuids to restore, `dryRun` and the time limit.
- * @param {{ requestId: string, pieces: { receive: (requestId: string) => object }, connection?: string,
- * signal?: AbortSignal }} invocation - The op invocation, whose piece channel delivers the backup lines; its
- * connection key and signal belong to the approval state.
+ * @param {import('~/bridge/pieces.js').OpInvocation} invocation - The op invocation, whose piece channel delivers the
+ * backup lines; its connection key and signal belong to the approval state, and its hold keeps the sidecar waiting
+ * while the GM is asked.
  * @returns {Promise<RestoreResult>} The counts and the rows.
  * @throws {ScriptError} `ARGS_INVALID` for a backup of another world, `BACKUP_INCOMPLETE` when the stream does not
  * match its end marker, `SCRIPT_TIMEOUT` at the time limit (the restore is then partly applied).
@@ -354,8 +359,6 @@ export async function restoreBackup(params, invocation) {
    /** @type {{ next: (waitMs: number) => Promise<object>, close: () => void }} The receiver of the backup lines. */
    const receiver = invocation.pieces.receive(invocation.requestId);
    try {
-      /** @type {number} When the restore must stop. */
-      const deadline = Date.now() + params.timeoutMs;
       const { header, uuids, dryRun = false } = params;
       /** @type {string | undefined} The checked reason, refused before any line is read. */
       const reason = checkReason(params.reason);
@@ -367,10 +370,24 @@ export async function restoreBackup(params, invocation) {
       }
       /** @type {string[]} The world fields that differ. */
       const differences = differencesOf(header);
+      /** @type {number} When the open approval wait began; 0 while none is open. */
+      let pausedAt = 0;
+      /** @type {import('~/bridge/approvals/callApproval.js').CallWait} The pause hooks of the approval state. */
+      const wait = {
+         pause() {
+            pausedAt = Date.now();
+            invocation.hold.begin();
+         },
+         resume() {
+            state.deadline += Date.now() - pausedAt;
+            invocation.hold.end(state.deadline - Date.now());
+         },
+      };
       /** @type {RestoreState} The restore state. */
       const state = {
          dryRun,
-         approval: createRestoreApproval(invocation),
+         deadline: Date.now() + params.timeoutMs,
+         approval: createRestoreApproval(invocation, wait),
          reason,
          plannedFolders: new Set(),
          secretLost: 0,
@@ -398,7 +415,7 @@ export async function restoreBackup(params, invocation) {
           */
          let piece;
          try {
-            piece = await receiver.next(Math.max(1, deadline - Date.now()));
+            piece = await receiver.next(Math.max(1, state.deadline - Date.now()));
          } catch (error) {
             // The wait lasts until the deadline, so the receiver's own timeout means the time limit passed.
             if (error instanceof ScriptError && error.code === 'SCRIPT_TIMEOUT') {
@@ -419,7 +436,7 @@ export async function restoreBackup(params, invocation) {
          pieceCount += 1;
          byteCount += piece.data.byteLength;
          for (const bytes of reader.push(piece.data)) {
-            if (Date.now() > deadline) {
+            if (Date.now() > state.deadline) {
                throw timeoutError(state);
             }
             lineNumber += 1;

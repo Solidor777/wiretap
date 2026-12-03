@@ -110,3 +110,27 @@ export const scriptCore = Object.freeze({
    replaceDocument,
    batchDocuments,
 });
+
+/**
+ * Bind a call's approval into the write operations of the core table. The returned table is a frozen copy of
+ * `scriptCore` whose four approval-aware writes (`updateDocuments`, `deleteDocuments`, `replaceDocument` and
+ * `batchDocuments`) receive `approval` with their params; the bound approval replaces any `approval` a script put in
+ * its params, so a script cannot swap in an approval of its own. Every other member is the one of `scriptCore`.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of the call.
+ * @returns {typeof scriptCore} The table a script of that call receives as `ctx.core`.
+ */
+export function bindCore(approval) {
+   /**
+    * Wrap a write operation so it always receives the call's approval.
+    * @param {(params: object) => Promise<unknown>} operation - The original operation.
+    * @returns {(params: object) => Promise<unknown>} The operation that adds `approval` to its params.
+    */
+   const bound = (operation) => (params) => operation({ ...params, approval });
+   return Object.freeze({
+      ...scriptCore,
+      updateDocuments: bound(updateDocuments),
+      deleteDocuments: bound(deleteDocuments),
+      replaceDocument: bound(replaceDocument),
+      batchDocuments: bound(batchDocuments),
+   });
+}

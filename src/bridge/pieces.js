@@ -38,6 +38,11 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @typedef {object} OpInvocation
  * @property {string} requestId - The invocation's id, which ties its pieces to it.
  * @property {PieceChannel} pieces - The piece channel of the socket the invocation arrived on.
+ * @property {string} [connection] - The agent connection key the sidecar sent (22 base64url characters); absent when
+ * it sent none or a malformed one.
+ * @property {AbortSignal} signal - Aborts when the sidecar cancels the request or the socket disconnects.
+ * @property {import('~/bridge/replyHold.js').ReplyHold} hold - Keeps the sidecar waiting for the reply while the GM is
+ * asked.
  */
 
 /**

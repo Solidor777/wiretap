@@ -662,3 +662,74 @@ describe('callTool: shared slots', () => {
       expect(slots.running).toBe(getBudget('SCRIPT_CONCURRENCY_MAX').value - 1);
    });
 });
+
+describe('callTool: invocation', () => {
+   /**
+    * Build an invocation with a hold spy and a controllable signal.
+    * @returns {{ invocation: object, controller: AbortController, hold: { begin: import('vitest').Mock, end: import('vitest').Mock } }}
+    * The invocation, the controller of its signal and the hold spies.
+    */
+   function invocationOf() {
+      const controller = new AbortController();
+      const hold = {
+         begin: vi.fn(),
+         end: vi.fn(),
+      };
+      return {
+         invocation: {
+            requestId: 'r1',
+            pieces: {},
+            signal: controller.signal,
+            hold,
+         },
+         controller,
+         hold,
+      };
+   }
+
+   it('aborts ctx.signal when the invocation signal aborts', async () => {
+      const { invocation, controller } = invocationOf();
+      /** @type {AbortSignal | undefined} The signal the handler saw. */
+      let seen;
+      registry.register(script('echo'), async (args, ctx) => {
+         seen = ctx.signal;
+         controller.abort();
+         return 'done';
+      });
+      await callTool(
+         {
+            name: 'echo',
+            arguments: { text: 'x' },
+         },
+         invocation,
+      );
+      expect(seen.aborted).toBe(true);
+   });
+
+   it('starts with an aborted ctx.signal when the invocation signal is already aborted', async () => {
+      const { invocation, controller } = invocationOf();
+      controller.abort();
+      /** @type {boolean | undefined} Whether the handler's signal was aborted. */
+      let aborted;
+      registry.register(script('echo'), async (args, ctx) => {
+         aborted = ctx.signal.aborted;
+         return 'done';
+      });
+      await callTool(
+         {
+            name: 'echo',
+            arguments: { text: 'x' },
+         },
+         invocation,
+      );
+      expect(aborted).toBe(true);
+   });
+
+   it('runs without an invocation', async () => {
+      registry.register(script('echo'), async () => 'done');
+      await expect(callTool({
+         name: 'echo',
+         arguments: { text: 'x' },
+      })).resolves.toBe('done');
+   });
+});
