@@ -862,7 +862,7 @@ references/bridge-pieces.md), `wiretap:wiretap-mcp-sessions`, `wiretap:wiretap-s
     `extra.signal`; the pump waits for each piece ack until `Math.max(deadline, bridge.heldUntil(socketId, requestId)
     ?? 0)`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```js
 // tests/unit/foundryBridge.replyWait.test.js (vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout',
@@ -896,16 +896,16 @@ it('carries the restore reason to the client and refuses one over 500 characters
 });
 ```
 
-- [ ] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/foundryBridge.replyWait.test.js
+- [x] **Step 2: Run them and see them fail** – `npx vitest run tests/unit/foundryBridge.replyWait.test.js
   tests/unit/endpoints.test.js tests/integration/connectionKey.test.js`.
 
-- [ ] **Step 3: Implement** the protocol constants and the sidecar changes above.
+- [x] **Step 3: Implement** the protocol constants and the sidecar changes above.
 
-- [ ] **Step 4: Verify** – the new tests pass; `npm test`, `npm run typecheck`, `npm run eslint` pass;
+- [x] **Step 4: Verify** – the new tests pass; `npm test`, `npm run typecheck`, `npm run eslint` pass;
   `npx tsx tests/measure/measureContext.mjs` shows `restore_backup` listed at most 800 bytes (if it is over, shorten
   that tool's description, keeping its meaning, until it fits, and report the new text).
 
-- [ ] **Step 5: Commit** – message `feat: connection key, reply hold and cancel on the bridge (protocol 6)`.
+- [x] **Step 5: Commit** – message `feat: connection key, reply hold and cancel on the bridge (protocol 6)`.
 
 ---
 

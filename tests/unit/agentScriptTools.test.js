@@ -25,6 +25,9 @@ import { scratchRoot } from './backupTestHelpers.js';
  * @property {import('vitest').Mock} invoke - Answers every call with `{ doubled: 4 }` unless replaced.
  */
 
+/** @type {string} The connection key of the session the handlers under test belong to. */
+const CONNECTION = 'abcdefghijklmnopqrstuv';
+
 /** @type {EndpointSnapshot} The snapshot of the one GM endpoint the fake bridge reaches. */
 let snap;
 
@@ -285,7 +288,7 @@ describe('saved tools', () => {
    it('sends the code, hash, definition and arguments of the enabled version to the routed endpoint', async () => {
       await save(saveArgs());
       const listing = store.find('agent__double');
-      const result = await tools.handler(listing.tool, 'human')({ n: 2 });
+      const result = await tools.handler(listing.tool, 'human', CONNECTION)({ n: 2 });
       expect(bridge.invoke).toHaveBeenCalledWith(OP_RUN_AGENT_SCRIPT, {
          name: 'agent__double',
          version: 1,
@@ -299,17 +302,30 @@ describe('saved tools', () => {
          endpoint: 'human',
          dom: false,
          replyWaitMs: 10_000,
+         connection: CONNECTION,
       });
       expect(text(result)).toBe('{"doubled":4}');
+   });
+
+   it('sends the MCP request signal with a saved tool call, and none when the request has none', async () => {
+      await save(saveArgs());
+      const saved = store.find('agent__double').tool;
+      const controller = new AbortController();
+      await tools.handler(saved, undefined, CONNECTION)({ n: 2 }, { signal: controller.signal });
+      await tools.handler(saved, undefined, CONNECTION)({ n: 2 });
+      expect(bridge.invoke.mock.calls[0][2].signal).toBe(controller.signal);
+      expect(bridge.invoke.mock.calls[1][2].signal).toBeUndefined();
+      expect(bridge.invoke.mock.calls[1][2].connection).toBe(CONNECTION);
    });
 
    it('routes a DOM script with dom set and answers a string result as it is', async () => {
       await save(saveArgs({ requires: 'dom' }));
       bridge.invoke.mockResolvedValue('done');
-      const result = await tools.handler(store.find('agent__double').tool)({ n: 2 });
+      const result = await tools.handler(store.find('agent__double').tool, undefined, CONNECTION)({ n: 2 });
       expect(bridge.invoke.mock.calls[0][2]).toEqual({
          dom: true,
          replyWaitMs: 10_000,
+         connection: CONNECTION,
       });
       expect(text(result)).toBe('done');
    });
@@ -318,9 +334,9 @@ describe('saved tools', () => {
       await save(saveArgs());
       const saved = store.find('agent__double').tool;
       bridge.invoke.mockResolvedValueOnce(undefined);
-      expect(text(await tools.handler(saved)({ n: 2 }))).toBe('null');
+      expect(text(await tools.handler(saved, undefined, CONNECTION)({ n: 2 }))).toBe('null');
       bridge.invoke.mockRejectedValueOnce(new BridgeError('OP_FAILED', 'the script threw'));
-      const failed = await tools.handler(saved)({ n: 2 });
+      const failed = await tools.handler(saved, undefined, CONNECTION)({ n: 2 });
       expect(failed.isError).toBe(true);
       expect(text(failed)).toBe('OP_FAILED: the script threw');
    });
@@ -329,12 +345,12 @@ describe('saved tools', () => {
       await save(saveArgs());
       const first = store.find('agent__double').tool;
       await save(saveArgs({ code: 'return args.n * 3;' }));
-      expect(text(await tools.handler(first)({ n: 1 }))).toBe(
+      expect(text(await tools.handler(first, undefined, CONNECTION)({ n: 1 }))).toBe(
          'TOOL_GONE: The saved script was disabled or replaced; list the tools again.',
       );
       const second = store.find('agent__double').tool;
       await disable({ name: 'double' });
-      expect(text(await tools.handler(second)({ n: 1 })).startsWith('TOOL_GONE: ')).toBe(true);
+      expect(text(await tools.handler(second, undefined, CONNECTION)({ n: 1 })).startsWith('TOOL_GONE: ')).toBe(true);
       expect(bridge.invoke).not.toHaveBeenCalled();
    });
 
@@ -355,7 +371,7 @@ describe('saved tools', () => {
             }),
          },
       });
-      expect(text(await tampered.handler(listing.tool)({ n: 1 }))).toBe(
+      expect(text(await tampered.handler(listing.tool, undefined, CONNECTION)({ n: 1 }))).toBe(
          'AGENT_SCRIPT_HASH_MISMATCH: The saved code does not match its sha256; it is not run.',
       );
       expect(bridge.invoke).not.toHaveBeenCalled();
@@ -376,7 +392,7 @@ describe('saved tools', () => {
             },
          },
       }));
-      await tools.handler(store.find('agent__double').tool)({ timeoutMs: 5000 });
+      await tools.handler(store.find('agent__double').tool, undefined, CONNECTION)({ timeoutMs: 5000 });
       expect(bridge.invoke.mock.calls[0][2].replyWaitMs).toBe(7000);
    });
 
@@ -386,7 +402,7 @@ describe('saved tools', () => {
       bridge.invoke.mockImplementation(() => new Promise((resolve) => {
          answer = resolve;
       }));
-      const pending = tools.handler(store.find('agent__double').tool)({ n: 2 });
+      const pending = tools.handler(store.find('agent__double').tool, undefined, CONNECTION)({ n: 2 });
       await disable({ name: 'double' });
       answer({ doubled: 4 });
       expect(text(await pending)).toBe('{"doubled":4}');
