@@ -410,10 +410,14 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
  * Write a prepared replace: `update(data, { diff: false, recursive: false })` with the document hooks.
  * @param {ReplacePlan} plan - A plan from `prepareReplace`.
  * @param {boolean} [readback] - Add the canonical export of the replaced document as `exported`.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * cancelled call writes nothing.
  * @returns {Promise<ReplacedRow>} The acknowledgement: the uuid and the top-level fields written.
- * @throws {ScriptError} `WRITE_NOT_APPLIED` when a hook cancelled the update.
+ * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled, `WRITE_NOT_APPLIED` when a hook cancelled
+ * the update.
  */
-export async function runReplace(plan, readback = false) {
+export async function runReplace(plan, readback = false, approval = undefined) {
+   approval?.stopIfCancelled();
    /** @type {object | undefined} The updated document, or undefined when a hook cancelled the update. */
    const updated = await plan.target.update(foundry.utils.deepClone(plan.replacement), {
       diff: false,
@@ -470,5 +474,5 @@ export async function replaceDocument({ uuid, data, dryRun = false, readback = f
          ...(plan.dropped > 0 ? { dropped: plan.dropped } : {}),
       };
    }
-   return runReplace(plan, readback);
+   return runReplace(plan, readback, approval);
 }

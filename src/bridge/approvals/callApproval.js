@@ -44,6 +44,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * grant covers.
  * @property {Function} ask - Takes needs and an optional reason, asks the GM about them and throws
  * `APPROVAL_DENIED` on any deny.
+ * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
+ * call runs it right before it writes, whatever the permission of its area.
  */
 
 /**
@@ -56,6 +58,12 @@ const DENY_TEXT = Object.freeze({
    timeout: 'The GM did not answer within 120 s; nothing was written.',
    cancelled: 'The call was cancelled while it waited for the GM; nothing was written.',
 });
+
+/**
+ * The error text of a write stopped because its call was cancelled.
+ * @type {string}
+ */
+const CANCELLED_TEXT = 'The call was cancelled; nothing more was written.';
 
 /**
  * Read the permission of an area and action from this client's settings. A missing, unreadable or unknown value is
@@ -135,14 +143,21 @@ export function createCallApproval({ connection, signal, wait, service, now = Da
             service.grants.grant(connection, keys, now() + TURN_GRANT_MS);
          }
       },
+      // A cancelled call is a failed call to the agent, so nothing it writes after the cancel may happen.
+      stopIfCancelled() {
+         if (signal?.aborted === true) {
+            throw new ScriptError(APPROVAL_DENIED, CANCELLED_TEXT);
+         }
+      },
    };
 }
 
 /**
  * Run a write's planning around the GM's approval. The order is the safety property: plan and collect needs, return
  * at once for a dry run or when nothing needs the GM, ask for what is not yet approved, then plan again and refuse
- * when the documents to write are no longer the ones the GM approved. Nothing is written here; the caller writes
- * with the returned plan.
+ * when the documents to write are no longer the ones the GM approved, or when the call was cancelled while the GM
+ * was asked. Nothing is written here; the caller writes with the returned plan, and checks the cancel again right
+ * before each write (`stopIfCancelled`).
  * @template T
  * @param {CallApproval | undefined} approval - The call's approval, or undefined when the caller cannot ask.
  * @param {object} options - The write's approval inputs.
@@ -151,8 +166,8 @@ export function createCallApproval({ connection, signal, wait, service, now = Da
  * @param {(needs: import('~/bridge/approvals/needs.js').NeedList) => Promise<T>} prepare - Plans the write and adds
  * every need to the list; runs twice when the GM is asked.
  * @returns {Promise<T>} The plan to write.
- * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny, `APPROVAL_STALE`
- * when the re-plan differs.
+ * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
+ * `APPROVAL_STALE` when the re-plan differs.
  */
 export async function approveWrite(approval, { dryRun, reason }, prepare) {
    const first = createNeedList();
@@ -179,5 +194,6 @@ export async function approveWrite(approval, { dryRun, reason }, prepare) {
          'The documents to write changed while the GM was asked; nothing was written. Call again.',
       );
    }
+   approval.stopIfCancelled();
    return replanned;
 }

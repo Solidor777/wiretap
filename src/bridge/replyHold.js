@@ -49,17 +49,22 @@ const GLOBAL_TIMERS = Object.freeze({
  * request. Each request asks for `REPLY_HOLD_MS`, renewed every `REPLY_HOLD_RENEW_MS`, so one missed renewal still
  * leaves time. The closing request asks for the call's remaining time plus `HOLD_END_MARGIN_MS`: it can only move the
  * sidecar's timers to a moment after the call's own limit, never before it. Nothing is sent while the socket is
- * disconnected, because Socket.IO would buffer the event and deliver it to the next connection.
+ * disconnected, because Socket.IO would buffer the event and deliver it to the next connection. A refused request
+ * means the sidecar no longer waits for this call (it already answered the agent, or this socket is no longer a
+ * registered GM endpoint), so the first refusal calls `onRefused`, which cancels the call: a write after it would be
+ * a write the agent was told failed.
  * @param {HoldSocket} socket - The socket the invocation arrived on.
  * @param {string} requestId - The invocation's id, which the sidecar keys its timers by.
- * @param {HoldTimers} [timers] - The timer functions (default: the global ones, read at call time).
+ * @param {object} [options] - How the hold reports and times.
+ * @param {() => void} [options.onRefused] - Called once, at the first refused request.
+ * @param {HoldTimers} [options.timers] - The timer functions (default: the global ones, read at call time).
  * @returns {ReplyHold} The hold; `begin` and `end` are plain functions that need no receiver.
  */
-export function createReplyHold(socket, requestId, timers = GLOBAL_TIMERS) {
+export function createReplyHold(socket, requestId, { onRefused, timers = GLOBAL_TIMERS } = {}) {
    /** @type {unknown} The handle of the renewal timer; undefined while no hold runs. */
    let renewal;
 
-   /** @type {boolean} Whether a refusal was already logged for this hold. */
+   /** @type {boolean} Whether a refusal was already logged and reported for this hold. */
    let warned = false;
 
    /**
@@ -79,6 +84,7 @@ export function createReplyHold(socket, requestId, timers = GLOBAL_TIMERS) {
          /** @type {string} The refusal code, cleaned and bounded. */
          const code = cleanForLog(answer?.error?.code ?? 'UNKNOWN', CODE_ECHO_MAX_BYTES);
          console.warn(`Wiretap | reply hold refused (${code})`);
+         onRefused?.();
       });
    }
 

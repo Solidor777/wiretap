@@ -384,6 +384,7 @@ describe('restoreBackup: the stream', () => {
             }, {
                requestId: REQUEST_ID,
                pieces: { receive: () => receiver },
+               signal: new AbortController().signal,
             }));
             expect(error.code).toBe('SCRIPT_TIMEOUT');
             expect(error.message).toBe(

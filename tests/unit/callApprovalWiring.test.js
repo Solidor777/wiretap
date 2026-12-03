@@ -101,9 +101,10 @@ async function settle() {
  * Wire a bridge to a fake socket and a registry that holds the given script.
  * @param {string} name - The tool name the script registers under.
  * @param {Function} handler - The code the script runs, called with the arguments and the context.
+ * @param {object} [socket] - The fake socket to wire (default: a fresh one that accepts every wait request).
  * @returns {object} The socket.
  */
-function wireScript(name, handler) {
+function wireScript(name, handler, socket = makeSocket()) {
    const registry = createScriptRegistry({ log: () => undefined });
    registry.register(
       script(name, {
@@ -115,7 +116,6 @@ function wireScript(name, handler) {
       }),
       handler,
    );
-   const socket = makeSocket();
    initFoundryBridge(
       { onSocket: (listener) => listener(socket) },
       { scripts: registry },
@@ -419,6 +419,132 @@ describe('the reply hold', () => {
    });
 });
 
+describe('a call the agent no longer waits for', () => {
+   /**
+    * Fire one `callTool` invoke of the given tool on the socket.
+    * @param {object} socket - The wired fake socket.
+    * @param {string} name - The tool to call.
+    * @param {import('vitest').Mock} ack - Receives the reply.
+    * @returns {Promise<unknown>} Settles when the invoke listener has replied.
+    */
+   function invoke(socket, name, ack) {
+      return socket.fire(
+         BRIDGE_INVOKE,
+         {
+            op: OP_CALL_TOOL,
+            params: {
+               name,
+               arguments: {},
+            },
+            requestId: 'r1',
+         },
+         ack,
+      );
+   }
+
+   it('denies the open approval and writes nothing once the sidecar refuses a renewal', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      answerWith((asked) => new Promise((resolve) => {
+         asked.signal.addEventListener('abort', () => resolve({
+            answer: 'deny',
+            cause: 'cancelled',
+         }));
+      }));
+      const socket = makeSocket();
+      /** @type {Function} The fake socket's own emit, which accepts every wait request. */
+      const accept = socket.emit;
+      /** @type {boolean} Whether the fake sidecar has stopped waiting for the call. */
+      let gone = false;
+      socket.emit = (event, payload, ack) => {
+         if (gone && event === BRIDGE_REPLY_WAIT) {
+            ack({
+               ok: false,
+               error: {
+                  code: 'OP_FAILED',
+                  message: 'No call of this endpoint waits under that requestId.',
+               },
+            });
+            return;
+         }
+         accept(event, payload, ack);
+      };
+      wireScript(
+         'writer',
+         async (args, ctx) => {
+            await ctx.core.updateDocuments({ updates: [rename(actors[0])] });
+            return 'done';
+         },
+         socket,
+      );
+      const ack = vi.fn();
+      void invoke(socket, 'writer', ack);
+      await settle();
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(ack).not.toHaveBeenCalled();
+      gone = true;
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(ack).toHaveBeenCalledTimes(1);
+      expect(ack.mock.calls[0][0].error.code).toBe('APPROVAL_DENIED');
+      expect(world.calls).not.toContain('Actor.update');
+   });
+
+   it('writes nothing when the call is cancelled after the GM approved', async () => {
+      /** @type {object} The wired socket, read by the approval once it exists. */
+      let socket;
+      answerWith(async () => {
+         await socket.fire(BRIDGE_CANCEL, { requestId: 'r1' });
+         return { answer: 'once' };
+      });
+      socket = wireScript('writer', async (args, ctx) => {
+         await ctx.core.updateDocuments({ updates: [rename(actors[0])] });
+         return 'done';
+      });
+      const ack = vi.fn();
+      await invoke(socket, 'writer', ack);
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(ack.mock.calls[0][0].error.code).toBe('APPROVAL_DENIED');
+      expect(world.calls).not.toContain('Actor.update');
+   });
+
+   it('stops a later write of the same call in an Always allow area after a cancel', async () => {
+      stored.worldDeletes = 'allow';
+      /** @type {object} The wired socket, read by the handler once it exists. */
+      let socket;
+      /** @type {string[]} The codes the writes after the cancel threw. */
+      const codes = [];
+      socket = wireScript('writer', async (args, ctx) => {
+         await ctx.core.updateDocuments({ updates: [rename(actors[0])] });
+         await socket.fire(BRIDGE_CANCEL, { requestId: 'r1' });
+         for (const write of [
+            () => ctx.core.deleteDocuments({ uuids: [actors[1].uuid] }),
+            () => ctx.core.createDocuments({
+               documentName: 'Actor',
+               data: [{
+                  name: 'MOCK_created',
+                  type: 'npc',
+               }],
+            }),
+         ]) {
+            try {
+               await write();
+            } catch (error) {
+               codes.push(error.code);
+            }
+         }
+         return 'done';
+      });
+      await invoke(socket, 'writer', vi.fn());
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(world.calls).toContain('Actor.update');
+      expect(codes).toEqual([
+         'APPROVAL_DENIED',
+         'APPROVAL_DENIED',
+      ]);
+      expect(world.calls).not.toContain('Actor.deleteDocuments');
+      expect(world.calls).not.toContain('Actor.createDocuments');
+   });
+});
+
 describe('an agent-saved script', () => {
    it('writes through the same approval and the same hold', async () => {
       const code = [
@@ -544,5 +670,73 @@ describe('restoreBackup', () => {
       const waits = socket.emitted.filter((entry) => entry.event === BRIDGE_REPLY_WAIT);
       expect(waits.at(-1).payload.waitMs).toBeGreaterThan(2000);
       expect(waits.at(-1).payload.waitMs).toBeLessThanOrEqual(5000 + 2000);
+   });
+it('stops at a cancel and names the documents already written', async () => {
+      stored.worldChanges = 'allow';
+      /** @type {Uint8Array[]} The piece data, one line per piece. */
+      const datas = actors.map((actor) => encoder.encode(`${JSON.stringify(lineOf(actor))}\n`));
+      /** @type {AbortController} The invocation's cancel. */
+      const controller = new AbortController();
+      /** @type {number} The next piece to hand out. */
+      let index = 0;
+      /** @type {object} The fake receiver; it cancels the call when the second piece is asked for. */
+      const receiver = {
+         next: vi.fn(async () => {
+            const seq = index;
+            index += 1;
+            if (seq === 1) {
+               controller.abort();
+            }
+            if (seq < datas.length) {
+               return {
+                  seq,
+                  data: datas[seq],
+                  ack: () => undefined,
+               };
+            }
+            return {
+               seq,
+               end: true,
+               pieces: datas.length,
+               bytes: datas.reduce((total, data) => total + data.byteLength, 0),
+               ack: () => undefined,
+            };
+         }),
+         close: vi.fn(),
+      };
+      const invocation = {
+         ...invocationOn(makeSocket()),
+         signal: controller.signal,
+         pieces: { receive: vi.fn(() => receiver) },
+      };
+      /** @type {unknown} What the restore threw. */
+      let thrown;
+      try {
+         await restoreBackup(
+            {
+               header: {
+                  wiretapBackup: 1,
+                  created: '2026-11-21T00:00:00.000Z',
+                  worldId: 'MOCKWORLD',
+                  foundryVersion: '14.364',
+                  systemId: 'mocksystem',
+                  systemVersion: '1.0.0',
+                  note: '',
+                  documents: 0,
+                  bytes: 2048,
+               },
+               timeoutMs: 5000,
+            },
+            invocation,
+         );
+      } catch (error) {
+         thrown = error;
+      }
+      expect(thrown.code).toBe('APPROVAL_DENIED');
+      expect(thrown.message).toBe('The call was cancelled after 1 documents; the restore is partly applied.');
+      expect(world.calls.filter((call) => call === 'Actor.update')).toHaveLength(1);
+      expect(actors[1].name).toBe('MOCK_two');
+      expect(actors[2].name).toBe('MOCK_three');
+      expect(receiver.close).toHaveBeenCalledTimes(1);
    });
 });
