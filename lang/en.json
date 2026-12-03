@@ -45,7 +45,7 @@
             "Name": "Backup folder",
             "Hint": "Absolute path of the folder the sidecar writes document backups to. Empty uses .wiretap/backups in the module folder."
          },
-      "WritePermissions": {
+         "WritePermissions": {
             "WorldChanges": {
                "Name": "World changes",
                "Hint": "Agent tools that update or replace documents outside scenes and compendium packs (actors, items, journals, and the rest). Ask opens an approval window for the GM."
