@@ -26,6 +26,7 @@ export async function deleteDocumentsHandler(args, ctx) {
       uuids: args.uuids,
       dryRun: args.dryRun === true,
       actAs: args.actAs,
+      reason: args.reason,
    });
    return Array.isArray(result) ? ackDocuments(result) : fitPreview(result);
 }
