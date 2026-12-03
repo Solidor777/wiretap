@@ -4,7 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { readSidecarGateState, recordGateSettings, restoreGateSettings } from './gates.js';
+import { readSidecarGateState, recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
@@ -12,9 +12,6 @@ const POLL_MS = 1000;
 
 /** @type {number} The most bytes a pack tool result may take (`ACK_MAX_BYTES`). */
 const ACK_MAX_BYTES = 256;
-
-/** @type {string} The gate that guards creating a world pack. */
-const CREATE_GATE = 'allowCompendiumWrites';
 
 /** @type {string} The gate that guards deleting a world pack. */
 const DELETE_GATE = 'allowPackDeletion';
@@ -143,7 +140,7 @@ async function hasPack(page, id) {
 
 /**
  * Create a `JournalEntry` world pack through `create_pack` and record it at once, so the teardown removes it. The
- * caller has opened `allowCompendiumWrites`.
+ * caller needs no gate or permission.
  * @param {import('@playwright/test').Page} page - The GM page.
  * @returns {Promise<{ id: string, label: string, type: string, text: string }>} The parsed ack and its raw text.
  */
@@ -274,8 +271,7 @@ test.describe('wiretap pack tools', () => {
       expect(createTool._meta).toBeUndefined();
    });
 
-   test('a create_pack dry run with the gate closed returns the id and creates no pack', async ({ page }) => {
-      await expectGateClosed(page, CREATE_GATE);
+   test('a create_pack dry run returns the id and creates no pack', async ({ page }) => {
       /** @type {number} The timestamp that makes the label unique. */
       const stamp = Date.now();
       /** @type {string} The pack title of the preview. */
@@ -295,24 +291,24 @@ test.describe('wiretap pack tools', () => {
       expect(await hasPack(page, id)).toBe(false);
    });
 
-   test('create_pack is denied while allowCompendiumWrites is closed and creates nothing', async ({ page }) => {
-      await expectGateClosed(page, CREATE_GATE);
-      /** @type {number} The timestamp that makes the label unique. */
-      const stamp = Date.now();
-      expectGateDenied(await callText('create_pack', {
-         label: `${E2E_PREFIX}Pack ${stamp}`,
-         type: PACK_TYPE,
-      }), CREATE_GATE);
-      expect(await hasPack(page, `world.wiretap-e2e-pack-${stamp}`)).toBe(false);
+   test('create_pack needs no gate or permission: it creates while the compendium permissions deny', async ({
+      page,
+   }) => {
+      await setPermissions(page, [
+         'compendiumChanges',
+         'compendiumDeletes',
+      ], 'deny');
+      /** @type {{ id: string, label: string, type: string, text: string }} The created pack's ack. */
+      const created = await createPack(page);
+      expect(await hasPack(page, created.id)).toBe(true);
    });
 
    test('create_pack creates the world pack, and refusals before Foundry raise no GM-screen error', async ({
       page,
    }) => {
-      await expectGateClosed(page, CREATE_GATE);
       await installErrorSpy(page);
       try {
-         /** @type {object[]} Malformed dry runs, sent while the gate is closed so none could create a pack. */
+         /** @type {object[]} Malformed dry runs, which create no pack whatever the arguments. */
          const malformed = [
             {
                label: `${E2E_PREFIX}Pack reserved`,
@@ -336,7 +332,6 @@ test.describe('wiretap pack tools', () => {
             expectRefused(await callText('create_pack', args), 'ARGS_INVALID');
          }
 
-         await openGate(page, CREATE_GATE);
          /** @type {{ id: string, label: string, type: string, text: string }} The created pack's ack. */
          const created = await createPack(page);
          expect(created.type).toBe(PACK_TYPE);
@@ -363,7 +358,6 @@ test.describe('wiretap pack tools', () => {
    });
 
    test('a delete_pack dry run lists the pack and its document count and deletes nothing', async ({ page }) => {
-      await openGate(page, CREATE_GATE);
       await expectGateClosed(page, DELETE_GATE);
       /** @type {{ id: string, label: string, type: string, text: string }} The created pack's ack. */
       const created = await createPack(page);
@@ -390,7 +384,6 @@ test.describe('wiretap pack tools', () => {
    test('delete_pack is denied while allowPackDeletion is closed, refuses what it must, then deletes', async ({
       page,
    }) => {
-      await openGate(page, CREATE_GATE);
       await expectGateClosed(page, DELETE_GATE);
       /** @type {{ id: string, label: string, type: string, text: string }} The created pack's ack. */
       const created = await createPack(page);

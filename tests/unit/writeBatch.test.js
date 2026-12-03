@@ -4,6 +4,7 @@ import { getBudget } from '$shared/budgets.js';
 import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { batchHandler } from '~/bridge/scripts/batch.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -36,11 +37,8 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   gates = {};
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',
@@ -449,7 +447,8 @@ describe('batchDocuments: every operation goes through the write guard', () => {
       expect(config.message).toContain('allowModuleConfigWrites');
    });
 
-   it('needs allowOwnershipWrites, allowFileUpload and allowCompendiumWrites', async () => {
+   it('needs allowOwnershipWrites, allowFileUpload and compendiumDeletes', async () => {
+      gates.compendiumDeletes = 'deny';
       const packed = world.add(
          'Actor',
          {
@@ -491,7 +490,7 @@ describe('batchDocuments: every operation goes through the write guard', () => {
          ],
          [
             { deletes: [packed.uuid] },
-            'allowCompendiumWrites',
+            'compendiumDeletes',
          ],
       ];
       for (const [params, gate] of cases) {

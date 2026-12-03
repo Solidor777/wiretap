@@ -3,8 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { RESERVED_SCRIPT_NAMES } from '../../shared/scripts.js';
+import { validateSkillEntry } from '../../shared/skills.js';
+import { SHIPPED_SKILL_FILES } from '../../src/bridge/shippedSkills.js';
 import { SHIPPED_SCRIPTS } from '../../src/bridge/scripts/index.js';
 import { findToolMentions } from './contextBudgetHarness.js';
+
+/** @type {string} The module root. */
+const MODULE_ROOT = path.join(import.meta.dirname, '..', '..');
 
 /** @type {string} The user-facing skill file shipped at the module root. */
 const SKILL_FILE = path.join(import.meta.dirname, '..', '..', 'skills', 'wiretap', 'SKILL.md');
@@ -31,6 +36,23 @@ describe('the user-facing wiretap skill', () => {
       ]) {
          expect(mentioned, name).toContain(name);
       }
+   });
+
+   it('ships every listed file as a valid skill entry', () => {
+      /** @type {{ path: string, text: string }[]} The shipped files read from disk, relative to the skill folder. */
+      const files = SHIPPED_SKILL_FILES.map((file) => ({
+         path: file.slice('skills/wiretap/'.length),
+         text: fs.readFileSync(path.join(MODULE_ROOT, file), 'utf8'),
+      }));
+      expect(validateSkillEntry({
+         name: 'wiretap',
+         files,
+      }).ok).toBe(true);
+   });
+
+   it('points to its reference file and says how to read it', () => {
+      expect(text).toContain('`reference.md`');
+      expect(text).toContain('file: "reference.md"');
    });
 
    it('names no tool that does not exist', () => {

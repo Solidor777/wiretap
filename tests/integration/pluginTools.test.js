@@ -172,7 +172,7 @@ describe('plugin tools through the sidecar', () => {
       const notifications = countNotifications(client);
       await gm.pushGates({
          ...allow,
-         allowDelete: true,
+         allowUserWrites: true,
       });
       // The harness debounce ends at most 100 ms after a change, so a notification would arrive well inside 300 ms.
       await pause(300);

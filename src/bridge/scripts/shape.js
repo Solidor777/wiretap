@@ -1,6 +1,7 @@
 import { getBudget } from '$shared/budgets.js';
 import { parsePath, resolvePath, resolvePaths } from '$shared/docPath.js';
 import { truncateUtf8, utf8Bytes } from '$shared/utf8.js';
+import { ImageResult } from '~/bridge/scripts/imageResult.js';
 
 /**
  * @typedef {object} CompactOptions
@@ -762,12 +763,25 @@ function ack(fields) {
 }
 
 /**
+ * Pair a result with images to send beside it. Nothing is checked here: `callTool` refuses an image that is not PNG
+ * data in plain base64 or that makes the bridge message too large.
+ * @param {unknown} result - The plain-data result.
+ * @param {Array<{ data: string, mimeType: string }>} images - The images; each entry is copied.
+ * @returns {ImageResult} The result with its images.
+ */
+function images(result, images) {
+   return new ImageResult(result, images);
+}
+
+/**
  * The result shaping helpers a script receives as `ctx.shape`. All are pure functions of plain data.
- * @type {Readonly<{ compact: typeof compact, project: typeof project, paths: typeof paths, ack: typeof ack }>}
+ * @type {Readonly<{ compact: typeof compact, project: typeof project, paths: typeof paths, ack: typeof ack,
+ * images: typeof images }>}
  */
 export const shape = Object.freeze({
    compact,
    project,
    paths,
    ack,
+   images,
 });

@@ -20,6 +20,7 @@ import type { RegistryTool } from './toolRegistry.ts';
 import type { RegistrySkill } from './skillRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
+import { readAckImages, type AckImage } from './resultContent.ts';
 
 /** The kind of a bridge endpoint: a person's browser tab or an agent-runner browser. */
 export type EndpointKind = 'human' | 'agent';
@@ -89,6 +90,12 @@ export interface InvokeOptions {
    prepare?: (endpoint: Endpoint, requestId: string) => object | undefined;
    // Called synchronously right after the payload is handed to the transport, before the reply is awaited.
    onSent?: () => void;
+   // The key of the MCP session that made the call; sent with the invocation so the client can tell which agent
+   // connection a request belongs to.
+   connection?: string;
+   // The MCP request's abort signal. The router tells the endpoint to cancel the call, once, when the signal is
+   // aborted at the send or aborts before the reply settles.
+   signal?: AbortSignal;
 }
 
 /** A copy of the routing state of one endpoint. */
@@ -106,6 +113,10 @@ export interface ToolInvokeOptions {
    endpoint?: EndpointKind;
    // The definition the caller listed to its client; the picked endpoint's own declaration must match its gates.
    listed: RegistryTool;
+   // The key of the MCP session that made the call (see `InvokeOptions.connection`).
+   connection?: string;
+   // The MCP request's abort signal (see `InvokeOptions.signal`).
+   signal?: AbortSignal;
 }
 
 /** The registry of identified GM endpoints. */
@@ -143,6 +154,12 @@ export interface EndpointRegistry {
 /** The router that picks an endpoint for an invocation and runs it, and probes endpoints that stop answering. */
 export interface Router {
    invoke: (op: string, params: object, options?: InvokeOptions) => Promise<unknown>;
+   // Like `invoke`, and also answers the images the client acked beside the result (none when it acked none).
+   invokeWithImages: (
+      op: string,
+      params: object,
+      options?: InvokeOptions,
+   ) => Promise<{ result: unknown; images: AckImage[] }>;
    // Runs the `callTool` operation for a registry tool on the picked endpoint. The tool is resolved by name on that
    // endpoint: its own declaration (not the listed one) supplies the gates that are judged in order against that
    // endpoint's snapshot and is returned with the result. Fails with TOOL_GONE when the endpoint no longer registers
@@ -153,7 +170,7 @@ export interface Router {
       name: string,
       args: Record<string, unknown>,
       options: ToolInvokeOptions,
-   ) => Promise<{ result: unknown; tool: RegistryTool }>;
+   ) => Promise<{ result: unknown; tool: RegistryTool; images: AckImage[] }>;
    // Display and diagnostic accessor only: copies the gate snapshot of the endpoint a call with the same `endpoint`
    // option would reach now, every gate closed when none is eligible. It is not a gate check, because a later `invoke`
    // may pick a different endpoint; enforcement uses the `requireGate` option of `invoke`.
@@ -188,9 +205,12 @@ export interface RouterDeps {
    // ack arrives within `timeoutMs`; any other rejection (EndpointGoneError included) means the endpoint is gone.
    send: (
       socketId: string,
-      payload: { op: string; params: object; requestId: string },
+      payload: { op: string; params: object; requestId: string; connection?: string },
       timeoutMs: number,
    ) => Promise<unknown>;
+   // Tells a socket to stop working on an invocation (no reply expected). Called at most once per invocation, only
+   // for a call whose MCP request was cancelled.
+   cancel: (socketId: string, requestId: string) => void;
    // Sends a liveness probe to a socket and resolves when it acks; rejects when the ack does not arrive in time or the
    // socket cannot be written to.
    ping: (socketId: string) => Promise<void>;
@@ -943,11 +963,11 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
     * @param {string} op - The operation name.
     * @param {object} params - The operation parameters.
     * @param {InvokeOptions} options - `endpoint` restricts the kind; `requireGate` is the gate of a plain call;
-    *        `prepare` and `onSent` run around the send.
+    *        `prepare` and `onSent` run around the send; `connection` is sent with the call; `signal` cancels it.
     * @param {number} waitMs - How long to wait for the endpoint's reply, in milliseconds.
     * @param {RegistryTool} [listed] - The listed tool of a registry tool call.
-    * @returns {Promise<{ result: unknown, tool?: RegistryTool }>} The result, and the picked endpoint's declaration of
-    *          the tool for a registry tool call.
+    * @returns {Promise<{ result: unknown, tool?: RegistryTool, images: AckImage[] }>} The result, the picked
+    *          endpoint's declaration of the tool for a registry tool call, and the images the client acked.
     */
    async function dispatch(
       op: string,
@@ -955,7 +975,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
       options: InvokeOptions,
       waitMs: number,
       listed?: RegistryTool,
-   ): Promise<{ result: unknown; tool?: RegistryTool }> {
+   ): Promise<{ result: unknown; tool?: RegistryTool; images: AckImage[] }> {
       // Whether the call needs the DOM: a registry tool call for a script that requires it, or a plain call that sets
       // `dom`.
       const dom: boolean = listed?.requires === 'dom' || options.dom === true;
@@ -1011,6 +1031,11 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             throw new BridgeError(GATE_DENIED, truncateUtf8(denial.message, MAX_GATE_DENIAL_BYTES));
          }
       }
+      if (options.signal?.aborted === true) {
+         // A call the agent cancelled before the send is never sent, so it cannot write anything at the client.
+         deps.log(`Wiretap sidecar | invoke ${op} not sent: its MCP request was already cancelled`);
+         throw new BridgeError(OP_FAILED, 'The MCP request was cancelled before the call was sent; nothing was sent.');
+      }
       const requestId: string = newRequestId();
       // The parameters sent: the object `prepare` returned, else the caller's own.
       const sentParams: object = options.prepare?.(endpoint, requestId) ?? params;
@@ -1018,6 +1043,18 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
          `Wiretap sidecar | invoke ${op} requestId=${requestId} -> ${endpoint.kind} endpoint ${endpoint.socketId}`,
       );
       let ack: unknown;
+      // Whether the endpoint was already told to cancel this invocation.
+      let cancelled: boolean = false;
+      /**
+       * Tell the endpoint to cancel the invocation, once.
+       * @returns {void}
+       */
+      const cancelOnce = (): void => {
+         if (!cancelled) {
+            cancelled = true;
+            deps.cancel(endpoint.socketId, requestId);
+         }
+      };
       try {
          // The pending reply, awaited only after `onSent` ran.
          const replied: Promise<unknown> = deps.send(
@@ -1026,14 +1063,21 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
                op,
                params: sentParams,
                requestId,
+               ...(options.connection === undefined ? {} : { connection: options.connection }),
             },
             waitMs,
          );
          options.onSent?.();
+         // The signal was checked before the send and nothing between can abort it, so a listener covers every
+         // later cancel.
+         options.signal?.addEventListener('abort', cancelOnce, { once: true });
          ack = await replied;
       } catch (cause) {
          if (cause instanceof EndpointTimeoutError) {
             deps.log(`Wiretap sidecar | invoke ${op} requestId=${requestId} timed out`);
+            // The agent is told the call failed, so the client must stop it: a write approved later would land after
+            // that answer.
+            cancelOnce();
             // The health check finishes before the error is thrown, so the next call already sees its outcome.
             await check(endpoint.socketId);
             throw new BridgeError(ENDPOINT_TIMEOUT, timeoutMessage(waitMs));
@@ -1045,11 +1089,20 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             }`,
          );
          throw new BridgeError(ENDPOINT_GONE, 'The Foundry endpoint disconnected before it answered.');
+      } finally {
+         options.signal?.removeEventListener('abort', cancelOnce);
       }
       if ((ack as { ok?: unknown } | undefined)?.ok === true) {
+         // The images beside the result, or the refusal of a malformed field.
+         const read: ReturnType<typeof readAckImages> = readAckImages((ack as { images?: unknown }).images);
+         if (!read.ok) {
+            deps.log(`Wiretap sidecar | invoke ${op} requestId=${requestId} failed: malformed images`);
+            throw new BridgeError(OP_FAILED, read.message);
+         }
          return {
             result: (ack as { result?: unknown }).result,
             tool: declared,
+            images: read.images,
          };
       }
       const error: BridgeError = normalizeAckError(ack);
@@ -1155,7 +1208,8 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
        * @param {object} params - The operation parameters.
        * @param {InvokeOptions} [options] - `endpoint` restricts the choice to one kind with no fallback; `requireGate`
        *        makes the picked endpoint's own snapshot decide whether the call is sent at all; `replyWaitMs` sets the
-       *        reply wait; `prepare` may replace the params and `onSent` runs once they are handed to the transport.
+       *        reply wait; `prepare` may replace the params and `onSent` runs once they are handed to the transport;
+       *        `connection` is sent with the call and `signal` cancels it at the endpoint.
        * @returns {Promise<unknown>} The operation result; rejects with a BridgeError (NO_ENDPOINT,
        *          ENDPOINT_UNAVAILABLE, GATE_DENIED, ENDPOINT_GONE, ENDPOINT_TIMEOUT, or the normalized client
        *          failure), or with the error a `prepare` threw.
@@ -1165,18 +1219,46 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
       },
 
       /**
+       * Send an operation to the endpoint it routes to, as `invoke` does, keeping the images the client acked.
+       * @param {string} op - The operation name.
+       * @param {object} params - The operation parameters.
+       * @param {InvokeOptions} [options] - The same options as `invoke`.
+       * @returns {Promise<{ result: unknown, images: AckImage[] }>} The operation result and the acked images (none
+       *          when the client acked none); rejects as `invoke` does, and with OP_FAILED for a malformed images ack.
+       */
+      async invokeWithImages(
+         op: string,
+         params: object,
+         options: InvokeOptions = {},
+      ): Promise<{ result: unknown; images: AckImage[] }> {
+         // The outcome of the dispatch.
+         const outcome: Awaited<ReturnType<typeof dispatch>> = await dispatch(
+            op,
+            params,
+            options,
+            options.replyWaitMs ?? DEFAULT_REPLY_WAIT_MS,
+         );
+         return {
+            result: outcome.result,
+            images: outcome.images,
+         };
+      },
+
+      /**
        * Run a registry tool on the picked endpoint, resolving the tool by name on that endpoint.
        * @param {string} name - The tool name.
        * @param {Record<string, unknown>} args - The validated tool arguments.
-       * @param {ToolInvokeOptions} options - `endpoint` restricts the kind; `listed` is the listed definition.
-       * @returns {Promise<{ result: unknown, tool: RegistryTool }>} The result and the picked endpoint's declaration
-       *          of the tool; rejects as `invoke` does, plus TOOL_GONE and the GATE_DENIED of a changed declaration.
+       * @param {ToolInvokeOptions} options - `endpoint` restricts the kind; `listed` is the listed definition;
+       *        `connection` and `signal` are the MCP session key and the request's abort signal.
+       * @returns {Promise<{ result: unknown, tool: RegistryTool, images: AckImage[] }>} The result, the picked
+       *          endpoint's declaration of the tool and the images the client acked; rejects as `invoke` does, plus
+       *          TOOL_GONE and the GATE_DENIED of a changed declaration.
        */
       async invokeTool(
          name: string,
          args: Record<string, unknown>,
          options: ToolInvokeOptions,
-      ): Promise<{ result: unknown; tool: RegistryTool }> {
+      ): Promise<{ result: unknown; tool: RegistryTool; images: AckImage[] }> {
          // The result, and the declaration of the tool on the endpoint that ran it.
          const outcome: Awaited<ReturnType<typeof dispatch>> = await dispatch(
             OP_CALL_TOOL,
@@ -1184,13 +1266,18 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
                name,
                arguments: args,
             },
-            { endpoint: options.endpoint },
+            {
+               endpoint: options.endpoint,
+               connection: options.connection,
+               signal: options.signal,
+            },
             toolReplyWaitMs(options.listed, args),
             options.listed,
          );
          return {
             result: outcome.result,
             tool: outcome.tool as RegistryTool,
+            images: outcome.images,
          };
       },
 

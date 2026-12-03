@@ -97,7 +97,7 @@ describe('bridge settings on the client', () => {
       expect(isBridgeSettingKey('wiretap.backupFolder')).toBe(true);
       expect(isBridgeSettingKey('wiretap.skillDecisions')).toBe(true);
       for (const key of [
-         'wiretap.allowDelete',
+         'wiretap.allowUserWrites',
          'wiretap.allowBackupAnyFolder',
          'wiretap.terminalTheme',
          'core.backupFolder',

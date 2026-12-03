@@ -4,6 +4,7 @@ import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { BEST_PRACTICE, longest, SizeNotes, totalBytes } from '~/bridge/scripts/sizeNotes.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {string[]} The lines the script log received during one test. */
 let lines;
@@ -31,7 +32,8 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   globalThis.game.settings.get = (module, key) => key === 'allowDelete' || key === 'allowReplace';
+   globalThis.game.settings.get = settingsGetter({
+   });
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',

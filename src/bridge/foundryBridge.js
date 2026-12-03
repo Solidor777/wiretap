@@ -1,9 +1,11 @@
 import {
+   BRIDGE_CANCEL,
    BRIDGE_GATE_STATE,
    BRIDGE_IDENTIFY,
    BRIDGE_INVOKE,
    BRIDGE_PING,
    BRIDGE_REGISTRY,
+   CONNECTION_KEY_PATTERN,
    OP_BACKUP_EXPORT,
    OP_BACKUP_RESTORE,
    OP_CALL_TOOL,
@@ -20,9 +22,11 @@ import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
 import { isBridgeSettingKey, readBridgeSettings, SETTING_HOOKS } from '~/bridge/bridgeSettings.js';
 import { gateNameFromSettingKey, readGateState } from '~/bridge/gates.js';
 import { createPieceChannel } from '~/bridge/pieces.js';
+import { createReplyHold } from '~/bridge/replyHold.js';
 import { createRunAgentScript } from '~/bridge/scripts/agentScript.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { ERROR_MESSAGE_MAX_BYTES } from '~/bridge/scripts/core.js';
+import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { ScriptError, scriptRegistry } from '~/bridge/scripts/registry.js';
 import { buildRegistryPayload } from '~/bridge/scripts/registryPayload.js';
 import { skillRegistry } from '~/bridge/skillRegistry.js';
@@ -199,8 +203,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
     */
    const slots = { running: 0 };
    /**
-    * Op-name to handler table; new core ops add one entry. Each handler gets the request params and the invocation's
-    * requestId and piece channel.
+    * Op-name to handler table; new core ops add one entry. Each handler gets the request params and the invocation:
+    * its requestId, piece channel, connection key, abort signal and reply hold.
     * @type {Record<string, (params: unknown, invocation: import('~/bridge/pieces.js').OpInvocation) =>
     * Promise<unknown>>}
     */
@@ -224,6 +228,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
    connection.onSocket((socket) => {
       /** @type {import('~/bridge/pieces.js').PieceChannel} This socket's piece channel, shared by its invocations. */
       const pieces = createPieceChannel(socket);
+      /** @type {Map<string, AbortController>} The controllers of this socket's running invocations by requestId. */
+      const running = new Map();
 
       // Answer operation requests (registered once per socket; persists across reconnects). The whole listener runs in
       // one try: a malformed request or a missing ack never becomes an unhandled rejection. The handler is called
@@ -253,14 +259,34 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
                });
                return;
             }
+            /** @type {AbortController} Aborts this invocation's signal on a cancel or a disconnect. */
+            const controller = new AbortController();
+            running.set(request.requestId, controller);
             try {
-               replyInvoke(ack, {
-                  ok: true,
-                  result: await handler(request.params, {
-                     requestId: request.requestId,
-                     pieces,
-                  }),
+               /** @type {unknown} The op's outcome; an `ImageResult` is acked as its result and images. */
+               const outcome = await handler(request.params, {
+                  requestId: request.requestId,
+                  pieces,
+                  connection:
+                     typeof request.connection === 'string' && CONNECTION_KEY_PATTERN.test(request.connection)
+                        ? request.connection
+                        : undefined,
+                  signal: controller.signal,
+                  hold: createReplyHold(socket, request.requestId, { onRefused: () => controller.abort() }),
                });
+               replyInvoke(
+                  ack,
+                  outcome instanceof ImageResult
+                     ? {
+                          ok: true,
+                          result: outcome.result,
+                          images: outcome.images,
+                       }
+                     : {
+                          ok: true,
+                          result: outcome,
+                       },
+               );
             } catch (err) {
                replyInvoke(ack, {
                   ok: false,
@@ -270,10 +296,23 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
                      ...(err instanceof ScriptError ? failureDetails(err) : {}),
                   },
                });
+            } finally {
+               if (running.get(request.requestId) === controller) {
+                  running.delete(request.requestId);
+               }
             }
          } catch (cause) {
             console.error(`Wiretap | bridge invoke failed: ${describeCause(cause)}`);
          }
+      });
+
+      // The sidecar cancelled a request: abort that invocation's signal. A payload that is not { requestId: string },
+      // or that names no running invocation of this socket, changes nothing.
+      socket.on(BRIDGE_CANCEL, (payload) => {
+         if (typeof payload !== 'object' || payload === null || typeof payload.requestId !== 'string') {
+            return;
+         }
+         running.get(payload.requestId)?.abort();
       });
 
       // Answer the sidecar's liveness probe, independent of identify state. The ack is the callback Socket.IO supplies
@@ -457,6 +496,9 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
 
       socket.on('connect', identify);
       socket.on('disconnect', () => {
+         for (const controller of running.values()) {
+            controller.abort();
+         }
          attempt += 1;
          bridgeState.identified = false;
       });

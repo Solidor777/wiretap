@@ -416,6 +416,19 @@ describe('validateScriptDefinition: gate and module id', () => {
       expect(outcome.reason).toContain('gate');
    });
 
+   it.each([
+      'allowDelete',
+      'allowReplace',
+      'allowCompendiumWrites',
+   ])('refuses a plugin tool that declares the removed gate %s', (gate) => {
+      const outcome = validateScriptDefinition(script('my-mod__echo', {
+         moduleId: 'my-mod',
+         gate,
+      }), 'plugin');
+      expect(outcome.ok).toBe(false);
+      expect(outcome.reason).toBe('gate must be a registered risk gate other than allowedPluginModules');
+   });
+
    it('refuses a moduleId on a shipped script', () => {
       const outcome = shipped(script('gated', { moduleId: 'some-module' }));
       expect(outcome.ok).toBe(false);
@@ -524,10 +537,10 @@ describe('validateScriptDefinition: source', () => {
    it('normalizes an agent definition like a shipped one, keeping only the known fields', () => {
       /** @type {ReturnType<typeof validateScriptDefinition>} The outcome for a definition with an unknown field. */
       const outcome = validateScriptDefinition(script('agent__saved', {
-         gate: 'allowDelete',
+         gate: 'allowUserWrites',
          extra: 'dropped',
       }), 'agent');
-      expect(outcome.definition).toEqual(script('agent__saved', { gate: 'allowDelete' }));
+      expect(outcome.definition).toEqual(script('agent__saved', { gate: 'allowUserWrites' }));
    });
 });
 

@@ -418,19 +418,20 @@ describe('bridge:registry push', () => {
 describe('bridge:registry pushes held for the registerTools hook', () => {
    /**
     * Build a file reader that answers each read in its own timer callback, the way the Foundry server's replies
-    * arrive one by one: each `SKILL.md` is read as a skill named by its folder.
-    * @returns {(path: string) => Promise<string>} Resolves a path's `SKILL.md` text after a delay one step longer than
-    * the last read's.
+    * arrive one by one: each `SKILL.md` is read as a skill named by its folder, and any other file (the shipped
+    * skill's reference file) as a fixed synthetic text.
+    * @returns {(path: string) => Promise<string>} Resolves a path's text after a delay one step longer than the last
+    * read's.
     */
    function separateReplyReader() {
       /** @type {number} The delay of the next read in milliseconds, so the reads resolve one after another. */
       let delay = 0;
       return (path) => {
          delay += 1;
-         /** @type {string} The skill folder's name. */
-         const name = /([^/]+)\/SKILL\.md$/.exec(path)[1];
+         /** @type {RegExpExecArray | null} The skill folder's name when the path is a `SKILL.md`. */
+         const match = /([^/]+)\/SKILL\.md$/.exec(path);
          return new Promise((resolve) => {
-            setTimeout(() => resolve(skillText(name)), delay);
+            setTimeout(() => resolve(match === null ? '# MOCK_REFERENCE\n' : skillText(match[1])), delay);
          });
       };
    }

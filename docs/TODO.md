@@ -157,6 +157,9 @@ Wiretap is done.
 
 ## Deferred (later)
 
+- [ ] Owner decision: move the shared e2e Foundry install (`C:/FoundryVTT/V14/dev/foundry`, 14.364; also used by the
+      titan e2e) to 14.370, which fixes placeable writes during the first canvas draw (`docs/CLOSED_BUGS.md`).
+
 - [ ] A script that declares a `gate` is gated by the `callTool` dispatcher (`requireGate`, ack `GATE_DENIED`). Each
       core operation in `ctx.core` that touches a gated category must also call `requireGate` itself, because a script
       can call a core operation outside the gate of its own category. The write operations, `replace_document` and
@@ -182,8 +185,9 @@ Wiretap is done.
       database only).
 - [ ] The idempotency record stamp (`u`, `d`) keeps mistakes out; two GM clients creating with one key at once are not
       coordinated (the lock is per client). Decide whether a cross-client guard is wanted.
-- [ ] `delete_documents` is irreversible; besides the `allowDelete` gate the confirmation is the Claude Code ask rule in
-      the README. Consider a one-line check in the Wiretap skill or a `setup` helper that writes the rule.
+- [ ] `delete_documents` is irreversible; besides the write permissions (`worldDeletes`, `mapDeletes`,
+      `compendiumDeletes`) the confirmation is the Claude Code ask rule in the README. Consider a one-line check in the
+      Wiretap skill or a `setup` helper that writes the rule.
 - [ ] `list_endpoints` must not serialize `Endpoint` objects directly: gate state is shown only as one compact line.
 - [ ] owner: decide whether these writes need a gate; none is gated now. An author or user field a caller can set to
       any user id: ChatMessage `author`, Macro `author`, Drawing `author`, Note author, `Setting.user`,

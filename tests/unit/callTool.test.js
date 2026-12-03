@@ -4,7 +4,8 @@ import { GATE_DENIED, OP_FAILED, TOOL_GONE } from '$shared/protocol.js';
 import { gateDenial, closedGateState } from '$shared/gates.js';
 import { createCallTool, RESULT_WIRE_MAX_BYTES, SCRIPT_BUSY, SCRIPT_TIMEOUT_MS } from '~/bridge/scripts/callTool.js';
 import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js';
-import { script } from './scriptFixtures.js';
+import { ImageResult } from '~/bridge/scripts/imageResult.js';
+import { PNG_BASE64 as PNG, script } from './scriptFixtures.js';
 
 /** @type {Record<string, unknown>} The stored gate setting values the fake game returns. */
 let stored;
@@ -170,7 +171,7 @@ describe('callTool: plugin tool gates', () => {
       registry.register(
          script('my-mod__tool', {
             moduleId: 'my-mod',
-            gate: 'allowDelete',
+            gate: 'allowUserWrites',
          }),
          handler,
          'plugin',
@@ -179,7 +180,7 @@ describe('callTool: plugin tool gates', () => {
 
    it('denies a plugin tool whose module allowedPluginModules does not list, before validating or running',
       async () => {
-         stored.allowDelete = true;
+         stored.allowUserWrites = true;
          const error = await failure({
             name: 'my-mod__tool',
             arguments: { text: 'x' },
@@ -201,7 +202,7 @@ describe('callTool: plugin tool gates', () => {
          arguments: { text: 'x' },
       });
       expect(error.code).toBe(GATE_DENIED);
-      expect(error.message).toContain('allowDelete');
+      expect(error.message).toContain('allowUserWrites');
       expect(handler).not.toHaveBeenCalled();
    });
 
@@ -213,13 +214,13 @@ describe('callTool: plugin tool gates', () => {
          });
          expect(error.code).toBe(GATE_DENIED);
          expect(error.message).toContain('allowedPluginModules');
-         expect(error.message).not.toContain('allowDelete');
+         expect(error.message).not.toContain('allowUserWrites');
          expect(handler).not.toHaveBeenCalled();
       });
 
    it('runs a plugin tool when its module is listed and its declared gate is open', async () => {
       stored.allowedPluginModules = 'my-mod';
-      stored.allowDelete = true;
+      stored.allowUserWrites = true;
       await expect(
          callTool({
             name: 'my-mod__tool',
@@ -660,5 +661,170 @@ describe('callTool: shared slots', () => {
       release('done');
       await first;
       expect(slots.running).toBe(getBudget('SCRIPT_CONCURRENCY_MAX').value - 1);
+   });
+});
+
+describe('callTool: invocation', () => {
+   /**
+    * Build an invocation with a hold spy and a controllable signal.
+    * @returns {{ invocation: object, controller: AbortController, hold: { begin: Function, end: Function } }} The
+    * invocation, the controller of its signal and the hold spies.
+    */
+   function invocationOf() {
+      const controller = new AbortController();
+      const hold = {
+         begin: vi.fn(),
+         end: vi.fn(),
+      };
+      return {
+         invocation: {
+            requestId: 'r1',
+            pieces: {},
+            signal: controller.signal,
+            hold,
+         },
+         controller,
+         hold,
+      };
+   }
+
+   it('aborts ctx.signal when the invocation signal aborts', async () => {
+      const { invocation, controller } = invocationOf();
+      /** @type {AbortSignal | undefined} The signal the handler saw. */
+      let seen;
+      registry.register(script('echo'), async (args, ctx) => {
+         seen = ctx.signal;
+         controller.abort();
+         return 'done';
+      });
+      await callTool(
+         {
+            name: 'echo',
+            arguments: { text: 'x' },
+         },
+         invocation,
+      );
+      expect(seen.aborted).toBe(true);
+   });
+
+   it('starts with an aborted ctx.signal when the invocation signal is already aborted', async () => {
+      const { invocation, controller } = invocationOf();
+      controller.abort();
+      /** @type {boolean | undefined} Whether the handler's signal was aborted. */
+      let aborted;
+      registry.register(script('echo'), async (args, ctx) => {
+         aborted = ctx.signal.aborted;
+         return 'done';
+      });
+      await callTool(
+         {
+            name: 'echo',
+            arguments: { text: 'x' },
+         },
+         invocation,
+      );
+      expect(aborted).toBe(true);
+   });
+
+   it('runs without an invocation', async () => {
+      registry.register(script('echo'), async () => 'done');
+      await expect(callTool({
+         name: 'echo',
+         arguments: { text: 'x' },
+      })).resolves.toBe('done');
+   });
+});
+
+describe('callTool: image results', () => {
+
+   /**
+    * Register a script that returns one image result and call it.
+    * @param {{ data: string, mimeType: string }[]} images - The images the handler returns.
+    * @returns {Promise<unknown>} The call's outcome.
+    */
+   function callWithImages(images) {
+      registry.register(script('pic', {
+         inputSchema: {
+            type: 'object',
+            properties: {},
+         },
+      }), async (args, ctx) => ctx.shape.images({ ok: true }, images));
+      return callTool({
+         name: 'pic',
+         arguments: {},
+      });
+   }
+
+   it('resolves an ImageResult holding the round-tripped result and the images', async () => {
+      const outcome = await callWithImages([
+         {
+            data: PNG,
+            mimeType: 'image/png',
+         },
+      ]);
+      expect(outcome).toBeInstanceOf(ImageResult);
+      expect(outcome.result).toEqual({ ok: true });
+      expect(outcome.images).toEqual([
+         {
+            data: PNG,
+            mimeType: 'image/png',
+         },
+      ]);
+   });
+
+   it('refuses a non-PNG image', async () => {
+      await expect(callWithImages([
+         {
+            data: PNG,
+            mimeType: 'image/jpeg',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: 'Only image/png images are accepted.',
+      });
+   });
+
+   it('refuses data that is not plain base64 PNG', async () => {
+      await expect(callWithImages([
+         {
+            data: `data:image/png;base64,${PNG}`,
+            mimeType: 'image/png',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: 'Image 1 is not PNG data in plain base64.',
+      });
+   });
+
+   it('refuses an image over the data bound', async () => {
+      /** @type {number} The data bound. */
+      const max = getBudget('IMAGE_DATA_MAX_BYTES').value;
+      await expect(callWithImages([
+         {
+            data: PNG.replace(/=+$/, '') + 'A'.repeat(max),
+            mimeType: 'image/png',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: expect.stringMatching(/^Image 1 is \d+ characters of base64; at most 1000000\.$/),
+      });
+   });
+
+   it('refuses images that push the bridge message past the Socket.IO bound', async () => {
+      /** @type {string} An image of 460,000 characters. */
+      const data = PNG.replace(/=+$/, '') + 'A'.repeat(460_000 - PNG.length);
+      await expect(callWithImages([
+         {
+            data,
+            mimeType: 'image/png',
+         },
+         {
+            data,
+            mimeType: 'image/png',
+         },
+      ])).rejects.toMatchObject({
+         code: 'IMAGE_LIMIT',
+         message: 'The result with its images is over 900000 bytes; send a smaller image.',
+      });
    });
 });

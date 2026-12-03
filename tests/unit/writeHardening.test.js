@@ -5,7 +5,24 @@ import { guardWrite, scanWriteValues } from '~/bridge/scripts/writeGuard.js';
 import { batchDocuments, buildOperations } from '~/bridge/scripts/writeBatch.js';
 import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
 import { updateDocuments } from '~/bridge/scripts/writes.js';
+import { createNeedList } from '~/bridge/approvals/needs.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
+
+/**
+ * Run the guard on a change of the intent's targets, the way `guardUpdate` does.
+ * @param {object} intent - The write intent without the action, the subjects and the needs.
+ * @returns {void}
+ * @throws {ScriptError} `GATE_DENIED`.
+ */
+function guardChange(intent) {
+   guardWrite({
+      action: 'change',
+      subjects: (intent.targets ?? []).map((target) => target.document),
+      needs: createNeedList(),
+      ...intent,
+   });
+}
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -38,11 +55,8 @@ beforeEach(() => {
       ],
       userId: 'MOCKGM0000000001',
    });
-   gates = {
-      allowDelete: true,
-      allowReplace: true,
-   };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   gates = {};
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',
@@ -278,7 +292,7 @@ describe('the flags scope cannot be erased', () => {
       ]) {
          expect(
             () =>
-               guardWrite({
+               guardChange({
                   documentName: 'Actor',
                   targets: [{
                      document,
@@ -289,7 +303,7 @@ describe('the flags scope cannot be erased', () => {
          ).toThrowError(/flags\.wiretap/);
       }
       expect(() =>
-         guardWrite({
+         guardChange({
             documentName: 'Actor',
             targets: [{
                document: actor,
@@ -298,7 +312,7 @@ describe('the flags scope cannot be erased', () => {
          }),
       ).not.toThrow();
       expect(() =>
-         guardWrite({
+         guardChange({
             documentName: 'Actor',
             targets: [{
                document: actor,
@@ -382,7 +396,7 @@ describe('the flags scope cannot be erased', () => {
       ]) {
          expect(
             () =>
-               guardWrite({
+               guardChange({
                   documentName: 'Actor',
                   values: [{ [key]: {} }],
                }),

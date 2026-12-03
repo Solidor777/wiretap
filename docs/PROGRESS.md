@@ -28,8 +28,9 @@ document, so none are stated here; the count at the time this file was written i
 | Titan split | Done 2026-11-26 | 2026-11-25 to 2026-11-26 | `bda5b6f`, `f97aedb`, `736a718` (design and plan); `ec06fc6` (the compact view uses the default key-name pattern only; `keyFields.js` and `keyFields.json` recycled); `docs: Wiretap ships no Titan key-field lists`; add-on `wiretap-titan-vttrpg` `09f6109` (the lists stored at `data/keyFields.json`, unread) | [`specs/2026-11-25-wiretap-titan-split-design.md`](specs/2026-11-25-wiretap-titan-split-design.md), [`plans/2026-11-25-wiretap-titan-split.md`](plans/2026-11-25-wiretap-titan-split.md); shipped code references no game system; measured: `npm test` 141 files, 3207 passed, 2 skipped; e2e `readTools.spec.js` and `everyType.spec.js` 7 passed (largest compact view 954 B) |
 | M20 Add-on skills | Done 2026-11-29 | 2026-11-26 to 2026-11-27 | `39be0b0`, `f7cd47b`, `ad1d089`, `c1bd628` (Task 1 experiment and plan note); `e1a6108`, `45df718`, `1a0303c`, `940063b`, `4c6e6e5`, `5922ab3`, `0783b4f`, `d37b8ee`, `d92e50d`, `8abf0b9`, `9b384a1`, `3783c46`, `0635b52`, `1e030ce`, `2888499` (features and fixes); `aa6dae8`, `142c097`, `acd2e65`, `1e58df3` (tests); `41bd3ef`, `5e566bd`, `79d265f`, `164966c`, `a7734fd`, `ed66751`, `4484b91` (owner-ruling fixes and comments); merges `44eeda5`, `e4acc24`, `c03ecac`, `ea50237`, `eb17279`, `e3c3700`, `7e780a7`, `0a3010b`, `7763d6b`, `389272f`, `0565a08`, `17d7591`, `d1d3acf`, `de08efb`, `4eb8c3b`, `57f2b38`, `99a2d20`, `37780fd`, `15cfc8c`, `ce650fa`; `docs: M20 add-on skills in the plan, progress, README and skills table` | [`specs/2026-11-26-wiretap-m20-addon-skills-design.md`](specs/2026-11-26-wiretap-m20-addon-skills-design.md), [`plans/2026-11-26-wiretap-m20-addon-skills.md`](plans/2026-11-26-wiretap-m20-addon-skills.md), [`experiments/2026-11-26-m20-add-dir-results.md`](experiments/2026-11-26-m20-add-dir-results.md); as-built notes below; `api.registerSkill`, the skill folder and `--add-dir`, `read_skill`, the review window; 22 tools, 11,402 B of definitions |
 | M16 Agent-saved scripts | Done 2026-11-29 | 2026-11-29 | `ca70f1a`, `ac23401`, `a7d1b86` (design, plan and estimate fix); `67aebb2`, `786014b`, `4463e1a`, `cae80ec`, `0a1eadc`, `94abd34`, `157ece5`, `f5c42ac`, `652dbf8` (features and fixes); `3bb997f`, `c3eab8a`, `19c3b02`, `bb94398`, `bb5423a`, `76382ba` (tests); `647a317`, `98659be`, `b825ffe` (final-review fixes); `963ae52`, `ca3e599`, `5c69244`, `ea45649` (owner follow-ups: `agent__` reserved, scratch-store e2e sidecar, ask rule tested live); `docs: agent-saved scripts in the README, PLAN gate decision and M16 progress` | [`specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md`](specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md), [`plans/2026-11-29-wiretap-m16-agent-saved-scripts.md`](plans/2026-11-29-wiretap-m16-agent-saved-scripts.md); as-built notes below; `save_script`, `disable_script` and the saved tools `agent__<name>`; 24 tools, 12,593 B of definitions |
+| M22 Write permissions and add-on images | Done 2026-12-03 | 2026-12-02 to 2026-12-03 | `e2db86a` (plan); `9acd87f`, `0d425b1`, `df93346`, `fc0a8b9`, `32f2c8d`, `d436805`, `233f524`, `5a8f1ed`, `7b4084b`, `9c98723`, `132c2a7` (features); `96fc6ce`, `88f08b5` (e2e); `02c943a` (example plugin); `docs: M22 write permissions and add-on images` | [`plans/2026-12-02-wiretap-m22-write-permissions.md`](plans/2026-12-02-wiretap-m22-write-permissions.md); as-built notes below; six write permission settings, the approval window, bridge protocol 6, image results from client tools; D36 |
 
-Current suite (MEASURED on 2026-11-29, `npm test` on `m16-agent-scripts` at `158797a`): 156 test files, 3477 tests
+Current suite (MEASURED on 2026-12-03, `npm test` on `m22-write-permissions`): 176 test files, 3634 tests
 passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED,
 `npm run test:e2e` at `27c4f70`) had one failure, the backup delete test (`OPEN_BUGS.md`); its spec passed 7 of 7
 when rerun alone, and the three add-on skills tests passed. `OPEN_BUGS.md` lists the bugs still open.
@@ -868,6 +869,49 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
 - Suite (MEASURED, `npm test` at `158797a`): 156 files, 3477 passed, 3 skipped, 0 failed.
 - e2e (MEASURED, headless): `npx playwright test tests/e2e/agentScripts.spec.js` 1 passed;
   `npx playwright test tests/e2e/gates.spec.js tests/e2e/pluginTools.spec.js` 5 passed.
+
+### As-built notes: M22
+
+**As built (2026-12-03; `shared/writePermissions.js`, `src/settings/writePermissions.js`, `src/bridge/approvals/`,
+`src/apps/WriteApprovalApp.js`, `src/components/WriteApproval.svelte`, `src/bridge/replyHold.js`,
+`src/bridge/scripts/{callDeadline,imageResult}.js`, `server/resultContent.ts`):**
+
+- Six GM world settings (world, maps, compendiums, each for changes and for deletes; Always allow, Ask, Always deny;
+  default Ask) replace the gates `allowDelete`, `allowReplace` and `allowCompendiumWrites`, which are removed with no
+  alias. `create_pack` needs no gate. `guardWrite` judges the permissions: an Always deny is `GATE_DENIED` naming the
+  setting; an Ask adds a need to the call's need list.
+- `approveWrite` plans, asks the GM once per call for the needs not yet approved, plans again, and refuses with
+  `APPROVAL_STALE` when the targets changed. `APPROVAL_DENIED` covers Deny, a closed window, 120 s without an answer, a
+  cancelled call and a dropped socket. "Approve for this turn" lasts 300,000 ms and is kept per MCP connection key in
+  GM-client memory. A `dryRun` never asks; the backup restore's dry run prepares as a real run on purpose, so it meets
+  Always deny and never asks.
+- `reason` (at most 500 characters) on `update_documents`, `delete_documents`, `replace_document`, `batch` and
+  `restore_backup`; `create_documents` has none. Every definition stays within 800 B.
+- Bridge protocol 6: the sidecar makes a 22-character connection key per MCP session and sends it on `bridge:invoke`;
+  the client sends `bridge:replyWait` while it waits for the GM (30,000 ms asked, renewed every 10,000 ms); the sidecar
+  sends `bridge:cancel` when the MCP call is aborted or its reply wait runs out, never sends a call whose MCP request
+  is already cancelled, and stops a restore's pieces at a cancel; a socket disconnect aborts that socket's invocations.
+  The call time limit stops while the GM is asked.
+- Image results: a script returns `images(result, [{ data, mimeType }])`; the client accepts PNG only, plain base64 of
+  at most 1,000,000 characters each, and the result with its images within 900,000 bytes (`IMAGE_LIMIT`); the sidecar
+  checks the count and side with the existing `checkImages` and returns image items. The example plugin gained
+  `spell_card`.
+- Suite (MEASURED, `npm test`): 176 files, 3634 passed, 3 skipped, 0 failed; `npm run eslint` and
+  `npm run typecheck` print no findings.
+- e2e (MEASURED, headless, run by the dispatcher): `writeTools`, `backupTools`, `gates`, `packTools`, `copyTools` and
+  `macroTools` 50 passed; `writeApproval` and `pluginTools` 9 passed. `writeApproval.spec.js` covers Approve this
+  request with the reason shown, Deny, a closed window, a turn grant for one MCP session and not another, a scene wall
+  delete listed under Maps once (denied, nothing deleted), a wall delete on a viewed scene approved once (the canvas
+  draw waited on under the owner's canvas-draw exemption, the render loop paused while the window is answered), a
+  bulk scene delete approved once, and Always deny. The 120 s timeout and a stale target are unit-tested only.
+- e2e (MEASURED, 2026-12-03, headless, alone on the machine): `writeApproval` 8 passed in three runs in a row; full
+  `npx playwright test` 103 passed, 1 skipped (the opt-in key-field measure); `npm test` 176 files, 3649 passed,
+  3 skipped.
+- The guide skill's line cap left four facts out of `skills/wiretap/SKILL.md` (a restore dry run checks the real gates
+  and permissions and writes nothing; embedded documents below the first level get default ownership on restore;
+  `delete_pack` deletes for good; its dry run lists the document count). They now live in
+  `skills/wiretap/reference.md`, shipped as the skill's second file (`SHIPPED_SKILL_FILES`); `SKILL.md` stays at 86
+  lines with one line pointing to it.
 
 ## Decision provenance (moved from PLAN.md section 3)
 

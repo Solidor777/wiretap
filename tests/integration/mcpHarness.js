@@ -114,6 +114,8 @@ export function createHarness() {
        * its agent script store gets a new scratch root unless they name one.
        * @param {object} [options.agentScripts] - The agent script store options of the MCP server under test
        * (default: a new scratch root).
+       * @param {object} [options.backups] - The backup store options of the MCP server under test (default: the
+       * store's own defaults).
        * @returns {Promise<void>}
        */
       async start({
@@ -124,6 +126,7 @@ export function createHarness() {
          mode = 'mcp-only',
          serverOptions = {},
          agentScripts = { root: scratchRoot('agent-scripts-harness') },
+         backups,
       } = {}) {
          sidecarMcpPort = await reservePort();
          agentScriptsRoot = agentScripts.root;
@@ -138,6 +141,7 @@ export function createHarness() {
             limits,
             handleStore: store,
             agentScripts,
+            ...(backups === undefined ? {} : { backups }),
             sessions: {
                listChangedQuietMs: 20,
                listChangedMaxWaitMs: 100,

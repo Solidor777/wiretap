@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import onceInit from '~/hooks/OnceInit.js';
 import { bridgeState, reidentifyBridge } from '~/bridge/foundryBridge.js';
 import { GATES } from '$shared/gates.js';
+import { WRITE_PERMISSIONS } from '$shared/writePermissions.js';
 
 // The real tab class extends a Foundry global at import time, which the unit environment does not provide.
 vi.mock('~/apps/WiretapSidebarTab.js', () => ({ default: class {} }));
@@ -69,6 +70,16 @@ describe('onceInit settings registration', () => {
          expect(registered.get(name)?.scope, name).toBe('world');
          expect(registered.get(name)?.restricted, name).toBe(true);
       }
+   });
+
+   it('registers the six write permission settings as world-scope restricted choices defaulting to ask', () => {
+      onceInit();
+      for (const name of Object.keys(WRITE_PERMISSIONS)) {
+         expect(registered.get(name)?.scope, name).toBe('world');
+         expect(registered.get(name)?.restricted, name).toBe(true);
+         expect(registered.get(name)?.default, name).toBe('ask');
+      }
+      expect(Object.keys(WRITE_PERMISSIONS)).toHaveLength(6);
    });
 
    it('registers the bridge settings at init', () => {

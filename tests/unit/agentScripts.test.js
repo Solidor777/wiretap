@@ -226,13 +226,13 @@ describe('createAgentScriptStore', () => {
    it('keeps the optional gate and budget in the entry and the listed definition', () => {
       /** @type {AgentScriptInput} A gated input with its own budget. */
       const gated = input({
-         gate: 'allowDelete',
+         gate: 'allowUserWrites',
          budgetBytes: 2000,
       });
       expect(store.save(gated).ok).toBe(true);
       expect(content(store).entries).toEqual([entryOf(gated, 1, true)]);
       expect(store.find('agent__double').definition.result).toEqual({ budgetBytes: 2000 });
-      expect(store.find('agent__double').tool.gates).toEqual([{ gate: 'allowDelete' }]);
+      expect(store.find('agent__double').tool.gates).toEqual([{ gate: 'allowUserWrites' }]);
    });
 
    it('makes a new version that disables the older ones and keeps every entry', () => {

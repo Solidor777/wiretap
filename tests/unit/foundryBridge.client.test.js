@@ -5,6 +5,8 @@ import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { PNG_BASE64, script } from './scriptFixtures.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 // The real callTool runs; each handler it builds is wrapped in a spy so a test can see the arguments the bridge passes.
 vi.mock('~/bridge/scripts/callTool.js', async (importOriginal) => {
@@ -72,7 +74,7 @@ beforeEach(() => {
       name: 'Gamemaster',
       isGM: true,
    };
-   globalThis.game.settings.get = (module, key) => gates[key];
+   globalThis.game.settings.get = (module, key) => settingsGetter(gates)(module, key);
 });
 
 afterEach(() => {
@@ -127,14 +129,64 @@ describe('op handler invocation', () => {
       expect(firstCall[0]).toBe(params);
       expect(firstCall[1].requestId).toBe('r1');
       expect(Object.keys(firstCall[1]).sort()).toEqual([
+         'connection',
+         'hold',
          'pieces',
          'requestId',
+         'signal',
       ]);
       expect(typeof firstCall[1].pieces.send).toBe('function');
       expect(typeof firstCall[1].pieces.end).toBe('function');
       expect(typeof firstCall[1].pieces.receive).toBe('function');
       expect(secondCall[1].requestId).toBe('r2');
       expect(secondCall[1].pieces).toBe(firstCall[1].pieces);
+   });
+});
+
+describe('image results through the client bridge', () => {
+   it('acks a handler image beside its result', async () => {
+      /** @type {ReturnType<typeof createScriptRegistry>} The registry holding one image tool. */
+      const registry = createScriptRegistry({ log: () => {} });
+      registry.register(script('pic', {
+         inputSchema: {
+            type: 'object',
+            properties: {},
+         },
+      }), async (args, ctx) =>
+         ctx.shape.images({ ok: true }, [
+            {
+               data: PNG_BASE64,
+               mimeType: 'image/png',
+            },
+         ]));
+      const socket = makeFakeSocket();
+      initFoundryBridge(
+         { onSocket: (listener) => listener(socket) },
+         { scripts: registry },
+      );
+      const ack = vi.fn();
+      await socket.fire(
+         BRIDGE_INVOKE,
+         {
+            op: OP_CALL_TOOL,
+            params: {
+               name: 'pic',
+               arguments: {},
+            },
+            requestId: 'r1',
+         },
+         ack,
+      );
+      expect(ack.mock.calls[0][0]).toEqual({
+         ok: true,
+         result: { ok: true },
+         images: [
+            {
+               data: PNG_BASE64,
+               mimeType: 'image/png',
+            },
+         ],
+      });
    });
 });
 

@@ -2,7 +2,9 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { GATE_DENIED } from '$shared/protocol.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { guardWrite, scanWriteValues } from '~/bridge/scripts/writeGuard.js';
+import { createNeedList } from '~/bridge/approvals/needs.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
 
 /** @type {Record<string, unknown>} Stored world setting values keyed by gate name. */
 let stored;
@@ -18,7 +20,7 @@ beforeEach(() => {
    installWriteWorld(vi.fn);
    globalThis.game.settings.get = (module, key) => {
       reads += 1;
-      return stored[key];
+      return settingsGetter(stored)(module, key);
    };
 });
 
@@ -29,7 +31,10 @@ beforeEach(() => {
  */
 function refusal(intent) {
    try {
-      guardWrite(intent);
+      guardWrite({
+         action: 'create',
+         ...intent,
+      });
       return null;
    } catch (error) {
       return error;
@@ -427,7 +432,7 @@ describe('guardWrite: Setting documents', () => {
    });
 });
 
-describe('guardWrite: file upload, ownership and compendium gates', () => {
+describe('guardWrite: file upload and ownership gates, and the compendium permission', () => {
    it('denies a data URI while allowFileUpload is closed and passes it when open', () => {
       const intent = {
          documentName: 'Actor',
@@ -469,24 +474,46 @@ describe('guardWrite: file upload, ownership and compendium gates', () => {
       expect(error?.message).toContain('allowOwnershipWrites');
    });
 
-   it('denies a write into a compendium pack while allowCompendiumWrites is closed', () => {
-      const intent = {
+   it('judges a change of a compendium document by compendiumChanges: deny refuses, ask collects, allow passes', () => {
+      const packed = {
          documentName: 'Item',
-         inPack: true,
+         pack: 'mock.pack',
+         name: 'MOCK_item',
+      };
+      /** @type {{ add: Function, list: Function }} The collector of needs. */
+      const needs = createNeedList();
+      const intent = {
+         action: 'change',
+         documentName: 'Item',
+         subjects: [packed],
+         needs,
          values: [{ name: 'MOCK_item' }],
       };
-      expect(refusal(intent).message).toContain('allowCompendiumWrites');
-      stored.allowCompendiumWrites = true;
+      stored.compendiumChanges = 'deny';
+      expect(refusal(intent).message).toContain('compendiumChanges');
+      stored.compendiumChanges = 'ask';
       expect(refusal(intent)).toBeNull();
+      expect(needs.keys()).toEqual(['compendiums.change']);
+      stored.compendiumChanges = 'allow';
+      expect(refusal({
+         ...intent,
+         needs: createNeedList(),
+      })).toBeNull();
    });
 
-   it('keeps every gate independent', () => {
-      stored.allowOwnershipWrites = true;
+   it('keeps every gate independent of the write permissions', () => {
+      stored.allowOwnershipWrites = false;
+      stored.compendiumChanges = 'allow';
       const error = refusal({
+         action: 'change',
          documentName: 'Item',
-         inPack: true,
+         subjects: [{
+            documentName: 'Item',
+            pack: 'mock.pack',
+         }],
+         needs: createNeedList(),
          values: [{ ownership: { default: 1 } }],
       });
-      expect(error.message).toContain('allowCompendiumWrites');
+      expect(error.message).toContain('allowOwnershipWrites');
    });
 });

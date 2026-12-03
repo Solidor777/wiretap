@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { GATE_DENIED } from '$shared/protocol.js';
 import { createPackHandler } from '~/bridge/scripts/createPack.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 
@@ -16,9 +15,6 @@ const COMPENDIUM_TYPES = [
    'RollTable',
    'Scene',
 ];
-
-/** @type {Record<string, boolean>} The gate values the stubbed settings return. */
-let gates;
 
 /** @type {import('vitest').Mock} The stubbed `CompendiumCollection.createCompendium`. */
 let createCompendium;
@@ -66,21 +62,12 @@ async function refusal(args) {
 }
 
 beforeEach(() => {
-   gates = {};
    createCompendium = vi.fn(async (metadata) => ({
       collection: `world.${metadata.name}`,
       metadata: { label: metadata.label },
       documentName: metadata.type,
    }));
    globalThis.game = {
-      settings: {
-         get: (module, key) => {
-            if (key === 'allowedPluginModules') {
-               return '';
-            }
-            return gates[key] ?? false;
-         },
-      },
       packs: new Map(),
    };
    globalThis.CONST = { COMPENDIUM_DOCUMENT_TYPES: Object.freeze([...COMPENDIUM_TYPES]) };
@@ -106,7 +93,6 @@ afterEach(() => {
 
 describe('createPackHandler', () => {
    it('creates the pack with the label, type and derived name, and returns { id, label, type }', async () => {
-      gates.allowCompendiumWrites = true;
       /** @type {Record<string, unknown>} The ack. */
       const result = await createPackHandler(
          {
@@ -129,7 +115,6 @@ describe('createPackHandler', () => {
    });
 
    it('passes an explicit name through', async () => {
-      gates.allowCompendiumWrites = true;
       /** @type {Record<string, unknown>} The ack. */
       const result = await createPackHandler(
          {
@@ -147,22 +132,25 @@ describe('createPackHandler', () => {
       expect(result.id).toBe('world.my_pack-2');
    });
 
-   it('is denied naming allowCompendiumWrites while the gate is closed, and calls Foundry zero times', async () => {
-      /** @type {import('vitest').MockInstance} A spy on the pack lookup. */
-      const keys = vi.spyOn(game.packs, 'keys');
-      /** @type {ScriptError} The refusal. */
-      const error = await refusal({
+   it('creates a pack on a real run with no gate open, and returns { id, label, type }', async () => {
+      /** @type {Record<string, unknown>} The ack. */
+      const result = await createPackHandler(
+         {
+            label: 'MOCK Pack One',
+            type: 'Actor',
+         },
+         {},
+      );
+      expect(createCompendium).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({
+         id: 'world.mock-pack-one',
          label: 'MOCK Pack One',
          type: 'Actor',
       });
-      expect(error.code).toBe(GATE_DENIED);
-      expect(error.message).toContain('allowCompendiumWrites');
-      expect(keys).not.toHaveBeenCalled();
-      expect(createCompendium).not.toHaveBeenCalled();
    });
 
    it(
-      'a dry run with the gate closed returns { dryRun: true, id, label, type } and calls Foundry zero times',
+      'a dry run returns { dryRun: true, id, label, type } and calls Foundry zero times',
       async () => {
          /** @type {Record<string, unknown>} The preview. */
          const result = await createPackHandler(
@@ -187,7 +175,6 @@ describe('createPackHandler', () => {
       '',
       '   ',
    ])('refuses the blank label %j', async (label) => {
-      gates.allowCompendiumWrites = true;
       /** @type {ScriptError} The refusal. */
       const error = await refusal({
          label,
@@ -203,7 +190,6 @@ describe('createPackHandler', () => {
       '',
       'Actor ',
    ])('refuses the type %j naming the allowed list', async (type) => {
-      gates.allowCompendiumWrites = true;
       /** @type {ScriptError} The refusal. */
       const error = await refusal({
          label: 'MOCK Pack One',
@@ -221,7 +207,6 @@ describe('createPackHandler', () => {
       'é',
       'a/b',
    ])('refuses the name %j', async (name) => {
-      gates.allowCompendiumWrites = true;
       /** @type {ScriptError} The refusal. */
       const error = await refusal({
          label: 'MOCK Pack One',
@@ -240,7 +225,6 @@ describe('createPackHandler', () => {
       'com1',
       'LPT9',
    ])('refuses the reserved name %s', async (name) => {
-      gates.allowCompendiumWrites = true;
       /** @type {ScriptError} The refusal. */
       const error = await refusal({
          label: 'MOCK Pack One',
@@ -255,7 +239,6 @@ describe('createPackHandler', () => {
       '日本語',
       '!!!',
    ])('refuses the label %s with no name, because its slug is empty', async (label) => {
-      gates.allowCompendiumWrites = true;
       /** @type {ScriptError} The refusal. */
       const error = await refusal({
          label,
@@ -266,7 +249,6 @@ describe('createPackHandler', () => {
    });
 
    it('creates a derived or given name of any length, warning once past 64 characters and not at 64', async () => {
-      gates.allowCompendiumWrites = true;
       /** @type {string[]} The log lines of the calls. */
       const logs = [];
       /** @type {{ log: (line: string) => void }} A context that records log lines. */
@@ -309,7 +291,6 @@ describe('createPackHandler', () => {
    });
 
    it('refuses a collision with world.<name>, on a real run and on a dry run', async () => {
-      gates.allowCompendiumWrites = true;
       game.packs.set('world.mock-pack-one', {});
       /** @type {ScriptError} The refusal of the real run. */
       const real = await refusal({
@@ -330,7 +311,6 @@ describe('createPackHandler', () => {
    });
 
    it('refuses a name that equals a world pack name when case is ignored, on a real run and on a dry run', async () => {
-      gates.allowCompendiumWrites = true;
       game.packs.set('world.foo', {});
       /** @type {ScriptError} The refusal of the real run. */
       const real = await refusal({
@@ -353,7 +333,6 @@ describe('createPackHandler', () => {
    });
 
    it('does not treat a system pack of the same bare name as a collision', async () => {
-      gates.allowCompendiumWrites = true;
       game.packs.set('mysystem.mock-pack-one', {});
       /** @type {Record<string, unknown>} The ack. */
       const result = await createPackHandler(
@@ -368,7 +347,6 @@ describe('createPackHandler', () => {
    });
 
    it('every refusal calls createCompendium zero times', async () => {
-      gates.allowCompendiumWrites = true;
       game.packs.set('world.taken', {});
       /** @type {Record<string, unknown>[]} One argument set per refusal. */
       const cases = [
@@ -405,18 +383,10 @@ describe('createPackHandler', () => {
          const error = await refusal(args);
          expect(error.code).toBe('ARGS_INVALID');
       }
-      gates.allowCompendiumWrites = false;
-      /** @type {ScriptError} The gate refusal. */
-      const denied = await refusal({
-         label: 'MOCK',
-         type: 'Actor',
-      });
-      expect(denied.code).toBe(GATE_DENIED);
       expect(createCompendium).not.toHaveBeenCalled();
    });
 
    it('keeps the ack within 256 bytes for a 128-character label of 4-byte characters, real and dry', async () => {
-      gates.allowCompendiumWrites = true;
       /** @type {string} A label of 128 four-byte characters. */
       const label = '😀'.repeat(128);
       /** @type {Record<string, unknown>} The real ack. */
@@ -448,7 +418,6 @@ describe('createPackHandler', () => {
    });
 
    it('keeps every refusal message within 256 bytes and bounds the echoed caller text', async () => {
-      gates.allowCompendiumWrites = true;
       /** @type {ScriptError} The refusal of a 5,000-character type. */
       const typeError = await refusal({
          label: 'MOCK',

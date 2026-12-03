@@ -28,6 +28,8 @@
  *
  * The call is guarded as a whole before it writes: `guardWrite` judges the data as given and then the replacement
  * that would be written (the schema defaults included), validated by step 1, and a dry run stops before step 4. A
+ * replace is a change for the write permissions, and a delete as well when the replacement removes embedded
+ * documents; `replaceDocument` asks the GM for what is set to ask (`approveWrite`) before it writes. A
  * `User` cannot be replaced: the import would reset its role, permissions and password to defaults; use
  * `update_documents`.
  *
@@ -46,6 +48,7 @@ import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { FLAG_SCOPE } from '$shared/writeKeys.js';
 import { isPlainObject, walkEmbedded } from '~/bridge/scripts/writeFields.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
+import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import {
    failuresOf,
    refuseUnsafeData,
@@ -61,6 +64,9 @@ import {
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {boolean} [readback] - Add the canonical export of the replaced document as `exported`.
  * @property {string} [actAs] - The id of a user whose permission to update is checked in advance (advisory).
+ * @property {string} [reason] - Why the agent replaces, shown to the GM when the replace needs approval.
+ * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * replace that needs the GM's approval is refused without it.
  */
 
 /**
@@ -90,6 +96,8 @@ import {
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {string} [actAs] - The id of a user whose permission to update is checked in advance (advisory).
  * @property {boolean} [restore] - Restore mode: write the backed-up `sort`, `folder` and `ownership` back.
+ * @property {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives what needs the GM's approval;
+ * required for a call that is not a preview, a restore's dry run included.
  */
 
 // The top-level fields restore mode writes back from the data: the ones a plain replace keeps live.
@@ -219,22 +227,21 @@ async function replacementOf(documentClass, target, data) {
  * Judge a replace with the write guard: the data as given, or the replacement that would be written.
  * @param {object} target - The live document.
  * @param {Record<string, unknown>} values - The data or the replacement.
- * @param {boolean} dryRun - Whether the replace is only previewed, which needs no `allowReplace` gate.
- * @param {boolean} [drops] - Whether the replacement removes embedded documents, which also needs `allowDelete`.
+ * @param {boolean} dryRun - Whether the replace is only previewed, which the write permissions never judge.
+ * @param {import('~/bridge/approvals/needs.js').NeedList | undefined} needs - Receives what needs the GM's approval.
+ * @param {boolean} [drops] - Whether the replacement removes embedded documents, which is a delete as well.
  * @returns {void}
  * @throws {ScriptError} `GATE_DENIED`.
  */
-function guardReplace(target, values, dryRun, drops = false) {
+function guardReplace(target, values, dryRun, needs, drops = false) {
    /** @type {string} The class of the document. */
    const documentName = target.documentName;
    guardWrite({
       documentName,
-      operations: drops
-         ? [
-            'replace',
-            'delete',
-         ]
-         : ['replace'],
+      action: 'change',
+      subjects: [target],
+      drops,
+      needs,
       dryRun,
       values: [values],
       ...(documentName === 'Setting'
@@ -245,7 +252,6 @@ function guardReplace(target, values, dryRun, drops = false) {
             ],
          }
          : {}),
-      inPack: Boolean(target.pack),
    });
 }
 
@@ -340,7 +346,7 @@ function restoreKeptFields(replacement, given, documentClass) {
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `VALIDATION_FAILED` or
  * `ACT_AS_DENIED`.
  */
-export async function prepareReplace({ uuid, data, dryRun = false, actAs, restore = false }) {
+export async function prepareReplace({ uuid, data, dryRun = false, actAs, restore = false, needs }) {
    if (!isPlainObject(data)) {
       throw new ScriptError('ARGS_INVALID', 'data must be a JSON object.');
    }
@@ -366,7 +372,12 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
    stripWiretapFlags(given);
    /** @type {Function} The configured document class of the target. */
    const documentClass = CONFIG[documentName].documentClass;
-   guardReplace(target, restore ? withoutUnchangedOwnership(given, target.toObject(), documentClass) : given, dryRun);
+   guardReplace(
+      target,
+      restore ? withoutUnchangedOwnership(given, target.toObject(), documentClass) : given,
+      dryRun,
+      needs,
+   );
    /** @type {{ id: string, name?: string } | null} The advisory user, if any. */
    const actAsUser = resolveActAs(actAs);
    /** @type {Record<string, unknown>} The data an update writes. */
@@ -375,7 +386,7 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
    const live = target.toObject();
    /** @type {number} How many embedded documents the replacement removes. */
    const dropped = droppedEmbedded(live, replacement, documentClass);
-   guardReplace(target, replacement, dryRun, dropped > 0);
+   guardReplace(target, replacement, dryRun, needs, dropped > 0);
    carryWiretapFlags(replacement, live, documentClass);
    if (restore) {
       restoreKeptFields(replacement, given, documentClass);
@@ -399,10 +410,14 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
  * Write a prepared replace: `update(data, { diff: false, recursive: false })` with the document hooks.
  * @param {ReplacePlan} plan - A plan from `prepareReplace`.
  * @param {boolean} [readback] - Add the canonical export of the replaced document as `exported`.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * cancelled call writes nothing.
  * @returns {Promise<ReplacedRow>} The acknowledgement: the uuid and the top-level fields written.
- * @throws {ScriptError} `WRITE_NOT_APPLIED` when a hook cancelled the update.
+ * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled, `WRITE_NOT_APPLIED` when a hook cancelled
+ * the update.
  */
-export async function runReplace(plan, readback = false) {
+export async function runReplace(plan, readback = false, approval = undefined) {
+   approval?.stopIfCancelled();
    /** @type {object | undefined} The updated document, or undefined when a hook cancelled the update. */
    const updated = await plan.target.update(foundry.utils.deepClone(plan.replacement), {
       diff: false,
@@ -434,17 +449,23 @@ export async function runReplace(plan, readback = false) {
  * Replace a document with the data given. See the file header for the exact semantics.
  * @param {ReplaceParams} params - What to replace.
  * @returns {Promise<ReplacedRow>} The acknowledgement: the uuid and the top-level fields written.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `VALIDATION_FAILED`,
- * `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `APPROVAL_DENIED`,
+ * `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
-export async function replaceDocument({ uuid, data, dryRun = false, readback = false, actAs }) {
+export async function replaceDocument({ uuid, data, dryRun = false, readback = false, actAs, reason, approval }) {
+   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   const checkedReason = checkReason(reason);
    /** @type {ReplacePlan} The checked replace. */
-   const plan = await prepareReplace({
+   const plan = await approveWrite(approval, {
+      dryRun,
+      reason: checkedReason,
+   }, (needs) => prepareReplace({
       uuid,
       data,
       dryRun,
       actAs,
-   });
+      needs,
+   }));
    if (plan.dryRun) {
       return {
          uuid: plan.target.uuid,
@@ -453,5 +474,5 @@ export async function replaceDocument({ uuid, data, dryRun = false, readback = f
          ...(plan.dropped > 0 ? { dropped: plan.dropped } : {}),
       };
    }
-   return runReplace(plan, readback);
+   return runReplace(plan, readback, approval);
 }

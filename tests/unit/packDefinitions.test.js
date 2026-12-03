@@ -70,8 +70,8 @@ describe('pack tool definitions', () => {
       }
    });
 
-   it('names the gate and, for delete_pack, the irreversibility in the description', () => {
-      expect(createPackDefinition.description).toContain('allowCompendiumWrites');
+   it('names no gate for create_pack and, for delete_pack, the gate and the irreversibility', () => {
+      expect(createPackDefinition.description).not.toMatch(/allow[A-Z]/);
       expect(deletePackDefinition.description).toContain('allowPackDeletion');
       expect(deletePackDefinition.description).toMatch(/irreversible/i);
    });

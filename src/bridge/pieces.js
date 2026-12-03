@@ -20,7 +20,8 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @typedef {object} PieceReceiver
  * @property {(waitMs: number) => Promise<ReceivedPiece>} next - Resolves with the held piece, or the next to arrive;
  * rejects `SCRIPT_TIMEOUT` when none arrives within `waitMs`.
- * @property {() => void} close - Removes the receiver and refuses a held, unacked piece.
+ * @property {() => void} close - Removes the receiver, refuses a held, unacked piece and ends a pending `next` wait,
+ * which then never settles.
  */
 
 /**
@@ -38,6 +39,11 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @typedef {object} OpInvocation
  * @property {string} requestId - The invocation's id, which ties its pieces to it.
  * @property {PieceChannel} pieces - The piece channel of the socket the invocation arrived on.
+ * @property {string} [connection] - The agent connection key the sidecar sent (22 base64url characters); absent when
+ * it sent none or a malformed one.
+ * @property {AbortSignal} signal - Aborts when the sidecar cancels the request or the socket disconnects.
+ * @property {import('~/bridge/replyHold.js').ReplyHold} hold - Keeps the sidecar waiting for the reply while the GM is
+ * asked.
  */
 
 /**
@@ -272,6 +278,10 @@ export function createPieceChannel(socket) {
                });
             },
             close: () => {
+               // A wait still pending (the restore stopped on a cancel) ends here and never settles, so its timer
+               // cannot reject later with no one awaiting it.
+               clearTimeout(state.timer);
+               state.waiter = null;
                if (receivers.get(requestId) === state) {
                   receivers.delete(requestId);
                }

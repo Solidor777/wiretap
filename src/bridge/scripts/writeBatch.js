@@ -22,6 +22,7 @@ import { cleanForLog } from '$shared/logText.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { createId } from '~/bridge/scripts/writeArgs.js';
+import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { confirmAfterFailure, incomplete, isComplete, settle } from '~/bridge/scripts/writeBatchSettle.js';
 import {
    deletionRows,
@@ -39,6 +40,9 @@ import {
  * @property {string[]} [deletes] - The uuids to delete.
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {string} [actAs] - The id of a user whose permission is checked in advance (advisory).
+ * @property {string} [reason] - Why the agent writes, shown to the GM when the batch needs approval.
+ * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * batch that needs the GM's approval is refused without it.
  */
 
 /**
@@ -241,7 +245,17 @@ function acknowledge(operations, states, deleted) {
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `VALIDATION_FAILED`, `DELETE_REFUSED`,
  * `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
-export async function batchDocuments({ creates = [], updates = [], deletes = [], dryRun = false, actAs }) {
+export async function batchDocuments({
+   creates = [],
+   updates = [],
+   deletes = [],
+   dryRun = false,
+   actAs,
+   reason,
+   approval,
+}) {
+   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   const checkedReason = checkReason(reason);
    if (!Array.isArray(creates) || !Array.isArray(updates) || !Array.isArray(deletes)) {
       throw new ScriptError('ARGS_INVALID', 'creates, updates and deletes must be lists.');
    }
@@ -250,29 +264,41 @@ export async function batchDocuments({ creates = [], updates = [], deletes = [],
    }
    /** @type {{ id: string, name?: string } | null} The advisory user, if any. */
    const actAsUser = resolveActAs(actAs);
-   /** @type {import('~/bridge/scripts/writes.js').CreatePlan[]} The checked plan of each create entry. */
-   const createPlans = [];
-   for (const [index, entry] of creates.entries()) {
-      createPlans.push(
-         await prepareCreate({
-            ...entry,
-            actAsUser,
-            prefix: `creates[${index}]`,
-         }),
-      );
-   }
-   /** @type {import('~/bridge/scripts/writes.js').UpdatePlan[]} The checked plan of each updated document. */
-   const updatePlans =
-      updates.length === 0
-         ? []
-         : await prepareUpdates(updates, {
-            actAsUser,
-            prefix: 'updates',
-            dryRun,
-         });
-   /** @type {object[]} The documents to delete. */
-   const deleted = deletes.length === 0 ? [] : await prepareDeletes(deletes, actAsUser, dryRun);
-   checkConflicts(updatePlans, deleted);
+   // The whole planning block is one approval unit, so a batch asks once for every area and action it needs.
+   const { createPlans, updatePlans, deleted } = await approveWrite(approval, {
+      dryRun,
+      reason: checkedReason,
+   }, async (needs) => {
+      /** @type {import('~/bridge/scripts/writes.js').CreatePlan[]} The checked plan of each create entry. */
+      const planned = [];
+      for (const [index, entry] of creates.entries()) {
+         planned.push(
+            await prepareCreate({
+               ...entry,
+               actAsUser,
+               prefix: `creates[${index}]`,
+            }),
+         );
+      }
+      /** @type {import('~/bridge/scripts/writes.js').UpdatePlan[]} The checked plan of each updated document. */
+      const updated =
+         updates.length === 0
+            ? []
+            : await prepareUpdates(updates, {
+               actAsUser,
+               prefix: 'updates',
+               dryRun,
+               needs,
+            });
+      /** @type {object[]} The documents to delete. */
+      const removed = deletes.length === 0 ? [] : await prepareDeletes(deletes, actAsUser, dryRun, needs);
+      checkConflicts(updated, removed);
+      return {
+         createPlans: planned,
+         updatePlans: updated,
+         deleted: removed,
+      };
+   });
    /** @type {BatchOperation[]} The operations to send. */
    const operations = buildOperations(createPlans, updatePlans, deleted);
    if (dryRun) {
@@ -287,6 +313,7 @@ export async function batchDocuments({ creates = [], updates = [], deletes = [],
          deleted: deletionRows(deleted),
       };
    }
+   approval?.stopIfCancelled();
    /** @type {object[][]} The documents Foundry reported per answered request. */
    const results = await foundry.documents.modifyBatch(operations.map((entry) => entry.operation));
    /** @type {ReturnType<typeof settle>} What became of each operation. */

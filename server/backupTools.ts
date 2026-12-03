@@ -32,6 +32,7 @@ import { getBudget } from '../shared/budgets.js';
 import { defaultBridgeSettings, type BridgeSettings } from '../shared/bridgeSettings.js';
 import { closedGateState, gateDenial, type GateState } from '../shared/gates.js';
 import { ENDPOINT_GONE, GATE_DENIED, OP_BACKUP_EXPORT, OP_BACKUP_RESTORE } from '../shared/protocol.js';
+import { REASON_MAX_CHARS } from '../shared/writePermissions.js';
 import { utf8Bytes } from '../shared/utf8.js';
 import {
    namePartialFile,
@@ -52,6 +53,7 @@ import type { IncomingPiece, OutgoingPiece, PieceSink } from './foundryBridge.ts
 import { describeCause } from './logText.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import type { ToolRegistration } from './mcp.ts';
+import { requestSignal } from './resultBudget.ts';
 import { truncateUtf8 } from './utf8.ts';
 
 /** The slice of the Foundry bridge the backup tools use. */
@@ -60,6 +62,7 @@ export interface BackupBridge {
    snapshot(options?: InvokeOptions): EndpointSnapshot | undefined;
    expectPieces(socketId: string, requestId: string, sink: PieceSink): () => void;
    sendPiece(socketId: string, piece: OutgoingPiece, timeoutMs: number): Promise<void>;
+   heldUntil(socketId: string, requestId: string): number | undefined;
 }
 
 /** The dependencies of the backup tools. */
@@ -107,6 +110,7 @@ interface RestoreArgs {
    uuids?: string[];
    dryRun?: boolean;
    timeoutMs?: number;
+   reason?: string;
 }
 
 /** The arguments of `delete_backup`. */
@@ -466,10 +470,13 @@ function checkRestoreResult(value: unknown): Record<string, unknown> {
 /**
  * Create the backup tools. One busy lock is shared by every session the returned function builds tools for.
  * @param {BackupToolsDeps} deps - The bridge, the store, the logger and the clock.
- * @returns {(endpoint: EndpointKind | undefined) => ToolRegistration[]} Builds the four registrations for a session
- *          that routes to `endpoint` (undefined for no restriction).
+ * @returns {(endpoint: EndpointKind | undefined, connection: string) => ToolRegistration[]} Builds the four
+ *          registrations for a session that routes to `endpoint` (undefined for no restriction) and holds the
+ *          connection key `connection`, which `restore_backup` sends with its call.
  */
-export function createBackupTools(deps: BackupToolsDeps): (endpoint: EndpointKind | undefined) => ToolRegistration[] {
+export function createBackupTools(
+   deps: BackupToolsDeps,
+): (endpoint: EndpointKind | undefined, connection: string) => ToolRegistration[] {
    // The Foundry bridge and the backup file store.
    const { bridge, store }: BackupToolsDeps = deps;
    // The sidecar log.
@@ -764,31 +771,69 @@ export function createBackupTools(deps: BackupToolsDeps): (endpoint: EndpointKin
    }
 
    /**
-    * Send a backup file's document bytes to a GM client in pieces, then the end marker. A failure is logged and stops
-    * the pump; the invoke's outcome decides the call. Never rejects.
+    * Find the clock time the next piece ack may be awaited until: the reply deadline, or the later one the client's
+    * `bridge:replyWait` gave the call.
+    * @param {string} socketId - The endpoint's socket id.
+    * @param {string} requestId - The invocation's requestId.
+    * @param {number} deadline - The reply deadline.
+    * @returns {number} The later of the two clock times.
+    */
+   function ackDeadline(socketId: string, requestId: string, deadline: number): number {
+      return Math.max(deadline, bridge.heldUntil(socketId, requestId) ?? 0);
+   }
+
+   /**
+    * Send a backup file's document bytes to a GM client in pieces, then the end marker. Each ack is awaited until the
+    * reply deadline or the later deadline the client's `bridge:replyWait` gave the call. A failure is logged and stops
+    * the pump; the invoke's outcome decides the call. Once the MCP request is cancelled no further piece and no end
+    * marker is sent, so the client applies no more lines. Never rejects.
     * @param {BackupFileReader} reader - The open file.
     * @param {string} socketId - The endpoint's socket id.
     * @param {string} requestId - The invocation's requestId.
-    * @param {number} deadline - The clock time after which no ack is awaited.
+    * @param {number} deadline - The clock time after which no ack is awaited, unless the client held the reply later.
+    * @param {AbortSignal} [signal] - The MCP request's abort signal.
     * @returns {Promise<void>} Resolves once the pump ends.
     */
-   async function pump(reader: BackupFileReader, socketId: string, requestId: string, deadline: number): Promise<void> {
+   async function pump(
+      reader: BackupFileReader,
+      socketId: string,
+      requestId: string,
+      deadline: number,
+      signal?: AbortSignal,
+   ): Promise<void> {
       // The next piece's seq.
       let seq: number = 0;
       // Data bytes sent.
       let bytes: number = 0;
+      /**
+       * Find whether the MCP request is cancelled, logging the stop when it is.
+       * @returns {boolean} True when the pump must send nothing more.
+       */
+      const cancelled = (): boolean => {
+         if (signal?.aborted !== true) {
+            return false;
+         }
+         log(`Wiretap sidecar | restore pump of ${reader.file} stopped at piece ${seq}: the MCP request was cancelled`);
+         return true;
+      };
       try {
          // The next piece, or null at the end of the file.
          let data: Buffer | null = reader.readPiece(BACKUP_PIECE_MAX_BYTES);
          while (data !== null) {
+            if (cancelled()) {
+               return;
+            }
             await bridge.sendPiece(socketId, {
                requestId,
                seq,
                data,
-            }, deadline - now());
+            }, ackDeadline(socketId, requestId, deadline) - now());
             seq += 1;
             bytes += data.length;
             data = reader.readPiece(BACKUP_PIECE_MAX_BYTES);
+         }
+         if (cancelled()) {
+            return;
          }
          await bridge.sendPiece(socketId, {
             requestId,
@@ -796,7 +841,7 @@ export function createBackupTools(deps: BackupToolsDeps): (endpoint: EndpointKin
             end: true,
             pieces: seq,
             bytes,
-         }, deadline - now());
+         }, ackDeadline(socketId, requestId, deadline) - now());
       } catch (error) {
          // The failure's code when it is a BridgeError, which `describeCause` leaves out.
          const code: string = error instanceof BridgeError ? `${error.code} ` : '';
@@ -809,7 +854,8 @@ export function createBackupTools(deps: BackupToolsDeps): (endpoint: EndpointKin
    /**
     * Run `restore_backup`.
     * @param {RestoreArgs} args - The validated arguments.
-    * @param {InvokeOptions} routing - The session's routing options.
+    * @param {InvokeOptions} routing - The session's routing options, with its connection key and the request's abort
+    *        signal.
     * @returns {Promise<CallToolResult>} The result.
     */
    async function restoreBackup(args: RestoreArgs, routing: InvokeOptions): Promise<CallToolResult> {
@@ -847,13 +893,14 @@ export function createBackupTools(deps: BackupToolsDeps): (endpoint: EndpointKin
                   header: reader.header,
                   ...(args.uuids === undefined ? {} : { uuids: args.uuids }),
                   ...(args.dryRun === true ? { dryRun: true } : {}),
+                  ...(args.reason === undefined ? {} : { reason: args.reason }),
                   timeoutMs,
                };
             },
             onSent: (): void => {
                // `prepare` set both before the send.
                const sent: { socketId: string; requestId: string } = target as { socketId: string; requestId: string };
-               pumping = pump(reader as BackupFileReader, sent.socketId, sent.requestId, deadline);
+               pumping = pump(reader as BackupFileReader, sent.socketId, sent.requestId, deadline, routing.signal);
             },
          });
       } catch (error) {
@@ -941,7 +988,7 @@ export function createBackupTools(deps: BackupToolsDeps): (endpoint: EndpointKin
       });
    }
 
-   return (endpoint: EndpointKind | undefined): ToolRegistration[] => {
+   return (endpoint: EndpointKind | undefined, connection: string): ToolRegistration[] => {
       // The session's routing options.
       const routing: InvokeOptions = endpoint === undefined ? {} : { endpoint };
       // An argument has a `.describe` only where its name and type do not say what it is and what it accepts: each
@@ -1002,8 +1049,13 @@ export function createBackupTools(deps: BackupToolsDeps): (endpoint: EndpointKin
                uuids: uuidsArg.describe('Only these documents.'),
                dryRun: z.boolean().optional().describe('Plan only; write nothing.'),
                timeoutMs: timeoutArg,
+               reason: z.string().max(REASON_MAX_CHARS).optional().describe('Why; shown in the approval window.'),
             },
-            handler: (args: RestoreArgs) => restoreBackup(args, routing),
+            handler: (args: RestoreArgs, extra?: unknown) => restoreBackup(args, {
+               ...routing,
+               connection,
+               signal: requestSignal(extra),
+            }),
             budgetBytes: getBudget('RESTORE_RESULT_MAX_BYTES').value,
          },
          {
