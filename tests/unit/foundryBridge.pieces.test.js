@@ -32,21 +32,19 @@ function makeSocket(id, respond = () => ({ ok: true })) {
          on: (event, fn) => {
             handlers[event] = fn;
          },
-         timeout: () => ({
-            emit: (event, payload, ack) => {
-               emitted.push({
-                  event,
-                  payload,
-               });
-               /** @type {unknown} The answer, or undefined to hold the ack. */
-               const answer = respond(event, payload);
-               if (answer === undefined) {
-                  held.push(ack);
-               } else {
-                  ack(null, answer);
-               }
-            },
-         }),
+         emit: (event, payload, ack) => {
+            emitted.push({
+               event,
+               payload,
+            });
+            /** @type {unknown} The answer, or undefined to hold the ack. */
+            const answer = respond(event, payload);
+            if (answer === undefined) {
+               held.push(ack);
+            } else {
+               ack(answer);
+            }
+         },
       },
       fire: (event, ...args) => handlers[event]?.(...args),
       emitted,

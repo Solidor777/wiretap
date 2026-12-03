@@ -93,7 +93,7 @@ export function scrollbackChars(value) {
 
 // Bridge protocol version carried by every identify; the sidecar refuses any other value (no translation of older
 // payloads).
-export const PROTOCOL_VERSION = 5;
+export const PROTOCOL_VERSION = 6;
 
 // Client → server, once per (re)connect, with an ack callback: register this socket as a live Foundry-GM bridge
 // endpoint. The sidecar acks after registration (or refusal).
@@ -114,6 +114,27 @@ export const BRIDGE_REGISTRY = 'bridge:registry';
 
 // Server → client, with an ack callback: run a Foundry operation and return its result.
 export const BRIDGE_INVOKE = 'bridge:invoke';
+
+// Client → server, with an ack callback: asks the sidecar to keep waiting for the reply and the piece acks of the call
+// with this `requestId`, because the call waits for a person (a write approval window). The payload is a
+// `BridgeReplyWait`; the ack is `{ ok: true }` or `{ ok: false, error }`. Sent at once and every
+// `REPLY_HOLD_RENEW_MS` while the wait lasts, and once more with the call's remaining time when it ends.
+export const BRIDGE_REPLY_WAIT = 'bridge:replyWait';
+
+// Server → client, no ack: the MCP request behind the call with this `requestId` was cancelled, so the client should
+// stop it. The payload is a `BridgeCancel`.
+export const BRIDGE_CANCEL = 'bridge:cancel';
+
+// How long, in milliseconds, a client asks the sidecar to wait for one call while it waits for a person.
+export const REPLY_HOLD_MS = 30000;
+
+// How often, in milliseconds, a client renews its `BRIDGE_REPLY_WAIT` request while the wait lasts; shorter than
+// `REPLY_HOLD_MS` so a renewal always arrives before the hold it extends runs out.
+export const REPLY_HOLD_RENEW_MS = 10000;
+
+// The shape of a connection key: 16 random bytes in base64url, 22 characters. The sidecar makes one per MCP session and
+// sends it with every call of that session.
+export const CONNECTION_KEY_PATTERN = /^[A-Za-z0-9_-]{22}$/;
 
 // Server → client, with an ack callback: liveness probe. The client acks `{ ok: true }` at once and does nothing
 // else.
@@ -282,6 +303,21 @@ export const AGENT_SCRIPT_INVALID = 'AGENT_SCRIPT_INVALID';
  * @property {string} op - The operation name (one of the OP_* constants).
  * @property {object} params - Operation parameters.
  * @property {string} requestId - A sidecar-generated UUID identifying this invocation in sidecar logs.
+ * @property {string} [connection] - An opaque key of the MCP session that made the call; the agent cannot see or
+ * choose it. Matches `CONNECTION_KEY_PATTERN`.
+ */
+
+/**
+ * The payload of BRIDGE_REPLY_WAIT.
+ * @typedef {object} BridgeReplyWait
+ * @property {string} requestId - The `requestId` of the call that waits for a person.
+ * @property {number} waitMs - How long, from now, the sidecar should keep waiting, a positive integer.
+ */
+
+/**
+ * The payload of BRIDGE_CANCEL.
+ * @typedef {object} BridgeCancel
+ * @property {string} requestId - The `requestId` of the call to stop.
  */
 
 /**

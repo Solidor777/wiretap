@@ -455,9 +455,9 @@ describe('validateIdentify', () => {
       expect(result.error.message).toMatch(/reload/i);
    });
 
-   it('speaks protocol 5 and refuses the previous version 4', () => {
-      expect(PROTOCOL_VERSION).toBe(5);
-      expect(validateIdentify(identify({ protocolVersion: 4 })).error.code).toBe(PROTOCOL_MISMATCH);
+   it('speaks protocol 6 and refuses the previous version 5', () => {
+      expect(PROTOCOL_VERSION).toBe(6);
+      expect(validateIdentify(identify({ protocolVersion: 5 })).error.code).toBe(PROTOCOL_MISMATCH);
    });
 
    it('refuses a wrong protocolVersion', () => {
@@ -2509,5 +2509,123 @@ describe('router dom option', () => {
          'a2',
          'a1',
       ]);
+   });
+});
+
+describe('router connection key and cancel', () => {
+   /**
+    * Build a router over one human endpoint whose transport records every send, holds the ack until the test answers
+    * it, and records every cancel.
+    * @returns {{ router: ReturnType<typeof createRouter>, sent: object[], cancels: object[], answer: Function }} The
+    * router, its sends, its cancels and a function that answers the held send.
+    */
+   function setup() {
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      /** @type {object[]} The payload of each send. */
+      const sent = [];
+      /** @type {object[]} The `{ socketId, requestId }` of each cancel. */
+      const cancels = [];
+      /**
+       * Answers the latest held send with the ack it is given.
+       * @type {Function}
+       */
+      let answer = () => undefined;
+      const router = createRouter(registry, {
+         send: (_socketId, payload) => {
+            sent.push(payload);
+            return new Promise((resolve) => {
+               answer = resolve;
+            });
+         },
+         cancel: (socketId, requestId) => {
+            cancels.push({
+               socketId,
+               requestId,
+            });
+         },
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-7',
+      });
+      return {
+         router,
+         sent,
+         cancels,
+         answer: (ack) => answer(ack),
+      };
+   }
+
+   it('sends the connection key with the invoke, and none when the call has none', async () => {
+      const { router, sent, answer } = setup();
+      const withKey = router.invoke('op', {}, { connection: 'abcdefghijklmnopqrstuv' });
+      answer({ ok: true, result: 1 });
+      await withKey;
+      const without = router.invoke('op', {});
+      answer({ ok: true, result: 2 });
+      await without;
+      expect(sent[0].connection).toBe('abcdefghijklmnopqrstuv');
+      expect('connection' in sent[1]).toBe(false);
+   });
+
+   it('sends the connection key of a registry tool call', async () => {
+      const listed = sanitizeRegistry(
+         registryPayload([script('echo', { inputSchema: { type: 'object' } })]),
+         () => undefined,
+      ).tools[0];
+      const registry = createEndpointRegistry();
+      add(registry, 'h', 'human');
+      registry.setTools('h', [listed]);
+      /** @type {object[]} The payload of each send. */
+      const sent = [];
+      const router = createRouter(registry, {
+         send: async (_socketId, payload) => {
+            sent.push(payload);
+            return {
+               ok: true,
+               result: 'ran',
+            };
+         },
+         cancel: () => undefined,
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-8',
+      });
+      await router.invokeTool('echo', {}, {
+         listed,
+         connection: 'abcdefghijklmnopqrstuv',
+      });
+      expect(sent[0].connection).toBe('abcdefghijklmnopqrstuv');
+   });
+
+   it('emits bridge:cancel once when the MCP request is cancelled before the ack', async () => {
+      const { router, cancels, answer } = setup();
+      const controller = new AbortController();
+      const pending = router.invoke('op', {}, { signal: controller.signal }).catch((error) => error);
+      controller.abort();
+      controller.abort();
+      expect(cancels).toEqual([{ socketId: 'h', requestId: 'req-7' }]);
+      answer({ ok: true, result: 'late' });
+      await pending;
+      controller.abort();
+      expect(cancels).toHaveLength(1);
+   });
+
+   it('emits bridge:cancel at the send when the signal is already aborted', async () => {
+      const { router, cancels, answer } = setup();
+      const pending = router.invoke('op', {}, { signal: AbortSignal.abort() });
+      answer({ ok: true, result: 'x' });
+      await pending;
+      expect(cancels).toEqual([{ socketId: 'h', requestId: 'req-7' }]);
+   });
+
+   it('emits no cancel when the call settles before the signal aborts', async () => {
+      const { router, cancels, answer } = setup();
+      const controller = new AbortController();
+      const pending = router.invoke('op', {}, { signal: controller.signal });
+      answer({ ok: true, result: 'done' });
+      await pending;
+      controller.abort();
+      expect(cancels).toEqual([]);
    });
 });

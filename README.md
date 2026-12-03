@@ -600,7 +600,7 @@ starts with `agent__` (a module whose id is `agent`) is refused: that prefix is 
 | `inputSchema` | yes | A JSON Schema object of the supported subset (below) |
 | `handler` | yes | `(args, ctx) => result`, sync or async; `args` are the validated arguments |
 | `mutates` | yes | `true` or `false`: whether a call can change the world; listed as `readOnlyHint`, never defaulted |
-| `requires` | yes | `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge routing](#bridge-routing-and-identify-protocol-v5)) |
+| `requires` | yes | `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge routing](#bridge-routing-and-identify-protocol-v6)) |
 | `result` | no | `{ budgetBytes }`: the most bytes returned inline; default `{ budgetBytes: 2000 }`, at most 16,000 applied |
 | `gate` | no | A risk gate every call also needs, for example `allowDelete`; any gate of [Settings and risk gates](#settings-and-risk-gates) except `allowedPluginModules` |
 | `handleArgs` | no | Names of text arguments (or lists of texts) that may be given as `handle:<id>` of a stored result; more than 4 draws a warning |
@@ -892,7 +892,7 @@ origins, plus `http://localhost:30001` and `http://127.0.0.1:30001`, the Vite de
 
 The list is not configurable yet; a Foundry served from another port or host needs the constant edited.
 
-## Bridge routing and identify (protocol v5)
+## Bridge routing and identify (protocol v6)
 
 Foundry GM clients register with the sidecar as **endpoints** over Socket.IO. Each endpoint has a `kind`: `human` (a
 person's tab) or `agent` (an agent-runner browser).
@@ -929,7 +929,7 @@ checks before retrying.
 
 ```js
 socket.emit('bridge:identify', {
-   protocolVersion: 5,
+   protocolVersion: 6,
    userId,
    userName,
    isGM: true,
@@ -982,20 +982,23 @@ a sidecar check ran. No write path may write a `Setting` whose key is in the `wi
 to its key first; pass a namespaced setting as `{ namespace, key }`). The module's own client sends no snapshot, so every
 gate reads closed.
 
-**Wiretap client.** The module's Foundry client sends this identify (protocol 5, `dom: true`) on every (re)connect, with
+**Wiretap client.** The module's Foundry client sends this identify (protocol 6, `dom: true`) on every (re)connect, with
 `kind` taken from the client-scope setting `wiretap.endpointKind` (`human` by default; an agent runner sets `agent`). The
 client counts as identified only after an `{ ok: true }` ack: `game.modules.get('wiretap').api.bridge.identified` is
 `true` from that ack until a disconnect or a refusal, so a runner waits on it before invoking tools. A refused ack is
 logged to the browser console with the sidecar's message; for `PROTOCOL_MISMATCH` reload Foundry. The client has no
 fallback to an older protocol.
 
-**Invocation and errors.** The sidecar emits `bridge:invoke` `{ op, params, requestId }` (`requestId` is a UUID per call
-and appears in sidecar log lines). The client acks `{ ok: true, result }` or `{ ok: false, error: { code?, message,
+**Invocation and errors.** The sidecar emits `bridge:invoke` `{ op, params, requestId, connection? }` (`requestId` is a
+UUID per call and appears in sidecar log lines; `connection` is the random 22-character key of the MCP session that
+made the call, present on registry tool, saved-script and `restore_backup` calls, so the client can tell which agent
+connection a request belongs to). The client acks `{ ok: true, result }` or `{ ok: false, error: { code?, message,
 failures? } }`. Failures reach the caller as `{ code, message, failures?, failureCount? }` with codes `NO_ENDPOINT`,
 `ENDPOINT_UNAVAILABLE` (endpoints connected, all unresponsive; refused without sending), `ENDPOINT_TIMEOUT` (no ack
 within the call's reply wait: 10 s, or `timeoutMs` + 2 s for a tool that declares `timeoutMs` when the call sets it;
 the message names that wait and says the operation may still have applied; it is reported after up to the wait plus
-the sidecar's health ping of at most 1 s), `ENDPOINT_GONE` (the endpoint disconnected, or could not be written to,
+the sidecar's health ping of at most 1 s; the sidecar's own timer holds the wait, so a client can extend it with
+`bridge:replyWait`, below), `ENDPOINT_GONE` (the endpoint disconnected, or could not be written to,
 before it acked; reported at once, not after the wait), `OP_FAILED` (the default when the client gives no code), `PROTOCOL_MISMATCH`,
 `NOT_GM`. All of them except `OP_FAILED` are reserved, as are `TOOL_GONE` and the backup codes
 only the sidecar produces (`BACKUP_NOT_FOUND`, `BACKUP_INVALID`, `BACKUP_BUSY`, `BACKUP_FOLDER_INVALID`,
@@ -1003,6 +1006,14 @@ only the sidecar produces (`BACKUP_NOT_FOUND`, `BACKUP_INVALID`, `BACKUP_BUSY`, 
 Messages are at most 512 bytes (256 for `NO_ENDPOINT`), truncated with `…`; `failures` is
 capped at 10 entries with `failureCount` holding the true total. MCP error results are at most 512 bytes in total:
 `<code>: <message>`, then as many `path: message` failure lines as fit, then ` (+N more)` for the failures not shown.
+
+**Holding a reply and cancelling.** A client that must wait for a person (an approval window) keeps the call alive with
+`bridge:replyWait` `{ requestId, waitMs }` (ack callback; `waitMs` a positive integer): the sidecar moves the
+reply timer of every call of that endpoint under that `requestId` to now plus `min(waitMs, max(the call's wait, 30 s))`
+and acks `{ ok: true }`. The client renews it about every 10 s while it waits. A socket that is not a registered GM
+endpoint gets `NOT_GM`; a malformed payload or a `requestId` that nothing waits under gets `OP_FAILED`. When the agent cancels its MCP
+request, the sidecar emits `bridge:cancel` `{ requestId }` once (no ack) so the client can close the window.
+
 A registered script's ack result is shown as text (a string as is, anything else as JSON) behind the result enforcer with
 the script's own `result.budgetBytes`; an ack with no result is shown as `null`.
 

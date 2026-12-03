@@ -28,6 +28,7 @@ function makeSocket(id) {
          on: (event, fn) => {
             handlers[event] = fn;
          },
+         emit: () => undefined,
          timeout: () => ({ emit: () => undefined }),
       },
       fire: (event, ...args) => handlers[event]?.(...args),

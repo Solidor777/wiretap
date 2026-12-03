@@ -29,12 +29,10 @@ function makeSocket(id) {
          on: (event, fn) => {
             handlers[event] = fn;
          },
-         timeout: () => ({
-            emit: (event, payload, ack) => {
-               emitted.push({ event, payload });
-               ack(null, { ok: true, result: { from: id } });
-            },
-         }),
+         emit: (event, payload, ack) => {
+            emitted.push({ event, payload });
+            ack({ ok: true, result: { from: id } });
+         },
       },
       fire: (event, ...args) => handlers[event]?.(...args),
       emitted,
