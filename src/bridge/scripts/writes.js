@@ -92,6 +92,8 @@ const FAILURE_TEXT_MAX_BYTES = 160;
  * `data` when `data` was built from it (a copy's `{ fromUuids }`), so a source edited between two calls is no conflict.
  * @property {import('~/bridge/scripts/sizeNotes.js').SizeNotes} [sizeNotes] - The call's best-practice size notes;
  * the `idempotencyKey` lookup adds the size of the collection it reads.
+ * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state;
+ * creating never asks, but a cancelled call creates nothing.
  */
 
 /**
@@ -597,10 +599,13 @@ export async function prepareCreate({
  * The created documents are then matched to the data by id.
  * @param {CreatePlan} plan - A plan from `prepareCreate` with no replay.
  * @param {boolean} [readback] - Add the canonical export of each created document as `exported`.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * cancelled call writes nothing.
  * @returns {Promise<CreatedRow[]>} One row per document, row i for data i, whatever order Foundry answers in.
- * @throws {ScriptError} `WRITE_NOT_APPLIED` when Foundry created fewer documents than asked.
+ * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled, `WRITE_NOT_APPLIED` when Foundry created
+ * fewer documents than asked.
  */
-export async function runCreate(plan, readback = false) {
+export async function runCreate(plan, readback = false, approval = undefined) {
    /** @type {Function} The configured document class. */
    const documentClass = CONFIG[plan.documentName].documentClass;
    /** @type {Record<string, unknown>[]} The data to send, each with the id its document is created with. */
@@ -608,6 +613,7 @@ export async function runCreate(plan, readback = false) {
       ...item,
       _id: createId(item, plan.keepId),
    }));
+   approval?.stopIfCancelled();
    /** @type {{ id: string, uuid: string }[]} The documents that were created, in the order Foundry answered. */
    const created = plan.target.parent
       ? await plan.target.parent.createEmbeddedDocuments(plan.documentName, payload, { keepId: true })
@@ -681,6 +687,7 @@ async function createChecked({
    actAs,
    requestData,
    sizeNotes,
+   approval,
 }) {
    /** @type {CreatePlan} The checked plan. */
    const plan = await prepareCreate({
@@ -714,7 +721,7 @@ async function createChecked({
    if (dryRun) {
       return plan.built.map((document) => rowOf(document, true));
    }
-   return runCreate(plan, readback);
+   return runCreate(plan, readback, approval);
 }
 
 /**
@@ -951,12 +958,16 @@ function validateUpdate(plan, index, failures, prefix = '') {
 /**
  * Apply one plan through the Foundry document APIs and report which paths Foundry applied.
  * @param {UpdatePlan} plan - The resolved update plan of one document.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval | undefined} approval - The call's approval state;
+ * a cancelled call writes nothing more.
  * @returns {Promise<string[]>} The applied paths, in the order of the patches.
+ * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled before one of the writes.
  */
-async function applyUpdate(plan) {
+async function applyUpdate(plan, approval) {
    /** @type {Set<string>} The paths Foundry applied. */
    const applied = new Set();
    if (plan.paths.length > 0) {
+      approval?.stopIfCancelled();
       /** @type {object | undefined} The updated document, or undefined when nothing was applied. */
       const updated = await plan.document.update(plan.changes);
       if (updated !== undefined) {
@@ -966,6 +977,7 @@ async function applyUpdate(plan) {
       }
    }
    for (const group of plan.embedded) {
+      approval?.stopIfCancelled();
       /** @type {object[]} The updated embedded documents. */
       const updated = await plan.document.updateEmbeddedDocuments(
          group.documentName,
@@ -1080,17 +1092,20 @@ function notAppliedMessage(error, index, total, applied) {
  * @param {object} [options] - How to run.
  * @param {boolean} [options.dryRun] - Report the paths that would be written and write nothing.
  * @param {boolean} [options.readback] - Add the canonical export of each updated document as `exported`.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [options.approval] - The call's approval state; a
+ * cancelled call writes nothing more.
  * @returns {Promise<UpdatedRow[]>} One row per update, in the order given.
- * @throws {ScriptError} `WRITE_NOT_APPLIED` when a later update fails after earlier ones were applied.
+ * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled before the first write, `WRITE_NOT_APPLIED`
+ * when a later update fails, or the call is cancelled, after earlier ones were applied.
  */
-export async function runUpdates(plans, { dryRun = false, readback = false } = {}) {
+export async function runUpdates(plans, { dryRun = false, readback = false, approval } = {}) {
    /** @type {UpdatedRow[]} The acknowledgements. */
    const rows = [];
    for (const [index, plan] of plans.entries()) {
       /** @type {string[]} The paths written, or that would be written. */
       let changed;
       try {
-         changed = dryRun ? plan.patches.map((patch) => patch.path) : await applyUpdate(plan);
+         changed = dryRun ? plan.patches.map((patch) => patch.path) : await applyUpdate(plan, approval);
       } catch (error) {
          if (rows.length === 0) {
             throw error;
@@ -1141,6 +1156,7 @@ export async function updateDocuments({ updates, dryRun = false, readback = fals
    return runUpdates(plans, {
       dryRun,
       readback,
+      approval,
    });
 }
 
@@ -1393,10 +1409,13 @@ export function groupDeletions(documents) {
  * Delete prepared documents through the Foundry document APIs: world and pack documents by their class, embedded
  * documents by their parent.
  * @param {object[]} documents - The documents from `prepareDeletes`.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
+ * cancelled call deletes nothing more.
  * @returns {Promise<CreatedRow[]>} The rows of the deleted documents.
- * @throws {ScriptError} `WRITE_NOT_APPLIED` when Foundry deleted fewer documents than asked.
+ * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled before one of the deleting calls,
+ * `WRITE_NOT_APPLIED` when Foundry deleted fewer documents than asked.
  */
-export async function runDeletes(documents) {
+export async function runDeletes(documents, approval = undefined) {
    /** @type {CreatedRow[]} The rows, read before the documents are gone. */
    const rows = deletionRows(documents);
    /** @type {ReturnType<typeof groupDeletions>} The deleting calls. */
@@ -1406,6 +1425,7 @@ export async function runDeletes(documents) {
    /** @type {number} How many documents Foundry deleted. */
    let deleted = 0;
    for (const group of groups) {
+      approval?.stopIfCancelled();
       /** @type {object[]} The documents Foundry deleted in this call. */
       const result = group.parent
          ? await group.parent.deleteEmbeddedDocuments(group.documentName, group.ids)
@@ -1444,5 +1464,5 @@ export async function deleteDocuments({ uuids, dryRun = false, actAs, reason, ap
    if (dryRun) {
       return previewDeletion(documents);
    }
-   return runDeletes(documents);
+   return runDeletes(documents, approval);
 }

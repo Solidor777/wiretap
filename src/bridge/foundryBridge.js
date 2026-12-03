@@ -272,7 +272,7 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
                         ? request.connection
                         : undefined,
                   signal: controller.signal,
-                  hold: createReplyHold(socket, request.requestId),
+                  hold: createReplyHold(socket, request.requestId, { onRefused: () => controller.abort() }),
                });
                replyInvoke(
                   ack,

@@ -87,6 +87,33 @@ describe('createReplyHold', () => {
       expect(warn).toHaveBeenCalledWith('Wiretap | reply hold refused (OP_FAILED)');
    });
 
+   it('reports a refusal once through onRefused', () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const onRefused = vi.fn();
+      const socket = makeSocket({
+         ok: false,
+         error: {
+            code: 'OP_FAILED',
+            message: 'No call of this endpoint waits under that requestId.',
+         },
+      });
+      const hold = createReplyHold(socket, 'r1', { onRefused });
+      hold.begin();
+      expect(onRefused).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(20000);
+      hold.end(1000);
+      expect(onRefused).toHaveBeenCalledTimes(1);
+   });
+
+   it('does not report an accepted request', () => {
+      const onRefused = vi.fn();
+      const hold = createReplyHold(makeSocket(), 'r1', { onRefused });
+      hold.begin();
+      vi.advanceTimersByTime(20000);
+      hold.end(1000);
+      expect(onRefused).not.toHaveBeenCalled();
+   });
+
    it('stays quiet when the sidecar accepts the request', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       const hold = createReplyHold(makeSocket(), 'r1');

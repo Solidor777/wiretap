@@ -259,7 +259,7 @@ async function applyLine(line, state) {
          needs,
       }));
       if (!state.dryRun) {
-         await runReplace(plan);
+         await runReplace(plan, false, state.approval);
       }
       return rowOf(line.uuid, 'replaced', reason);
    }
@@ -274,7 +274,7 @@ async function applyLine(line, state) {
       keepId: true,
    });
    if (!state.dryRun) {
-      await runCreate(plan);
+      await runCreate(plan, false, state.approval);
    } else if (line.documentName === 'Folder' && typeof data._id === 'string') {
       state.plannedFolders.add(data._id);
    }
@@ -316,6 +316,7 @@ function createRestoreApproval(invocation, wait) {
    const denials = new Map();
    return {
       uncovered: approval.uncovered,
+      stopIfCancelled: approval.stopIfCancelled,
       async ask(needs, reason) {
          /** @type {string[]} The distinct keys of the needs. */
          const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))];
@@ -353,6 +354,21 @@ function timeoutError(state) {
 }
 
 /**
+ * Build the error a cancelled restore throws, naming the documents already written. A cancelled call is a failed call
+ * to the agent, so the restore writes no line after the cancel, whatever the permission of the line's area.
+ * @param {RestoreState} state - The restore state.
+ * @returns {ScriptError} `APPROVAL_DENIED` with the count of written documents (0 on a dry run).
+ */
+function cancelledError(state) {
+   /** @type {number} The documents written so far. */
+   const applied = state.dryRun ? 0 : state.rows.created.length + state.rows.replaced.length;
+   return new ScriptError(
+      APPROVAL_DENIED,
+      `The call was cancelled after ${applied} documents; the restore is partly applied.`,
+   );
+}
+
+/**
  * Restore the documents of a backup. See the file header.
  * @param {RestoreParams} params - The header, the uuids to restore, `dryRun` and the time limit.
  * @param {import('~/bridge/pieces.js').OpInvocation} invocation - The op invocation, whose piece channel delivers the
@@ -360,7 +376,8 @@ function timeoutError(state) {
  * while the GM is asked.
  * @returns {Promise<RestoreResult>} The counts and the rows.
  * @throws {ScriptError} `ARGS_INVALID` for a backup of another world, `BACKUP_INCOMPLETE` when the stream does not
- * match its end marker, `SCRIPT_TIMEOUT` at the time limit (the restore is then partly applied).
+ * match its end marker, `SCRIPT_TIMEOUT` at the time limit and `APPROVAL_DENIED` at a cancel (the restore is then
+ * partly applied).
  */
 export async function restoreBackup(params, invocation) {
    // Registered before any await, so a piece the sidecar sends right after the invoke has a receiver.
@@ -444,6 +461,9 @@ export async function restoreBackup(params, invocation) {
          pieceCount += 1;
          byteCount += piece.data.byteLength;
          for (const bytes of reader.push(piece.data)) {
+            if (invocation.signal.aborted) {
+               throw cancelledError(state);
+            }
             if (Date.now() > state.deadline) {
                throw timeoutError(state);
             }

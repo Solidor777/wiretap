@@ -313,6 +313,7 @@ export async function batchDocuments({
          deleted: deletionRows(deleted),
       };
    }
+   approval?.stopIfCancelled();
    /** @type {object[][]} The documents Foundry reported per answered request. */
    const results = await foundry.documents.modifyBatch(operations.map((entry) => entry.operation));
    /** @type {ReturnType<typeof settle>} What became of each operation. */
