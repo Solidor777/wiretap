@@ -8,7 +8,12 @@ import { startGateSidecar, stopSidecar } from './sidecar.js';
 import { recordGateSettings, restoreGateSettings } from './gates.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
 import { e2eLog } from './log.js';
-import { FIXTURE_TOOL_NAME, enableFixturePlugin, restoreFixturePlugin } from './pluginFixture.js';
+import {
+   FIXTURE_IMAGE_TOOL_NAME,
+   FIXTURE_TOOL_NAME,
+   enableFixturePlugin,
+   restoreFixturePlugin,
+} from './pluginFixture.js';
 import { FIXTURE_MODULE_ID, fixtureInstallDir } from './pluginFixtureInstall.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
@@ -124,6 +129,29 @@ test.describe('wiretap plugin tools', () => {
       assertSettled(settled);
    });
 
+   test('returns the fixture plugin image to the agent as an image item', async ({ page }) => {
+      expect(await page.evaluate((id) => game.modules.get(id).api.state.pixelOutcome, FIXTURE_MODULE_ID)).toEqual({
+         ok: true,
+         name: FIXTURE_IMAGE_TOOL_NAME,
+      });
+      await page.evaluate((id) => game.settings.set('wiretap', 'allowedPluginModules', id), FIXTURE_MODULE_ID);
+      await expect.poll(toolNames, { timeout: POLL_MS }).toContain(FIXTURE_IMAGE_TOOL_NAME);
+
+      /** @type {string} The 1x1 PNG, as plain base64, that the fixture's image tool returns. */
+      const pixelPng = await page.evaluate((id) => game.modules.get(id).api.pixelPng, FIXTURE_MODULE_ID);
+      /** @type {{ isError?: boolean, content: object[] }} The image tool's call result. */
+      const result = await client.callTool({
+         name: FIXTURE_IMAGE_TOOL_NAME,
+         arguments: {},
+      });
+      expect(result.isError === true, JSON.stringify(result.content)).toBe(false);
+      expect(result.content[1]).toEqual({
+         type: 'image',
+         mimeType: 'image/png',
+         data: pixelPng,
+      });
+   });
+
    test(
       'the fixture registers through the hook at ready, is listed only while allowed, runs ctx.core, and is gone ' +
          'after it is disabled',
@@ -137,6 +165,10 @@ test.describe('wiretap plugin tools', () => {
             outcome: {
                ok: true,
                name: FIXTURE_TOOL_NAME,
+            },
+            pixelOutcome: {
+               ok: true,
+               name: FIXTURE_IMAGE_TOOL_NAME,
             },
          });
          expect(await shippedListing()).not.toContain(FIXTURE_TOOL_NAME);
