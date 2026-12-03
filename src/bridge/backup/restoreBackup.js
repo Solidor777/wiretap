@@ -24,6 +24,7 @@ import { truncateUtf8 } from '$shared/utf8.js';
 import { APPROVAL_DENIED } from '$shared/writePermissions.js';
 import { approvalService } from '~/bridge/approvals/approvalQueue.js';
 import { approveWrite, checkReason, createCallApproval } from '~/bridge/approvals/callApproval.js';
+import { needKey } from '~/bridge/approvals/needs.js';
 import { createLineReader } from '~/bridge/backup/lineReader.js';
 import { carrySecrets } from '~/bridge/backup/secretCarry.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -295,8 +296,9 @@ function failedRow(uuid, error) {
 }
 
 /**
- * Make the approval state of one restore: the call's own approval, which remembers the first deny, so a restore the GM
- * refused does not open a window for each of its remaining lines.
+ * Make the approval state of one restore: the call's own approval, which remembers each deny per area and action, so a
+ * need the GM refused does not open a window again for the remaining lines, while a need the GM was never asked about
+ * still asks.
  * @param {import('~/bridge/pieces.js').OpInvocation} invocation - The op invocation.
  * @param {import('~/bridge/approvals/callApproval.js').CallWait} wait - Pauses the restore's time limit while the GM
  * is asked.
@@ -310,19 +312,25 @@ function createRestoreApproval(invocation, wait) {
       wait,
       service: approvalService,
    });
-   /** @type {ScriptError | null} The first deny of this restore. */
-   let denial = null;
+   /** @type {Map<string, ScriptError>} The first deny of each need key (area and action) of this restore. */
+   const denials = new Map();
    return {
       uncovered: approval.uncovered,
       async ask(needs, reason) {
-         if (denial !== null) {
-            throw denial;
+         /** @type {string[]} The distinct keys of the needs. */
+         const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))];
+         /** @type {string | undefined} The first key the GM already refused in this restore. */
+         const denied = keys.find((key) => denials.has(key));
+         if (denied !== undefined) {
+            throw denials.get(denied);
          }
          try {
             await approval.ask(needs, reason);
          } catch (error) {
             if (error instanceof ScriptError && error.code === APPROVAL_DENIED) {
-               denial = error;
+               for (const key of keys) {
+                  denials.set(key, error);
+               }
             }
             throw error;
          }

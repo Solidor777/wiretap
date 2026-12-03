@@ -6,6 +6,14 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
 import { installWriteWorld } from './mockWriteWorld.js';
 import { settingsGetter } from './writePermissionsFixture.js';
 
+/**
+ * The approval service every restore reaches through the module singleton; a test fills it with a fake.
+ * @type {{ service: { request?: Function, grants?: object } }}
+ */
+const shared = vi.hoisted(() => ({ service: {} }));
+
+vi.mock('~/bridge/approvals/approvalQueue.js', () => ({ approvalService: shared.service }));
+
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
 
@@ -504,6 +512,57 @@ describe('restoreBackup: applying lines', () => {
       expect(result.rows[0][2]).toContain(GATE_DENIED);
       expect(result.rows[0][2]).toContain('worldChanges');
       expect(Buffer.byteLength(result.rows[0][2])).toBeLessThanOrEqual(160);
+   });
+
+   it('remembers a denial per area and action, so a denied world change does not refuse a map row', async () => {
+      gates.worldChanges = 'ask';
+      gates.mapChanges = 'ask';
+      /** @type {import('vitest').Mock} The fake request: denies world changes, approves everything else. */
+      const request = vi.fn(async (asked) => ({ answer: asked.keys.includes('world.change') ? 'deny' : 'once' }));
+      shared.service.request = request;
+      shared.service.grants = {
+         covers: () => false,
+         coversAll: () => false,
+         grant: () => undefined,
+      };
+      addActor('MOCKACTOR0000001');
+      addActor('MOCKACTOR0000002');
+      world.add('Scene', {
+         _id: 'MOCKSCENE000001',
+         name: 'MOCK_live_scene',
+      });
+      const result = await restoreLines([
+         actorLine('MOCKACTOR0000001'),
+         {
+            uuid: 'Scene.MOCKSCENE000001',
+            documentName: 'Scene',
+            data: {
+               _id: 'MOCKSCENE000001',
+               name: 'MOCK_restored_scene',
+            },
+         },
+         actorLine('MOCKACTOR0000002'),
+      ]);
+      expect(request.mock.calls.map(([asked]) => asked.keys)).toEqual([
+         ['world.change'],
+         ['maps.change'],
+      ]);
+      expect(result.replaced).toBe(1);
+      expect(result.failed).toBe(2);
+      expect(result.rows.map(([uuid, state]) => [uuid, state])).toEqual([
+         [
+            'Actor.MOCKACTOR0000001',
+            'failed',
+         ],
+         [
+            'Actor.MOCKACTOR0000002',
+            'failed',
+         ],
+         [
+            'Scene.MOCKSCENE000001',
+            'replaced',
+         ],
+      ]);
    });
 
    it('fails a re-created document with GATE_DENIED while allowOwnershipWrites is closed, and applies the others',

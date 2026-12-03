@@ -244,11 +244,6 @@ method `405`.
   their true count in 512 bytes, and nothing is written. `dryRun` validates and returns the would-be result and calls no
   create, update or delete API. A write is not atomic across documents once Foundry starts it; a hook that cancels part
   of a call reports `WRITE_NOT_APPLIED`.
-  most 500 characters, shown to the GM in the approval window. `keepId` is refused when the `_id` exists. Foundry
-  validates the input without writing (`DataModelValidationError.getAllFailures()`); a failure returns
-  `VALIDATION_FAILED` with at most 10 failures and their true count in 512 bytes, and nothing is written. `dryRun`
-  validates and returns the would-be result and calls no create, update or delete API. A write is not atomic across
-  documents once Foundry starts it; a hook that cancels part of a call reports `WRITE_NOT_APPLIED`.
 - **Replacing, batching, `actAs`, idempotency and handle inputs.** An argument a tool does not declare (for example a
   misspelled `dryrun`) is refused with `ARGS_INVALID` instead of being ignored. `replace_document` takes `uuid` and
   `data` (one JSON object text, the shape of a full read) plus `dryRun`, `actAs` and `paths`. It follows Foundry's JSON
@@ -713,11 +708,11 @@ size: register the tools your users need, and keep each one small.
 can register tools under any active module's id. `allowedPluginModules` controls what the agent sees; it is not a wall
 between modules. A module listed there runs arbitrary code with GM authority, like a macro.
 
-**Images from plugin tools.** A handler can send one picture beside its result: return
+**Images from plugin tools.** A handler can send pictures beside its result: return
 `ctx.shape.images(result, [{ data, mimeType: 'image/png' }])`. Only PNG is accepted, as plain base64 (no `data:` prefix)
 of at most 1,000,000 characters per image; the result and its images together must fit 900,000 bytes, or the call fails
-with `IMAGE_LIMIT`. The sidecar passes the image to the agent as an image item beside the result text, and it logs a
-warning for more than one image in a result or a side over 1,280 pixels. The result text still goes through the usual
+with `IMAGE_LIMIT`. The sidecar passes each image to the agent as an image item beside the result text, and it logs a
+warning for more than one image in a result (best practice is one) or a side over 1,280 pixels. The result text still goes through the usual
 result budget.
 
 **Example.** `examples/spell-text-plugin/` (not shipped with Wiretap) is a complete module: it registers
@@ -1006,7 +1001,8 @@ fallback to an older protocol.
 **Invocation and errors.** The sidecar emits `bridge:invoke` `{ op, params, requestId, connection? }` (`requestId` is a
 UUID per call and appears in sidecar log lines; `connection` is the random 22-character key of the MCP session that
 made the call, present on registry tool, saved-script and `restore_backup` calls, so the client can tell which agent
-connection a request belongs to). The client acks `{ ok: true, result }` or `{ ok: false, error: { code?, message,
+connection a request belongs to). The client acks `{ ok: true, result, images? }` (`images`: PNG items `{ data, mimeType }` that the sidecar passes on
+as MCP image items beside the result text; see Errors and images) or `{ ok: false, error: { code?, message,
 failures? } }`. Failures reach the caller as `{ code, message, failures?, failureCount? }` with codes `NO_ENDPOINT`,
 `ENDPOINT_UNAVAILABLE` (endpoints connected, all unresponsive; refused without sending), `ENDPOINT_TIMEOUT` (no ack
 within the call's reply wait: 10 s, or `timeoutMs` + 2 s for a tool that declares `timeoutMs` when the call sets it;
@@ -1025,12 +1021,11 @@ capped at 10 entries with `failureCount` holding the true total. MCP error resul
 `bridge:replyWait` `{ requestId, waitMs }` (ack callback; `waitMs` a positive integer): the sidecar moves the
 reply timer of every call of that endpoint under that `requestId` to now plus `min(waitMs, max(the call's wait, 30 s))`
 and acks `{ ok: true }`. The client renews it about every 10 s while it waits. A socket that is not a registered GM
-endpoint gets `NOT_GM`; a malformed payload or a `requestId` that nothing waits under gets `OP_FAILED`. When the agent cancels its MCP
-request, the sidecar emits `bridge:cancel` `{ requestId }` once (no ack) so the client can close the window.
+endpoint gets `NOT_GM`; a malformed payload or a `requestId` that nothing waits under gets `OP_FAILED`. When the
+agent cancels its MCP request, the sidecar emits `bridge:cancel` `{ requestId }` once (no ack) so the client can close the window.
 
 A registered script's ack result is shown as text (a string as is, anything else as JSON) behind the result enforcer with
 the script's own `result.budgetBytes`; an ack with no result is shown as `null`.
-
 ## Write permissions
 
 Changing and deleting documents is not a gate. Six world-scope, GM-only settings decide each case; each holds **Always
