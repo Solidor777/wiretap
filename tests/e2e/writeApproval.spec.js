@@ -12,6 +12,12 @@ import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownReco
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
 
+/**
+ * @type {number} The longest wait for Foundry to draw a scene's canvas, in milliseconds. A draw takes 770 to 1,430 ms
+ * in the e2e client; the 1,000 ms in-page wait rule exempts waits on a canvas draw, which wait on Foundry, not Wiretap.
+ */
+const CANVAS_DRAW_MS = 5000;
+
 /** @type {string} The selector of the approval window's root element. */
 const WINDOW = '.wiretap-write-approval';
 
@@ -284,8 +290,6 @@ test.describe('wiretap write approval window', () => {
       expect(await liveName(page, other.uuid)).toBe(other.name);
    });
 
-   // Deleting placeables needs a drawn canvas, and the e2e client draws a scene slower than the wait limit, so this
-   // test denies the request; the approve path for maps is covered by the bulk scene delete test.
    test('lists a scene wall delete under Maps with the scene name, once for the whole list', async ({ page }) => {
       /** @type {string} The throwaway scene's name. */
       const sceneName = `${E2E_PREFIX}Scene ${Date.now()}`;
@@ -323,6 +327,88 @@ test.describe('wiretap write approval window', () => {
       expect(denied.isError).toBe(true);
       expect(denied.text, denied.text).toContain('APPROVAL_DENIED');
       expect(await page.evaluate((uuid) => fromUuid(uuid).then((scene) => scene.walls.size), sceneUuid)).toBe(3);
+   });
+
+   test('deletes the walls of a viewed scene after approve this request and lists them in the ack', async ({
+      page,
+   }) => {
+      /** @type {string} The throwaway scene's name. */
+      const sceneName = `${E2E_PREFIX}Wall approve ${Date.now()}`;
+      /** @type {{ isError: boolean, text: string }} The scene create call. */
+      const sceneCall = await callText(client, 'create_documents', createArguments('Scene', [{ name: sceneName }]));
+      expect(sceneCall.isError, sceneCall.text).toBe(false);
+      /** @type {string} The uuid Foundry gave the created scene. */
+      const sceneUuid = JSON.parse(sceneCall.text)[0].uuid;
+      /** @type {string} The created scene's id. */
+      const sceneId = idOf(sceneUuid);
+      await recordDocument(page, {
+         documentName: 'Scene',
+         id: sceneId,
+         uuid: sceneUuid,
+         createdBy: 'writeApproval.spec',
+      });
+      /** @type {string | null} The scene the GM page viewed before; Scene#view changes only this client's view. */
+      const viewedBefore = await page.evaluate(() => game.scenes.viewed?.id ?? null);
+      try {
+         // Deleting placeables needs the scene drawn on the canvas, so the page views it first.
+         await page.evaluate((id) => {
+            void game.scenes.get(id).view();
+         }, sceneId);
+         // Canvas-draw exemption: this waits on Foundry drawing the scene, so it may exceed the 1,000 ms limit.
+         await expect
+            .poll(() => page.evaluate((id) => canvas.ready && canvas.scene?.id === id, sceneId), {
+               timeout: CANVAS_DRAW_MS,
+            })
+            .toBe(true);
+         // A drawn canvas renders about ten frames a second in the software-rendered e2e browser, each one holding
+         // the page's main thread, so a click on the approval window takes over 1,000 ms. The window and the wall
+         // deletion do not use the render loop, so it is paused while the test runs and restarted in the finally.
+         await page.evaluate(() => canvas.app.ticker.stop());
+         /** @type {{ isError: boolean, text: string }} The wall create call. */
+         const wallCall = await callText(client, 'create_documents', createArguments(
+            'Wall',
+            [0, 1].map((row) => ({ c: [0, row * 100, 100, row * 100] })),
+            { parentUuid: sceneUuid },
+         ));
+         expect(wallCall.isError, wallCall.text).toBe(false);
+         /** @type {string[]} The two wall uuids. */
+         const wallUuids = JSON.parse(wallCall.text).map((row) => row.uuid);
+         expect(wallUuids).toHaveLength(2);
+         await setPermissions(page, ['mapDeletes'], 'ask');
+         /** @type {string} The reason shown in the window. */
+         const reason = 'E2E wall delete reason';
+
+         const pending = callText(client, 'delete_documents', {
+            uuids: wallUuids,
+            reason,
+         });
+         const text = await windowText(page);
+         expect(text).toContain(reason);
+         expect(text).toContain('Maps');
+         expect(text).toContain(sceneName);
+         expect(await rowCount(page, 'maps.delete')).toBe('2');
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((scene) => scene.walls.size), sceneUuid)).toBe(2);
+         await clickButton(page, APPROVE_ONCE);
+         const call = await pending;
+         expect(call.isError, call.text).toBe(false);
+         expect(JSON.parse(call.text).map((row) => row.uuid)).toEqual(wallUuids);
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((scene) => scene.walls.size), sceneUuid)).toBe(0);
+      } finally {
+         // With no scene viewed before, unviewing the recorded scene returns the client to its blank canvas; the
+         // afterEach teardown then deletes the recorded scene. The render loop runs again before the view changes.
+         await page.evaluate(
+            ({ before, recorded }) => {
+               canvas.app.ticker.start();
+               return before === null
+                  ? game.scenes.get(recorded).unview()
+                  : game.scenes.get(before).view();
+            },
+            {
+               before: viewedBefore,
+               recorded: sceneId,
+            },
+         );
+      }
    });
 
    test('asks once for a bulk delete of scenes and deletes them all after approve this request', async ({ page }) => {

@@ -901,9 +901,12 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
 - e2e (MEASURED, headless, run by the dispatcher): `writeTools`, `backupTools`, `gates`, `packTools`, `copyTools` and
   `macroTools` 50 passed; `writeApproval` and `pluginTools` 9 passed. `writeApproval.spec.js` covers Approve this
   request with the reason shown, Deny, a closed window, a turn grant for one MCP session and not another, a scene wall
-  delete listed under Maps once (denied, nothing deleted), a bulk scene delete approved once, and Always deny. The
-  120 s timeout and a stale target are unit-tested only; the approve path of a wall delete has no e2e test
-  (`docs/TODO.md`).
+  delete listed under Maps once (denied, nothing deleted), a wall delete on a viewed scene approved once (the canvas
+  draw waited on under the owner's canvas-draw exemption, the render loop paused while the window is answered), a
+  bulk scene delete approved once, and Always deny. The 120 s timeout and a stale target are unit-tested only.
+- e2e (MEASURED, 2026-12-03, headless, alone on the machine): `writeApproval` 8 passed in three runs in a row; full
+  `npx playwright test` 103 passed, 1 skipped (the opt-in key-field measure); `npm test` 176 files, 3649 passed,
+  3 skipped.
 - The guide skill's line cap left four facts out of `skills/wiretap/SKILL.md` (a restore dry run checks the real gates
   and permissions and writes nothing; embedded documents below the first level get default ownership on restore;
   `delete_pack` deletes for good; its dry run lists the document count). They now live in
