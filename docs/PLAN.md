@@ -385,7 +385,7 @@ GM human tab: settings UI â†’ credentials pushed once over bridge:credentials â†
 
 ### 4.3 Why a Foundry client is required (D1)
 
-- B authenticates as a user: `POST /join` (`userid`, `password`) creates a session (READ `dist/sessions.mjs`
+- B authenticates as a user: `POST /join` (`userId`, `password`) creates a session (READ `dist/sessions.mjs`
   `authenticateUser`). The socket needs the `session` cookie (READ `dist/server/sockets.mjs` `activate`).
 - Server-side work runs on B: `cleanData`, `canUserModify`, server `_preCreate`/`_onCreate`, `validate({strict})`
   (READ `dist/database/backend/server-backend.mjs` `_createDocuments`).

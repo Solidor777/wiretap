@@ -10,7 +10,7 @@ import { DEFAULT_GM } from './users.js';
 export async function login(page, user = process.env.FOUNDRY_USER || DEFAULT_GM) {
    // Navigate to the join screen and select the configured user.
    await page.goto('/join');
-   await page.selectOption('select[name="userid"]', { label: user });
+   await page.selectOption('select[name="userId"]', { label: user });
 
    // Fill the password only when one is configured (the test world has none by default).
    if (process.env.FOUNDRY_PASSWORD) {
