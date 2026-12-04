@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
 import { createCallApproval, approveWrite, checkReason, readPermission } from '~/bridge/approvals/callApproval.js';
+import { utf8Bytes } from '$shared/utf8.js';
+import { WRITE_PERMISSIONS } from '$shared/writePermissions.js';
 
 /** @type {number} The injected clock. */
 let clock;
@@ -217,5 +219,73 @@ describe('approveWrite', () => {
       const approval = createCallApproval({ connection: 'A'.repeat(22), service, wait });
       await expect(runWrite(approval, [['a']])).rejects.toThrow('boom');
       expect(wait.resume).toHaveBeenCalledTimes(1);
+   });
+});
+
+describe('createCallApproval questions', () => {
+   it("sends the call's requestId with the question", async () => {
+      const service = fakeService({ answer: 'once' });
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         requestId: 'r-7',
+         service,
+      });
+      await runWrite(approval, [['a']]);
+      expect(service.request.mock.calls[0][0].requestId).toBe('r-7');
+   });
+
+   it('words an unsupported deny with the settings to change', async () => {
+      const service = fakeService({
+         answer: 'deny',
+         cause: 'unsupported',
+      });
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      /** @type {import('$shared/writePermissions.js').WriteArea[]} Every area. */
+      const areas = [
+         'world',
+         'maps',
+         'compendiums',
+      ];
+      /** @type {unknown} The error the ask threw. */
+      let thrown;
+      try {
+         await approveWrite(approval, {
+            dryRun: false,
+            reason: undefined,
+         }, async (needs) => {
+            for (const area of areas) {
+               needs.add(need(`${area}-c`, area, 'change'));
+               needs.add(need(`${area}-d`, area, 'delete'));
+            }
+         });
+      } catch (error) {
+         thrown = error;
+      }
+      expect(thrown).toMatchObject({ code: 'APPROVAL_DENIED' });
+      for (const name of Object.keys(WRITE_PERMISSIONS)) {
+         expect(thrown.message).toContain(name);
+      }
+      expect(thrown.message).toContain('The MCP client cannot answer approval questions.');
+      expect(thrown.message).toContain('Always allow');
+      expect(thrown.message).toContain('open a GM tab');
+      expect(utf8Bytes(thrown.message)).toBeLessThanOrEqual(256);
+   });
+
+   it('names only the asked settings in an unsupported deny', async () => {
+      const service = fakeService({
+         answer: 'deny',
+         cause: 'unsupported',
+      });
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      await expect(runWrite(approval, [['a']])).rejects.toMatchObject({
+         code: 'APPROVAL_DENIED',
+         message: 'The MCP client cannot answer approval questions. Set mapDeletes to Always allow, or open a GM tab.',
+      });
    });
 });

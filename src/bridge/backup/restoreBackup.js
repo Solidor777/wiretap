@@ -22,7 +22,7 @@ import {
 import { cleanForLog, describeCause } from '$shared/logText.js';
 import { truncateUtf8 } from '$shared/utf8.js';
 import { APPROVAL_DENIED } from '$shared/writePermissions.js';
-import { approvalService } from '~/bridge/approvals/approvalQueue.js';
+import { approvalService } from '~/bridge/approvals/approvalService.js';
 import { approveWrite, checkReason, createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { needKey } from '~/bridge/approvals/needs.js';
 import { createLineReader } from '~/bridge/backup/lineReader.js';
@@ -308,6 +308,7 @@ function createRestoreApproval(invocation, wait) {
    /** @type {import('~/bridge/approvals/callApproval.js').CallApproval} The approval state of the call. */
    const approval = createCallApproval({
       connection: invocation.connection,
+      requestId: invocation.requestId,
       signal: invocation.signal,
       wait,
       service: approvalService,

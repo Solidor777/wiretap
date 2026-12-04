@@ -1,0 +1,208 @@
+import { describe, expect, it, vi } from 'vitest';
+import { BRIDGE_APPROVAL_ASK } from '$shared/protocol.js';
+import { createGrantStore } from '~/bridge/approvals/grants.js';
+import { createSidecarApprovals } from '~/bridge/approvals/sidecarApproval.js';
+
+/** @type {string} The connection key of the asking MCP session. */
+const KEY = 'K'.repeat(22);
+
+/** @type {string} The connection key of another MCP session. */
+const OTHER = 'O'.repeat(22);
+
+/** @type {object} One summary row of the writes to approve. */
+const ROW = {
+   area: 'world',
+   action: 'change',
+   count: 1,
+   types: ['Actor'],
+   names: ['MOCK_ACTOR'],
+   more: 0,
+   containers: [],
+};
+
+/**
+ * Build a fake socket that records each approval ask and the ack callback it was given.
+ * @param {boolean} [connected] - Whether the socket is connected (default true).
+ * @returns {{ connected: boolean, emit: import('vitest').Mock, asks: object[] }} The socket and the asks so far, each
+ * with its payload and ack.
+ */
+function fakeSocket(connected = true) {
+   /** @type {object[]} The asks emitted so far. */
+   const asks = [];
+   return {
+      connected,
+      asks,
+      emit: vi.fn((event, payload, ack) => {
+         asks.push({
+            event,
+            payload,
+            ack,
+         });
+      }),
+   };
+}
+
+/**
+ * Build an approval request.
+ * @param {object} [overrides] - Fields to replace.
+ * @returns {object} A request of the call `r-1` on `KEY` with one need key.
+ */
+function makeRequest(overrides = {}) {
+   return {
+      requestId: 'r-1',
+      connection: KEY,
+      keys: ['world.change'],
+      rows: [ROW],
+      reason: 'MOCK_REASON',
+      signal: new AbortController().signal,
+      ...overrides,
+   };
+}
+
+/**
+ * Build sidecar approvals over a fake socket and a fresh grant store.
+ * @param {object} [socket] - The socket `getSocket` returns (default a connected fake socket).
+ * @returns {{ approvals: object, socket: object, grants: object }} The approvals, the socket and the grants.
+ */
+function setup(socket = fakeSocket()) {
+   const grants = createGrantStore();
+   const approvals = createSidecarApprovals({
+      grants,
+      getSocket: () => socket,
+   });
+   return {
+      approvals,
+      socket,
+      grants,
+   };
+}
+
+describe('createSidecarApprovals', () => {
+   it("asks the sidecar with the call's requestId and connection", async () => {
+      const { approvals, socket } = setup();
+      const pending = approvals.request(makeRequest());
+      expect(socket.emit).toHaveBeenCalledTimes(1);
+      expect(socket.asks[0].event).toBe(BRIDGE_APPROVAL_ASK);
+      expect(socket.asks[0].payload).toStrictEqual({
+         requestId: 'r-1',
+         connection: KEY,
+         rows: [ROW],
+         reason: 'MOCK_REASON',
+      });
+      socket.asks[0].ack({ answer: 'turn' });
+      await expect(pending).resolves.toEqual({ answer: 'turn' });
+   });
+
+   it.each([
+      'unsupported',
+      'timeout',
+      'denied',
+   ])('passes a deny cause through (%s)', async (cause) => {
+      const { approvals, socket } = setup();
+      const pending = approvals.request(makeRequest());
+      socket.asks[0].ack({
+         answer: 'deny',
+         cause,
+      });
+      await expect(pending).resolves.toEqual({
+         answer: 'deny',
+         cause,
+      });
+   });
+
+   it('asks one question at a time per connection key', async () => {
+      const { approvals, socket } = setup();
+      const first = approvals.request(makeRequest());
+      const second = approvals.request(makeRequest({
+         requestId: 'r-2',
+         keys: ['maps.delete'],
+      }));
+      expect(socket.emit).toHaveBeenCalledTimes(1);
+      const other = approvals.request(makeRequest({
+         requestId: 'r-3',
+         connection: OTHER,
+      }));
+      expect(socket.emit).toHaveBeenCalledTimes(2);
+      expect(socket.asks[1].payload.connection).toBe(OTHER);
+      socket.asks[0].ack({ answer: 'once' });
+      await expect(first).resolves.toEqual({ answer: 'once' });
+      await vi.waitFor(() => expect(socket.emit).toHaveBeenCalledTimes(3));
+      expect(socket.asks[2].payload.requestId).toBe('r-2');
+      socket.asks[2].ack({ answer: 'once' });
+      socket.asks[1].ack({ answer: 'once' });
+      await expect(second).resolves.toEqual({ answer: 'once' });
+      await expect(other).resolves.toEqual({ answer: 'once' });
+   });
+
+   it('re-checks the turn grant before the next question', async () => {
+      const { approvals, socket, grants } = setup();
+      const first = approvals.request(makeRequest());
+      const second = approvals.request(makeRequest({ requestId: 'r-2' }));
+      grants.grant(KEY, ['world.change'], Date.now() + 300000);
+      socket.asks[0].ack({ answer: 'turn' });
+      await expect(first).resolves.toEqual({ answer: 'turn' });
+      await expect(second).resolves.toEqual({ answer: 'covered' });
+      expect(socket.emit).toHaveBeenCalledTimes(1);
+   });
+
+   it('denies at once with no connected socket', async () => {
+      for (const socket of [
+         fakeSocket(false),
+         undefined,
+      ]) {
+         const approvals = createSidecarApprovals({
+            grants: createGrantStore(),
+            getSocket: () => socket,
+         });
+         await expect(approvals.request(makeRequest())).resolves.toEqual({
+            answer: 'deny',
+            cause: 'cancelled',
+         });
+         if (socket !== undefined) {
+            expect(socket.emit).not.toHaveBeenCalled();
+         }
+      }
+   });
+
+   it('denies a malformed ack as cancelled', async () => {
+      for (const ack of [
+         undefined,
+         null,
+         'once',
+         { answer: 'covered' },
+         { answer: 'maybe' },
+      ]) {
+         const { approvals, socket } = setup();
+         const pending = approvals.request(makeRequest());
+         socket.asks[0].ack(ack);
+         await expect(pending).resolves.toEqual({
+            answer: 'deny',
+            cause: 'cancelled',
+         });
+      }
+   });
+
+   it('drops the queue of a key once idle', async () => {
+      const { approvals, socket } = setup();
+      const first = approvals.request(makeRequest());
+      const second = approvals.request(makeRequest({ requestId: 'r-2' }));
+      socket.asks[0].ack({ answer: 'once' });
+      await first;
+      await vi.waitFor(() => expect(socket.emit).toHaveBeenCalledTimes(2));
+      socket.asks[1].ack({ answer: 'once' });
+      await second;
+      approvals.request(makeRequest({ requestId: 'r-3' }));
+      expect(socket.emit).toHaveBeenCalledTimes(3);
+      expect(socket.asks[2].payload.requestId).toBe('r-3');
+   });
+
+   it('asks a request with no connection key in a queue of its own', async () => {
+      const { approvals, socket } = setup();
+      approvals.request(makeRequest({ connection: undefined }));
+      approvals.request(makeRequest({
+         requestId: 'r-2',
+         connection: undefined,
+      }));
+      expect(socket.emit).toHaveBeenCalledTimes(2);
+   });
+});

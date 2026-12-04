@@ -13,7 +13,7 @@ import { settingsGetter } from './writePermissionsFixture.js';
  */
 const shared = vi.hoisted(() => ({ service: {} }));
 
-vi.mock('~/bridge/approvals/approvalQueue.js', () => ({ approvalService: shared.service }));
+vi.mock('~/bridge/approvals/approvalService.js', () => ({ approvalService: shared.service }));
 
 /** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
 let world;
@@ -598,6 +598,7 @@ describe('restoreBackup: applying lines', () => {
          },
          actorLine('MOCKACTOR0000002'),
       ]);
+      expect(request.mock.calls[0][0].requestId).toBe(REQUEST_ID);
       expect(request.mock.calls.map(([asked]) => asked.keys)).toEqual([
          ['world.change'],
          ['maps.change'],
