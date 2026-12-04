@@ -6,6 +6,7 @@ import net from 'node:net';
 import { io as ioClient } from 'socket.io-client';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { createWiretapServer } from '../../server/server.ts';
 import { createHandleStore } from '../../server/handles.ts';
 import { startMcpServer } from '../../server/mcp.ts';
@@ -196,15 +197,27 @@ export function createHarness() {
       },
 
       /**
-       * Connect an SDK client.
+       * Connect an SDK client. With `onElicit` the client declares form elicitation (`{ elicitation: { form: {} } }`)
+       * and answers every `elicitation/create` request with it; without it the client declares no elicitation.
        * @param {string} [query] - Query string appended to the MCP URL.
+       * @param {object} [options] - Settings.
+       * @param {(request: import('@modelcontextprotocol/sdk/types.js').ElicitRequest, extra: object) =>
+       * import('@modelcontextprotocol/sdk/types.js').ElicitResult |
+       * Promise<import('@modelcontextprotocol/sdk/types.js').ElicitResult>} [options.onElicit] - Answers each
+       * elicitation the server sends; `extra` is the SDK's request handler context.
        * @returns {Promise<{ client: Client, transport: StreamableHTTPClientTransport }>} The client and its transport.
        */
-      async connectClient(query = '') {
-         const client = new Client({
-            name: 'test',
-            version: '0.0.0',
-         });
+      async connectClient(query = '', { onElicit } = {}) {
+         const client = new Client(
+            {
+               name: 'test',
+               version: '0.0.0',
+            },
+            typeof onElicit === 'function' ? { capabilities: { elicitation: { form: {} } } } : undefined,
+         );
+         if (typeof onElicit === 'function') {
+            client.setRequestHandler(ElicitRequestSchema, onElicit);
+         }
          clients.push(client);
          const transport = new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${mcp.port()}/mcp${query}`));
          await client.connect(transport);
