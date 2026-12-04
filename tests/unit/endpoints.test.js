@@ -2775,3 +2775,222 @@ describe('router images of an ack', () => {
       ]);
    });
 });
+
+describe('pending approvals', () => {
+   // A connection key of the shape the sidecar makes.
+   const KEY = 'abcdefghijklmnopqrstuv';
+
+   /**
+    * Build a router over one agent endpoint whose transport holds each send until the test settles it, and records
+    * every cancel.
+    * @returns {{ router: ReturnType<typeof createRouter>, cancels: object[], settle: Function, fail: Function,
+    * listed: object }} The router, its cancels, functions that answer or reject the held send, and a listed tool.
+    */
+   function setup() {
+      const listed = sanitizeRegistry(
+         registryPayload([script('echo', { inputSchema: { type: 'object' } })]),
+         () => undefined,
+      ).tools[0];
+      const registry = createEndpointRegistry();
+      add(registry, 'a', 'agent');
+      registry.setTools('a', [listed]);
+      /** @type {object[]} The `{ socketId, requestId }` of each cancel. */
+      const cancels = [];
+      /** @type {{ resolve: Function, reject: Function }} The settlers of the latest held send. */
+      let held = {
+         resolve: () => undefined,
+         reject: () => undefined,
+      };
+      const router = createRouter(registry, {
+         send: () => new Promise((resolve, reject) => {
+            held = {
+               resolve,
+               reject,
+            };
+         }),
+         cancel: (socketId, requestId) => {
+            cancels.push({
+               socketId,
+               requestId,
+            });
+         },
+         ping: async () => undefined,
+         log: () => undefined,
+         newRequestId: () => 'req-a',
+      });
+      return {
+         router,
+         cancels,
+         settle: (ack) => held.resolve(ack),
+         fail: (error) => held.reject(error),
+         listed,
+      };
+   }
+
+   /**
+    * Build a stub ask that answers `once`.
+    * @returns {Function} A mock ask that resolves to an approval of this request.
+    */
+   function stubAsk() {
+      return vi.fn(async () => ({ answer: 'once' }));
+   }
+
+   it('records the ask of a sent call until its reply settles', async () => {
+      const { router, settle } = setup();
+      const ask = stubAsk();
+      const pending = router.invoke('op', {}, {
+         ask,
+         connection: KEY,
+      });
+      const record = router.pendingApproval('a', 'req-a');
+      expect(record).toEqual({
+         connection: KEY,
+         ask,
+         signal: expect.any(AbortSignal),
+      });
+      expect(record.signal.aborted).toBe(false);
+      settle({
+         ok: true,
+         result: 1,
+      });
+      await pending;
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+      expect(record.signal.aborted).toBe(true);
+   });
+
+   it('aborts the pending question when the reply settles', async () => {
+      const { router, settle } = setup();
+      const okCall = router.invoke('op', {}, {
+         ask: stubAsk(),
+         connection: KEY,
+      });
+      const okSignal = router.pendingApproval('a', 'req-a').signal;
+      settle({
+         ok: true,
+         result: 1,
+      });
+      await okCall;
+      expect(okSignal.aborted).toBe(true);
+      const failedCall = router.invoke('op', {}, {
+         ask: stubAsk(),
+         connection: KEY,
+      }).catch((error) => error);
+      const failedSignal = router.pendingApproval('a', 'req-a').signal;
+      settle({
+         ok: false,
+         error: {
+            code: OP_FAILED,
+            message: 'failed',
+         },
+      });
+      expect((await failedCall).code).toBe(OP_FAILED);
+      expect(failedSignal.aborted).toBe(true);
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+   });
+
+   it('aborts the pending question when the MCP request is cancelled', async () => {
+      const { router, cancels, settle } = setup();
+      const controller = new AbortController();
+      const pending = router.invoke('op', {}, {
+         ask: stubAsk(),
+         connection: KEY,
+         signal: controller.signal,
+      });
+      const record = router.pendingApproval('a', 'req-a');
+      controller.abort();
+      expect(record.signal.aborted).toBe(true);
+      expect(cancels).toEqual([{ socketId: 'a', requestId: 'req-a' }]);
+      settle({
+         ok: true,
+         result: 'late',
+      });
+      await pending;
+      expect(cancels).toHaveLength(1);
+   });
+
+   it('aborts the pending question on timeout and on a gone endpoint', async () => {
+      const { router, fail } = setup();
+      const timedOut = router.invoke('op', {}, {
+         ask: stubAsk(),
+         connection: KEY,
+      }).catch((error) => error);
+      const timeoutSignal = router.pendingApproval('a', 'req-a').signal;
+      fail(new EndpointTimeoutError('operation has timed out'));
+      expect((await timedOut).code).toBe(ENDPOINT_TIMEOUT);
+      expect(timeoutSignal.aborted).toBe(true);
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+      const gone = router.invoke('op', {}, {
+         ask: stubAsk(),
+         connection: KEY,
+      }).catch((error) => error);
+      const goneSignal = router.pendingApproval('a', 'req-a').signal;
+      fail(new EndpointGoneError('socket a disconnected'));
+      expect((await gone).code).toBe(ENDPOINT_GONE);
+      expect(goneSignal.aborted).toBe(true);
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+   });
+
+   it('keeps no record for a call without ask', async () => {
+      const { router, settle } = setup();
+      const pending = router.invoke('op', {}, { connection: KEY });
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+      settle({
+         ok: true,
+         result: 1,
+      });
+      await pending;
+   });
+
+   it('keeps no record when prepare throws', async () => {
+      const { router } = setup();
+      const error = await router
+         .invoke('op', {}, {
+            ask: stubAsk(),
+            connection: KEY,
+            prepare: () => {
+               throw new Error('prepare failed');
+            },
+         })
+         .catch((cause) => cause);
+      expect(error.message).toBe('prepare failed');
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+   });
+
+   it('invokeTool passes ask on', async () => {
+      const { router, settle, listed } = setup();
+      const ask = stubAsk();
+      const pending = router.invokeTool('echo', {}, {
+         listed,
+         ask,
+         connection: KEY,
+      });
+      expect(router.pendingApproval('a', 'req-a')).toEqual({
+         connection: KEY,
+         ask,
+         signal: expect.any(AbortSignal),
+      });
+      settle({
+         ok: true,
+         result: 'ran',
+      });
+      await pending;
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+   });
+
+   it('dispose aborts and clears every pending question', async () => {
+      const { router, settle } = setup();
+      const pending = router.invoke('op', {}, {
+         ask: stubAsk(),
+         connection: KEY,
+      });
+      const record = router.pendingApproval('a', 'req-a');
+      router.dispose();
+      expect(record.signal.aborted).toBe(true);
+      expect(router.pendingApproval('a', 'req-a')).toBeUndefined();
+      settle({
+         ok: true,
+         result: 1,
+      });
+      await pending;
+   });
+});
