@@ -169,7 +169,12 @@ describe('parseAgentConfig', () => {
    });
 
    it('refuses a non-http foundryUrl', () => {
-      for (const foundryUrl of ['ftp://localhost:30000', 'not a url', 5]) {
+      for (const foundryUrl of [
+         'ftp://localhost:30000',
+         'not a url',
+         5,
+         null,
+      ]) {
          expect(problemOf({
             user: 'MOCK',
             foundryUrl,
