@@ -14,7 +14,7 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @typedef {object} ApprovalRequest
  * @property {string | undefined} connection - The connection key of the asking MCP session.
  * @property {string[]} keys - The need keys the window asks about.
- * @property {import('~/bridge/approvals/needs.js').SummaryRow[]} rows - The summary rows the window shows.
+ * @property {import('$shared/approvalAsk.js').SummaryRow[]} rows - The summary rows the window shows.
  * @property {string | undefined} reason - The agent's reason, shown as plain text.
  * @property {AbortSignal | undefined} signal - Aborts the request, which counts as a deny.
  */

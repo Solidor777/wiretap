@@ -19,6 +19,7 @@ import { closedGateState } from '../../shared/gates.js';
 import { defaultBridgeSettings } from '../../shared/bridgeSettings.js';
 import { BACKUP_SIDECAR_CODES, TRASH_FAILED } from '../../shared/backup.js';
 import {
+   BRIDGE_APPROVAL_ASK,
    ENDPOINT_GONE,
    GATE_DENIED,
    ENDPOINT_TIMEOUT,
@@ -455,9 +456,10 @@ describe('validateIdentify', () => {
       expect(result.error.message).toMatch(/reload/i);
    });
 
-   it('speaks protocol 6 and refuses the previous version 5', () => {
-      expect(PROTOCOL_VERSION).toBe(6);
-      expect(validateIdentify(identify({ protocolVersion: 5 })).error.code).toBe(PROTOCOL_MISMATCH);
+   it('speaks protocol 7 and refuses the previous version 6', () => {
+      expect(PROTOCOL_VERSION).toBe(7);
+      expect(BRIDGE_APPROVAL_ASK).toBe('bridge:approvalAsk');
+      expect(validateIdentify(identify({ protocolVersion: 6 })).error.code).toBe(PROTOCOL_MISMATCH);
    });
 
    it('refuses a wrong protocolVersion', () => {
