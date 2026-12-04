@@ -183,8 +183,8 @@ entry says which files its skill covers.
 - `wiretap:wiretap-markup`
   - Owns: the add-on module wiretap-markup (separate repository at `Data/modules/wiretap-markup`): `src/**`,
     `skills/**`, `tests/**`, `scripts/**` and its config files
-  - Scope: `map_view`, `map_draft`, `map_edit`, `map_check`, `map_commit`, the wall detector, the draft model, the
-    commit walls, its guide skill and e2e harness
+  - Scope: `map_view`, `map_edit`, `map_check`, `map_commit`, `map_auto_walls`, the auto walls button and macro, the
+    wall detector, the draft model, the commit walls, its guide skill and e2e harness
 - `wiretap:wiretap-build-test`
   - Owns: `tests/**`, build/lint configs
   - Scope: Build, vitest, Playwright e2e
