@@ -404,6 +404,40 @@ describe('createAgentRunner', () => {
       expect(runner.state()).toBe('retrying');
    });
 
+   it('backs off at the cap when identify is refused while the login is still running', async () => {
+      /** @type {Function} Resolves the scripted login. */
+      let finishLogin;
+      fake.script.push(new Promise((resolve) => {
+         finishLogin = resolve;
+      }));
+      const runner = makeRunner();
+      runner.start();
+      await settle();
+      expect(fake.sessions).toHaveLength(0);
+      watch.refuse({
+         userId: 'other',
+         code: 'NOT_GM',
+      });
+      watch.refuse({
+         userId: 'u1',
+         code: 'NOT_GM',
+      });
+      finishLogin('ok');
+      await settle();
+      expect(lines().slice(-3)).toEqual([
+         'logged in as MOCK_AGENT',
+         'Foundry refused the agent\'s identify: NOT_GM',
+         'retrying in 60 s',
+      ]);
+      expect(fake.sessions[0].close).toHaveBeenCalledTimes(1);
+      expect(runner.state()).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(BACKOFF_MAX_MS - 1);
+      expect(fake.browsers[0].login).toHaveBeenCalledTimes(1);
+      expect(lines().some((line) => line.startsWith('lost ('))).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fake.browsers[0].login).toHaveBeenCalledTimes(2);
+   });
+
    it('treats a missing identify as a loss after 30 s', async () => {
       const runner = makeRunner();
       runner.start();
