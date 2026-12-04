@@ -1,5 +1,12 @@
-import type { AgentConfig } from './agentFile.ts';
-import type { AgentBrowser, AgentLoginResult, AgentSession, BrowserLauncher, LostCause } from './agentBrowser.ts';
+import { readAgentFile, type AgentConfig, type AgentFileRead } from './agentFile.ts';
+import {
+   createPlaywrightLauncher,
+   type AgentBrowser,
+   type AgentLoginResult,
+   type AgentSession,
+   type BrowserLauncher,
+   type LostCause,
+} from './agentBrowser.ts';
 import type { createFoundryBridge, IdentifyRefusal } from './foundryBridge.ts';
 
 // The first retry delay after a failed login or a lost session, in milliseconds.
@@ -62,6 +69,16 @@ export interface AgentRunner {
    stop(): void;
    /** Report the supervision state. */
    state(): AgentRunnerState;
+}
+
+/** The options of the agent the sidecar runs; production passes none. */
+export interface AgentOptions {
+   // The directory that holds `.wiretap/agent.json` (default: the module root).
+   root?: string;
+   // Starts the agent browser (default: the `playwright-core` launcher).
+   launcher?: BrowserLauncher;
+   // Receives one log line (default: `console.log`).
+   log?: (line: string) => void;
 }
 
 /**
@@ -417,4 +434,41 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
          return current;
       },
    };
+}
+
+/**
+ * Read the agent file and start the runner it describes. A missing or invalid file is reported in one line and starts
+ * nothing; the sidecar runs on without an agent. No line holds a value of the file other than what the file check
+ * quotes, so the password never reaches the log.
+ * @param {AgentOptions & { sidecarPort: number; bridge: AgentRunnerDeps['bridge'] }} options - The agent options, the
+ *        bound Socket.IO port of this sidecar and its Foundry bridge.
+ * @returns {{ stop(): void } | undefined} The started runner, or undefined when the file is missing or invalid.
+ */
+export function startAgent(
+   options: AgentOptions & { sidecarPort: number; bridge: AgentRunnerDeps['bridge'] },
+): { stop(): void } | undefined {
+   // Receives one log line.
+   const log: (line: string) => void = options.log ?? ((line: string): void => console.log(line));
+   // The agent file as read from disk.
+   const read: AgentFileRead = readAgentFile(options.root);
+   if (read.kind === 'missing') {
+      log(`${AGENT_LOG_PREFIX}no agent file: create ${read.path} with { "user": "<Foundry user name>" } to run the `
+         + 'agent');
+      return undefined;
+   }
+   if (read.kind === 'invalid') {
+      log(`${AGENT_LOG_PREFIX}agent file ${read.path}: ${read.problem}; the agent does not start`);
+      return undefined;
+   }
+   // The runner of the agent the file describes.
+   const runner: AgentRunner = createAgentRunner({
+      config: read.config,
+      filePath: read.path,
+      sidecarUrl: `http://127.0.0.1:${options.sidecarPort}`,
+      launcher: options.launcher ?? createPlaywrightLauncher(),
+      bridge: options.bridge,
+      log,
+   });
+   runner.start();
+   return runner;
 }

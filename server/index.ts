@@ -1,5 +1,5 @@
 import { createWiretapServer } from './server.ts';
-import { resolveMode, type ServerMode } from './serverMode.ts';
+import { resolveAgent, resolveMode, type ServerMode } from './serverMode.ts';
 import { awaitStartup, shutdown } from './shutdown.ts';
 
 // The Socket.IO port the sidecar listens on; overridable via WIRETAP_PORT.
@@ -17,8 +17,14 @@ try {
    process.exit(1);
 }
 
-// The started sidecar: its ports bind asynchronously, so `ready` settles once both are bound or one fails.
-const server: { ready: Promise<void>; dispose: () => void } = createWiretapServer(port, mcpPort, mode);
+// The started sidecar: its ports bind asynchronously, so `ready` settles once both are bound or one fails. With
+// `--agent` it also reads the agent file and starts the agent browser once both ports are bound.
+const server: { ready: Promise<void>; dispose: () => void } = createWiretapServer(
+   port,
+   mcpPort,
+   mode,
+   resolveAgent(process.argv.slice(2)) ? { agent: {} } : {},
+);
 // Tears down the PTY and both servers.
 const { dispose }: { dispose: () => void } = server;
 
