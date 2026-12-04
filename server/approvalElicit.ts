@@ -1,0 +1,194 @@
+import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { ErrorCode, McpError, type ElicitResult, type RequestId } from '@modelcontextprotocol/sdk/types.js';
+import type { SummaryRow } from '../shared/approvalAsk.js';
+import type { BridgeApprovalAskAck } from '../shared/protocol.js';
+import { truncateUtf8, utf8Bytes } from '../shared/utf8.js';
+import { APPROVAL_WAIT_MS, type WriteAction, type WriteArea } from '../shared/writePermissions.js';
+
+/** One approval question: the summary rows of the writes to approve and the agent's own reason. */
+export type ApprovalQuestion = {
+   // The summary rows, one per area and action.
+   rows: SummaryRow[];
+   // The agent's reason for the writes, shown as plain text.
+   reason?: string;
+};
+
+/** Put one approval question to the person behind one MCP request; answers once and never throws. */
+export type ApprovalAsk = (question: ApprovalQuestion, signal: AbortSignal) => Promise<BridgeApprovalAskAck>;
+
+// The most UTF-8 bytes of an approval question's message.
+export const ELICITATION_MAX_BYTES: number = 2000;
+
+// The choice that approves the writes of this request only.
+export const APPROVAL_CHOICE_ONCE: string = 'Approve this request';
+
+// The choice that approves the asked areas and actions for this MCP session's turn.
+export const APPROVAL_CHOICE_TURN: string = 'Approve for this turn';
+
+// The choice that denies the writes.
+export const APPROVAL_CHOICE_DENY: string = 'Deny';
+
+// The first line of every approval question.
+const MESSAGE_HEADER: string = "Wiretap: the agent's Foundry browser asks to make these changes.";
+
+// The text between the row lines and the reason.
+const REASON_PREFIX: string = '\n\nReason: ';
+
+// The label of each write area in a row line.
+const AREA_LABELS: Record<WriteArea, string> = {
+   world: 'World',
+   maps: 'Maps',
+   compendiums: 'Compendiums',
+};
+
+// The label of each write action in a row line.
+const ACTION_LABELS: Record<WriteAction, string> = {
+   change: 'changes',
+   delete: 'deletes',
+};
+
+// The form the question asks the person to fill: one required choice among the three answers.
+export const approvalRequestedSchema = {
+   type: 'object' as const,
+   properties: {
+      choice: {
+         type: 'string' as const,
+         title: 'Your answer',
+         enum: [
+            APPROVAL_CHOICE_ONCE,
+            APPROVAL_CHOICE_TURN,
+            APPROVAL_CHOICE_DENY,
+         ],
+      },
+   },
+   required: ['choice'],
+};
+
+/**
+ * Tell whether the MCP client of a session declared that it answers form elicitations. An empty `elicitation`
+ * capability counts as form support: the SDK reads `elicitation: {}` as `{ form: {} }`.
+ * @param {Server} server - The session's low-level MCP server, initialized.
+ * @returns {boolean} Whether a form question can be put to the client.
+ */
+export function supportsFormElicitation(server: Server): boolean {
+   return server.getClientCapabilities()?.elicitation?.form !== undefined;
+}
+
+/**
+ * Word one summary row as a line of the question.
+ * @param {SummaryRow} row - The row.
+ * @returns {string} The line, `- <Area> <action>: <count> (<types>)` with the names, the count not named and the
+ * containers when there are any.
+ */
+function rowLine(row: SummaryRow): string {
+   // The line built so far.
+   let line: string = `- ${AREA_LABELS[row.area]} ${ACTION_LABELS[row.action]}: ${row.count} (${row.types.join(', ')})`;
+   if (row.names.length > 0) {
+      line += `: ${row.names.join(', ')}`;
+      if (row.more > 0) {
+         line += ` and ${row.more} more`;
+      }
+   }
+   if (row.containers.length > 0) {
+      line += ` in ${row.containers.join(', ')}`;
+   }
+   return line;
+}
+
+/**
+ * Word an approval question as plain text of at most `ELICITATION_MAX_BYTES` UTF-8 bytes. When the whole is too long
+ * only the reason is cut; when the row lines alone are too long they are cut at the bound and the reason is left out.
+ * @param {ApprovalQuestion} question - The rows and the reason.
+ * @returns {string} The message.
+ */
+export function elicitationMessage(question: ApprovalQuestion): string {
+   // The header and the row lines, which are kept whole whenever they fit.
+   const head: string = [
+      MESSAGE_HEADER,
+      ...question.rows.map(rowLine),
+   ].join('\n');
+   // The bytes left for the reason after the header, the row lines and the reason prefix.
+   const room: number = ELICITATION_MAX_BYTES - utf8Bytes(head) - utf8Bytes(REASON_PREFIX);
+   // The reason cut to the room left; empty when there is no reason or no room for it.
+   const reason: string = truncateUtf8(question.reason ?? '', room);
+   if (reason === '') {
+      return truncateUtf8(head, ELICITATION_MAX_BYTES);
+   }
+   return head + REASON_PREFIX + reason;
+}
+
+/**
+ * Map an elicitation result to an approval answer: an accepted known approve choice approves, anything else denies.
+ * @param {ElicitResult} result - The client's answer.
+ * @returns {BridgeApprovalAskAck} The ack.
+ */
+function answerOf(result: ElicitResult): BridgeApprovalAskAck {
+   if (result.action === 'accept') {
+      // The choice the person picked.
+      const choice: unknown = result.content?.choice;
+      if (choice === APPROVAL_CHOICE_ONCE) {
+         return { answer: 'once' };
+      }
+      if (choice === APPROVAL_CHOICE_TURN) {
+         return { answer: 'turn' };
+      }
+   }
+   return {
+      answer: 'deny',
+      cause: 'denied',
+   };
+}
+
+/**
+ * Build the approval ask of one pending MCP request: it puts the question to that request's client as a form
+ * elicitation related to the request, so the client shows it beside the call, and maps every outcome to an ack.
+ * @param {Server} server - The low-level MCP server of the request's session.
+ * @param {RequestId} relatedRequestId - The JSON-RPC id of the pending tool call the question belongs to.
+ * @returns {ApprovalAsk} The ask; it answers once and never throws.
+ */
+export function createApprovalAsk(server: Server, relatedRequestId: RequestId): ApprovalAsk {
+   return async (question: ApprovalQuestion, signal: AbortSignal): Promise<BridgeApprovalAskAck> => {
+      if (signal.aborted) {
+         return {
+            answer: 'deny',
+            cause: 'cancelled',
+         };
+      }
+      // A client that cannot show a form is refused at once, so a write never waits on a question nobody sees.
+      if (!supportsFormElicitation(server)) {
+         return {
+            answer: 'deny',
+            cause: 'unsupported',
+         };
+      }
+      try {
+         // The client's answer to the form.
+         const result: ElicitResult = await server.elicitInput(
+            {
+               mode: 'form',
+               message: elicitationMessage(question),
+               requestedSchema: approvalRequestedSchema,
+            },
+            {
+               relatedRequestId,
+               signal,
+               timeout: APPROVAL_WAIT_MS,
+            },
+         );
+         return answerOf(result);
+      } catch (error) {
+         // The SDK rejects with a RequestTimeout McpError when the wait runs out; an abort or a closed stream rejects
+         // with any other error.
+         if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
+            return {
+               answer: 'deny',
+               cause: 'timeout',
+            };
+         }
+         return {
+            answer: 'deny',
+            cause: 'cancelled',
+         };
+      }
+   };
+}
