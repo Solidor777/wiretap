@@ -99,8 +99,11 @@ export function parseAgentConfig(text: string): AgentConfigParse {
          problem: '"password" must be a string',
       };
    }
-   // The Foundry origin, or null when `foundryUrl` is not an http or https address.
-   const origin: string | null = foundryOrigin(record.foundryUrl ?? DEFAULT_FOUNDRY_URL);
+   // The Foundry origin, or null when `foundryUrl` is not an http or https address. Only an absent key takes the
+   // default: a present null is a wrong type and is refused like any other non-string.
+   const origin: string | null = foundryOrigin(
+      record.foundryUrl === undefined ? DEFAULT_FOUNDRY_URL : record.foundryUrl,
+   );
    if (origin === null) {
       return {
          ok: false,
