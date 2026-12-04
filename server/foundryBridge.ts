@@ -29,6 +29,7 @@ import {
    createEndpointRegistry,
    createRouter,
    validateIdentify,
+   type EndpointKind,
    type EndpointRegistry,
    type IdentifyResult,
    type InvokeOptions,
@@ -40,6 +41,17 @@ import { describeCause } from './logText.ts';
 import type { ApprovalQuestion } from './approvalElicit.ts';
 import { sanitizeRegistry, type RegistryOutcome, type RegistryTool } from './toolRegistry.ts';
 import type { RegistrySkill } from './skillRegistry.ts';
+
+// Longest identify `userId`, in characters, that an identify refusal passes on to its listeners.
+const REFUSAL_USER_ID_MAX_CHARS: number = 64;
+
+/** One refused identify, as told to the `onIdentifyRefused` listeners. */
+export interface IdentifyRefusal {
+   // The payload's `userId` when it is a string of at most 64 characters.
+   userId?: string;
+   // The refusal code acked to the client.
+   code: string;
+}
 
 // Milliseconds to wait for a Foundry client to ack a liveness ping before the endpoint counts as unresponsive: a 1 s
 // ping on loopback is far above normal event-loop latency yet keeps a timed-out caller's wait to at most the call's
@@ -254,8 +266,9 @@ export interface FoundryBridgeOptions {
  *          endpoint-set, health, tool, skill, allowed module and skill decision changes; returns its unsubscribe
  *          function), `expectPieces` (routes one socket's backup pieces of one requestId to a sink),
  *          `sendPiece` (sends one restore piece and awaits its ack), `heldUntil` (the deadline of the latest
- *          `bridge:replyWait` of a call, or undefined when none holds it), and `dispose`, which stops every endpoint
- *          health probe and reply timer.
+ *          `bridge:replyWait` of a call, or undefined when none holds it), `hasEndpoint` (whether a registered
+ *          endpoint of a kind and user id exists), `onIdentifyRefused` (listener for every refused identify; returns
+ *          its unsubscribe function), and `dispose`, which stops every endpoint health probe and reply timer.
  */
 export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    handleConnection: (socket: Socket) => void;
@@ -270,12 +283,16 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    expectPieces: (socketId: string, requestId: string, sink: PieceSink) => () => void;
    sendPiece: (socketId: string, piece: OutgoingPiece, timeoutMs: number) => Promise<void>;
    heldUntil: (socketId: string, requestId: string) => number | undefined;
+   hasEndpoint: (kind: EndpointKind, userId: string) => boolean;
+   onIdentifyRefused: (listener: (refusal: IdentifyRefusal) => void) => () => void;
    dispose: () => void;
 } {
    // The sidecar log sink.
    const log: (line: string) => void = options.log ?? ((line) => console.log(line));
    // The clock read by the refusal-log throttle.
    const now: () => number = options.now ?? Date.now;
+   // The listeners told about every refused identify.
+   const refusalListeners: Set<(refusal: IdentifyRefusal) => void> = new Set();
    // Connected sockets keyed by socket id, so the router can emit to a registered endpoint.
    const sockets: Map<string, Socket> = new Map();
    // Rejectors of the invocations awaiting an ack, keyed by socket id, so a disconnect fails them at once.
@@ -910,6 +927,29 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       forgetPushState(socketId);
    }
 
+   /**
+    * Tell every identify refusal listener about one refused identify.
+    * @param {unknown} payload - The refused identify payload.
+    * @param {string} code - The refusal code.
+    * @returns {void}
+    */
+   function tellIdentifyRefused(payload: unknown, code: string): void {
+      // The payload's `userId`, when the payload is an object.
+      const userId: unknown = typeof payload === 'object' && payload !== null
+         ? (payload as Record<string, unknown>).userId
+         : undefined;
+      // The refusal told to the listeners.
+      const refusal: IdentifyRefusal = typeof userId === 'string' && userId.length <= REFUSAL_USER_ID_MAX_CHARS
+         ? {
+              userId,
+              code,
+           }
+         : { code };
+      for (const listener of refusalListeners) {
+         listener(refusal);
+      }
+   }
+
    return {
       /**
        * Register per-socket bridge handlers: validate and register an endpoint on identify (acking the result after
@@ -919,7 +959,8 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
        * disconnect drop the endpoint, stop its health probe, tell its sinks they are gone and fail its pending
        * invocations with ENDPOINT_GONE. Also applies a registered endpoint's `bridge:registry` script list (validated
        * and bounded; any other socket is refused with NOT_GM), and answers a `bridge:approvalAsk` by asking the MCP
-       * session of the pending call it names, or with a `cancelled` deny (see `approvalAnswer`).
+       * session of the pending call it names, or with a `cancelled` deny (see `approvalAnswer`). A refused identify is
+       * logged and then told to the `onIdentifyRefused` listeners.
        * @param {Socket} socket - The connected Socket.IO socket.
        * @returns {void}
        */
@@ -935,6 +976,7 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
                // outlive an identify that no longer qualifies.
                dropEndpoint(socket.id);
                logRefusal(`Wiretap sidecar | refused identify from ${socket.id}: ${result.error.code}`);
+               tellIdentifyRefused(payload, result.error.code);
             }
             if (typeof ack === 'function') {
                ack(
@@ -1039,6 +1081,28 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       skills: router.skills,
 
       subscribe: registry.subscribe,
+
+      /**
+       * Report whether a registered endpoint of a kind and user id exists.
+       * @param {EndpointKind} kind - The endpoint kind.
+       * @param {string} userId - The Foundry user id.
+       * @returns {boolean} True when the registry holds such an endpoint.
+       */
+      hasEndpoint(kind: EndpointKind, userId: string): boolean {
+         return registry.list().some((endpoint) => endpoint.kind === kind && endpoint.userId === userId);
+      },
+
+      /**
+       * Register a listener told about every refused identify, after its refusal log line.
+       * @param {(refusal: IdentifyRefusal) => void} listener - Receives the refusal's user id and code.
+       * @returns {() => void} Removes the listener.
+       */
+      onIdentifyRefused(listener: (refusal: IdentifyRefusal) => void): () => void {
+         refusalListeners.add(listener);
+         return (): void => {
+            refusalListeners.delete(listener);
+         };
+      },
 
       /**
        * Route the backup pieces one socket sends for one requestId to a sink, until the returned function is called
