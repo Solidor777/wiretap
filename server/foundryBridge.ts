@@ -1,5 +1,6 @@
 import type { Socket } from 'socket.io';
 import {
+   BRIDGE_APPROVAL_ASK,
    BRIDGE_BACKUP_PIECE,
    BRIDGE_CANCEL,
    BRIDGE_GATE_STATE,
@@ -13,7 +14,9 @@ import {
    OP_FAILED,
    PIECE_REFUSED,
    REPLY_HOLD_MS,
+   type BridgeApprovalAskAck,
 } from '../shared/protocol.js';
+import { sanitizeApprovalAsk, type ApprovalAskOutcome } from '../shared/approvalAsk.js';
 import { getBudget } from '../shared/budgets.js';
 import { BACKUP_PIECE_MAX_BYTES } from '../shared/backup.js';
 import { defaultBridgeSettings, sanitizeBridgeSettings, type BridgeSettings } from '../shared/bridgeSettings.js';
@@ -29,10 +32,12 @@ import {
    type EndpointRegistry,
    type IdentifyResult,
    type InvokeOptions,
+   type PendingApproval,
    type Router,
 } from './endpoints.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { describeCause } from './logText.ts';
+import type { ApprovalQuestion } from './approvalElicit.ts';
 import { sanitizeRegistry, type RegistryOutcome, type RegistryTool } from './toolRegistry.ts';
 import type { RegistrySkill } from './skillRegistry.ts';
 
@@ -82,6 +87,18 @@ const PIECE_REFUSAL_LOG_WINDOW_MS: number = 60_000;
 
 // Maximum backup-piece refusal log lines inside one window, across all sockets.
 const PIECE_REFUSAL_LOG_LIMIT: number = 10;
+
+// Length in milliseconds of the window that bounds refused-approval-question log lines.
+const APPROVAL_REFUSAL_LOG_WINDOW_MS: number = 60_000;
+
+// Maximum refused-approval-question log lines inside one window, across all sockets.
+const APPROVAL_REFUSAL_LOG_LIMIT: number = 10;
+
+// The answer to every approval question the sidecar does not put to a person.
+const REFUSED_QUESTION: Readonly<BridgeApprovalAskAck> = Object.freeze({
+   answer: 'deny',
+   cause: 'cancelled',
+});
 
 // Longest piece `requestId`, in UTF-8 bytes; the router's requestIds are 36-character UUIDs.
 const PIECE_REQUEST_ID_MAX_BYTES: number = 64;
@@ -327,6 +344,15 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       limit: PIECE_REFUSAL_LOG_LIMIT,
       windowMs: PIECE_REFUSAL_LOG_WINDOW_MS,
       noun: 'backup piece refusals',
+   });
+   // Writes a refused-approval-question log line subject to the per-window limit; any connected socket can send
+   // questions without bound.
+   const logApprovalRefusal: (line: string) => void = createLogThrottle({
+      log,
+      now,
+      limit: APPROVAL_REFUSAL_LOG_LIMIT,
+      windowMs: APPROVAL_REFUSAL_LOG_WINDOW_MS,
+      noun: 'approval question refusals',
    });
    // The registry of identified GM endpoints.
    const registry: EndpointRegistry = createEndpointRegistry(Date.now, log);
@@ -805,6 +831,75 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    }
 
    /**
+    * Decide the answer to a `bridge:approvalAsk`: the question goes to the person behind the MCP request of the call
+    * only when the socket is a registered agent endpoint, the payload is well formed, the router still awaits that
+    * socket's reply under the requestId, the call carried an `ask` and its connection key equals the question's. Every
+    * other question is refused with one throttled line that names only the socket; a call that is already cancelled
+    * is refused without a line.
+    * @param {Socket} socket - The sending socket.
+    * @param {unknown} payload - The untrusted payload.
+    * @returns {Promise<BridgeApprovalAskAck>} The answer to ack.
+    */
+   async function approvalAnswer(socket: Socket, payload: unknown): Promise<BridgeApprovalAskAck> {
+      /**
+       * Log a refusal reason and give the refusal answer.
+       * @param {string} reason - The fixed reason, never payload text.
+       * @returns {BridgeApprovalAskAck} The refusal answer.
+       */
+      const refuse = (reason: string): BridgeApprovalAskAck => {
+         logApprovalRefusal(`Wiretap sidecar | refused approval question from ${socket.id}: ${reason}`);
+         return REFUSED_QUESTION;
+      };
+      // Registered endpoints are GM by construction: identify refuses a non-GM user.
+      if (registry.get(socket.id)?.kind !== 'agent') {
+         return refuse('not a registered agent endpoint');
+      }
+      // The checked question, or the reason it is refused.
+      const outcome: ApprovalAskOutcome = sanitizeApprovalAsk(payload);
+      if (!outcome.ok) {
+         return refuse('malformed question');
+      }
+      // The call the question belongs to, while its reply is awaited.
+      const pending: PendingApproval | undefined = router.pendingApproval(socket.id, outcome.ask.requestId);
+      if (pending === undefined) {
+         return refuse('no pending call with that requestId');
+      }
+      if (pending.connection === undefined || pending.connection !== outcome.ask.connection) {
+         return refuse('connection key does not match the call');
+      }
+      if (pending.signal.aborted) {
+         return REFUSED_QUESTION;
+      }
+      // The question put to the person: the cleaned rows and reason.
+      const question: ApprovalQuestion = { rows: outcome.ask.rows };
+      if (outcome.ask.reason !== undefined) {
+         question.reason = outcome.ask.reason;
+      }
+      return pending.ask(question, pending.signal);
+   }
+
+   /**
+    * Answer a `bridge:approvalAsk` through its ack callback, exactly once; a question with no callback is ignored, and
+    * a callback that throws is logged.
+    * @param {Socket} socket - The sending socket.
+    * @param {unknown} payload - The untrusted payload.
+    * @param {unknown} ack - The callback the client passed, if any.
+    * @returns {Promise<void>} Resolves once the ack was given; never rejects.
+    */
+   async function answerApprovalAsk(socket: Socket, payload: unknown, ack: unknown): Promise<void> {
+      if (typeof ack !== 'function') {
+         return;
+      }
+      // The answer to give.
+      const answer: BridgeApprovalAskAck = await approvalAnswer(socket, payload);
+      try {
+         ack(answer);
+      } catch (cause) {
+         log(`Wiretap sidecar | approval answer to ${socket.id} failed: ${describeCause(cause)}`);
+      }
+   }
+
+   /**
     * Drop a socket's endpoint and stop its health probe.
     * @param {string} socketId - The socket id.
     * @returns {void}
@@ -823,7 +918,8 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
        * logged through a throttle, and changes nothing), hand `bridge:backupPiece` pieces to their sinks, and on
        * disconnect drop the endpoint, stop its health probe, tell its sinks they are gone and fail its pending
        * invocations with ENDPOINT_GONE. Also applies a registered endpoint's `bridge:registry` script list (validated
-       * and bounded; any other socket is refused with NOT_GM).
+       * and bounded; any other socket is refused with NOT_GM), and answers a `bridge:approvalAsk` by asking the MCP
+       * session of the pending call it names, or with a `cancelled` deny (see `approvalAnswer`).
        * @param {Socket} socket - The connected Socket.IO socket.
        * @returns {void}
        */
@@ -913,6 +1009,9 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
          });
          socket.on(BRIDGE_REPLY_WAIT, (payload: unknown, ack?: unknown) => {
             holdReply(socket, payload, ack);
+         });
+         socket.on(BRIDGE_APPROVAL_ASK, (payload: unknown, ack?: unknown): Promise<void> => {
+            return answerApprovalAsk(socket, payload, ack);
          });
          socket.on('disconnect', () => {
             dropEndpoint(socket.id);

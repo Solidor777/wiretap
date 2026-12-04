@@ -21,6 +21,7 @@ import type { RegistrySkill } from './skillRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { readAckImages, type AckImage } from './resultContent.ts';
+import type { ApprovalAsk } from './approvalElicit.ts';
 
 /** The kind of a bridge endpoint: a person's browser tab or an agent-runner browser. */
 export type EndpointKind = 'human' | 'agent';
@@ -96,6 +97,20 @@ export interface InvokeOptions {
    // The MCP request's abort signal. The router tells the endpoint to cancel the call, once, when the signal is
    // aborted at the send or aborts before the reply settles.
    signal?: AbortSignal;
+   // How to ask the person behind the call's MCP request to approve writes. When set, the router keeps a pending
+   // approval for the call from the send until the reply settles (see `Router.pendingApproval`).
+   ask?: ApprovalAsk;
+}
+
+/** What the router remembers about a sent call that may put an approval question to its MCP session. */
+export interface PendingApproval {
+   // The connection key the call was sent with; a question must carry the same key.
+   connection?: string;
+   // Puts the question to the person behind the call's MCP request.
+   ask: ApprovalAsk;
+   // Aborted when the reply settles (ok, error, timeout, gone), the call is cancelled or the router is disposed, so a
+   // question still open ends with the call.
+   signal: AbortSignal;
 }
 
 /** A copy of the routing state of one endpoint. */
@@ -117,6 +132,8 @@ export interface ToolInvokeOptions {
    connection?: string;
    // The MCP request's abort signal (see `InvokeOptions.signal`).
    signal?: AbortSignal;
+   // How to ask the person behind the call's MCP request (see `InvokeOptions.ask`).
+   ask?: ApprovalAsk;
 }
 
 /** The registry of identified GM endpoints. */
@@ -187,9 +204,12 @@ export interface Router {
    // whose exact version (name and sha256) that endpoint's skill decisions do not allow. A skill with no `moduleId` is
    // never held. Empty when none is eligible. A listing aid, like `tools`.
    skills: (options?: InvokeOptions) => RegistrySkill[];
+   // Finds the pending approval of a call sent to a socket under a requestId with an `ask` option, from the send until
+   // its reply settles; undefined for any other socket, requestId or call.
+   pendingApproval: (socketId: string, requestId: string) => PendingApproval | undefined;
    // Stops probing a socket's endpoint; called when the socket disconnects.
    forget: (socketId: string) => void;
-   // Stops every probe; the router starts no new one afterwards.
+   // Stops every probe and aborts and drops every pending approval; the router starts no new probe afterwards.
    dispose: () => void;
 }
 
@@ -804,6 +824,17 @@ function endpointUnavailable(kind?: EndpointKind): BridgeError {
 }
 
 /**
+ * Build the key of a pending approval. A NUL separates the parts: neither a Socket.IO id nor a router requestId holds
+ * one, so two different pairs never share a key.
+ * @param {string} socketId - The socket the call was sent to.
+ * @param {string} requestId - The call's requestId.
+ * @returns {string} The key.
+ */
+function approvalKey(socketId: string, requestId: string): string {
+   return `${socketId}\u0000${requestId}`;
+}
+
+/**
  * Create the router over a registry. It picks the endpoint (default: `ROUTE_ORDER`; an `endpoint` option restricts
  * the choice to that kind with no fallback), sends the invocation through the injected transport and converts the
  * outcome into a result or a BridgeError. An ack timeout makes the router ping that endpoint: an acked ping leaves it
@@ -827,6 +858,9 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
    const probing: Set<string> = new Set();
    // Set by `dispose`; no probe starts afterwards.
    let disposed: boolean = false;
+   // The pending approvals of the sent calls that carry an `ask`, keyed by `approvalKey`, each with the controller
+   // that aborts its signal.
+   const approvals: Map<string, { pending: PendingApproval; controller: AbortController }> = new Map();
 
    /**
     * Ping an endpoint.
@@ -1045,17 +1079,34 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
       let ack: unknown;
       // Whether the endpoint was already told to cancel this invocation.
       let cancelled: boolean = false;
+      // Aborts the signal of this call's pending approval; undefined for a call without `ask`.
+      let approvalController: AbortController | undefined;
+      // The key of this call's pending approval.
+      const pendingKey: string = approvalKey(endpoint.socketId, requestId);
       /**
-       * Tell the endpoint to cancel the invocation, once.
+       * Tell the endpoint to cancel the invocation, once, and end any approval question it has open.
        * @returns {void}
        */
       const cancelOnce = (): void => {
+         approvalController?.abort();
          if (!cancelled) {
             cancelled = true;
             deps.cancel(endpoint.socketId, requestId);
          }
       };
       try {
+         if (options.ask !== undefined) {
+            // Made here, inside the try whose finally drops it, so no failure before the send can leave it behind.
+            approvalController = new AbortController();
+            approvals.set(pendingKey, {
+               pending: {
+                  connection: options.connection,
+                  ask: options.ask,
+                  signal: approvalController.signal,
+               },
+               controller: approvalController,
+            });
+         }
          // The pending reply, awaited only after `onSent` ran.
          const replied: Promise<unknown> = deps.send(
             endpoint.socketId,
@@ -1091,6 +1142,11 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
          throw new BridgeError(ENDPOINT_GONE, 'The Foundry endpoint disconnected before it answered.');
       } finally {
          options.signal?.removeEventListener('abort', cancelOnce);
+         if (approvalController !== undefined) {
+            // The reply settled: a question still open for this call can no longer change its outcome.
+            approvals.delete(pendingKey);
+            approvalController.abort();
+         }
       }
       if ((ack as { ok?: unknown } | undefined)?.ok === true) {
          // The images beside the result, or the refusal of a malformed field.
@@ -1270,6 +1326,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
                endpoint: options.endpoint,
                connection: options.connection,
                signal: options.signal,
+               ask: options.ask,
             },
             toolReplyWaitMs(options.listed, args),
             options.listed,
@@ -1291,7 +1348,18 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
       },
 
       /**
-       * Stop every probe; no probe starts afterwards.
+       * Find the pending approval of a call sent to a socket.
+       * @param {string} socketId - The socket the call was sent to.
+       * @param {string} requestId - The call's requestId.
+       * @returns {PendingApproval | undefined} The pending approval, or undefined when that socket has no call under
+       *          that requestId that carries an `ask` and still awaits its reply.
+       */
+      pendingApproval(socketId: string, requestId: string): PendingApproval | undefined {
+         return approvals.get(approvalKey(socketId, requestId))?.pending;
+      },
+
+      /**
+       * Stop every probe and abort and drop every pending approval; no probe starts afterwards.
        * @returns {void}
        */
       dispose(): void {
@@ -1299,6 +1367,10 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
          for (const socketId of [...probes.keys()]) {
             stopProbe(socketId);
          }
+         for (const { controller } of approvals.values()) {
+            controller.abort();
+         }
+         approvals.clear();
       },
    };
 }
