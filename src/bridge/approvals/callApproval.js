@@ -12,6 +12,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
 
 /**
  * @typedef {object} ApprovalRequest
+ * @property {string} [requestId] - The `requestId` of the call whose writes need approval; an agent client's question
+ * to the sidecar names it.
  * @property {string | undefined} connection - The connection key of the asking MCP session.
  * @property {string[]} keys - The need keys the window asks about.
  * @property {import('$shared/approvalAsk.js').SummaryRow[]} rows - The summary rows the window shows.
@@ -23,7 +25,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @typedef {object} ApprovalAnswer
  * @property {'once' | 'turn' | 'deny' | 'covered'} answer - What the GM chose; `covered` means a grant already
  * covered every key by the time the window came up.
- * @property {'denied' | 'closed' | 'timeout' | 'cancelled'} [cause] - Why a deny happened.
+ * @property {'denied' | 'closed' | 'timeout' | 'cancelled' | 'unsupported'} [cause] - Why a deny happened;
+ * `unsupported` means the MCP client of an agent client cannot answer approval questions.
  */
 
 /**
@@ -58,6 +61,31 @@ const DENY_TEXT = Object.freeze({
    timeout: 'The GM did not answer within 120 s; nothing was written.',
    cancelled: 'The call was cancelled while it waited for the GM; nothing was written.',
 });
+
+/**
+ * Word the error text of a deny. An `unsupported` deny names the permission settings of the asked keys, so the person
+ * knows what to change; at most 256 UTF-8 bytes even with all six settings named.
+ * @param {ApprovalAnswer['cause']} cause - Why the deny happened; `denied` when undefined.
+ * @param {string[]} keys - The need keys asked about, `<area>.<action>`.
+ * @returns {string} The error text.
+ */
+function denyText(cause, keys) {
+   if (cause !== 'unsupported') {
+      return DENY_TEXT[cause ?? 'denied'];
+   }
+   /** @type {string} The asked settings' names, joined. */
+   const settings = keys
+      .map((key) => {
+         /** @type {string[]} The area and the action the key names. */
+         const [area, action] = key.split('.');
+         return permissionSetting(
+            /** @type {import('$shared/writePermissions.js').WriteArea} */ (area),
+            /** @type {import('$shared/writePermissions.js').WriteAction} */ (action),
+         );
+      })
+      .join(', ');
+   return `The MCP client cannot answer approval questions. Set ${settings} to Always allow, or open a GM tab.`;
+}
 
 /**
  * The error text of a write stopped because its call was cancelled.
@@ -100,13 +128,14 @@ export function checkReason(reason) {
  * Make the approval state of one tool call: the keys the GM approved during the call, and the way to ask.
  * @param {object} options - The call's approval inputs.
  * @param {string | undefined} options.connection - The connection key of the asking MCP session.
+ * @param {string} [options.requestId] - The `requestId` of the call, sent with each question.
  * @param {AbortSignal | undefined} options.signal - The call's invocation signal.
  * @param {CallWait} [options.wait] - Pauses the call's time limit while the GM decides.
  * @param {ApprovalService} options.service - Asks the GM and holds the turn grants.
  * @param {() => number} [options.now] - The clock in milliseconds (default `Date.now`).
  * @returns {CallApproval} The approval state, shared by every write the call makes.
  */
-export function createCallApproval({ connection, signal, wait, service, now = Date.now }) {
+export function createCallApproval({ connection, requestId, signal, wait, service, now = Date.now }) {
    /** @type {Set<string>} The need keys approved earlier in this call. */
    const approved = new Set();
    return {
@@ -124,6 +153,7 @@ export function createCallApproval({ connection, signal, wait, service, now = Da
          let result;
          try {
             result = await service.request({
+               requestId,
                connection,
                keys,
                rows: summarizeNeeds(needs),
@@ -134,7 +164,7 @@ export function createCallApproval({ connection, signal, wait, service, now = Da
             wait?.resume();
          }
          if (result.answer === 'deny') {
-            throw new ScriptError(APPROVAL_DENIED, DENY_TEXT[result.cause ?? 'denied']);
+            throw new ScriptError(APPROVAL_DENIED, denyText(result.cause, keys));
          }
          for (const key of keys) {
             approved.add(key);

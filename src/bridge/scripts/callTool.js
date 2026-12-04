@@ -2,7 +2,7 @@ import { GATE_DENIED, OP_FAILED, TOOL_GONE } from '$shared/protocol.js';
 import { getBudget } from '$shared/budgets.js';
 import { cleanForLog } from '$shared/logText.js';
 import { truncateUtf8, utf8Bytes } from '$shared/utf8.js';
-import { approvalService } from '~/bridge/approvals/approvalQueue.js';
+import { approvalService } from '~/bridge/approvals/approvalService.js';
 import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { requireGate } from '~/bridge/gates.js';
 import { createCallDeadline } from '~/bridge/scripts/callDeadline.js';
@@ -161,6 +161,7 @@ export function createCallTool({
       /** @type {import('~/bridge/approvals/callApproval.js').CallApproval} The approval state of this call. */
       const approval = createCallApproval({
          connection: invocation?.connection,
+         requestId: invocation?.requestId,
          signal: controller.signal,
          wait: deadline,
          service: approvals,

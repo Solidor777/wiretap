@@ -18,7 +18,10 @@ import { settingsGetter } from './writePermissionsFixture.js';
  */
 const shared = vi.hoisted(() => ({ service: {} }));
 
-vi.mock('~/bridge/approvals/approvalQueue.js', () => ({ approvalService: shared.service }));
+vi.mock('~/bridge/approvals/approvalService.js', () => ({
+   approvalService: shared.service,
+   setApprovalSocket: () => {},
+}));
 
 /** @type {string} A valid connection key: 22 base64url characters. */
 const KEY = 'A'.repeat(22);
@@ -287,6 +290,11 @@ describe('the connection key', () => {
          KEY,
          undefined,
          undefined,
+      ]);
+      expect(request.mock.calls.map((call) => call[0].requestId)).toEqual([
+         'r1',
+         'r2',
+         'r3',
       ]);
    });
 });

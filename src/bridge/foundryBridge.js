@@ -17,6 +17,7 @@ import {
 import { getBudget } from '$shared/budgets.js';
 import { cleanForLog, describeCause } from '$shared/logText.js';
 import { truncateUtf8 } from '$shared/utf8.js';
+import { setApprovalSocket } from '~/bridge/approvals/approvalService.js';
 import { exportBackup } from '~/bridge/backup/exportBackup.js';
 import { restoreBackup } from '~/bridge/backup/restoreBackup.js';
 import { isBridgeSettingKey, readBridgeSettings, SETTING_HOOKS } from '~/bridge/bridgeSettings.js';
@@ -226,6 +227,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
    };
 
    connection.onSocket((socket) => {
+      // An agent client asks its write approvals through the sidecar on this socket.
+      setApprovalSocket(socket);
       /** @type {import('~/bridge/pieces.js').PieceChannel} This socket's piece channel, shared by its invocations. */
       const pieces = createPieceChannel(socket);
       /** @type {Map<string, AbortController>} The controllers of this socket's running invocations by requestId. */

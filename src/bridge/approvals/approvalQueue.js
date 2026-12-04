@@ -11,10 +11,6 @@ import { approvalGrants } from '~/bridge/approvals/grants.js';
  */
 
 /**
- * @typedef {import('~/bridge/approvals/callApproval.js').ApprovalService} ApprovalService
- */
-
-/**
  * @typedef {object} QueueTimers
  * @property {(callback: () => void, delayMs: number) => unknown} setTimeout - Start a timer.
  * @property {(handle: unknown) => void} clearTimeout - Stop a timer.
@@ -36,8 +32,9 @@ import { approvalGrants } from '~/bridge/approvals/grants.js';
 
 /**
  * @typedef {object} ApprovalQueueOptions
- * @property {(request: ApprovalRequest, onAnswer: (answer: 'once' | 'turn' | 'deny', cause?: 'closed') => void) =>
- * WindowHandle} open - Show the approval window.
+ * @property {(request: ApprovalRequest, onAnswer: (answer: 'once' | 'turn' | 'deny', cause?: ApprovalAnswer['cause'])
+ * => void) => WindowHandle} open - Show the approval question; `onAnswer` takes the answer and, for a deny, its cause
+ * (`denied` when none is given). It may answer before it returns.
  * @property {import('~/bridge/approvals/grants.js').GrantStore} grants - The turn grants, re-checked when a
  * request's turn comes.
  * @property {QueueTimers} [timers] - The timer functions (default: the global ones, read at call time).
@@ -53,19 +50,25 @@ const GLOBAL_TIMERS = Object.freeze({
 });
 
 /**
- * Make a queue that shows one approval window at a time, first come first served. A request is settled by the
- * first of: the window's answer, the window closed by the GM, `APPROVAL_WAIT_MS` elapsing after the window was
- * shown, or its signal aborting. A request whose keys a turn grant covers when its turn comes is settled without a
- * window, so grants made by an earlier window apply to the requests queued behind it.
- * @param {ApprovalQueueOptions} options - The window opener, the grant store and the timers.
- * @returns {{ request: (request: ApprovalRequest) => Promise<ApprovalAnswer> }} The queue; `request` resolves once
- * the request is settled.
+ * @typedef {object} ApprovalQueue
+ * @property {(request: ApprovalRequest) => Promise<ApprovalAnswer>} request - Queue a request; resolves once it is
+ * settled.
+ * @property {() => boolean} idle - True when no request waits and none is shown.
+ */
+
+/**
+ * Make a queue that shows one approval question at a time, first come first served. A request is settled by the
+ * first of: the opener's answer (a window's button or close, or the sidecar's answer), `APPROVAL_WAIT_MS` elapsing
+ * after the question was shown, or its signal aborting. A request whose keys a turn grant covers when its turn comes
+ * is settled without a question, so grants made by an earlier answer apply to the requests queued behind it.
+ * @param {ApprovalQueueOptions} options - The question opener, the grant store and the timers.
+ * @returns {ApprovalQueue} An empty queue whose `request` settles each request in turn.
  */
 export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
    /** @type {QueueEntry[]} The entries waiting for their turn, first in first out. */
    const waiting = [];
 
-   /** @type {boolean} Whether an entry is being handled (its window shown or about to be). */
+   /** @type {boolean} Whether an entry is being handled (its question shown or about to be); false once it settles. */
    let busy = false;
 
    /**
@@ -97,6 +100,7 @@ export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
                return;
             }
             settled = true;
+            busy = false;
             timers.clearTimeout(timer);
             entry.unlisten();
             entry.finish = undefined;
@@ -116,10 +120,14 @@ export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
             return;
          }
          entry.finish = (answer) => settle(answer, true);
-         shown = open(request, (answer, cause) => {
-            settle(answer === 'deny' ? { answer, cause: cause === 'closed' ? 'closed' : 'denied' } : { answer }, false);
-         });
+         // The timer starts before the opener runs, so an opener that answers at once leaves no timer behind.
          timer = timers.setTimeout(() => settle({ answer: 'deny', cause: 'timeout' }, true), APPROVAL_WAIT_MS);
+         shown = open(request, (answer, cause) => {
+            settle(answer === 'deny' ? {
+               answer,
+               cause: cause ?? 'denied',
+            } : { answer }, false);
+         });
       });
    }
 
@@ -136,13 +144,13 @@ export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
          return;
       }
       busy = true;
-      run(next).then(() => {
-         busy = false;
-         pump();
-      });
+      run(next).then(pump);
    }
 
    return {
+      idle() {
+         return !busy && waiting.length === 0;
+      },
       request(request) {
          return new Promise((resolve) => {
             /** @type {QueueEntry} The new entry. */
@@ -179,19 +187,18 @@ export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
 }
 
 /**
- * The queue of this GM client: it shows each approval in a `WriteApprovalApp` window.
- * @type {{ request: (request: ApprovalRequest) => Promise<ApprovalAnswer> }}
+ * The window queue of this GM client: it shows each approval in a `WriteApprovalApp` window, one at a time.
+ * @type {ApprovalQueue}
  */
-const queue = createApprovalQueue({
+const windowQueue = createApprovalQueue({
    open: openWriteApproval,
    grants: approvalGrants,
 });
 
 /**
- * Asks the GM about writes and holds the turn grants of this client.
- * @type {ApprovalService}
+ * Asks the GM in front of this client about writes, in the approval window.
+ * @type {{ request: (request: ApprovalRequest) => Promise<ApprovalAnswer> }}
  */
-export const approvalService = {
-   request: queue.request,
-   grants: approvalGrants,
+export const windowApprovals = {
+   request: windowQueue.request,
 };

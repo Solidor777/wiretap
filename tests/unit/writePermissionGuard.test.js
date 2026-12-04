@@ -16,7 +16,7 @@ import { settingsGetter } from './writePermissionsFixture.js';
  */
 const shared = vi.hoisted(() => ({ service: {} }));
 
-vi.mock('~/bridge/approvals/approvalQueue.js', () => ({ approvalService: shared.service }));
+vi.mock('~/bridge/approvals/approvalService.js', () => ({ approvalService: shared.service }));
 
 /** @type {string} The connection key of the asking session. */
 const CONNECTION = 'A'.repeat(22);

@@ -179,4 +179,59 @@ describe('createApprovalQueue', () => {
          cause: 'denied',
       });
    });
+   it('reports idle only when nothing waits or shows', async () => {
+      const { open, calls } = fakeOpener();
+      const queue = createApprovalQueue({
+         open,
+         grants: createGrantStore(),
+      });
+      expect(queue.idle()).toBe(true);
+      const first = queue.request(makeRequest());
+      const second = queue.request(makeRequest());
+      expect(queue.idle()).toBe(false);
+      calls[0].onAnswer('once');
+      await first;
+      expect(queue.idle()).toBe(false);
+      await vi.advanceTimersByTimeAsync(0);
+      calls[1].onAnswer('once');
+      await second;
+      expect(queue.idle()).toBe(true);
+   });
+
+   it("passes the opener's deny cause through", async () => {
+      for (const cause of [
+         'unsupported',
+         'timeout',
+         'cancelled',
+      ]) {
+         const { open, calls } = fakeOpener();
+         const queue = createApprovalQueue({
+            open,
+            grants: createGrantStore(),
+         });
+         const pending = queue.request(makeRequest());
+         calls[0].onAnswer('deny', cause);
+         await expect(pending).resolves.toEqual({
+            answer: 'deny',
+            cause,
+         });
+      }
+   });
+
+   it('settles a request the opener answers at once without a later timeout', async () => {
+      const open = vi.fn((request, onAnswer) => {
+         onAnswer('deny', 'cancelled');
+         return { close: vi.fn() };
+      });
+      const queue = createApprovalQueue({
+         open,
+         grants: createGrantStore(),
+      });
+      await expect(queue.request(makeRequest())).resolves.toEqual({
+         answer: 'deny',
+         cause: 'cancelled',
+      });
+      expect(vi.getTimerCount()).toBe(0);
+      expect(queue.idle()).toBe(true);
+   });
 });
