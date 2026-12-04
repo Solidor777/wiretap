@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { resolveMode } from '../../server/serverMode.ts';
+import { resolveAgent, resolveMode } from '../../server/serverMode.ts';
 
 describe('resolveMode', () => {
    it('defaults to full', () => {
@@ -26,5 +26,24 @@ describe('resolveMode', () => {
 
    it('does not validate WIRETAP_MODE when the argument is present', () => {
       expect(resolveMode(['--mcp-only'], { WIRETAP_MODE: 'bogus' })).toBe('mcp-only');
+   });
+
+   it('ignores --agent', () => {
+      expect(resolveMode(['--agent'], {})).toBe('full');
+   });
+});
+
+describe('resolveAgent', () => {
+   it('reads --agent alone and with --mcp-only', () => {
+      expect(resolveAgent(['--agent'])).toBe(true);
+      expect(resolveAgent([
+         '--mcp-only',
+         '--agent',
+      ])).toBe(true);
+   });
+
+   it('is off without --agent', () => {
+      expect(resolveAgent([])).toBe(false);
+      expect(resolveAgent(['--mcp-only'])).toBe(false);
    });
 });
