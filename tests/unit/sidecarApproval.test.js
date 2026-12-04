@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BRIDGE_APPROVAL_ASK } from '$shared/protocol.js';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
 import { createSidecarApprovals } from '~/bridge/approvals/sidecarApproval.js';
 
@@ -143,6 +144,50 @@ describe('createSidecarApprovals', () => {
       await expect(first).resolves.toEqual({ answer: 'turn' });
       await expect(second).resolves.toEqual({ answer: 'covered' });
       expect(socket.emit).toHaveBeenCalledTimes(1);
+   });
+
+   it('covers the next queued call once a call answers for the turn', async () => {
+      const { approvals, socket, grants } = setup();
+      /** @type {import('vitest').Mock} The approval service's request, returning the sidecar approvals' promise. */
+      const request = vi.fn(approvals.request);
+      /** @type {object} The approval service the two calls share. */
+      const service = {
+         request,
+         grants,
+      };
+      /** @type {object[]} One need of the area and action both calls write. */
+      const needs = [
+         {
+            area: 'world',
+            action: 'change',
+            uuid: 'Actor.MOCKACTOR0000001',
+            documentName: 'Actor',
+            name: 'MOCK_ACTOR',
+            container: null,
+         },
+      ];
+      const first = createCallApproval({
+         connection: KEY,
+         requestId: 'r-1',
+         signal: new AbortController().signal,
+         service,
+      }).ask(needs);
+      const second = createCallApproval({
+         connection: KEY,
+         requestId: 'r-2',
+         signal: new AbortController().signal,
+         service,
+      }).ask(needs);
+      expect(socket.emit).toHaveBeenCalledTimes(1);
+      socket.asks[0].ack({ answer: 'turn' });
+      await first;
+      // One timer turn lets every promise step of the second call run before the count is read.
+      await new Promise((resolve) => {
+         setTimeout(resolve, 0);
+      });
+      expect(socket.emit).toHaveBeenCalledTimes(1);
+      await second;
+      await expect(request.mock.results[1].value).resolves.toEqual({ answer: 'covered' });
    });
 
    it('denies at once with no connected socket', async () => {

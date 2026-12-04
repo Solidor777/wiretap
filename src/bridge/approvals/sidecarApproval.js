@@ -87,7 +87,9 @@ export function createSidecarApprovals({ grants, timers, getSocket }) {
    });
 
    return {
-      async request(request) {
+      // Returns the queue's own promise, never a wrapper: the asker's continuation (which stores a turn grant) must
+      // run before the queue's next question starts, and each extra promise step would put it after that start.
+      request(request) {
          if (request.connection === undefined) {
             return createQueue().request(request);
          }
@@ -96,11 +98,13 @@ export function createSidecarApprovals({ grants, timers, getSocket }) {
          /** @type {import('~/bridge/approvals/approvalQueue.js').ApprovalQueue} The queue of this key. */
          const queue = queues.get(key) ?? createQueue();
          queues.set(key, queue);
-         /** @type {ApprovalAnswer} The answer to the request. */
-         const answer = await queue.request(request);
-         if (queues.get(key) === queue && queue.idle()) {
-            queues.delete(key);
-         }
+         /** @type {Promise<ApprovalAnswer>} The answer to the request, from the queue. */
+         const answer = queue.request(request);
+         answer.then(() => {
+            if (queues.get(key) === queue && queue.idle()) {
+               queues.delete(key);
+            }
+         });
          return answer;
       },
    };
