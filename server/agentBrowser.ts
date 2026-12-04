@@ -11,7 +11,8 @@ export const AGENT_VIEWPORT: { width: number; height: number } = {
 // How long the join click may take to reach `/game` before the login counts as a refused password.
 export const JOIN_SUBMIT_WAIT_MS: number = 15_000;
 
-// How long `/game` may take to reach `game.ready`; the e2e login fixture uses the same bound.
+// How long Foundry's client may take to boot: from `/join` loading to its user list being drawn, and from `/game`
+// to `game.ready`. The e2e login fixture waits for `game.ready` with the same bound.
 export const GAME_READY_WAIT_MS: number = 60_000;
 
 /** Why a login did not reach a ready world. No failure carries text from the page or from Playwright. */
@@ -185,6 +186,23 @@ export async function loginPage(page: LoginPage, config: AgentConfig): Promise<L
             ok: false,
             failure: 'no-world',
          };
+      }
+      // Foundry draws the join form on the client after the page's load event, once its `getJoinData` socket
+      // request answers, so the user list is read only after it is drawn. The form draws all its options at once.
+      try {
+         await page.waitForFunction(
+            (): boolean => document.querySelector('select[name="userId"]') !== null,
+            null,
+            { timeout: GAME_READY_WAIT_MS },
+         );
+      } catch (error) {
+         if (isTimeout(error)) {
+            return {
+               ok: false,
+               failure: 'timeout',
+            };
+         }
+         throw error;
       }
       // The join page's user options.
       const options: UserOption[] = await page.evaluate((): UserOption[] => Array.from(

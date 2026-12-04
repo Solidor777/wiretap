@@ -33,15 +33,25 @@ const USER_OPTIONS = [
    },
 ];
 
+/** @type {number} How many times the fake page checks a waited-for condition before its wait times out. */
+const FAKE_WAIT_POLLS = 5;
+
 /**
- * Build a fake login page whose every call succeeds: the join page loads, the join click reaches `/game` and the
- * world becomes ready.
+ * Build a fake login page whose every call succeeds by default: the join page loads, the join click reaches `/game`
+ * and the world becomes ready. Its `waitForFunction` runs the waited-for function against a fake `document` and
+ * `game`, the way the page would, and checks it again after each step of the page's drawing. `formAfterPolls` is the
+ * number of checks that run before the join page draws its user list (0: drawn at once; `Infinity`: never).
  * @param {Record<string, unknown>} [overrides] - Methods replacing the defaults.
- * @returns {Record<string, import('vitest').Mock>} An object of `vi.fn` methods that walk through a successful login.
+ * @param {{ formAfterPolls?: number, gameReady?: boolean }} [state] - Checks before the user list draws, and readiness.
+ * @returns {Record<string, import('vitest').Mock>} An object of `vi.fn` methods that walk through a login.
  */
-function fakeLoginPage(overrides = {}) {
+function fakeLoginPage(overrides = {}, { formAfterPolls = 0, gameReady = true } = {}) {
    /** @type {string} The address the fake page shows. */
    let current = 'about:blank';
+   /** @type {number} How many checks of a waited-for condition have run. */
+   let polls = 0;
+   /** @type {boolean} True once the join page has drawn its user list. */
+   let formDrawn = formAfterPolls === 0;
    /** @type {Record<string, import('vitest').Mock>} The fake page. */
    const page = {
       goto: vi.fn(async (url) => {
@@ -56,7 +66,7 @@ function fakeLoginPage(overrides = {}) {
                role: 3,
             };
          }
-         return USER_OPTIONS;
+         return formDrawn ? USER_OPTIONS : [];
       }),
       selectOption: vi.fn(async () => []),
       fill: vi.fn(async () => undefined),
@@ -64,7 +74,24 @@ function fakeLoginPage(overrides = {}) {
       waitForURL: vi.fn(async () => {
          current = `${FOUNDRY_URL}/game`;
       }),
-      waitForFunction: vi.fn(async () => ({})),
+      waitForFunction: vi.fn(async (predicate, arg) => {
+         for (let poll = 0; poll < FAKE_WAIT_POLLS; poll++) {
+            vi.stubGlobal('document', {
+               querySelector: (selector) => (selector === 'select[name="userId"]' && formDrawn ? {} : null),
+            });
+            vi.stubGlobal('game', { ready: gameReady && current.endsWith('/game') });
+            try {
+               if (predicate(arg)) {
+                  return {};
+               }
+            } finally {
+               vi.unstubAllGlobals();
+            }
+            polls += 1;
+            formDrawn = polls >= formAfterPolls;
+         }
+         throw new errors.TimeoutError('Timeout exceeded');
+      }),
    };
    for (const [name, method] of Object.entries(overrides)) {
       page[name] = vi.fn(method);
@@ -98,13 +125,14 @@ function fakeEmitter() {
 }
 
 /**
- * Build a fake browser with one fake context and one fake login page that logs in successfully.
+ * Build a fake browser with one fake context and one fake login page that logs in successfully by default.
  * @param {Record<string, unknown>} [pageOverrides] - Methods replacing the fake page's defaults.
+ * @param {{ formAfterPolls?: number, gameReady?: boolean }} [pageState] - The fake page's drawing and readiness.
  * @returns {{ browser: object, context: object, page: object, mainFrame: object }} The fake Playwright objects.
  */
-function fakeBrowser(pageOverrides = {}) {
+function fakeBrowser(pageOverrides = {}, pageState = {}) {
    /** @type {object} The fake page, also an event emitter with a main frame. */
-   const page = Object.assign(fakeEmitter(), fakeLoginPage(pageOverrides));
+   const page = Object.assign(fakeEmitter(), fakeLoginPage(pageOverrides, pageState));
    /** @type {object} The fake main frame of the page. */
    const mainFrame = { url: () => page.url() };
    page.mainFrame = () => mainFrame;
@@ -279,7 +307,35 @@ describe('login', () => {
       expect(page.fill).toHaveBeenCalledWith('input[name="password"]', SECRET);
       expect(page.click).toHaveBeenCalledWith('button[name="join"]');
       expect(page.waitForURL).toHaveBeenCalledWith('**/game', { timeout: JOIN_SUBMIT_WAIT_MS });
-      expect(page.waitForFunction.mock.calls[0][2]).toEqual({ timeout: GAME_READY_WAIT_MS });
+      expect(page.waitForFunction.mock.calls.map((call) => call[2])).toEqual([
+         { timeout: GAME_READY_WAIT_MS },
+         { timeout: GAME_READY_WAIT_MS },
+      ]);
+   });
+
+   it('waits for the join page to draw its user list before reading it', async () => {
+      /** @type {ReturnType<typeof fakeLoginPage>} The fake page whose user list is drawn after the first check. */
+      const page = fakeLoginPage({}, { formAfterPolls: 1 });
+      expect(await loginPage(page, CONFIG)).toEqual({
+         ok: true,
+         userId: 'agentUser000001',
+         role: 3,
+      });
+      expect(page.selectOption).toHaveBeenCalledWith('select[name="userId"]', 'agentUser000001');
+   });
+
+   it('classifies a join page that never draws its user list', async () => {
+      /** @type {ReturnType<typeof fakeBrowser>} The fakes, on a join page that never draws its user list. */
+      const fakes = fakeBrowser({}, { formAfterPolls: Infinity });
+      /** @type {object | undefined} The launched agent browser. */
+      const agent = await createPlaywrightLauncher(async () => fakes.browser).launch();
+      expect(await agent.login(CONFIG, SIDECAR_URL)).toEqual({
+         ok: false,
+         failure: 'timeout',
+      });
+      expect(fakes.page.selectOption).not.toHaveBeenCalled();
+      expect(fakes.page.fill).not.toHaveBeenCalled();
+      expect(fakes.context.close).toHaveBeenCalledTimes(1);
    });
 
    it('types no password when the config has none', async () => {
@@ -344,15 +400,12 @@ describe('login', () => {
 
    it('classifies a world that never becomes ready', async () => {
       /** @type {ReturnType<typeof fakeLoginPage>} The fake page whose world never becomes ready. */
-      const page = fakeLoginPage({
-         waitForFunction: async () => {
-            throw new errors.TimeoutError('Timeout exceeded');
-         },
-      });
+      const page = fakeLoginPage({}, { gameReady: false });
       expect(await loginPage(page, CONFIG)).toEqual({
          ok: false,
          failure: 'timeout',
       });
+      expect(page.click).toHaveBeenCalledWith('button[name="join"]');
    });
 
    it('a throwing Playwright call becomes a failure word', async () => {
