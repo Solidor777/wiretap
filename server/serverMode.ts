@@ -23,3 +23,12 @@ export function resolveMode(argv: string[], env: Record<string, string | undefin
    }
    throw new Error(`Invalid WIRETAP_MODE "${value}": expected "mcp-only" or "full".`);
 }
+
+/**
+ * Decide whether the sidecar runs the agent browser: the `--agent` argument, in either mode.
+ * @param {string[]} argv - The CLI arguments after the script name.
+ * @returns {boolean} True when `--agent` is present.
+ */
+export function resolveAgent(argv: string[]): boolean {
+   return argv.includes('--agent');
+}
