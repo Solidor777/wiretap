@@ -1,4 +1,5 @@
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { Server } from 'socket.io';
 import { createTerminalManager } from './terminal.ts';
 import { createFoundryBridge } from './foundryBridge.ts';
@@ -7,6 +8,7 @@ import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { ALLOWED_ORIGINS, isOriginAllowed } from './origins.ts';
 import type { AgentScriptStoreOptions } from './agentScripts.ts';
+import { startAgent, type AgentOptions } from './agentRunner.ts';
 import type { BackupStoreOptions } from './backups.ts';
 import {
    createSkillFolder,
@@ -35,26 +37,34 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
  * reachable, or the reachable one has not pushed its skills since it identified, it keeps the last set; an unwanted
  * skill moves at once to the holding area outside the add-dir path and is recycled in the background), and the terminal
  * manager wires the same root's MCP config and skill folder into a launched `claude`. In `mcp-only` mode no terminal
- * manager, skill folder or mirror is created and terminal events are not handled.
+ * manager, skill folder or mirror is created and terminal events are not handled. With `options.agent`, once both ports
+ * are bound and unless `dispose` already ran, the agent file is read and the agent runner started (`startAgent`);
+ * without it nothing reads the agent file.
  * @param {number} port - The TCP port the Socket.IO server listens on, on 127.0.0.1 only (0 selects an ephemeral port,
  *        used by tests).
  * @param {number} mcpPort - The TCP port the MCP HTTP server listens on.
  * @param {ServerMode} [mode] - `'full'` (terminal + MCP, default) or `'mcp-only'` (MCP and the Foundry bridge only).
- * @param {{ backups?: BackupStoreOptions; skills?: SkillFolderOptions; agentScripts?: AgentScriptStoreOptions }}
- *        [options] - The backup store and agent script store options passed to the MCP server and the skill folder
- *        options (its `root` is also the terminal's config root); production passes none, so all use the module root.
- *        Only the backup store and the skill folder recycle files through the `trash` package; the agent script store
- *        removes no file.
+ * @param {{ backups?: BackupStoreOptions; skills?: SkillFolderOptions; agentScripts?: AgentScriptStoreOptions;
+ *        agent?: AgentOptions }} [options] - The backup store and agent script store options passed to the MCP server,
+ *        the skill folder options (its `root` is also the terminal's config root) and the agent options (given only
+ *        with `--agent`); production passes no store or folder options, so all use the module root. Only the backup
+ *        store and the skill folder recycle files through the `trash` package; the agent script store removes no file.
  * @returns {{ io: Server; bridge: ReturnType<typeof createFoundryBridge>; ready: Promise<void>; dispose: () => void }}
  *          The started server; the Foundry bridge (its `invoke` accepts the per-call `endpoint` option); a promise
  *          that resolves once both ports are bound (or rejects when either bind fails); and a dispose function that
- *          kills any PTY, stops the skill mirror, closes both servers and stops the endpoint health probes.
+ *          stops the agent runner, kills any PTY, stops the skill mirror, closes both servers and stops the endpoint
+ *          health probes.
  */
 export function createWiretapServer(
    port: number,
    mcpPort: number,
    mode: ServerMode = 'full',
-   options: { backups?: BackupStoreOptions; skills?: SkillFolderOptions; agentScripts?: AgentScriptStoreOptions } = {},
+   options: {
+      backups?: BackupStoreOptions;
+      skills?: SkillFolderOptions;
+      agentScripts?: AgentScriptStoreOptions;
+      agent?: AgentOptions;
+   } = {},
 ): {
    io: Server;
    bridge: ReturnType<typeof createFoundryBridge>;
@@ -133,6 +143,28 @@ export function createWiretapServer(
    });
    // Resolves once both the Socket.IO and MCP ports are bound; rejects with the first bind failure.
    const ready: Promise<void> = Promise.all([socketReady, mcp.ready]).then(() => undefined);
+   // True once `dispose` ran; an agent runner is not started after that.
+   let disposed: boolean = false;
+   // The agent runner, once started.
+   let agent: { stop(): void } | undefined;
+   // The agent options, read into a constant so the start callback sees the same value.
+   const agentOptions: AgentOptions | undefined = options.agent;
+   if (agentOptions !== undefined) {
+      // The runner needs the bound Socket.IO port for its sidecar address. A bind failure is reported through `ready`
+      // itself, so this chain drops it rather than raising a second, unhandled rejection.
+      ready.then(
+         (): void => {
+            if (!disposed) {
+               agent = startAgent({
+                  ...agentOptions,
+                  sidecarPort: (httpServer.address() as AddressInfo).port,
+                  bridge,
+               });
+            }
+         },
+         (): void => undefined,
+      );
+   }
 
    io.on('connection', (socket) => {
       console.log(`Wiretap sidecar | client connected: ${socket.id}`);
@@ -144,25 +176,31 @@ export function createWiretapServer(
    });
 
    /**
-    * Tear down the sidecar: kill any running PTY (full mode), stop the skill mirror, stop the MCP server, stop the
+    * Tear down the sidecar: stop the agent runner (which starts its browser close without waiting; `playwright-core`
+    * also kills a launched browser when the process exits), kill any running PTY (full mode), stop the skill mirror, stop the MCP server, stop the
     * endpoint health probes, then close the Socket.IO server. Each step runs even when an earlier one throws, so both
     * ports are always released and no probe timer is left; the first error propagates.
     * @returns {void}
     */
    function dispose(): void {
+      disposed = true;
       try {
-         terminal?.dispose();
+         agent?.stop();
       } finally {
          try {
-            mirror?.dispose();
+            terminal?.dispose();
          } finally {
             try {
-               mcp.close();
+               mirror?.dispose();
             } finally {
                try {
-                  bridge.dispose();
+                  mcp.close();
                } finally {
-                  io.close();
+                  try {
+                     bridge.dispose();
+                  } finally {
+                     io.close();
+                  }
                }
             }
          }
