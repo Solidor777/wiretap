@@ -4,11 +4,12 @@ import type net from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
+import { isInitializeRequest, type CallToolResult, type RequestId } from '@modelcontextprotocol/sdk/types.js';
 import { z, type ZodRawShape } from 'zod';
 import { getBudget } from '../shared/budgets.js';
 import { ENDPOINT_KINDS } from '../shared/protocol.js';
 import { RESERVED_SCRIPT_NAMES, USER_INTERACTION_META_KEY } from '../shared/scripts.js';
+import { createApprovalAsk, type ApprovalAsk, type AskFor } from './approvalElicit.ts';
 import { createAgentScriptStore, type AgentScriptStore, type AgentScriptStoreOptions } from './agentScripts.ts';
 import { createAgentScriptTools, type AgentScriptTools } from './agentScriptTools.ts';
 import { createBackupTools, type BackupBridge } from './backupTools.ts';
@@ -33,6 +34,7 @@ import {
    requestSignal,
    withResultBudget,
    type ResultBudgetOptions,
+   type ToolExtra,
    type ToolHandler,
 } from './resultBudget.ts';
 import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
@@ -347,6 +349,8 @@ interface McpSession extends ManagedSession {
    registered: Map<string, RegisteredRegistryTool>;
    /** The random key of this session, sent with every call it makes to a GM client (22 base64url characters). */
    connection: string;
+   /** Builds the approval ask of one of this session's tool calls, bound to this session's server and that call. */
+   askFor: AskFor;
 }
 
 /**
@@ -360,6 +364,7 @@ interface McpSession extends ManagedSession {
  * @param {ResultBudgetOptions} enforcer - The store, owner and liveness check of the session's result enforcer; its
  *        `budgetBytes` is replaced by the picked endpoint's.
  * @param {string} connection - The session's connection key, sent with each call.
+ * @param {AskFor} askFor - Builds the approval ask of the call's own MCP request, sent with each call.
  * @returns {ToolHandler<Record<string, unknown>>} The enforcing handler; a BridgeError becomes an error result. The
  *          request's abort signal is passed on so a cancelled request cancels the call at the client.
  */
@@ -369,8 +374,9 @@ function makeRegistryToolHandler(
    endpoint: EndpointKind | undefined,
    enforcer: ResultBudgetOptions,
    connection: string,
+   askFor: AskFor,
 ): ToolHandler<Record<string, unknown>> {
-   return async (args, extra) => {
+   return async (args: Record<string, unknown>, extra: ToolExtra): Promise<CallToolResult> => {
       // The arguments sent to the client: those given, with the handle references of the tool's text arguments
       // replaced by the stored texts. This runs before the call leaves the sidecar, so the client's gates, write guard
       // and validation judge the resolved content like inline content.
@@ -404,6 +410,7 @@ function makeRegistryToolHandler(
             listed: tool,
             connection,
             signal: requestSignal(extra),
+            ask: askFor(extra),
          });
       } catch (cause) {
          return failureResult(cause);
@@ -766,11 +773,12 @@ export function startMcpServer(
    const extraTools: ToolRegistration[] = options.tools ?? [];
    // The instructions text every session receives.
    const instructions: string = options.instructions ?? WIRETAP_INSTRUCTIONS;
-   // Builds a session's backup tools for its endpoint kind and connection key; one store and one busy lock serve every
-   // session.
+   // Builds a session's backup tools for its endpoint kind, connection key and approval asks; one store and one busy
+   // lock serve every session.
    const backupTools: (
       endpoint: EndpointKind | undefined,
       connection: string,
+      askFor: AskFor,
    ) => ToolRegistration[] = createBackupTools({
       bridge,
       store: createBackupStore({
@@ -902,8 +910,18 @@ export function startMcpServer(
                },
                // A saved tool runs through the agent script route; a GM client's tool through `callTool`.
                isSaved
-                  ? withResultBudget(agentTools.handler(tool, session.endpoint, session.connection), enforcer)
-                  : makeRegistryToolHandler(bridge, tool, session.endpoint, enforcer, session.connection),
+                  ? withResultBudget(
+                     agentTools.handler(tool, session.endpoint, session.connection, session.askFor),
+                     enforcer,
+                  )
+                  : makeRegistryToolHandler(
+                     bridge,
+                     tool,
+                     session.endpoint,
+                     enforcer,
+                     session.connection,
+                     session.askFor,
+                  ),
             ),
          });
          changed = true;
@@ -974,11 +992,15 @@ export function startMcpServer(
       let closing: boolean = false;
       // The key this session's calls carry to the GM client; 16 random bytes, so another session cannot guess it.
       const connection: string = randomBytes(16).toString('base64url');
+      // Each tool call's question goes to this session's client on the response stream of that call's own request
+      // (`extra.requestId` is the id of the `tools/call` being served).
+      const askFor: AskFor = (extra: { requestId: RequestId }): ApprovalAsk =>
+         createApprovalAsk(session.server.server, extra.requestId);
       const server: SessionMcpServer = buildServer(
          bridge,
          store,
          skillTool(endpoint),
-         backupTools(endpoint, connection),
+         backupTools(endpoint, connection, askFor),
          agentTools.fixed(endpoint),
          extraTools,
          instructions,
@@ -998,6 +1020,7 @@ export function startMcpServer(
          endpoint,
          registered: new Map(),
          connection,
+         askFor,
          close: async () => {
             if (closing) {
                return;

@@ -49,11 +49,12 @@ import {
    type EndpointSnapshot,
    type InvokeOptions,
 } from './endpoints.ts';
+import type { AskFor } from './approvalElicit.ts';
 import type { IncomingPiece, OutgoingPiece, PieceSink } from './foundryBridge.ts';
 import { describeCause } from './logText.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import type { ToolRegistration } from './mcp.ts';
-import { requestSignal } from './resultBudget.ts';
+import { requestSignal, type ToolExtra } from './resultBudget.ts';
 import { truncateUtf8 } from './utf8.ts';
 
 /** The slice of the Foundry bridge the backup tools use. */
@@ -470,13 +471,14 @@ function checkRestoreResult(value: unknown): Record<string, unknown> {
 /**
  * Create the backup tools. One busy lock is shared by every session the returned function builds tools for.
  * @param {BackupToolsDeps} deps - The bridge, the store, the logger and the clock.
- * @returns {(endpoint: EndpointKind | undefined, connection: string) => ToolRegistration[]} Builds the four
- *          registrations for a session that routes to `endpoint` (undefined for no restriction) and holds the
- *          connection key `connection`, which `restore_backup` sends with its call.
+ * @returns {(endpoint: EndpointKind | undefined, connection: string, askFor: AskFor) => ToolRegistration[]} Builds the
+ *          four registrations for a session that routes to `endpoint` (undefined for no restriction), holds the
+ *          connection key `connection` and builds each call's approval ask with `askFor`; `restore_backup` sends the
+ *          key and its own request's ask with its call.
  */
 export function createBackupTools(
    deps: BackupToolsDeps,
-): (endpoint: EndpointKind | undefined, connection: string) => ToolRegistration[] {
+): (endpoint: EndpointKind | undefined, connection: string, askFor: AskFor) => ToolRegistration[] {
    // The Foundry bridge and the backup file store.
    const { bridge, store }: BackupToolsDeps = deps;
    // The sidecar log.
@@ -854,8 +856,8 @@ export function createBackupTools(
    /**
     * Run `restore_backup`.
     * @param {RestoreArgs} args - The validated arguments.
-    * @param {InvokeOptions} routing - The session's routing options, with its connection key and the request's abort
-    *        signal.
+    * @param {InvokeOptions} routing - The session's routing options, with its connection key, the request's abort
+    *        signal and its approval ask.
     * @returns {Promise<CallToolResult>} The result.
     */
    async function restoreBackup(args: RestoreArgs, routing: InvokeOptions): Promise<CallToolResult> {
@@ -988,7 +990,7 @@ export function createBackupTools(
       });
    }
 
-   return (endpoint: EndpointKind | undefined, connection: string): ToolRegistration[] => {
+   return (endpoint: EndpointKind | undefined, connection: string, askFor: AskFor): ToolRegistration[] => {
       // The session's routing options.
       const routing: InvokeOptions = endpoint === undefined ? {} : { endpoint };
       // An argument has a `.describe` only where its name and type do not say what it is and what it accepts: each
@@ -1051,10 +1053,11 @@ export function createBackupTools(
                timeoutMs: timeoutArg,
                reason: z.string().max(REASON_MAX_CHARS).optional().describe('Why; shown in the approval window.'),
             },
-            handler: (args: RestoreArgs, extra?: unknown) => restoreBackup(args, {
+            handler: (args: RestoreArgs, extra: ToolExtra) => restoreBackup(args, {
                ...routing,
                connection,
                signal: requestSignal(extra),
+               ask: askFor(extra),
             }),
             budgetBytes: getBudget('RESTORE_RESULT_MAX_BYTES').value,
          },

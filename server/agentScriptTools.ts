@@ -13,6 +13,7 @@ import { gateDenial } from '../shared/gates.js';
 import { AGENT_SCRIPT_HASH_MISMATCH, GATE_DENIED, OP_RUN_AGENT_SCRIPT, TOOL_GONE } from '../shared/protocol.js';
 import { AGENT_PREFIX } from '../shared/scripts.js';
 import { sha256Hex } from '../shared/skills.js';
+import type { ApprovalAsk, AskFor } from './approvalElicit.ts';
 import type { AgentScriptListing, AgentScriptStore, DisableOutcome, SaveOutcome } from './agentScripts.ts';
 import {
    BridgeError,
@@ -25,7 +26,7 @@ import {
 import { cleanForLog } from './logText.ts';
 import type { ToolRegistration } from './mcp.ts';
 import { toolContent, type AckImage } from './resultContent.ts';
-import { failureResult, requestSignal, type ToolHandler } from './resultBudget.ts';
+import { failureResult, requestSignal, type ToolExtra, type ToolHandler } from './resultBudget.ts';
 import type { RegistryTool } from './toolRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
 
@@ -67,11 +68,15 @@ export interface AgentScriptTools {
    fixed(endpoint?: EndpointKind): ToolRegistration[];
    /** The saved tools a session that routes to `endpoint` lists now. */
    listed(endpoint?: EndpointKind): RegistryTool[];
-   /** The call handler of a listed saved tool in a session that routes to `endpoint` and holds `connection`. */
+   /**
+    * The call handler of a listed saved tool in a session that routes to `endpoint`, holds `connection` and builds
+    * each call's approval ask with `askFor`.
+    */
    handler(
       tool: RegistryTool,
       endpoint: EndpointKind | undefined,
       connection: string,
+      askFor: AskFor,
    ): ToolHandler<Record<string, unknown>>;
 }
 
@@ -233,6 +238,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
     * @param {EndpointKind | undefined} endpoint - The kind the session routes to.
     * @param {string} connection - The session's connection key, sent with the call.
     * @param {AbortSignal | undefined} signal - The MCP request's abort signal, which cancels the call at the client.
+    * @param {ApprovalAsk} ask - Puts an approval question of the call to the person behind its MCP request.
     * @returns {Promise<CallToolResult>} The script's result as a text item followed by its image items, or the error.
     */
    async function callSaved(
@@ -241,6 +247,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
       endpoint: EndpointKind | undefined,
       connection: string,
       signal: AbortSignal | undefined,
+      ask: ApprovalAsk,
    ): Promise<CallToolResult> {
       try {
          // The enabled version of the name, read once before the send.
@@ -270,6 +277,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
             replyWaitMs: toolReplyWaitMs(found.tool, args),
             connection,
             signal,
+            ask,
          });
          return { content: toolContent(result, images) };
       } catch (cause) {
@@ -317,9 +325,10 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
          tool: RegistryTool,
          endpoint: EndpointKind | undefined,
          connection: string,
+         askFor: AskFor,
       ): ToolHandler<Record<string, unknown>> => (
          args: Record<string, unknown>,
-         extra?: unknown,
-      ): Promise<CallToolResult> => callSaved(tool, args, endpoint, connection, requestSignal(extra)),
+         extra: ToolExtra,
+      ): Promise<CallToolResult> => callSaved(tool, args, endpoint, connection, requestSignal(extra), askFor(extra)),
    };
 }

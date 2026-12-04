@@ -1,4 +1,5 @@
-import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type { CallToolResult, ServerNotification, ServerRequest } from '@modelcontextprotocol/sdk/types.js';
 import { getBudget } from '../shared/budgets.js';
 import { BridgeError, formatBridgeError } from './endpoints.ts';
 import type { HandleStore, PutResult } from './handles.ts';
@@ -55,12 +56,15 @@ const KEPT_IMAGE_FIELDS: ReadonlySet<string> = new Set([
    'mimeType',
 ]);
 
-/** A tool callback: the validated arguments in, an MCP tool result out. */
-export type ToolHandler<Args> = (args: Args, extra?: unknown) => Promise<CallToolResult>;
+/** The SDK's context of the `tools/call` request a tool callback serves: its id, its abort signal and its senders. */
+export type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
+
+/** A tool callback: the validated arguments and the request's context in, an MCP tool result out. */
+export type ToolHandler<Args> = (args: Args, extra: ToolExtra) => Promise<CallToolResult>;
 
 /**
  * Read the abort signal of an MCP request from the extra argument the SDK passes to a tool handler.
- * @param {unknown} extra - The handler's second argument; untyped because the wrapper chain passes it through.
+ * @param {unknown} extra - The handler's second argument, the SDK's request context.
  * @returns {AbortSignal | undefined} The request's signal, or undefined when `extra` carries none.
  */
 export function requestSignal(extra: unknown): AbortSignal | undefined {
@@ -597,7 +601,7 @@ function enforce(raw: unknown, args: unknown, options: ResultBudgetOptions): Cal
  * @returns {ToolHandler<Args>} The enforcing handler.
  */
 export function withResultBudget<Args>(handler: ToolHandler<Args>, options: ResultBudgetOptions): ToolHandler<Args> {
-   return async (args: Args, extra?: unknown): Promise<CallToolResult> => {
+   return async (args: Args, extra: ToolExtra): Promise<CallToolResult> => {
       // What the handler returned.
       let raw: unknown;
       try {
