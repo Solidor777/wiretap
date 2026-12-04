@@ -1,24 +1,7 @@
+import { SUMMARY_CONTAINERS_MAX, SUMMARY_NAMES_MAX, SUMMARY_TEXT_MAX_BYTES } from '$shared/approvalAsk.js';
 import { cleanForLog } from '$shared/logText.js';
 import { WRITE_ACTIONS, WRITE_AREAS } from '$shared/writePermissions.js';
 import { containerOf } from '~/bridge/approvals/writeAreas.js';
-
-/**
- * The most document names one summary row lists.
- * @type {number}
- */
-export const SUMMARY_NAMES_MAX = 5;
-
-/**
- * The most container names one summary row lists.
- * @type {number}
- */
-export const SUMMARY_CONTAINERS_MAX = 3;
-
-/**
- * The longest document name kept for the approval window, in UTF-8 bytes.
- * @type {number}
- */
-const NAME_MAX_BYTES = 64;
 
 /**
  * @typedef {object} Need
@@ -37,17 +20,6 @@ const NAME_MAX_BYTES = 64;
  * @property {() => string[]} keys - The distinct need keys, sorted.
  * @property {() => string} signature - The sorted `<key>|<uuid>` strings joined by newlines.
  * @property {number} size - How many needs the list holds.
- */
-
-/**
- * @typedef {object} SummaryRow
- * @property {import('$shared/writePermissions.js').WriteArea} area - The area of the row.
- * @property {import('$shared/writePermissions.js').WriteAction} action - The action of the row.
- * @property {number} count - How many documents the row covers.
- * @property {string[]} types - The distinct document class names, sorted.
- * @property {string[]} names - The first names, at most `SUMMARY_NAMES_MAX`.
- * @property {number} more - How many documents are not named.
- * @property {string[]} containers - The distinct containers, at most `SUMMARY_CONTAINERS_MAX`.
  */
 
 /**
@@ -71,7 +43,7 @@ export function needOf(document, area, action) {
    /** @type {unknown} The document's own name, or its key (a Setting has a key and no name). */
    const raw = document.name ?? document.key;
    /** @type {string} The cleaned name, empty when the document has none. */
-   const cleaned = typeof raw === 'string' ? cleanForLog(raw, NAME_MAX_BYTES).trim() : '';
+   const cleaned = typeof raw === 'string' ? cleanForLog(raw, SUMMARY_TEXT_MAX_BYTES).trim() : '';
    return {
       area,
       action,
@@ -114,10 +86,10 @@ export function createNeedList() {
 /**
  * Group needs into one row per area and action, ordered by the registry's area then action order.
  * @param {Need[]} needs - The needs to summarize.
- * @returns {SummaryRow[]} The rows for the window.
+ * @returns {import('$shared/approvalAsk.js').SummaryRow[]} The rows for the window.
  */
 export function summarizeNeeds(needs) {
-   /** @type {SummaryRow[]} The rows built so far. */
+   /** @type {import('$shared/approvalAsk.js').SummaryRow[]} The rows built so far. */
    const rows = [];
    for (const area of WRITE_AREAS) {
       for (const action of WRITE_ACTIONS) {

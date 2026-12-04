@@ -93,7 +93,7 @@ export function scrollbackChars(value) {
 
 // Bridge protocol version carried by every identify; the sidecar refuses any other value (no translation of older
 // payloads).
-export const PROTOCOL_VERSION = 6;
+export const PROTOCOL_VERSION = 7;
 
 // Client → server, once per (re)connect, with an ack callback: register this socket as a live Foundry-GM bridge
 // endpoint. The sidecar acks after registration (or refusal).
@@ -120,6 +120,13 @@ export const BRIDGE_INVOKE = 'bridge:invoke';
 // `BridgeReplyWait`; the ack is `{ ok: true }` or `{ ok: false, error }`. Sent at once and every
 // `REPLY_HOLD_RENEW_MS` while the wait lasts, and once more with the call's remaining time when it ends.
 export const BRIDGE_REPLY_WAIT = 'bridge:replyWait';
+
+// Client → server, with an ack callback: an agent-kind GM endpoint asks the person behind the MCP session of one of its
+// pending calls to approve writes. The payload is a `BridgeApprovalAsk` (checked by `sanitizeApprovalAsk` of
+// `shared/approvalAsk.js`); the ack is a `BridgeApprovalAskAck`. The sidecar accepts it only from a registered agent
+// endpoint, for a call it sent to that socket and has not answered, whose connection key matches; anything else is
+// acked `{ answer: 'deny', cause: 'cancelled' }`.
+export const BRIDGE_APPROVAL_ASK = 'bridge:approvalAsk';
 
 // Server → client, no ack: the MCP request behind the call with this `requestId` was cancelled, so the client should
 // stop it. The payload is a `BridgeCancel`.
@@ -335,4 +342,20 @@ export const AGENT_SCRIPT_INVALID = 'AGENT_SCRIPT_INVALID';
  * @property {string} message - The failure text.
  * @property {{ path: string, message: string }[]} [failures] - Validation failures reported by the client.
  * @property {number} [failureCount] - The client's true failure total when `failures` was truncated.
+ */
+
+/**
+ * The payload of BRIDGE_APPROVAL_ASK.
+ * @typedef {object} BridgeApprovalAsk
+ * @property {string} requestId - The `requestId` of the pending call whose writes need approval.
+ * @property {string} connection - The connection key the call carried; matches `CONNECTION_KEY_PATTERN`.
+ * @property {import('./approvalAsk.js').SummaryRow[]} rows - The summary rows of the writes to approve.
+ * @property {string} [reason] - The agent's reason for the writes, shown as plain text.
+ */
+
+/**
+ * The ack of BRIDGE_APPROVAL_ASK.
+ * @typedef {object} BridgeApprovalAskAck
+ * @property {'once' | 'turn' | 'deny'} answer - Approve this request, approve for this turn, or deny.
+ * @property {'denied' | 'cancelled' | 'timeout' | 'unsupported'} [cause] - Why the answer is a deny.
  */
