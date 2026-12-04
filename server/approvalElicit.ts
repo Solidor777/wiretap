@@ -177,8 +177,15 @@ export function createApprovalAsk(server: Server, relatedRequestId: RequestId): 
          );
          return answerOf(result);
       } catch (error) {
-         // The SDK rejects with a RequestTimeout McpError when the wait runs out; an abort or a closed stream rejects
-         // with any other error.
+         // The SDK rejects an aborted request with a RequestTimeout McpError too, so the signal is read first: an
+         // aborted call is cancelled. With the signal not aborted, a RequestTimeout McpError is the SDK's own wait
+         // running out; any other error (a ConnectionClosed McpError when the stream closes) cancels.
+         if (signal.aborted) {
+            return {
+               answer: 'deny',
+               cause: 'cancelled',
+            };
+         }
          if (error instanceof McpError && error.code === ErrorCode.RequestTimeout) {
             return {
                answer: 'deny',
