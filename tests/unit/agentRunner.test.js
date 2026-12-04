@@ -415,12 +415,12 @@ describe('createAgentRunner', () => {
       await settle();
       expect(fake.sessions).toHaveLength(0);
       watch.refuse({
-         userId: 'other',
+         userId: 'u1',
          code: 'NOT_GM',
       });
       watch.refuse({
-         userId: 'u1',
-         code: 'NOT_GM',
+         userId: 'other',
+         code: 'PROTOCOL_MISMATCH',
       });
       finishLogin('ok');
       await settle();
