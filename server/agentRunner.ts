@@ -134,6 +134,9 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
    let unsubscribeRegistry: (() => void) | undefined;
    // Removes the identify refusal listener.
    let unsubscribeRefused: (() => void) | undefined;
+   // The identify refusals that arrive while the current attempt's login runs, by user id. The Wiretap client
+   // identifies inside Foundry's ready hook, before the login returns, so a refusal can precede the session it is for.
+   const refusedDuringLogin: Map<string, string> = new Map();
 
    /**
     * Write one runner log line.
@@ -246,17 +249,35 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
    };
 
    /**
-    * Handle a refused identify: when it is the session user's, close the session and retry after the longest delay.
+    * Give up the session after its identify was refused: close it and retry after the longest delay.
+    * @param {string} code - The refusal code.
+    * @returns {void}
+    */
+   const refuseSession = (code: string): void => {
+      log(`Foundry refused the agent's identify: ${code}`);
+      endSession();
+      retryIn(BACKOFF_MAX_MS);
+   };
+
+   /**
+    * Handle a refused identify: when it is the session user's, give up the session; while the login still runs, keep
+    * it for the session the login brings.
     * @param {IdentifyRefusal} refusal - The refused identify's user id and code.
     * @returns {void}
     */
    const onRefused = (refusal: IdentifyRefusal): void => {
-      if (stopped || session === undefined || refusal.userId !== session.userId) {
+      if (stopped || refusal.userId === undefined) {
          return;
       }
-      log(`Foundry refused the agent's identify: ${refusal.code}`);
-      endSession();
-      retryIn(BACKOFF_MAX_MS);
+      if (session === undefined) {
+         if (current === 'starting') {
+            refusedDuringLogin.set(refusal.userId, refusal.code);
+         }
+         return;
+      }
+      if (refusal.userId === session.userId) {
+         refuseSession(refusal.code);
+      }
    };
 
    /**
@@ -307,6 +328,12 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
          warnedGamemaster = true;
          log(`warning: ${user} is a Gamemaster; an Assistant GM is enough`);
       }
+      // The code of a refusal of this user's identify that arrived while the login ran.
+      const refusedCode: string | undefined = refusedDuringLogin.get(loggedIn.userId);
+      if (refusedCode !== undefined) {
+         refuseSession(refusedCode);
+         return;
+      }
       readyTimer = timers.setTimeout((): void => {
          readyTimer = undefined;
          lose('the Wiretap client did not identify');
@@ -323,6 +350,7 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       // This attempt's cycle.
       const mine: number = cycle;
       current = 'starting';
+      refusedDuringLogin.clear();
       try {
          if (browser === undefined) {
             // The launched browser, or undefined when none started.
