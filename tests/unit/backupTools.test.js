@@ -58,6 +58,21 @@ import { getBudget } from '../../shared/budgets.js';
 /** @type {string} The connection key the tools under test are built with: 22 base64url characters. */
 const CONNECTION = 'abcdefghijklmnopqrstuv';
 
+/**
+ * The approval ask the handlers under test send; it is never called.
+ * @returns {Promise<{ answer: 'deny', cause: 'cancelled' }>} A cancelled deny.
+ */
+const ASK = async () => ({
+   answer: 'deny',
+   cause: 'cancelled',
+});
+
+/**
+ * Build the approval ask of a call.
+ * @returns {typeof ASK} Always `ASK`.
+ */
+const ASK_FOR = () => ASK;
+
 /** @type {number} Counter that keeps the fake clock moving and every file suffix unique. */
 let tick = 0;
 
@@ -196,7 +211,7 @@ function setup(options = {}) {
       store,
       log: (line) => logs.push(line),
       now: options.now,
-   })(undefined, CONNECTION);
+   })(undefined, CONNECTION, ASK_FOR);
    return {
       root,
       trash,
@@ -710,7 +725,7 @@ describe('backup_documents', () => {
       const tools = createBackupTools({
          bridge: fixture.bridge,
          store: fixture.store,
-      })('human', CONNECTION);
+      })('human', CONNECTION, ASK_FOR);
       fixture.bridge.behaviour = async () => ({
          documents: 1,
          bytes: 3000,
@@ -1289,7 +1304,7 @@ describe('restore_backup', () => {
       }).success).toBe(false);
    });
 
-   it('sends the session connection key and the request signal with the restore', async () => {
+   it('sends the session connection key, the request signal and the approval ask with the restore', async () => {
       /** @type {Fixture} The store, fake bridge and tools under test. */
       const fixture = setup();
       /** @type {string} The backup. */
@@ -1309,6 +1324,7 @@ describe('restore_backup', () => {
       await restore.handler(/** @type {never} */ ({ file }), { signal: controller.signal });
       expect(fixture.bridge.calls[0].options.connection).toBe(CONNECTION);
       expect(fixture.bridge.calls[0].options.signal).toBe(controller.signal);
+      expect(fixture.bridge.calls[0].options.ask).toBe(ASK);
    });
 
    it('waits for each piece ack until the later of the reply deadline and the held deadline', async () => {
@@ -1613,7 +1629,7 @@ describe('list_backups and delete_backup', () => {
                unread: 500,
             }),
          },
-      })(undefined, CONNECTION);
+      })(undefined, CONNECTION, ASK_FOR);
       /** @type {Record<string, unknown>} The `list_backups` reply over the stopped listing. */
       const listing = await callTool(tools, 'list_backups', {});
       expect(listing).toMatchObject({

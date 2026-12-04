@@ -245,7 +245,8 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
 
 - Title: One Node stack trace in a passing full run. Summary: one `npx vitest run` on 2026-11-25 printed a Node stack
   trace (`Module._load`, Node.js v26.11.1) and still exited 0 with every test passed; two reruns on the same tree
-  printed none. Status: Needs review if it recurs.
+  printed none. A full `npm test` on 2026-12-04 printed one again (`Module._load`, Node.js v26.11.1) and passed
+  every test. Status: Needs review.
 
 - Title: `read_skill` with no GM connected. Summary: with no GM endpoint connected, `read_skill` with no arguments
   answers `{"skills": []}`, the same as a world with no skills; an agent cannot tell the two apart from the result.
@@ -271,3 +272,11 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
 - Title: A recycled link keeps its target, measured on Windows only. Summary: the skill folder recycles a link as a
   link; that its target is never read, written or recycled was measured on Windows only. Unverified on Linux, where
   `trash` may copy across devices. Status: Needs review on a Linux host.
+
+- Title: The MCP SDK ignores a cancel notice for request id 0. Summary: `Protocol._oncancel` in
+  `node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js:169-172` (SDK 1.29.0) returns early when
+  `notification.params.requestId` is falsy, and the first request a session's server sends has id 0. So when an agent
+  cancels a call whose approval question is that session's first, the sidecar sends `notifications/cancelled` naming
+  id 0 and denies the write (cause `cancelled`), but a client built on this SDK leaves the question open. Answering it
+  then changes nothing: the sidecar has already denied. Later questions (id 1 and up) close normally. MEASURED with
+  the SDK client in `tests/integration/approvalAsk.test.js`. Status: Informational; outside Wiretap's code.

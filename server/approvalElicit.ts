@@ -16,6 +16,9 @@ export type ApprovalQuestion = {
 /** Put one approval question to the person behind one MCP request; answers once and never throws. */
 export type ApprovalAsk = (question: ApprovalQuestion, signal: AbortSignal) => Promise<BridgeApprovalAskAck>;
 
+/** Build the approval ask of the MCP request a tool handler serves, from the handler's request context. */
+export type AskFor = (extra: { requestId: RequestId }) => ApprovalAsk;
+
 // The most UTF-8 bytes of an approval question's message.
 export const ELICITATION_MAX_BYTES: number = 2000;
 
