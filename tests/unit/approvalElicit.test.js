@@ -1,6 +1,9 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Server } from '@modelcontextprotocol/sdk/server/index.js';
+import { ElicitRequestSchema, ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { createApprovalAsk, elicitationMessage } from '../../server/approvalElicit.ts';
 import { utf8Bytes } from '../../shared/utf8.js';
 
@@ -196,9 +199,106 @@ describe('createApprovalAsk', () => {
          cause: 'timeout',
       });
    });
+});
 
-   it('maps an abort or a closed stream to cancelled', async () => {
-      expect(await askWith(new Error('AbortError'))).toEqual({
+describe('createApprovalAsk over a real SDK server and client', () => {
+   /** @type {Array<Client | Server>} The ends opened by the running test, closed after it. */
+   let opened = [];
+
+   afterEach(async () => {
+      vi.useRealTimers();
+      for (const end of opened) {
+         await end.close();
+      }
+      opened = [];
+   });
+
+   /**
+    * Connect an SDK server to an SDK client that answers form elicitations but never replies to one, so a question
+    * stays open until the server side ends it.
+    * @returns {Promise<{ server: Server, client: Client, asked: Promise<void> }>} The two ends and a promise that
+    * settles when the client receives the question.
+    */
+   async function silentPair() {
+      /** @type {Server} The server end. */
+      const server = new Server(
+         {
+            name: 'probe',
+            version: '0.0.0',
+         },
+         { capabilities: {} },
+      );
+      /** @type {Client} The client end, which declares form elicitation. */
+      const client = new Client(
+         {
+            name: 'test',
+            version: '0.0.0',
+         },
+         { capabilities: { elicitation: { form: {} } } },
+      );
+      opened.push(client, server);
+      /**
+       * Settle `asked` when the client receives the question.
+       * @type {() => void}
+       */
+      let markAsked = () => {};
+      /** @type {Promise<void>} Settles when the client receives the question. */
+      const asked = new Promise((resolve) => {
+         markAsked = resolve;
+      });
+      client.setRequestHandler(ElicitRequestSchema, () => {
+         markAsked();
+         return new Promise(() => {});
+      });
+      const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+      await Promise.all([
+         server.connect(serverTransport),
+         client.connect(clientTransport),
+      ]);
+      return {
+         server,
+         client,
+         asked,
+      };
+   }
+
+   it('maps an abort of the call while the question is open to cancelled', async () => {
+      const { server, asked } = await silentPair();
+      const controller = new AbortController();
+      const pending = createApprovalAsk(server, 1)({ rows: [ROW] }, controller.signal);
+      await asked;
+      controller.abort();
+      expect(await pending).toEqual({
+         answer: 'deny',
+         cause: 'cancelled',
+      });
+   });
+
+   it('maps the SDK running out the wait, with the call not aborted, to timeout', async () => {
+      const { server, asked } = await silentPair();
+      vi.useFakeTimers({
+         toFake: [
+            'setTimeout',
+            'clearTimeout',
+         ],
+      });
+      const signal = new AbortController().signal;
+      const pending = createApprovalAsk(server, 1)({ rows: [ROW] }, signal);
+      await asked;
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(signal.aborted).toBe(false);
+      expect(await pending).toEqual({
+         answer: 'deny',
+         cause: 'timeout',
+      });
+   });
+
+   it('maps a stream closed while the question is open to cancelled', async () => {
+      const { server, client, asked } = await silentPair();
+      const pending = createApprovalAsk(server, 1)({ rows: [ROW] }, new AbortController().signal);
+      await asked;
+      await client.close();
+      expect(await pending).toEqual({
          answer: 'deny',
          cause: 'cancelled',
       });
