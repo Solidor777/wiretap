@@ -170,10 +170,24 @@ describe('the sidecar with the agent option', () => {
          log: (line) => lines.push(line),
       });
       await vi.waitFor(() => expect(lines).toContain(`${AGENT_PREFIX}ready`));
+      /** @type {import('vitest').MockInstance} The spy on the bridge step of `dispose()`. */
+      const bridgeDispose = vi.spyOn(server.bridge, 'dispose');
+      /** @type {Function} The fake browser close that drops the agent page's connection. */
+      const closeBrowser = fake.close.getMockImplementation();
+      // The bridge step runs before the Socket.IO step in `dispose()`, so a browser close that sees no bridge
+      // disposal also ran before the servers closed. The http server's `listening` flag cannot show this: Socket.IO's
+      // `close()` clears it only after the call returns.
+      /** @type {number[]} The bridge disposal count each browser close saw. */
+      const bridgeDisposalsAtClose = [];
+      fake.close.mockImplementation(async () => {
+         bridgeDisposalsAtClose.push(bridgeDispose.mock.calls.length);
+         await closeBrowser();
+      });
 
       server.dispose();
       disposed = true;
       expect(fake.close).toHaveBeenCalledTimes(1);
+      expect(bridgeDisposalsAtClose).toEqual([0]);
       expect(lines).toContain(`${AGENT_PREFIX}stopped`);
       await vi.waitFor(() => expect(fake.closesAtDisconnect).toEqual([1]));
       await vi.waitFor(async () => expect(await isListening(socketPort)).toBe(false));

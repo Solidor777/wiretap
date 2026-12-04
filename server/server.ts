@@ -177,9 +177,9 @@ export function createWiretapServer(
 
    /**
     * Tear down the sidecar: stop the agent runner (which starts its browser close without waiting; `playwright-core`
-    * also kills a launched browser when the process exits), kill any running PTY (full mode), stop the skill mirror, stop the MCP server, stop the
-    * endpoint health probes, then close the Socket.IO server. Each step runs even when an earlier one throws, so both
-    * ports are always released and no probe timer is left; the first error propagates.
+    * also kills a launched browser when the process exits), kill any running PTY (full mode), stop the skill mirror,
+    * stop the MCP server, stop the endpoint health probes, then close the Socket.IO server. Each step runs even when an
+    * earlier one throws, so both ports are always released and no probe timer is left; the first error propagates.
     * @returns {void}
     */
    function dispose(): void {
