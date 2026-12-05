@@ -173,6 +173,25 @@ describe('killAndAwaitTree', () => {
       expect(fake.calls).toEqual([]);
    });
 
+   it('neither kills nor waits when the child exits while the table is read', async () => {
+      /** @type {{ pid: number, exitCode: number | null, signalCode: string | null }} A child that exits mid-read. */
+      const child = {
+         pid: 100,
+         exitCode: null,
+         signalCode: null,
+      };
+      /** @type {ReturnType<typeof fakes>} Fakes whose read sees the child exit and the tree under 100 forever. */
+      const fake = fakes(async () => {
+         child.exitCode = 0;
+         return TABLE;
+      });
+      await killAndAwaitTree(child, {
+         ...fake,
+         ...BOUNDS,
+      });
+      expect(fake.calls).toEqual(['read']);
+   });
+
    it('reads the tree before the kill and waits until it has ended', async () => {
       /** @type {number} How many times the table was read. */
       let reads = 0;
