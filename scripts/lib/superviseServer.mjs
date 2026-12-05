@@ -66,7 +66,9 @@ export function isAlive(pid) {
 }
 
 /**
- * Whether something already accepts TCP connections on the host/port.
+ * Whether something already accepts TCP connections on the host/port. A probe whose own socket was given the
+ * target port as its local port connects to itself (TCP simultaneous open) with no listener present; that happens
+ * only for a port in the dynamic range the OS assigns to outgoing sockets, and it counts as free.
  * @param {string} host - The host to connect to.
  * @param {number} port - The port to connect to.
  * @param {number} [timeoutMs] - Connection timeout (default 1000).
@@ -91,7 +93,9 @@ export function isPortInUse(host, port, timeoutMs = 1000) {
       };
 
       socket.setTimeout(timeoutMs);
-      socket.once('connect', () => settle(true));
+      socket.once('connect', () => settle(
+         socket.localPort !== socket.remotePort || socket.localAddress !== socket.remoteAddress,
+      ));
       socket.once('timeout', () => settle(false));
       socket.once('error', () => settle(false));
    });

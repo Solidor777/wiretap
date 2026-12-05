@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { spawn } from 'node:child_process';
 import net from 'node:net';
 import {
@@ -171,6 +171,29 @@ describe('process helpers', () => {
       }
       await new Promise((resolve) => server.once('close', resolve));
       expect(await isPortInUse('127.0.0.1', port), 'released port').toBe(false);
+   });
+
+   it('isPortInUse reads a probe that connected to itself as a free port', async () => {
+      const { server, port } = await listenEphemeral();
+      server.close();
+      await new Promise((resolve) => server.once('close', resolve));
+
+      /** @type {typeof net.connect} The real connect, called with the probe's local port pinned to the target port. */
+      const realConnect = net.connect;
+      // A port in the dynamic range can be handed to the probe's own socket, which then opens a TCP connection to
+      // itself with no listener present. Pinning the local port makes that self-connection happen every time.
+      const connect = vi.spyOn(net, 'connect').mockImplementation((options) => realConnect({
+         ...options,
+         localAddress: '127.0.0.1',
+         localPort: port,
+      }));
+      try {
+         expect(await isPortInUse('127.0.0.1', port), 'a self-connection is not a listener').toBe(false);
+         expect(connect, 'the probe went through the pinned connect').toHaveBeenCalledTimes(1);
+      }
+      finally {
+         connect.mockRestore();
+      }
    });
 
    // The test must start a real PowerShell, which runs two Win32_Process CIM queries, to check the real parent.
