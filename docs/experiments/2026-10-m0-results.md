@@ -138,7 +138,8 @@ the recycled files, not reconstructed.
   `settleRegistry` and `createAgentUser`, closed it; `startAgentSidecar()`; polled
   `readObservation([agentId]).agent` once per second (at most 90 tries) until it held the agent; idled with
   `await sleep(60_000)`; ran the sampler with `execFileSync('powershell', args)`, where `args` is
-  `['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'sampleIdle.ps1']`;
+  `['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'sampleIdle.ps1']` (scratchpad path
+  shortened);
   then `stopSidecar`, `settleRegistry` on a new GM page (nothing swept or left) and `taskkill /PID <launcher> /T /F`.
   Medians are over samples 2 to 31 (`rows.slice(1)`, 30 values; the first snapshot has no CPU value), the middle value
   of the sorted list or the mean of the two middle values.

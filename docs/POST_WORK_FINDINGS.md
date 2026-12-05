@@ -278,5 +278,8 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   `notification.params.requestId` is falsy, and the first request a session's server sends has id 0. So when an agent
   cancels a call whose approval question is that session's first, the sidecar sends `notifications/cancelled` naming
   id 0 and denies the write (cause `cancelled`), but a client built on this SDK leaves the question open. Answering it
-  then changes nothing: the sidecar has already denied. Later questions (id 1 and up) close normally. MEASURED with
-  the SDK client in `tests/integration/approvalAsk.test.js`. Status: Informational; outside Wiretap's code.
+  then changes nothing: the sidecar has already denied. Later questions (id 1 and up) close normally (INFERRED from the
+  same check). READ: the early return in the SDK file above, and `_requestMessageId` starting at 0 (`protocol.js:16`,
+  taken with `++` at `:637`); seen once while writing `tests/integration/approvalAsk.test.js` ("ends the question when
+  the agent cancels the call"), which asserts only the cancel notice; not measured across cases. Status: Informational;
+  outside Wiretap's code.

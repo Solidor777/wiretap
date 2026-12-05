@@ -127,10 +127,9 @@ passes the sidecar enforcer: over budget → `{handle, bytes, summary}`.
 
 - `api`: any client endpoint (agent or human GM tab). Raw socket (B) only for source reads (D1), if built (D27).
 - `dom`: the agent endpoint by default; a human tab only with an explicit `endpoint` override (D25, DECIDED).
-  `screenshot` is captured by the agent runner's Playwright page on the sidecar; the client supplies the region
-  rectangle. Unit tests cannot measure layout: happy-dom (READ `vitest.config.mjs`) performs no layout, so sizes are
-  mocked in unit tests and real only in e2e.
-- `none`: the sidecar (handle slices, `list_endpoints`).
+  `screenshot` uses the region capture API that M15b defines. Unit tests cannot measure layout: happy-dom (READ
+  `vitest.config.mjs`) performs no layout, so sizes are mocked in unit tests and real only in e2e.
+- `none`: the sidecar (handle slices).
 
 **Discovery:** standard `tools/list`, deferred by Claude Code; plugin and agent-saved scripts arrive via
 `notifications/tools/list_changed` (M3). READ (`code.claude.com/docs/en/mcp`, "Dynamic tool updates"): an
@@ -305,7 +304,7 @@ Budgets are the result cap in serialized bytes. "Replaces" counts the calls a ge
 | `save_script(...)` / `disable_script(name)` | §2.5, only if D21 builds it | none | 256 B | `allowAgentScripts` for `save_script` and running; none for `disable_script` | — |
 
 The other generic core tools (M4/M5: `list_document_types`, `search_documents`, `describe_schema`,
-`replace_document`, `batch`, `draw_table`, `execute_macro`, `list_endpoints`) are
+`replace_document`, `batch`, `draw_table`, `execute_macro`) are
 entries of the same registry with the budgets of §2.6.
 
 ## 3. Decisions log
@@ -313,8 +312,8 @@ entries of the same registry with the budgets of §2.6.
 | # | Decision | Status |
 |---|---|---|
 | D1 | Seatless execution: headless browser client (A) and raw socket (B), B only where it adds no risk. **Boundary:** B-eligible = reads of stored source data only; every create, update and delete is A only (rule in §4.3, evidence in `docs/experiments/2026-10-m0-raw-socket-boundary.md`) | DECIDED |
-| D2 | Must run on a headless server: `playwright-core` + Playwright Chromium build, `executablePath` configurable; no reliance on an installed Edge/Chrome. **Default agent profile: `chromium_headless_shell` with `core.noCanvas` on** (the smallest functional build, the agreed criterion) | DECIDED |
-| D3 | Agent users: GM-client **client-scope** setting `[{userId, password}]` → pushed to the sidecar → module-local owner-only file; env-var provisioning also supported; passwords never sent back to any client | DECIDED |
+| D2 | Runs on a machine with Chrome or Edge installed: `playwright-core` drives the installed browser (`browserPath` in the agent file, else the Chrome channel, else the Edge channel); nothing is downloaded. Agent profile: headless, one context, 1920x1080, `core.noCanvas` on | DECIDED |
+| D3 | Agent user: the agent logs in from the local agent file `.wiretap/agent.json` (`user`, optional `password` with a warning at every start when absent, `foundryUrl`, `browserPath`), read only by the sidecar. No settings form, no `bridge:credentials` push, no env-var credential file | DECIDED |
 | D4 | Agent role: **ASSISTANT**, on a dedicated user per agent. An ASSISTANT has `isGM === true`, runs every Wiretap op tested, never outranks a GAMEMASTER for `activeGM`, and cannot promote anyone to GAMEMASTER; so a human GAMEMASTER always stays the active GM when online. Implication: with no GAMEMASTER online the agent **is** the active GM and runs any system/module automation gated on `activeGM` in the headless page (with `core.noCanvas` on; whether such automation needs the canvas is not measured). A GAMEMASTER agent would compete with humans by id order (`wtx-gm` won over `E2E GM 1`). Agents never share a human's user: the stock join form refuses an already-active user (E1) | DECIDED |
 | D5 | Routing: prefer an agent endpoint, fall back to a human GM tab, per-call `endpoint` override | DECIDED |
 | D6 | Trust: loopback unauthenticated (same machine is trusted). External access is an opt-in bind that requires a bearer token on `/mcp` and a token on socket identify, plus TLS/reverse-proxy guidance. Reopens the loopback-only rule when enabled | DECIDED |
@@ -367,8 +366,9 @@ entries of the same registry with the budgets of §2.6.
 | Op dispatcher (`src/bridge/ops/*`) | Foundry client (human GM tab or agent tab) | Core ops on `documentClass` APIs; gate checks; `actAs` pre-check; `ctx.core.*` for scripts |
 | Gate settings (`src/settings/gates.js`) | Foundry client, world scope, `restricted` | Risk options (§4.6) |
 | Agent-script store (`server/agentScripts.ts`) | Sidecar | `.wiretap/agent-scripts.json`, overwrite/version/disable only; only if D21 builds it |
-| Agent credential store (`server/agentCredentials.ts`) | Sidecar | `.wiretap/agents.json` (0o600, symlink refusal, overwrite only) or env file |
-| Agent runner (`server/agentRunner.ts`) | Sidecar host | Launches and supervises one headless browser context per agent user; captures `screenshot` regions |
+| Agent file (`server/agentFile.ts`) | Sidecar | Reads `.wiretap/agent.json` (read only, symlink refusal, no password in any problem text) |
+| Agent runner (`server/agentRunner.ts`, `server/agentBrowser.ts`) | Sidecar host | Launches and supervises one headless browser logged in as the agent user |
+| Approval question (`server/approvalElicit.ts`) | Sidecar | Puts an agent client's Ask to the MCP session that made the call, as a form elicitation |
 | `wiretap.openSheet` user query | Every client with Wiretap (players too) | Renders a sheet on the chosen user's client (`CONFIG.queries`, READ `client/documents/user.mjs:289-321`) |
 
 ### 4.2 Data flow
@@ -379,8 +379,7 @@ MCP client ──HTTP (session id)──► sidecar MCP session server
    tools/call ──► zod validation ──► router (D5: agent > human; DOM → agent per D25)
       └─► Socket.IO bridge:invoke {op|script, params, actAs?} ──► client registry ──► ops ──► Document APIs
    result ◄── resultBudget enforcer (cap → handle store) ◄── raw result
-agent runner: credentials → playwright-core → /join as agent user → /game → Wiretap client identifies as kind=agent
-GM human tab: settings UI → credentials pushed once over bridge:credentials → sidecar file (never echoed back)
+agent runner: agent file → playwright-core → /join as the agent user → /game → identifies as kind=agent
 ```
 
 ### 4.3 Why a Foundry client is required (D1)
@@ -443,8 +442,11 @@ A mismatched `protocolVersion` is refused, not translated (no-backwards-compatib
   `gateState` (from M2).
 - `bridge:registry` carries `{apiVersion, scripts: [ScriptDefinition]}`.
   Wire shape and routing: the `wiretap:wiretap-mcp-bridge`, `wiretap:wiretap-mcp-sessions` and `wiretap:wiretap-scripts` skills.
-- `bridge:credentials` (GM human tab → sidecar only) carries the agent list. It is never broadcast and never sent
-  sidecar → client.
+- `bridge:approvalAsk` (client → sidecar, with an ack) carries `{ requestId, connection, rows, reason }` and is acked
+  `{ answer: 'once' | 'turn' | 'deny', cause? }`. It is accepted only from a registered agent endpoint, for a call the
+  sidecar sent to that socket and has not answered, whose connection key matches; otherwise it is acked `deny` with
+  cause `cancelled`.
+- The protocol version is 7 (`PROTOCOL_VERSION`).
 - `bridge:invoke` gains `actAs?`, `dryRun?`, `requestId`, and `code` + `sha256` for agent-saved scripts (if D21).
 
 ### 4.6 Risk gates (D8)
@@ -499,12 +501,15 @@ against a module's own code.
   - Guidance: run behind a TLS reverse proxy; never expose plain HTTP.
   - This deliberately reopens the loopback-only rule (`wiretap:wiretap-codebase-core`) for an explicit GM opt-in. The skill
     text changes accordingly.
-- **Credentials:**
-  - Client-scope settings live in the GM browser's `localStorage` (READ `client/helpers/client-settings.mjs:43`).
-    Any script in that browser can read them (INFERRED).
-  - The sidecar file is owner-only on POSIX. On Windows it relies on the directory ACL (same as `.wiretap/mcp-*.json`,
-    READ `server/mcpConfigFile.ts`).
-  - Passwords are never logged, never returned and never in MCP results.
+- **Agent file:**
+  - `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`) is written by the owner and read only by the
+    sidecar, never written by it. A symbolic link at the path or at `.wiretap` is refused.
+  - Unknown keys, a wrong type, a missing `user` or a file that does not parse stop the runner (not the sidecar) with
+    one log line naming the problem, never the file's text.
+  - The `foundryUrl` origin must be in `ALLOWED_ORIGINS` (`server/origins.ts`), else the runner does not start and logs
+    why.
+  - The agent password never appears in any log line, MCP result, socket payload or error text, and no Playwright or
+    JSON parser error text is logged from a path that saw it.
 - **Handles** hold world data scoped to the MCP session that created them: in sidecar memory by default, in a protected file only when `persistHandles` is on (D32).
 
 ### 4.8 Test-data cleanup pattern (adopted from TITAN, READ)
@@ -572,7 +577,7 @@ Test tiers:
 - **Live e2e:** Playwright against Foundry on `:30000`, only where real Foundry behaviour is the subject; documents
   recorded and torn down per §4.8.
 
-**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M8 → M9 → M15b → M10 → M19 → M12. M11 is dropped
+**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M15b → M10 → M19 → M12. M11 is dropped
 (D27); M17 is dropped (D29).
 
 ### M5 — Core write tools
@@ -834,69 +839,89 @@ under Maps once for the whole list, Always deny refuses without a window, the fi
 item); the 120 s timeout is unit-tested, not run in e2e. **Acceptance:** no write that changes or deletes a document reaches Foundry while its
 permission is Ask and the GM has not approved, a deny writes nothing, and the three removed gates appear nowhere.
 **Context budget:** each definition stays within 800 B with the `reason` argument; an image result adds one image item.
-**Risks:** an unattended agent browser denies every Ask after 120 s; a turn grant is held in the GM client's memory
-only.
+**Risks:** an agent browser's Ask is asked through the MCP session by elicitation (M9); a client without form
+elicitation is refused at once with the settings named; a turn grant is held in the GM client's memory only.
 
-### M8 — Agent users and credentials
+### M9 — Headless agent runner with agent users
 
-**Goal:** D3. **Depends on:** M1; uses M10's token when external. **In:**
+**Goal:** the agent's work runs without a Foundry tab on the owner's screen, and the owner can drive it from a Claude
+Code session on the same machine through remote control. G1: the sidecar can run one hidden (headless) browser that
+logs into Foundry as a dedicated agent user and identifies as a Wiretap endpoint of the `agent` kind. G2: setup is one
+small local file plus one start option. G3: the runner recovers on its own from a Foundry restart, a world that is not
+yet running and a browser crash. G4: a write that needs approval (Ask) and runs in the agent browser is asked of the
+person through the MCP session that made the call (MCP elicitation), never through a pop-up nobody can see.
+**Depends on:** M1 (identify acknowledgement), M22 (write permissions and the approval rules). **New runtime
+dependency:** `playwright-core` (approved). **In:**
 
-- Client-scope setting `agentUsers` with a settings menu (ApplicationV2 form, `wiretap:foundry-module-dev`) on GM clients:
-  a user picker limited to non-human-assigned users plus a password field. The form shows each user's role and warns
-  when it is not ASSISTANT (D4: a GAMEMASTER agent competes with humans for `activeGM`; a PLAYER or TRUSTED agent
-  cannot run GM ops) and when the user has no password (P1: anonymous `/join` lists every user name).
-- `bridge:credentials` push.
-- `server/agentCredentials.ts` writes `.wiretap/agents.json` (0o600, symlink refusal, overwrite only, same pattern
-  as `mcpConfigFile.ts`).
-- Env provisioning `WIRETAP_AGENT_CREDENTIALS_FILE` (path to the same JSON shape); env wins over the stored file.
-- Removing an agent = overwrite without it. Never a file delete.
+- **Start option:** `npm run server:start -- --agent` (also with `--mcp-only`). Without `--agent` nothing about the
+  runner runs. With `--agent` and no agent file, one log line says where the file goes and the sidecar runs without an
+  agent.
+- **Agent file (D3):** `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`), written by the owner, read
+  only by the sidecar, never written by it: `{ "user": string (required), "password"?: string, "foundryUrl"?: string
+  (default "http://localhost:30000"), "browserPath"?: string }`. Unknown keys, a wrong type, a missing `user` or a
+  file that does not parse stop the runner (not the sidecar) with one log line naming the problem and never the file's
+  text. A symbolic link at the path or at `.wiretap` is refused. The `foundryUrl` origin must be in
+  `ALLOWED_ORIGINS` (`server/origins.ts`), else the runner does not start and logs why. A missing password is allowed
+  and warned at every start: anyone who can reach Foundry's login page can log in as that Assistant GM.
+- **Browser (D2):** `playwright-core` drives the installed browser: `browserPath` when set (alone), else the Chrome
+  channel, else the Edge channel; never a download. No browser found: one log line naming `browserPath`, and the
+  runner stops while the sidecar keeps running. Headless, one browser, one context, viewport 1920x1080. Before any page
+  script, localStorage holds `core.noCanvas` = `true` and `wiretap.endpointKind` = `"agent"` (Foundry stores a client
+  setting under `<namespace>.<key>` as `JSON.stringify(value)`).
+- **Login:** open `<foundryUrl>/join`, wait for the join form's user list, choose the user by name, fill the password
+  when given, submit, then wait for `/game` and `game.ready` (a bounded wait; a process start, exempt from the 1,000 ms
+  rule). The agent is ready only when the sidecar's endpoint registry holds an `agent` endpoint for that user id (the
+  identify ack, M1). A Gamemaster agent user logs a warning (it competes with human GMs, D4); a user who is not a GM is
+  refused by identify (`NOT_GM`), which the sidecar's identify handler tells the runner.
+- **Recovery and back-off:** watched are the page leaving `/game` (Foundry restarted or the session ended), the page,
+  context or browser closing or crashing, a login failure (Foundry not reachable, no world running, wrong password,
+  unknown user, a load that does not finish) and an identify that never arrives or is refused. Recovery discards the
+  context and logs in again in a fresh one; a closed browser is relaunched. Retries back off from 1,000 ms, doubling,
+  capped at 60,000 ms, and the delay resets after the agent has stayed ready for 300,000 ms. A wrong password, an
+  unknown user or a refused identify retries at the cap. While recovering, the agent endpoint is gone from the
+  registry, so calls fall back to a human GM tab (D5) or get `NO_ENDPOINT`. A loss never stops the sidecar.
+- **Log lines** (sidecar log, prefixed `Wiretap agent | `, never the password and never Playwright or JSON parser
+  error text from a path that saw it): starting, logged in as `<user>`, ready, lost (with cause), retrying in `<n>` s,
+  login failed (with a failure word), stopped.
+- **Disposal:** disposing the sidecar stops the runner and starts closing the browser before the bridge and the servers
+  close.
+- **Approval by elicitation (G4):** a client whose `endpointKind` is `agent` asks the sidecar with
+  `bridge:approvalAsk` `{ requestId, connection, rows, reason }` → ack `{ answer: 'once' | 'turn' | 'deny', cause? }`;
+  a human tab keeps its window queue. The sidecar accepts the question only from a registered agent endpoint, for a
+  call it sent to that socket and has not answered, whose connection key matches the call's; anything else is acked
+  `deny` with cause `cancelled`. It puts the question to the MCP session that made the call as a form elicitation
+  related to that call's request: a message of at most 2,000 bytes listing the summary rows and the reason as plain
+  text, and one required choice of "Approve this request", "Approve for this turn" or "Deny". Decline, cancel or Deny
+  give `deny`. A session whose client did not declare form elicitation is refused at once (`APPROVAL_DENIED`, at most
+  256 bytes, naming the permission settings to set to Always allow, or saying to open a GM tab). `APPROVAL_WAIT_MS`
+  (120,000) applies to the question; the question ends when the call is cancelled or settles. One question at a time
+  per MCP session (connection key), first come first served, turn grants re-checked before each. Turn grants stay on
+  the agent client, per connection key, for 5 minutes.
+- **Protocol 7:** `bridge:approvalAsk` is added; nothing keeps protocol 6.
 
-**Tests:**
+**Non-goals:** external access to the sidecar (M10); the region capture API (M15b); a `list_endpoints` tool and more
+than one agent browser (`docs/TODO.md`); a Foundry settings form for agent logins, a `bridge:credentials` push and an
+env-var credential file; creating Foundry users or changing roles (the owner creates the agent user by hand);
+downloading a browser.
 
-- Unit: file writer under `test/tmp/` with unique roots; refusal of symlinks; no echo of passwords in logs (logger
-  mock).
-- Integration: push → file contents; no event ever carries passwords sidecar → client (assert on all emitted
-  payloads).
+**Tests:** unit: agent file parsing and every refusal; no password in any log line (a logger spy over every path); the
+browser pick order; the supervisor with a fake launcher (login, ready only after the registry shows the agent, leaving
+`/game`, a crash, back-off timings with fake timers, the reset after 5 minutes, dispose); the client service choice by
+`endpointKind`; the sidecar's `bridge:approvalAsk` checks; the elicitation message and the choice mapping.
+Integration: a fake agent GM client and the SDK MCP client with an elicitation handler: approve once, approve for the
+turn (a second write asks nothing), deny, decline, a client without the capability (immediate refusal), a wrong
+connection key, a human endpoint sending the event, a cancel during the question. E2E (headless, shared Foundry): the
+runner logs in as an Assistant test user, identifies, and a `create_documents` round trip succeeds with no human tab;
+an update set to Ask is answered through an SDK client's elicitation handler; a Foundry restart through the harness,
+after which the agent is ready again without a human. Test users and documents are cleaned up per §4.8.
 
-**Acceptance:** passwords absent from every log line and MCP result (tests). **Context budget:** no new MCP tool;
-the M13 tool-count snapshot is unchanged. **Risks:** plaintext in the GM's `localStorage` (§4.7); documented.
-
-### M9 — Headless agent runner
-
-**Goal:** seatless operation on a headless server (D2), and the DOM endpoint for `dom` scripts.  **Depends on:** M1 (identify acknowledgement), M8. **New runtime dependency:** `playwright-core`
-(consent at start). Browser via `WIRETAP_BROWSER_PATH` / sidecar config; no auto-download in product code. **In:**
-
-- **Default profile (D2):** `chromium_headless_shell` (Playwright build 1223 measured), `core.noCanvas` on, set per
-  context before the page loads (M0 used a localStorage init script; MEASURED to take effect). A drawn canvas costs
-  ≈ 6 cores idle on the shell (E3), so canvas-on is never a default and is not offered without a measured need.
-- One browser, one context per agent user (an ASSISTANT user, D4), a fixed viewport (M0 used 1920×1080) so
-  measurements are reproducible.
-- `/join` login, then wait for `game.ready` (boot is exempt from the 1000 ms rule).
-- Identify with `kind: agent`, `dom: true`; **the agent is reported ready only after the sidecar acknowledges the
-  identify** (M1). E3 and E7: a call made after identify was sent but before it completed failed with `No Foundry GM
-  client connected`; identify travels over Engine.IO polling about 100 ms before the websocket upgrade.
-- **Restart recovery (E7):** after a Foundry restart the page's socket reconnects (17.4 s in E7, bounded by the
-  restart) and Foundry then redirects the page to `/join`; it never recovers on its own and the bridge does not
-  re-identify. The runner watches for the `/join` navigation (and for a closed Foundry socket that stays closed),
-  discards the context, logs in again with stored credentials in a fresh context, and waits for the identify
-  acknowledgement. While recovering, the endpoint is marked unavailable so the router falls back (D5) or returns a
-  ≤ 256 B "agent reconnecting" error.
-- Region capture API for `screenshot` (page clip by a client-supplied rectangle, downscaled to the cap).
-- Supervision with backoff on browser crash.
-- `--agents` CLI flag / `WIRETAP_AGENTS=on`.
-- Status in startup log and `list_endpoints` tool.
-
-**Resource and recovery budgets** are the M0 E3 and E7 results (`docs/experiments/2026-10-m0-results.md`): launch to ready 1.8 s, 438.7 MB working set and 18.2 % of one core idle per agent on the headless shell build; recovery by fresh login after a Foundry restart in about 8 s warm.
-
-**Tests:** unit (supervisor state machine with a fake launcher: login, identify-ack wait, `/join` redirect →
-re-login, crash → backoff; capture downscaling); integration (fake launcher + fake client identify; a call during
-identify gets the reconnecting error, not a wrong route); e2e (real launch as an ASSISTANT test user, identify,
-`create_documents` round-trip with §4.8 teardown; a Foundry restart through the launcher → the agent re-identifies
-without a human). **Acceptance:** the restart e2e passes; the agent's measured idle cost on the CI host is recorded
-and within 1.5× the E3 medians or reported to the user. **Context budget:** `list_endpoints` ≤ 1 KB with two agents
-and one human; capture output never exceeds the §2.6 pixel cap (unit); the reconnecting error ≤ 256 B. **Risks:**
-RAM/CPU on small servers (E3 numbers are from one fast desktop host); with no GAMEMASTER online the agent becomes the
-active GM and runs `activeGM` automation headless (D4).
+**Acceptance:** all of the above green; `npm test`, `npm run typecheck`, `npm run eslint`, the e2e suite and
+`npm run check:release` pass; the agent's idle memory and CPU on this machine are measured once and recorded next to
+the M0 E3 numbers. Owner check (manual, once): a real Claude Code CLI session shows the question and its answer reaches
+the write; it does not block the milestone. **Context budget:** no new MCP tool (`tests/unit/contextBudget.test.js`
+unchanged); the elicitation message at most 2,000 bytes; the no-capability refusal and every new error text at most
+256 bytes. **Risks:** RAM and CPU on small hosts; with no GAMEMASTER online the agent becomes the active GM and runs
+`activeGM` automation headless (D4); whether Claude Code shows the question is Unverified until the owner check.
 
 ### M15b — Script library: DOM scripts
 
@@ -905,7 +930,8 @@ active GM and runs `activeGM` automation headless (D4).
 reached only the window header and content wrappers, so this milestone measures depths 3–6 on titan sheets and sets
 the default depth to the shallowest that reaches the sheet's own parts within 4 KB. **In:** `ctx.dom`
 (render-and-wait for the app's `rendered` state, READ `application.mjs:367`; rect and overflow reads; layout walk with
-`maxNodes`); `screenshot` via the M9 capture API.
+`maxNodes`); the region capture API for `screenshot` (a page clip by a client-supplied rectangle, downscaled to the
+§2.6 cap), and `screenshot` through it.
 
 **Tests:** unit with mocked rects (happy-dom has no layout); integration with a fake DOM endpoint; e2e on the agent
 endpoint against titan actor and item sheets: sizes are non-zero and stable across two runs; `inspect_sheet` equals
@@ -1011,7 +1037,9 @@ zero after the run. **Context budget:** the e2e matrix asserts the §2.6 budget 
 
 Evaluate at the end of the named milestone:
 
-- `wiretap-agents` (`server/agentRunner.ts`, `server/agentCredentials.ts`): at M9, a new subsystem.
+- `wiretap-agents` (`server/agentFile.ts`, `server/agentBrowser.ts`, `server/agentRunner.ts`,
+  `server/approvalElicit.ts`, `shared/approvalAsk.js`, `src/bridge/approvals/sidecarApproval.js`,
+  `src/bridge/approvals/approvalService.js`): at M9, a new subsystem.
 - Matching `-coder` / `-code-reviewer` agent variants only if those domains need specialised context.
 
 Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core` and the skill list in `.claude/claude.md`.
@@ -1036,9 +1064,10 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
 - Document deletes are irreversible apart from backups; `dryRun` and Claude Code `ask` rules are the guard (D12a).
 - The arbitrary-code capabilities weaken the gate hard rule (§4.6), including agent-saved scripts (§2.5 S7).
 - Claude Code permissions protect only calls made through Claude Code; loopback callers bypass them (§2.5).
-- Elicitation is declared by Claude Code but untested. Not used.
-- Dev `options.json` has `upnp: true` (READ). INFERRED: Foundry `:30000` may be reachable externally. Agent users must
-  have passwords.
+- Elicitation carries agent-browser approvals (M9). Whether Claude Code shows the form is Unverified until the owner
+  check; a client without form elicitation is refused at once with the settings named.
+- Dev `options.json` has `upnp: true` (READ). INFERRED: Foundry `:30000` may be reachable externally. The agent password
+  is optional; a missing one is warned at every start.
 - Context measurements are single runs on one model's tokenizer (`claude-haiku-5-5`); other models may count
   differently. Byte budgets plus the recalibration script contain this.
 - Claude Code's deferral, inline-result cap and `_meta` annotations are client behaviour that can change between
@@ -1059,8 +1088,6 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
 
 ## 9. Open questions
 
-- **Credential push in loopback mode.** The socket is unauthenticated by D6 and authenticated only in external mode
-  (M10), so the credential push is protected only by the loopback trust assumption in the default mode.
 - **Agent-saved script store growth.** No file or entry deletion is allowed, so `.wiretap/agent-scripts.json` only grows
   with versions; a total-size cap refuses new saves instead of pruning. Clearing it is a manual user action outside
   Wiretap.
