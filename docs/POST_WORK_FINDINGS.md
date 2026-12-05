@@ -296,3 +296,26 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   for the whole list" failed: the Deny button click timed out at 1000 ms although the button was visible, enabled and
   stable, and the teardown then saw `MCP error -32000: Connection closed`. It did not recur in the next 2 full runs
   without the trace. Cause not investigated. Status: Needs review if it recurs.
+
+- Title: The agent runner stays ready when its endpoint leaves while the page stays on `/game`. Summary: `checkReady`
+  in `server/agentRunner.ts` only moves from starting to ready, so if the agent's endpoint leaves the registry while
+  the page stays on `/game`, the runner keeps reporting ready and does not recover; calls fall back to a human GM tab
+  or get `NO_ENDPOINT`. READ in the code; Inferred, not measured: Socket.IO reconnects and the client identifies
+  again, which normally heals it. Status: Needs review if an agent is seen ready with no agent endpoint.
+
+- Title: An agent login while Foundry still holds the agent user active waits 30 s. Summary: when Foundry still
+  counts the agent user active (for example a Chrome from an earlier sidecar still running), its join option is
+  disabled, `selectOption` in `server/agentBrowser.ts` waits Playwright's 30 s default, and the runner logs the
+  failure as `unexpected` before it retries. Inferred from the code, not measured. Status: Needs review if the line
+  is seen.
+
+- Title: playwright-core removes its temporary browser profile permanently. Summary: playwright-core's own exit and
+  close handling removes its `playwright_chromiumdev_profile-*` folder without the recycle bin. It is the
+  dependency's own temp folder, not Wiretap code, and `tests/unit/noPermanentDelete.test.js` does not scan
+  `node_modules`. Inferred from the profile folder name seen in the M9 idle measurement; playwright-core was not read.
+  Status: Owner to review against the recycle-bin rule.
+
+- Title: A hard-killed sidecar can leave the agent browser running. Summary: if the sidecar is killed without its exit
+  handlers (for example `taskkill /F` on the node process alone), the headless Chrome it launched stays logged in as
+  the agent user. A normal exit, Ctrl+C and the e2e tree kill end it. Inferred from the code; Unverified. Status:
+  Needs review if an orphaned agent Chrome is seen.
