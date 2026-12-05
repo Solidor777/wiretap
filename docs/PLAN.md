@@ -879,11 +879,12 @@ dependency:** `playwright-core` (approved). **In:**
   sidecar's identify handler.
 - **Recovery and back-off:** watched are the page leaving `/game` (Foundry restarted or the session ended), the page,
   context or browser closing or crashing, a login failure (Foundry not reachable, no world running, wrong password,
-  unknown user, a user below Assistant GM, a load that does not finish) and an identify that never arrives or is refused. Recovery discards the
-  context and logs in again in a fresh one; a closed browser is relaunched. Retries back off from 1,000 ms, doubling,
-  capped at 60,000 ms, and the delay resets after the agent has stayed ready for 300,000 ms. A wrong password, an
-  unknown user or a refused identify retries at the cap. While recovering, the agent endpoint is gone from the
-  registry, so calls fall back to a human GM tab (D5) or get `NO_ENDPOINT`. A loss never stops the sidecar.
+  unknown user, a user below Assistant GM, a load that does not finish) and an identify that never arrives or is
+  refused. Recovery discards the context and logs in again in a fresh one; a closed browser is relaunched. Retries back
+  off from 1,000 ms, doubling, capped at 60,000 ms, and the delay resets after the agent has stayed ready for 300,000
+  ms. A wrong password, an unknown user, a user below Assistant GM or a refused identify retries at the cap. While
+  recovering, the agent endpoint is gone from the registry, so calls fall back to a human GM tab (D5) or get
+  `NO_ENDPOINT`. A loss never stops the sidecar.
 - **Log lines** (sidecar log, prefixed `Wiretap agent | `, never the password and never Playwright or JSON parser
   error text from a path that saw it): starting, logged in as `<user>`, ready, lost (with cause), retrying in `<n>` s,
   login failed (with a failure word), stopped.
