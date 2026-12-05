@@ -301,7 +301,8 @@ export async function recordDocument(page, entry, { file = DEFAULT_RECORD_FILE, 
 /**
  * Check, in the page, that every recorded document is still one the teardown may delete, without deleting anything.
  * Runs in the browser: it reads only its argument and the Foundry globals.
- * A pack is safe only when it is a world pack whose title starts with the e2e prefix.
+ * A pack is safe only when it is a world pack whose title starts with the e2e prefix. A User is safe only when it is
+ * neither the signed-in user nor a Gamemaster (role 4), so a prefixed Assistant test user can be deleted.
  * @param {{ entries: RegistryEntry[], prefix: string, rules: IdentityRules, packType: string }} input
  * - The recorded entries, the e2e name prefix, the identity rules of the types that do not carry it in `name` and the
  * document name of a recorded pack.
@@ -333,7 +334,10 @@ async function inspectRecorded({ entries, prefix, rules, packType }) {
          violations.push(`${entry.uuid} is in a compendium`);
       } else if (document.parent) {
          violations.push(`${entry.uuid} is not a world document`);
-      } else if (document.documentName === 'User' && (document.id === game.user.id || document.isGM)) {
+      } else if (
+         document.documentName === 'User' &&
+         (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER)
+      ) {
          violations.push(`${entry.uuid} is the signed-in user or a game master`);
       } else {
          /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
@@ -404,7 +408,8 @@ async function deleteRecorded({ entries, order, prefix, rules, packType, configS
          document.parent ||
          typeof document[rule.field] !== 'string' ||
          !document[rule.field].startsWith(rule.prefix) ||
-         (entry.documentName === 'User' && (document.id === game.user.id || document.isGM))
+         (entry.documentName === 'User' &&
+            (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER))
       ) {
          throw new Error(`${entry.uuid} is not named with the e2e prefix or is no longer a deletable world document.`);
       }
@@ -516,7 +521,7 @@ async function sweepPrefixed({ prefix, order, rules, packType, configSetting }) 
             document.documentName !== documentName ||
             document.pack ||
             document.parent ||
-            (documentName === 'User' && (document.id === game.user.id || document.isGM))
+            (documentName === 'User' && (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER))
          ) {
             violations.push(`${documentName} ${document.uuid}`);
             continue;

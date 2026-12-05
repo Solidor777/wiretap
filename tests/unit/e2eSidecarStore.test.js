@@ -30,10 +30,11 @@ function launchCommands() {
 }
 
 describe('the e2e sidecars use a scratch agent script store', () => {
-   it('starts both e2e sidecars through e2e launchers, never through the shipping entry', () => {
+   it('starts every e2e sidecar through e2e launchers, never through the shipping entry', () => {
       /** @type {Map<string, string>} The command of each starter. */
       const commands = launchCommands();
       expect([...commands.keys()].sort()).toEqual([
+         'startAgentSidecar',
          'startGateSidecar',
          'startSidecar',
       ]);
