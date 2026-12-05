@@ -963,6 +963,10 @@ form, `bridge:credentials` push and env-var credential file were not built.
   `requestSignal`'s guard for an `extra` that production always passes; whether untyped locals in test bodies stay the
   suite convention.
 - Owner check (manual, once): whether a real Claude Code CLI session shows the question is not yet run (Unverified).
+- The join-page stall after the agent specs (2 of 2 full runs at `89dd74e`) was measured and fixed: the teardown
+  deleted the agent user while its Chrome was still ending, and Foundry's join page throws for an active id with no
+  User; the agent specs now wait for Foundry to log the agent user out first (`CLOSED_BUGS.md`). Two full e2e runs in
+  a row then passed (107 passed, 1 skipped each).
 
 ## Decision provenance (moved from PLAN.md section 3)
 
