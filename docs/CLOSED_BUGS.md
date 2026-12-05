@@ -1,5 +1,26 @@
 # Closed bugs
 
+## `SuperviseServer.test.js` "stop() kills the spawned server" fails now and then
+
+- **Was:** 1 of 2 full `npm test` runs on 2026-12-05 (after `56744d7`): `TypeError: Cannot read properties of null
+  (reading 'pid')` at `handle.child.pid`, then the same for `exitCode` in `afterEach`. The file alone passed.
+- **Cause (MEASURED, 2026-12-05):** `superviseServer` returns `child: null` only when `isPortInUse` reports the port in
+  use (READ: `scripts/lib/superviseServer.mjs`). A temporary dump in the three spawning tests recorded the port's
+  `netstat -ano` lines whenever no child was spawned; in 15 full `npm test` runs it fired once (run 15, the "stop()"
+  test, port 56054) and the only line for the port was `127.0.0.1:56054 127.0.0.1:56054 TIME_WAIT`: the probe socket
+  had been given the target port as its own local port and connected to itself (TCP simultaneous open), with no
+  listener on the port. That excludes another process taking the released port (no listener existed) and the test's
+  unawaited `server.close()` (the test's listener was not the peer). The tests take their port from `listen(0)`, so it
+  lies in the dynamic range Windows also assigns to outgoing sockets; Foundry's :30000 is outside it. A standalone
+  close-then-probe loop did not reproduce it (0 of 5,000 alone, 0 of 21,000 beside a full run).
+- **Fix:** `isPortInUse` counts a connection whose local and remote address and port are equal as a free port. The new
+  test "isPortInUse reads a probe that connected to itself as a free port" pins the probe's local port to the target
+  port (a spy on `net.connect` that calls the real connect), which makes the self-connection happen every time; it
+  failed before the fix (`expected true to be false`).
+- **Measured after the fix:** 13 of 13 full `npm test` runs passed (3854 passed, 3 skipped each). Inferred: at the
+  measured rate of 1 in 15 runs, 13 clean runs alone would not prove the fix (about 0.41 chance of 13 clean runs
+  without it); the deterministic test is the proof of the cause.
+
 ## A GM login after an agent spec waits for a join page user list that never appears
 
 - **Was:** in the spec right after an agent spec's `afterAll` (`agentRestart.spec.js` or `agentRunner.spec.js`), a
