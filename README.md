@@ -142,8 +142,9 @@ The login waits up to 60 s for Foundry's join page to list its users and for the
 
 **Recovery.** The agent logs in again on its own after a Foundry restart, while no world is running, and after a
 browser crash. Retries wait 1 s, doubling up to 60 s; the wait starts again at 1 s once the agent has stayed ready for
-5 minutes. A wrong password, an unknown user or a refused identify retries every 60 s. While the agent is down, calls
-go to an open GM tab if there is one, or fail with `NO_ENDPOINT`. A problem with the agent never stops the sidecar.
+5 minutes. A wrong password, an unknown user, a user below Assistant GM or a refused identify retries every 60 s.
+While the agent is down, calls go to an open GM tab if there is one, or fail with `NO_ENDPOINT`. A problem with the
+agent never stops the sidecar.
 
 **Approval questions.** While the agent is ready, every call runs in the agent browser, so your own GM tab sees no
 approval windows. A write that meets an Ask (see [Write permissions](#write-permissions)) is asked in your MCP client
