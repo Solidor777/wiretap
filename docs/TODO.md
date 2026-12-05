@@ -185,7 +185,10 @@ Wiretap is done.
 - [ ] `delete_documents` is irreversible; besides the write permissions (`worldDeletes`, `mapDeletes`,
       `compendiumDeletes`) the confirmation is the Claude Code ask rule in the README. Consider a one-line check in the
       Wiretap skill or a `setup` helper that writes the rule.
-- [ ] `list_endpoints` must not serialize `Endpoint` objects directly: gate state is shown only as one compact line.
+- [ ] `list_endpoints` tool (left out of M9): list the connected endpoints for the agent. It must not serialize
+      `Endpoint` objects directly: gate state is shown only as one compact line.
+- [ ] More than one agent browser (left out of M9): the sidecar runs one agent browser for one agent user
+      (`.wiretap/agent.json`).
 - [ ] owner: decide whether these writes need a gate; none is gated now. An author or user field a caller can set to
       any user id: ChatMessage `author`, Macro `author`, Drawing `author`, Note author, `Setting.user`,
       `FogExploration.user`.

@@ -88,6 +88,71 @@ port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a G
   up (the Socket.IO server, like the MCP endpoint, binds `127.0.0.1` only and is not reachable from other machines) so
   the Foundry client can still identify as a GM.
 
+## Headless agent
+
+With `--agent`, the sidecar runs one hidden (headless) browser that logs into Foundry as a dedicated agent user and
+serves the agent's tool calls, so no Foundry tab has to stay open on your screen. A Claude Code session on the same
+machine (for example one you drive through remote control) reaches it over loopback as usual.
+
+1. In Foundry, create a user for the agent with the **Assistant GM** role, with or without a password. Wiretap never
+   creates users or changes roles.
+2. Create `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`). Only `user` is required:
+
+   ```json
+   { "user": "MOCK_AGENT" }
+   ```
+
+   The optional keys:
+
+   - `password`: the agent user's password. Leave it out for a user with no password.
+   - `foundryUrl`: the Foundry address, default `http://localhost:30000`. Its origin must be one of the allowed
+     origins (see [Origin validation](#origin-validation)), or the agent does not start.
+   - `browserPath`: the path of a browser executable to use instead of the installed Chrome or Edge.
+
+   The sidecar only reads this file; it never writes it. Unknown keys, a wrong type, a missing `user` or a file that is
+   not valid JSON stop the agent (not the sidecar) with one log line naming the problem. A symbolic link at the file or
+   at `.wiretap` is refused.
+3. Start the sidecar with the option: `npm run server:start -- --agent`, or with `--mcp-only` too
+   (`npm run server:start -- --mcp-only --agent`). Without `--agent` nothing about the agent runs. With `--agent`
+   and no file, one line says where the file goes and the sidecar runs without an agent.
+
+**No password.** A missing password is allowed. The sidecar then logs a warning at every start: anyone who can reach
+Foundry's login page can log in as this Assistant GM. The password never appears in a log line, an MCP result, a socket
+payload or an error text.
+
+**The browser.** The agent uses an installed browser: `browserPath` when set, else Chrome, else Edge. Nothing is
+downloaded. With no browser found, one line says to install Chrome or Edge or set `browserPath`, and the sidecar runs
+on without an agent. The browser is headless, with one 1920x1080 page and Foundry's canvas off (`core.noCanvas`).
+The login waits up to 60 s for Foundry's join page to list its users and for the game page to finish loading.
+
+**Log lines.** Each line starts with `Wiretap agent | `:
+
+- `starting as <user>`: the agent starts; `logged in as <user>`: the login went through.
+- `ready`: the agent's Foundry client identified with the sidecar; calls now run in the agent browser.
+- `lost (<cause>)`: the agent is gone, for example `left the game page` (Foundry restarted or the session ended),
+  `page closed`, `page crashed`, `browser closed` or `the Wiretap client did not identify` (no identify within 30 s).
+- `login failed: <word>`: `unreachable`, `no-world`, `unknown-user`, `wrong-password`,
+  `timeout (Foundry's client did not finish loading)` or `unexpected`.
+- `Foundry refused the agent's identify: <code>`: for example `NOT_GM` when the user is not a GM.
+- `retrying in <n> s`, `stopped` (the sidecar is closing), and warnings for a missing password or a Gamemaster agent
+  user (an Assistant GM is enough).
+
+**Recovery.** The agent logs in again on its own after a Foundry restart, while no world is running, and after a
+browser crash. Retries wait 1 s, doubling up to 60 s; the wait starts again at 1 s once the agent has stayed ready for
+5 minutes. A wrong password, an unknown user or a refused identify retries every 60 s. While the agent is down, calls
+go to an open GM tab if there is one, or fail with `NO_ENDPOINT`. A problem with the agent never stops the sidecar.
+
+**Approval questions.** While the agent is ready, every call runs in the agent browser, so your own GM tab sees no
+approval windows. A write that meets an Ask (see [Write permissions](#write-permissions)) is asked in your MCP client
+as a form question with the same three choices: Approve this request, Approve for this turn and Deny. This needs an MCP
+client that supports form elicitation. A client that does not is refused at once: the write fails with
+`APPROVAL_DENIED`, and the text names the permission settings to set to Always allow, or says to open a GM tab.
+
+**Cost.** The agent browser costs about 440 to 550 MB of memory (M0 E3, Chromium builds). One run of the agent with
+Chrome 158 on this project's development machine measured 594.9 MB (median working set) and 12.3 % of one core (median
+idle CPU): see "M9 agent runner idle cost" in
+[`docs/experiments/2026-10-m0-results.md`](docs/experiments/2026-10-m0-results.md).
+
 ## MCP sessions and registered tools
 
 The MCP endpoint is stateful Streamable HTTP. A client's `initialize` POST opens a session and returns an
@@ -620,7 +685,7 @@ starts with `agent__` (a module whose id is `agent`) is refused: that prefix is 
 - `requires`
   - Required: yes
   - Meaning: `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge
-    routing](#bridge-routing-and-identify-protocol-v6))
+    routing](#bridge-routing-and-identify-protocol-v7))
 - `result`
   - Required: no
   - Meaning: `{ budgetBytes }`: the most bytes returned inline; default `{ budgetBytes: 2000 }`, at most 16,000 applied
@@ -933,7 +998,7 @@ origins, plus `http://localhost:30001` and `http://127.0.0.1:30001`, the Vite de
 
 The list is not configurable yet; a Foundry served from another port or host needs the constant edited.
 
-## Bridge routing and identify (protocol v6)
+## Bridge routing and identify (protocol v7)
 
 Foundry GM clients register with the sidecar as **endpoints** over Socket.IO. Each endpoint has a `kind`: `human` (a
 person's tab) or `agent` (an agent-runner browser).
@@ -970,7 +1035,7 @@ endpoints and `NO_ENDPOINT` when none of that kind is connected). The sidecar ne
 
 ```js
 socket.emit('bridge:identify', {
-   protocolVersion: 6,
+   protocolVersion: 7,
    userId,
    userName,
    isGM: true,
@@ -1022,12 +1087,13 @@ a sidecar check ran. No write path may write a `Setting` whose key is in the `wi
 to its key first; pass a namespaced setting as `{ namespace, key }`). The module's own client sends no snapshot, so
 every gate reads closed.
 
-**Wiretap client.** The module's Foundry client sends this identify (protocol 6, `dom: true`) on every (re)connect, with
+**Wiretap client.** The module's Foundry client sends this identify (protocol 7, `dom: true`) on every (re)connect, with
 `kind` taken from the client-scope setting `wiretap.endpointKind` (`human` by default; an agent runner sets `agent`).
 The client counts as identified only after an `{ ok: true }` ack: `game.modules.get('wiretap').api.bridge.identified` is
 `true` from that ack until a disconnect or a refusal, so a runner waits on it before invoking tools. A refused ack is
 logged to the browser console with the sidecar's message; for `PROTOCOL_MISMATCH` reload Foundry. The client has no
-fallback to an older protocol.
+fallback to an older protocol. It connects over WebSocket only (Socket.IO `transports: ['websocket']`), so when a GM
+tab closes its TCP close reaches the sidecar and its endpoint drops at once.
 
 **Invocation and errors.** The sidecar emits `bridge:invoke` `{ op, params, requestId, connection? }` (`requestId` is a
 UUID per call and appears in sidecar log lines; `connection` is the random 22-character key of the MCP session that made
@@ -1057,6 +1123,16 @@ agent cancels its MCP request, or the sidecar's reply wait for the call runs out
 emits `bridge:cancel` `{ requestId }` once (no ack): the client closes an open window as a Deny and the call writes
 nothing more. A call whose MCP request is already cancelled is not sent at all, and a restore sends no further piece
 once its request is cancelled.
+
+**Approval questions from an agent client.** A client whose `wiretap.endpointKind` is `agent` does not open an
+approval window. It emits `bridge:approvalAsk` `{ requestId, connection, rows, reason }` with an ack callback, and the
+sidecar acks `{ answer: 'once' | 'turn' | 'deny', cause? }`. The sidecar accepts the question only from a registered
+agent endpoint, for a call it sent to that socket and has not answered, whose connection key matches the call's;
+anything else is acked `{ answer: 'deny', cause: 'cancelled' }`. It asks the MCP session that made the call with a form
+elicitation (a message of at most 2,000 bytes and the choices Approve this request, Approve for this turn and Deny);
+a session whose client did not declare form elicitation gets `deny` with cause `unsupported` at once. The question
+ends when the call is cancelled or settles; the client waits at most 120 s for the answer and asks one question at a
+time per MCP session (connection key), re-checking its turn grants before each.
 
 A registered script's ack result is shown as text (a string as is, anything else as JSON) behind the result enforcer
 with the script's own `result.budgetBytes`; an ack with no result is shown as `null`.
@@ -1092,9 +1168,9 @@ reads again and calls again. An Always deny is `GATE_DENIED` naming the setting.
 An agent client's own request time limit can end the wait before the 120 seconds (the MCP SDK client's default is 60
 seconds); the client then cancels the request, the window closes as a Deny and nothing is written.
 
-**Who is asked.** The window opens on the GM client that runs the write. An agent browser that nobody watches cannot
-answer, so each Ask there is denied after 120 seconds; set the permissions the agent needs to Always allow for such a
-client, or run the agent against a GM tab that someone watches.
+**Who is asked.** It depends on the GM client that runs the write. A human GM tab opens the window. The agent browser
+(see [Headless agent](#headless-agent)) asks the MCP session that made the call, as a form question in the MCP client;
+a client that cannot show form questions is refused at once, with the settings to set to Always allow named.
 
 ## Settings and risk gates
 

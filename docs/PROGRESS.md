@@ -29,11 +29,11 @@ document, so none are stated here; the count at the time this file was written i
 | M20 Add-on skills | Done 2026-11-29 | 2026-11-26 to 2026-11-27 | `39be0b0`, `f7cd47b`, `ad1d089`, `c1bd628` (Task 1 experiment and plan note); `e1a6108`, `45df718`, `1a0303c`, `940063b`, `4c6e6e5`, `5922ab3`, `0783b4f`, `d37b8ee`, `d92e50d`, `8abf0b9`, `9b384a1`, `3783c46`, `0635b52`, `1e030ce`, `2888499` (features and fixes); `aa6dae8`, `142c097`, `acd2e65`, `1e58df3` (tests); `41bd3ef`, `5e566bd`, `79d265f`, `164966c`, `a7734fd`, `ed66751`, `4484b91` (owner-ruling fixes and comments); merges `44eeda5`, `e4acc24`, `c03ecac`, `ea50237`, `eb17279`, `e3c3700`, `7e780a7`, `0a3010b`, `7763d6b`, `389272f`, `0565a08`, `17d7591`, `d1d3acf`, `de08efb`, `4eb8c3b`, `57f2b38`, `99a2d20`, `37780fd`, `15cfc8c`, `ce650fa`; `docs: M20 add-on skills in the plan, progress, README and skills table` | [`specs/2026-11-26-wiretap-m20-addon-skills-design.md`](specs/2026-11-26-wiretap-m20-addon-skills-design.md), [`plans/2026-11-26-wiretap-m20-addon-skills.md`](plans/2026-11-26-wiretap-m20-addon-skills.md), [`experiments/2026-11-26-m20-add-dir-results.md`](experiments/2026-11-26-m20-add-dir-results.md); as-built notes below; `api.registerSkill`, the skill folder and `--add-dir`, `read_skill`, the review window; 22 tools, 11,402 B of definitions |
 | M16 Agent-saved scripts | Done 2026-11-29 | 2026-11-29 | `ca70f1a`, `ac23401`, `a7d1b86` (design, plan and estimate fix); `67aebb2`, `786014b`, `4463e1a`, `cae80ec`, `0a1eadc`, `94abd34`, `157ece5`, `f5c42ac`, `652dbf8` (features and fixes); `3bb997f`, `c3eab8a`, `19c3b02`, `bb94398`, `bb5423a`, `76382ba` (tests); `647a317`, `98659be`, `b825ffe` (final-review fixes); `963ae52`, `ca3e599`, `5c69244`, `ea45649` (owner follow-ups: `agent__` reserved, scratch-store e2e sidecar, ask rule tested live); `docs: agent-saved scripts in the README, PLAN gate decision and M16 progress` | [`specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md`](specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md), [`plans/2026-11-29-wiretap-m16-agent-saved-scripts.md`](plans/2026-11-29-wiretap-m16-agent-saved-scripts.md); as-built notes below; `save_script`, `disable_script` and the saved tools `agent__<name>`; 24 tools, 12,593 B of definitions |
 | M22 Write permissions and add-on images | Done 2026-12-03 | 2026-12-02 to 2026-12-03 | `e2db86a` (plan); `9acd87f`, `0d425b1`, `df93346`, `fc0a8b9`, `32f2c8d`, `d436805`, `233f524`, `5a8f1ed`, `7b4084b`, `9c98723`, `132c2a7` (features); `96fc6ce`, `88f08b5` (e2e); `02c943a` (example plugin); `docs: M22 write permissions and add-on images` | [`plans/2026-12-02-wiretap-m22-write-permissions.md`](plans/2026-12-02-wiretap-m22-write-permissions.md); as-built notes below; six write permission settings, the approval window, bridge protocol 6, image results from client tools; D36 |
+| M9 Headless agent runner with agent users | Done 2026-12-04 | 2026-12-04 | `685bace` (elicitation proof); `7969365`, `6f4ab12`, `a9b1007`, `b199383`, `dba5662`, `6f81de3`, `a908817`, `a5ecc28` (protocol 7 and approval by elicitation); `ddbce66`, `fb1e0ab`, `f6f835a`, `6fa1ace`, `2e9344a`, `031feaf`, `aa679af`, `ba6d426`, `ce3106e` (agent file, browser, runner and `--agent`); `2a06b19`, `9e0d93d`, `62448af`, `3e8488d`, `47c9521`, `21bf3c8` (e2e, the GM-tab drop fix and the idle measurement); `docs: M9 headless agent runner in PLAN, README and progress` | [`specs/2026-12-04-wiretap-m9-agent-runner-design.md`](specs/2026-12-04-wiretap-m9-agent-runner-design.md), [`plans/2026-12-04-wiretap-m9-agent-runner.md`](plans/2026-12-04-wiretap-m9-agent-runner.md); as-built notes below; `--agent`, `.wiretap/agent.json`, the agent runner, `bridge:approvalAsk` (protocol 7), Ask by MCP elicitation; no new MCP tool |
 
-Current suite (MEASURED on 2026-12-03, `npm test` on `m22-write-permissions`): 176 test files, 3634 tests
-passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED,
-`npm run test:e2e` at `27c4f70`) had one failure, the backup delete test (`OPEN_BUGS.md`); its spec passed 7 of 7
-when rerun alone, and the three add-on skills tests passed. `OPEN_BUGS.md` lists the bugs still open.
+Current suite (MEASURED on 2026-12-05, `npm test` on `m9-agent-runner` at `21bf3c8`): 193 test files, 3843 tests
+passed, 3 skipped; `npm run typecheck` clean. Headless e2e: the last full run (MEASURED, `npx playwright test` at
+`47c9521`) had 107 passed and 1 skipped (the opt-in key-field measure). `OPEN_BUGS.md` lists the bugs still open.
 
 M20 is built (2026-11-27). The end-of-milestone bug fixes (2026-11-28: `47a1493`, `ab0f231`, `75e7a68`, `d7b14fd`,
 `254e13c`, `cf1586b`, `72c8880`, `c3053bd`, `7ffa495`, `08b2238`, `27c4f70` and their merges) closed six bugs, and the
@@ -912,6 +912,55 @@ saved-tool call route in `server/agentScriptTools.ts`, the merge of the saved to
   `delete_pack` deletes for good; its dry run lists the document count). They now live in
   `skills/wiretap/reference.md`, shipped as the skill's second file (`SHIPPED_SKILL_FILES`); `SKILL.md` stays at 86
   lines with one line pointing to it.
+
+### As-built notes: M9
+
+**As built (2026-12-04; `server/agentFile.ts`, `server/agentBrowser.ts`, `server/agentRunner.ts`,
+`server/approvalElicit.ts`, `server/serverMode.ts`, `shared/approvalAsk.js`, `src/bridge/approvals/sidecarApproval.js`,
+`src/bridge/approvals/approvalService.js`, `src/bridge/TerminalConnection.svelte.js`):** M8 (agent users and
+credentials) and M9 (headless agent runner) were merged into one milestone by the approved design; the old M8 settings
+form, `bridge:credentials` push and env-var credential file were not built.
+
+- Protocol 7: `bridge:approvalAsk` `{ requestId, connection, rows, reason }` → `{ answer, cause? }`. The sidecar
+  accepts it only from a registered agent endpoint, for a call it sent to that socket and has not answered, with the
+  call's connection key; anything else is acked `deny` with cause `cancelled`. It asks the session that made the call
+  with a form elicitation related to the call's request (message at most 2,000 bytes, choices "Approve this request",
+  "Approve for this turn", "Deny"), ends the question when the call settles or is cancelled, and refuses a session
+  without form elicitation at once (cause `unsupported`; the client's `APPROVAL_DENIED` text names the permission
+  settings, at most 256 bytes). An agent client (`endpointKind` `agent`) asks through the sidecar with one queue per
+  connection key; a human tab keeps its window queue.
+- `npm run server:start -- --agent` (also with `--mcp-only`) reads `.wiretap/agent.json` and runs one headless
+  browser (`browserPath`, else Chrome, else Edge; 1920x1080; `core.noCanvas`, `wiretap.endpointKind` and
+  `wiretap.serverUrl` set in localStorage before any page script). The login waits up to 60 s
+  (`GAME_READY_WAIT_MS`) for the join page's user list and for `/game` to reach `game.ready`. The runner logs lines
+  prefixed `Wiretap agent | `, is ready only once the registry holds its agent endpoint (30 s identify wait), backs off
+  1 s doubling to 60 s (reset after 5 minutes ready), and retries at 60 s after a wrong password, an unknown user or an
+  identify refusal. `dispose()` stops the runner before the bridge and servers close.
+- The Foundry client connects to the sidecar over WebSocket only (`transports: ['websocket']`). A GM tab closed before
+  its long-polling connection upgraded stayed a human endpoint for about 45 s (the ping timeout); found by the e2e work
+  of this milestone, fixed in `9e0d93d` and moved to `CLOSED_BUGS.md`.
+- Tests (MEASURED, `npm test` on `21bf3c8`): 193 files, 3843 passed, 3 skipped; `npm run typecheck` clean.
+  E2E (MEASURED, headless): `agentRunner.spec.js` 3 passed (login and identify, a `create_documents` round trip with
+  no human tab, an update set to Ask answered by an SDK client's elicitation handler, with the GM pages closed and
+  their human endpoints dropped); `agentRestart.spec.js` passed (Foundry restarted through the e2e launcher, the agent
+  ready again without a human); full `npx playwright test` at `47c9521`: 107 passed, 1 skipped.
+- Idle cost (MEASURED once, 2026-12-04): Chrome 158, median working set 594.9 MB, median CPU 12.3 % of one core;
+  method in `experiments/2026-10-m0-results.md`, "M9 agent runner idle cost" under E3. Above the M0 E3 headless-shell
+  medians (438.7 MB, 18.2 % CPU) in memory and below them in CPU; the two runs used different browser builds.
+- Reviews: buddy checks on Tasks 2 to 6, 8 to 11; spec and code reviews on Tasks 1, 7, 12 and 13. Fix rounds per task:
+  Task 3, 6, 8, 11 and 13 one each; Tasks 9, 10 and 12 two each (Task 12's first round was the GM-tab drop fix); the
+  rest none. Findings fixed included: an aborted question reported as `timeout` instead of `cancelled`; a turn grant
+  stored after the queue had sent the next question; `foundryUrl: null` accepted; the login reading the user list
+  before Foundry drew it; an identify refusal arriving during the login dropped.
+- Rulings recorded during the run: the SDK reads an empty `elicitation: {}` capability as form support, so
+  `elicitInput` is used as planned; the MCP SDK 1.29 ignores a cancel notice for request id 0, so the cancel test
+  asserts the notice the sidecar sends (`POST_WORK_FINDINGS.md`); the GM-tab drop bug was fixed inside M9 because it
+  defeats the screen-space goal; WebSocket-only was accepted for the loopback sidecar; the restart e2e runs only when
+  the :30000 Foundry was started by the same run.
+- Open owner questions from the reviews: a clear log line when the agent user is not a GM or Assistant (today it backs
+  off on the identify refusal); whether to keep `requestSignal`'s guard for an `extra` that production always passes;
+  whether untyped locals in test bodies stay the suite convention.
+- Owner check (manual, once): whether a real Claude Code CLI session shows the question is not yet run (Unverified).
 
 ## Decision provenance (moved from PLAN.md section 3)
 
