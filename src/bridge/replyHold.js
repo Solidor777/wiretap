@@ -44,15 +44,15 @@ const GLOBAL_TIMERS = Object.freeze({
 });
 
 /**
- * Create the reply hold of one invocation. While a call waits for a person (the GM's approval window) the sidecar's
- * reply wait would run out, so the hold sends `BRIDGE_REPLY_WAIT` requests that move the sidecar's timers for this
- * request. Each request asks for `REPLY_HOLD_MS`, renewed every `REPLY_HOLD_RENEW_MS`, so one missed renewal still
- * leaves time. The closing request asks for the call's remaining time plus `HOLD_END_MARGIN_MS`: it can only move the
- * sidecar's timers to a moment after the call's own limit, never before it. Nothing is sent while the socket is
- * disconnected, because Socket.IO would buffer the event and deliver it to the next connection. A refused request
- * means the sidecar no longer waits for this call (it already answered the agent, or this socket is no longer a
- * registered GM endpoint), so the first refusal calls `onRefused`, which cancels the call: a write after it would be
- * a write the agent was told failed.
+ * Create the reply hold of one invocation. While a call waits for a person (the GM's approval window, or the question
+ * in the MCP client of an agent client) the sidecar's reply wait would run out, so the hold sends `BRIDGE_REPLY_WAIT`
+ * requests that move the sidecar's timers for this request. Each request asks for `REPLY_HOLD_MS`, renewed every
+ * `REPLY_HOLD_RENEW_MS`, so one missed renewal still leaves time. The closing request asks for the call's remaining
+ * time plus `HOLD_END_MARGIN_MS`: it can only move the sidecar's timers to a moment after the call's own limit, never
+ * before it. Nothing is sent while the socket is disconnected, because Socket.IO would buffer the event and deliver it
+ * to the next connection. A refused request means the sidecar no longer waits for this call (it already answered the
+ * agent, or this socket is no longer a registered GM endpoint), so the first refusal calls `onRefused`, which cancels
+ * the call: a write after it would be a write the agent was told failed.
  * @param {HoldSocket} socket - The socket the invocation arrived on.
  * @param {string} requestId - The invocation's id, which the sidecar keys its timers by.
  * @param {object} [options] - How the hold reports and times.

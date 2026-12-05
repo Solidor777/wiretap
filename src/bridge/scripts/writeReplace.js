@@ -29,7 +29,7 @@
  * The call is guarded as a whole before it writes: `guardWrite` judges the data as given and then the replacement
  * that would be written (the schema defaults included), validated by step 1, and a dry run stops before step 4. A
  * replace is a change for the write permissions, and a delete as well when the replacement removes embedded
- * documents; `replaceDocument` asks the GM for what is set to ask (`approveWrite`) before it writes. A
+ * documents; `replaceDocument` asks for approval of what is set to ask (`approveWrite`) before it writes. A
  * `User` cannot be replaced: the import would reset its role, permissions and password to defaults; use
  * `update_documents`.
  *
@@ -64,9 +64,9 @@ import {
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {boolean} [readback] - Add the canonical export of the replaced document as `exported`.
  * @property {string} [actAs] - The id of a user whose permission to update is checked in advance (advisory).
- * @property {string} [reason] - Why the agent replaces, shown to the GM when the replace needs approval.
+ * @property {string} [reason] - Why the agent replaces, shown to whoever is asked when the replace needs approval.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
- * replace that needs the GM's approval is refused without it.
+ * replace that needs approval is refused without it.
  */
 
 /**
@@ -96,7 +96,7 @@ import {
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {string} [actAs] - The id of a user whose permission to update is checked in advance (advisory).
  * @property {boolean} [restore] - Restore mode: write the backed-up `sort`, `folder` and `ownership` back.
- * @property {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives what needs the GM's approval;
+ * @property {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives what needs approval;
  * required for a call that is not a preview, a restore's dry run included.
  */
 
@@ -228,7 +228,7 @@ async function replacementOf(documentClass, target, data) {
  * @param {object} target - The live document.
  * @param {Record<string, unknown>} values - The data or the replacement.
  * @param {boolean} dryRun - Whether the replace is only previewed, which the write permissions never judge.
- * @param {import('~/bridge/approvals/needs.js').NeedList | undefined} needs - Receives what needs the GM's approval.
+ * @param {import('~/bridge/approvals/needs.js').NeedList | undefined} needs - Receives what needs approval.
  * @param {boolean} [drops] - Whether the replacement removes embedded documents, which is a delete as well.
  * @returns {void}
  * @throws {ScriptError} `GATE_DENIED`.
@@ -453,7 +453,7 @@ export async function runReplace(plan, readback = false, approval = undefined) {
  * `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function replaceDocument({ uuid, data, dryRun = false, readback = false, actAs, reason, approval }) {
-   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   /** @type {string | undefined} The reason that passed the length check, shown with the approval question. */
    const checkedReason = checkReason(reason);
    /** @type {ReplacePlan} The checked replace. */
    const plan = await approveWrite(approval, {

@@ -40,9 +40,9 @@ import {
  * @property {string[]} [deletes] - The uuids to delete.
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {string} [actAs] - The id of a user whose permission is checked in advance (advisory).
- * @property {string} [reason] - Why the agent writes, shown to the GM when the batch needs approval.
+ * @property {string} [reason] - Why the agent writes, shown to whoever is asked when the batch needs approval.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
- * batch that needs the GM's approval is refused without it.
+ * batch that needs approval is refused without it.
  */
 
 /**
@@ -254,7 +254,7 @@ export async function batchDocuments({
    reason,
    approval,
 }) {
-   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   /** @type {string | undefined} The reason that passed the length check, shown with the approval question. */
    const checkedReason = checkReason(reason);
    if (!Array.isArray(creates) || !Array.isArray(updates) || !Array.isArray(deletes)) {
       throw new ScriptError('ARGS_INVALID', 'creates, updates and deletes must be lists.');

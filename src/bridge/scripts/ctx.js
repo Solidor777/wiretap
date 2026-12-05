@@ -4,7 +4,7 @@ import { shape } from '~/bridge/scripts/shape.js';
 /**
  * @typedef {object} ScriptContext
  * @property {typeof scriptCore} core - The core operations; gated categories apply their gates inside and a write that
- * needs the GM's approval asks through the call's own approval.
+ * needs approval asks through the call's own approval.
  * @property {typeof shape} shape - Result shaping: compact view, projection, path slices, ack and `images` (pairs a
  * result with PNG images).
  * @property {AbortSignal} signal - Aborts when the call times out; a long handler should stop on it.

@@ -15,16 +15,16 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @property {string} [requestId] - The `requestId` of the call whose writes need approval; an agent client's question
  * to the sidecar names it.
  * @property {string | undefined} connection - The connection key of the asking MCP session.
- * @property {string[]} keys - The need keys the window asks about.
- * @property {import('$shared/approvalAsk.js').SummaryRow[]} rows - The summary rows the window shows.
+ * @property {string[]} keys - The need keys the question asks about.
+ * @property {import('$shared/approvalAsk.js').SummaryRow[]} rows - The summary rows the question shows.
  * @property {string | undefined} reason - The agent's reason, shown as plain text.
  * @property {AbortSignal | undefined} signal - Aborts the request, which counts as a deny.
  */
 
 /**
  * @typedef {object} ApprovalAnswer
- * @property {'once' | 'turn' | 'deny' | 'covered'} answer - What the GM chose; `covered` means a grant already
- * covered every key by the time the window came up.
+ * @property {'once' | 'turn' | 'deny' | 'covered'} answer - What the person asked chose; `covered` means a
+ * grant already covered every key by the time the question came up.
  * @property {'denied' | 'closed' | 'timeout' | 'cancelled' | 'unsupported'} [cause] - Why a deny happened;
  * `unsupported` means the MCP client of an agent client cannot answer approval questions.
  * @property {ApprovalRoute} [route] - Who was asked; the approval queue that asked sets it on every answer.
@@ -37,20 +37,20 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
 
 /**
  * @typedef {object} ApprovalService
- * @property {(request: ApprovalRequest) => Promise<ApprovalAnswer>} request - Ask the GM.
+ * @property {(request: ApprovalRequest) => Promise<ApprovalAnswer>} request - Ask the GM's window or the MCP client.
  * @property {import('~/bridge/approvals/grants.js').GrantStore} grants - The turn grants.
  */
 
 /**
  * @typedef {object} CallWait
- * @property {() => void} pause - Stop the call's time limit while the GM is asked.
+ * @property {() => void} pause - Stop the call's time limit while an approval is asked.
  * @property {() => void} resume - Start the call's time limit again.
  */
 
 /**
  * @typedef {object} CallApproval
- * @property {Function} uncovered - Takes needs and returns those the GM has not approved for this call and no turn
- * grant covers.
+ * @property {Function} uncovered - Takes needs and returns those not approved for this call and not covered by a
+ * turn grant.
  * @property {Function} ask - Takes needs and an optional reason, asks the GM or the person in the MCP client about
  * them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
  * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
@@ -149,13 +149,13 @@ export function checkReason(reason) {
 }
 
 /**
- * Make the approval state of one tool call: the keys the GM approved during the call, and the way to ask.
+ * Make the approval state of one tool call: the keys approved during the call, and the way to ask.
  * @param {object} options - The call's approval inputs.
  * @param {string | undefined} options.connection - The connection key of the asking MCP session.
  * @param {string} [options.requestId] - The `requestId` of the call, sent with each question.
  * @param {AbortSignal | undefined} options.signal - The call's invocation signal.
- * @param {CallWait} [options.wait] - Pauses the call's time limit while the GM decides.
- * @param {ApprovalService} options.service - Asks the GM and holds the turn grants.
+ * @param {CallWait} [options.wait] - Pauses the call's time limit while the person asked decides.
+ * @param {ApprovalService} options.service - Asks for approval and holds the turn grants.
  * @param {() => number} [options.now] - The clock in milliseconds (default `Date.now`).
  * @returns {CallApproval} The approval state, shared by every write the call makes.
  */
@@ -211,18 +211,18 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
 }
 
 /**
- * Run a write's planning around the GM's approval. The order is the safety property: plan and collect needs, return
- * at once for a dry run or when nothing needs the GM, ask for what is not yet approved, then plan again and refuse
- * when the documents to write are no longer the ones the GM approved, or when the call was cancelled while the GM
- * was asked. Nothing is written here; the caller writes with the returned plan, and checks the cancel again right
- * before each write (`stopIfCancelled`).
+ * Run a write's planning around its approval (the GM's window, or the question in the MCP client of an agent client).
+ * The order is the safety property: plan and collect needs, return at once for a dry run or when nothing needs asking,
+ * ask for what is not yet approved, then plan again and refuse when the documents to write are no longer the ones
+ * approved, or when the call was cancelled while it was asked. Nothing is written here; the caller writes with the
+ * returned plan, and checks the cancel again right before each write (`stopIfCancelled`).
  * @template T
  * @param {CallApproval | undefined} approval - The call's approval, or undefined when the caller cannot ask.
  * @param {object} options - The write's approval inputs.
  * @param {boolean} options.dryRun - True for a preview, which never asks.
- * @param {string | undefined} options.reason - The agent's reason for the window.
+ * @param {string | undefined} options.reason - The agent's reason, shown with the question.
  * @param {(needs: import('~/bridge/approvals/needs.js').NeedList) => Promise<T>} prepare - Plans the write and adds
- * every need to the list; runs twice when the GM is asked.
+ * every need to the list; runs twice when approval is asked.
  * @returns {Promise<T>} The plan to write.
  * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
  * `APPROVAL_STALE` when the re-plan differs.

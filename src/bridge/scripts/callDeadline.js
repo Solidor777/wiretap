@@ -34,9 +34,10 @@ const GLOBAL_TIMERS = Object.freeze({
 });
 
 /**
- * Create the time limit of one tool call. It is a timer that can be paused: while the GM decides on a write approval
- * the limit does not run, so the call is not timed out for the person's time. Pauses nest (a depth count), because a
- * handler may have several writes waiting at once; the timer runs only at depth 0.
+ * Create the time limit of one tool call. It is a timer that can be paused: while a person (the GM, or the person in
+ * the MCP client of an agent client) decides on a write approval the limit does not run, so the call is not timed out
+ * for the person's time. Pauses nest (a depth count), because a handler may have several writes waiting at once; the
+ * timer runs only at depth 0.
  * @param {CallDeadlineOptions} options - The limit, the expiry callback, the pause hooks and the timers.
  * @returns {CallDeadline} The deadline, already running.
  */

@@ -13,9 +13,10 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
 
 /**
  * How long a script handler may run before the call fails, in milliseconds, unless the script declares the shared
- * `timeoutMs` argument and the call sets it. The limit does not count time spent waiting for the GM's approval of a
- * write. Below the sidecar's 10 s ack window, so the agent receives this client's
- * error instead of an `ENDPOINT_TIMEOUT`; for a call that sets `timeoutMs`, the sidecar waits `timeoutMs` + 2 s.
+ * `timeoutMs` argument and the call sets it. The limit does not count time spent waiting for the approval of a write
+ * (the GM's window, or the question in the MCP client of an agent client). Below the sidecar's 10 s ack window, so the
+ * agent receives this client's error instead of an `ENDPOINT_TIMEOUT`; for a call that sets `timeoutMs`, the sidecar
+ * waits `timeoutMs` + 2 s.
  * @type {number}
  */
 export const SCRIPT_TIMEOUT_MS = 8000;
@@ -52,8 +53,8 @@ export const SCRIPT_BUSY = 'SCRIPT_BUSY';
  * @property {number} [timeoutMs] - The handler time limit of a call that sets no `timeoutMs` argument; defaults to
  * `SCRIPT_TIMEOUT_MS`.
  * @property {CallSlots} [slots] - The running count this handler shares; defaults to a count of its own.
- * @property {import('~/bridge/approvals/callApproval.js').ApprovalService} [approvals] - Asks the GM about writes and
- * holds the turn grants; defaults to this client's `approvalService`.
+ * @property {import('~/bridge/approvals/callApproval.js').ApprovalService} [approvals] - Asks about writes (the GM's
+ * window, or the MCP client on an agent client) and holds the turn grants; defaults to this client's `approvalService`.
  */
 
 /**
@@ -102,11 +103,11 @@ function checkImages(images) {
  * time limit. The order is fixed: a denied call learns nothing about its arguments. At most
  * `SCRIPT_CONCURRENCY_MAX` handlers run at once; a call beyond it is refused with `SCRIPT_BUSY`. A script whose input
  * schema declares the shared `timeoutMs` argument runs under the call's `timeoutMs` (its schema holds the bounds);
- * every other script runs under the default limit. The limit stops while the call waits for the GM's approval of a
+ * every other script runs under the default limit. The limit stops while the call waits for the approval of a
  * write, and the sidecar is asked to keep waiting for the reply meanwhile. Each call has one approval state, bound into
- * `ctx.core`, so the GM is asked once per area and action however many writes the handler makes. The call's handler
- * signal also aborts when the invocation's signal does (the agent cancelled the request), which closes an open
- * approval window as a deny.
+ * `ctx.core`, so approval is asked once per area and action however many writes the handler makes. The call's handler
+ * signal also aborts when the invocation's signal does (the agent cancelled the request), which ends an open
+ * approval question (the window, or the MCP client's question) as a deny.
  * @param {CallToolOptions} options - The registry, time limit, shared running count and approval service.
  * @returns {(params: unknown, invocation?: import('~/bridge/pieces.js').OpInvocation) => Promise<unknown>} The op
  * handler: resolves with the plain-data result, or an `ImageResult` of it and its checked images, and rejects with a
