@@ -871,14 +871,15 @@ dependency:** `playwright-core` (approved). **In:**
 - **Login:** open `<foundryUrl>/join`, wait for the join form's user list, choose the user by name, fill the password
   when given, submit, then wait for `/game` and `game.ready` (a bounded wait; a process start, exempt from the 1,000 ms
   rule). The agent is ready only when the sidecar's endpoint registry holds an `agent` endpoint for that user id (the
-  identify ack, M1). A Gamemaster agent user logs a warning (it competes with human GMs, D4). A user who is not a GM
-  never identifies, because the Wiretap client connects to the sidecar only on a GM client: the runner logs
-  `lost (the Wiretap client did not identify)` when the identify wait ends and retries on the doubling back-off. An
+  identify ack, M1). A Gamemaster agent user logs a warning (it competes with human GMs, D4). A user below
+  Assistant GM (role below 3) would never identify, because the Wiretap client connects to the sidecar only on a GM
+  client: right after the login the runner logs `<user> is not an Assistant GM or Gamemaster; Wiretap connects only GM
+  clients`, ends the session and retries after 60 s, like a wrong password, with no identify wait. An
   identify the sidecar refuses (for example `PROTOCOL_MISMATCH` from an older client) is told to the runner by the
   sidecar's identify handler.
 - **Recovery and back-off:** watched are the page leaving `/game` (Foundry restarted or the session ended), the page,
   context or browser closing or crashing, a login failure (Foundry not reachable, no world running, wrong password,
-  unknown user, a load that does not finish) and an identify that never arrives or is refused. Recovery discards the
+  unknown user, a user below Assistant GM, a load that does not finish) and an identify that never arrives or is refused. Recovery discards the
   context and logs in again in a fresh one; a closed browser is relaunched. Retries back off from 1,000 ms, doubling,
   capped at 60,000 ms, and the delay resets after the agent has stayed ready for 300,000 ms. A wrong password, an
   unknown user or a refused identify retries at the cap. While recovering, the agent endpoint is gone from the

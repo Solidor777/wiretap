@@ -452,6 +452,25 @@ describe('createAgentRunner', () => {
       expect(fake.sessions[0].close).toHaveBeenCalledTimes(1);
    });
 
+   it('backs off a user below Assistant GM like a wrong password, with no identify wait', async () => {
+      fake.script.push({ role: 1 });
+      const runner = makeRunner();
+      runner.start();
+      await settle();
+      expect(lines().slice(-3)).toEqual([
+         'logged in as MOCK_AGENT',
+         'MOCK_AGENT is not an Assistant GM or Gamemaster; Wiretap connects only GM clients',
+         'retrying in 60 s',
+      ]);
+      expect(fake.sessions[0].close).toHaveBeenCalledTimes(1);
+      expect(runner.state()).toBe('retrying');
+      await vi.advanceTimersByTimeAsync(BACKOFF_MAX_MS - 1);
+      expect(fake.browsers[0].login).toHaveBeenCalledTimes(1);
+      expect(lines().some((line) => line.startsWith('lost ('))).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fake.browsers[0].login).toHaveBeenCalledTimes(2);
+   });
+
    it('warns when the agent user is a Gamemaster', async () => {
       fake.script.push({ role: 4 }, { role: 4 });
       const runner = makeRunner();
