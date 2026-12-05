@@ -18,7 +18,9 @@ const OBSERVER_TIMEOUT_MS = 1000;
  * @throws {Error} When the running list is corrupt or belongs to another world (the registry's own refusal).
  */
 function recordedUserIds() {
-   /** @type {import('./registryCore.js').RegistryRecord | null} The validated running list, or null when none exists. */
+   /**
+    * @type {import('./registryCore.js').RegistryRecord | null} The validated running list, or null when none exists.
+    */
    const record = readValidRecord(DEFAULT_RECORD_FILE, TEST_WORLD);
    if (record === null || !record.pending) {
       return [];

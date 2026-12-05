@@ -26,12 +26,9 @@ const AGENT_READY_STEP_MS = 1000;
 const HOOK_LIMIT_MS = 180_000;
 
 /**
- * @type {number} The longest wait for the sidecar to drop the human endpoint of a closed GM page, in milliseconds: a
- * closed page's WebSocket closes with it, so the drop takes tens of milliseconds; a slower drop is a defect.
+ * @type {number} The time between two looks at whether the GM's human endpoint is gone, in milliseconds. A closed
+ * page's WebSocket closes with it, so the drop takes tens of milliseconds; one slower than `POLL_MS` is a defect.
  */
-const DROP_LIMIT_MS = 3000;
-
-/** @type {number} The time between two looks at whether the GM's human endpoint is gone, in milliseconds. */
 const DROP_STEP_MS = 100;
 
 /** @type {string} The reason the elicited update gives; the question must show it. */
@@ -94,12 +91,12 @@ async function expectHumanEndpoint() {
 
 /**
  * Wait until the sidecar has dropped every human endpoint of the GM, as it must once every GM page is closed.
- * @returns {Promise<void>} Resolves once the GM has no human endpoint; rejects after `DROP_LIMIT_MS`.
+ * @returns {Promise<void>} Resolves once the GM has no human endpoint; rejects after `POLL_MS`.
  */
 async function expectNoHumanEndpoint() {
    await expect
       .poll(async () => (await readObservation([gmUserId])).human, {
-         timeout: DROP_LIMIT_MS,
+         timeout: POLL_MS,
          intervals: [DROP_STEP_MS],
       })
       .toEqual([]);
