@@ -47,12 +47,16 @@
   `47c9521` and `89dd74e` (that diff is docs, `endProcessTree` with the same `taskkill` call, and its unit test).
   Deleting the agent user while its browser was live did not stall the next join page: Foundry's client logs out when
   its own user is deleted, which closes the socket.
-- **Fix:** `stopSidecar` (`tests/e2e/sidecar.js`) reads the sidecar's process tree before `taskkill` (each process an id
-  plus creation time) and waits in Node, up to 60 s, until none of them runs, throwing with the name and id of each
-  one still alive. Both agent specs' `afterAll` then restore the gate settings, and only then run
-  `waitForAgentLogout(page, userId)` (`tests/e2e/agentUser.js`, an in-page check of at most 1000 ms that Foundry no
-  longer counts the agent user active) right before the settle deletes the user; a failed check skips the deletion
-  but never the settings restore. `tests/unit/e2eSidecarStop.test.js` covers the tree and the wait on synthetic
+- **Fix:** `stopSidecar` (`tests/e2e/sidecar.js`, through `killAndAwaitTree`) reads the sidecar's process
+  tree before `taskkill` (each process an id plus creation time) and waits in Node, up to 30 s, until none of them
+  runs, throwing with the name and id of each one still alive. A sidecar that has already exited is neither killed
+  nor awaited (its id may belong to another program by then); a failed table read still lets the kill run and is
+  reported after it, and a failed stop after a failed launch rides along as the launch error's `cause`. Both agent
+  specs' `afterAll` then restore the gate settings, and only then run `waitForAgentLogout(page, userId)`
+  (`tests/e2e/agentUser.js`, an in-page check of at most 1000 ms that Foundry no longer counts the agent user active)
+  right before the settle deletes the user; a failed check skips the deletion but never the settings restore, and a
+  failed restore is thrown after the settle (with a later failure, both in one `AggregateError`).
+  `tests/unit/e2eSidecarStop.test.js` covers the tree, the wait, the exited child and the failed read on synthetic
   process tables; `tests/unit/e2eAgentLogout.test.js` runs the page predicate against a stubbed `game`, so a wrong
   condition fails it (checked by mutating it two ways). Measured over 3 runs of the three agent specs: 6 agent sidecar
   stops waited 1.3 to 8.1 s in Node after `taskkill`, and the GM page then saw the agent user inactive at its first
