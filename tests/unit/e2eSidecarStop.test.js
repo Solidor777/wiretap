@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { processTree, waitForProcessesGone } from '../e2e/sidecar.js';
+import { killAndAwaitTree, processTree, waitForProcessesGone } from '../e2e/sidecar.js';
 
 /**
  * @typedef {import('../e2e/sidecar.js').ProcessRow} ProcessRow
@@ -121,5 +121,103 @@ describe('waitForProcessesGone', () => {
       await expect(waitForProcessesGone(processTree(TABLE, 100), read, BOUNDS)).rejects.toThrow(
          'e2e sidecar: processes still alive 50 ms after taskkill: chrome.exe 102, chrome.exe 103',
       );
+   });
+});
+
+describe('killAndAwaitTree', () => {
+   /**
+    * Record the calls of a fake process table reader and kill, in order.
+    * @param {() => Promise<ProcessRow[]>} read - The reader whose calls are recorded.
+    * @returns {{ calls: string[], read: () => Promise<ProcessRow[]>, kill: (pid: number) => void }} The call
+    * record, the recording reader and the recording kill.
+    */
+   const fakes = (read) => {
+      /** @type {string[]} The calls made, as `read` or `kill <pid>`. */
+      const calls = [];
+      return {
+         calls,
+         read: async () => {
+            calls.push('read');
+            return read();
+         },
+         kill: (pid) => {
+            calls.push(`kill ${pid}`);
+         },
+      };
+   };
+
+   it.each([
+      [
+         'an exit code',
+         {
+            pid: 100,
+            exitCode: 0,
+            signalCode: null,
+         },
+      ],
+      [
+         'a signal',
+         {
+            pid: 100,
+            exitCode: null,
+            signalCode: 'SIGTERM',
+         },
+      ],
+   ])('neither kills nor waits when the child has already exited with %s', async (_label, child) => {
+      /** @type {ReturnType<typeof fakes>} Fakes that would see the tree under 100 forever. */
+      const fake = fakes(async () => TABLE);
+      await killAndAwaitTree(child, {
+         ...fake,
+         ...BOUNDS,
+      });
+      expect(fake.calls).toEqual([]);
+   });
+
+   it('reads the tree before the kill and waits until it has ended', async () => {
+      /** @type {number} How many times the table was read. */
+      let reads = 0;
+      /** @type {ReturnType<typeof fakes>} Fakes whose tree is gone from the third read on. */
+      const fake = fakes(async () => {
+         reads++;
+         return reads <= 2 ? TABLE : TABLE.filter((row) => row.pid >= 200);
+      });
+      await killAndAwaitTree({
+         pid: 100,
+         exitCode: null,
+         signalCode: null,
+      }, {
+         ...fake,
+         ...BOUNDS,
+      });
+      expect(fake.calls).toEqual([
+         'read',
+         'kill 100',
+         'read',
+         'read',
+      ]);
+   });
+
+   it('kills even when the table read fails, then reports the read error', async () => {
+      /** @type {Error} The error of the failing read. */
+      const readError = new Error('table unreadable');
+      /** @type {ReturnType<typeof fakes>} Fakes whose every read fails. */
+      const fake = fakes(async () => {
+         throw readError;
+      });
+      /** @type {Promise<void>} The stop whose rejection is checked. */
+      const ending = killAndAwaitTree({
+         pid: 100,
+         exitCode: null,
+         signalCode: null,
+      }, {
+         ...fake,
+         ...BOUNDS,
+      });
+      await expect(ending).rejects.toThrow('e2e sidecar: process table read failed before taskkill of 100');
+      await expect(ending).rejects.toHaveProperty('cause', readError);
+      expect(fake.calls).toEqual([
+         'read',
+         'kill 100',
+      ]);
    });
 });

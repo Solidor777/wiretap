@@ -120,7 +120,12 @@ async function launch(command, ports) {
          await probePort(port, 30_000);
       }
    } catch (error) {
-      await stopSidecar(child);
+      try {
+         await stopSidecar(child);
+      } catch (stopError) {
+         // The launch error stays the thrown error; the failed stop rides along as its cause.
+         error.cause = stopError;
+      }
       throw error;
    }
    return child;
@@ -175,8 +180,15 @@ export async function startAgentSidecar() {
  * a process id with another creation time is another process.
  */
 
-/** @type {number} The longest wait for a stopped sidecar's processes to end, in milliseconds: a process ending. */
-const PROCESS_END_MS = 60_000;
+/**
+ * @type {number} The longest wait for a stopped sidecar's processes to end, in milliseconds: a process ending.
+ * MEASURED: the agent sidecar's Chrome processes ended 1.3 to 8.1 s after `taskkill` in the agent specs, and up to
+ * 26.3 s in an earlier probe; 30 s covers both. With a process table read before the kill and one after the limit (up
+ * to 1.8 s each, measured once), a failed wait reports its error about 35 s after the stop starts, inside the 60 s hook
+ * limit of the specs whose `afterAll` only stops the sidecar (`playwright.config.mjs` `timeout`) and the agent specs'
+ * 180 s.
+ */
+const PROCESS_END_MS = 30_000;
 
 /** @type {number} The time between two reads of the process table while a stopped sidecar ends, in milliseconds. */
 const PROCESS_END_STEP_MS = 250;
@@ -272,28 +284,74 @@ export async function waitForProcessesGone(
 }
 
 /**
+ * End a process and every process it started on Windows, then wait until each of them has ended. A child that has
+ * already exited is left alone: Windows may have given its id to another program's process, which `taskkill /T` would
+ * end with its whole tree. The tree is read before the kill, so only processes this child started are awaited; a failed
+ * read does not stop the kill, only the wait, and is reported after the kill.
+ * @param {{ pid: number, exitCode: number | null, signalCode: string | null }} child - The spawned process.
+ * @param {object} [options] - The process table reader, the kill and the wait bounds; a unit test passes fakes.
+ * @param {() => Promise<ProcessRow[]>} [options.read] - Reads the process table.
+ * @param {(pid: number) => void} [options.kill] - Ends a process and its tree.
+ * @param {number} [options.limitMs] - The longest wait, in milliseconds.
+ * @param {number} [options.stepMs] - The time between two reads, in milliseconds.
+ * @returns {Promise<void>} Resolves once every process of the tree has ended, or at once for an exited child.
+ * @throws {Error} When the table could not be read before the kill (the read error as its cause), or naming each
+ * process still alive after `limitMs`.
+ */
+export async function killAndAwaitTree(child, { read = readProcessTable, kill = killTree, limitMs, stepMs } = {}) {
+   if (child.exitCode !== null || child.signalCode !== null) {
+      return;
+   }
+   /** @type {ProcessRow[] | null} The child's process tree before the kill; null when the table could not be read. */
+   let tree = null;
+   /** @type {unknown} The error of the process table read before the kill. */
+   let readError = null;
+   try {
+      tree = processTree(await read(), child.pid);
+   } catch (error) {
+      readError = error;
+   }
+   kill(child.pid);
+   if (tree === null) {
+      throw new Error(`e2e sidecar: process table read failed before taskkill of ${child.pid}; its processes were not `
+         + 'awaited', { cause: readError });
+   }
+   await waitForProcessesGone(tree, read, {
+      limitMs,
+      stepMs,
+   });
+}
+
+/**
+ * End a process and its tree with `taskkill /T /F`; a process already gone is not an error.
+ * @param {number} pid - The id of the root process.
+ * @returns {void}
+ */
+function killTree(pid) {
+   try {
+      execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
+   } catch {
+      // Already gone.
+   }
+}
+
+/**
  * Stop a sidecar started by `startSidecar`, `startGateSidecar` or `startAgentSidecar` and wait until every port it
  * listened on is released, so the next file's sidecar can bind them. On Windows it also waits until every process of
  * the sidecar's tree has ended: `taskkill /T /F` returns while processes it ended still run (MEASURED: the agent
  * sidecar's Chrome processes, 3.2 to 26.3 s after it returned), and Foundry closes the agent user's connection only
- * when the agent's Chrome has ended. Only processes this sidecar started are awaited: the tree is read before the kill.
+ * when the agent's Chrome has ended (`killAndAwaitTree`; a sidecar that has already exited is not killed).
  * @param {import('node:child_process').ChildProcess | null} child - The sidecar process, or null.
  * @returns {Promise<void>} Resolves once the sidecar is gone and its ports are free.
- * @throws {Error} On Windows, naming each process of the sidecar's tree still alive `PROCESS_END_MS` after the kill.
+ * @throws {Error} On Windows, when the process table could not be read before the kill, or naming each process of the
+ * sidecar's tree still alive `PROCESS_END_MS` after the kill.
  */
 export async function stopSidecar(child) {
    if (!child) {
       return;
    }
    if (process.platform === 'win32') {
-      /** @type {ProcessRow[]} The sidecar's process tree before the kill, with the agent browser's processes. */
-      const tree = processTree(await readProcessTable(), child.pid);
-      try {
-         execSync(`taskkill /PID ${child.pid} /T /F`, { stdio: 'ignore' });
-      } catch {
-         // Already gone.
-      }
-      await waitForProcessesGone(tree, readProcessTable);
+      await killAndAwaitTree(child);
    } else {
       try {
          process.kill(-child.pid);
