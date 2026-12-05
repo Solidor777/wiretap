@@ -306,12 +306,12 @@ method `405`.
   both, such as a `replace_document` whose data leaves them out or an update with `op` `replace` or `delete` on an
   embedded field) is judged by the [write permissions](#write-permissions) (a `dryRun` preview is never asked or
   refused, and a replace preview reports `dropped`). `update_documents`, `delete_documents`, `replace_document` and
-  `batch` take an optional `reason` of at most 500 characters, shown to the GM in the approval window. `keepId` is
-  refused when the `_id` exists. Foundry validates the input without writing
-  (`DataModelValidationError.getAllFailures()`); a failure returns `VALIDATION_FAILED` with at most 10 failures and
-  their true count in 512 bytes, and nothing is written. `dryRun` validates and returns the would-be result and calls no
-  create, update or delete API. A write is not atomic across documents once Foundry starts it; a hook that cancels part
-  of a call reports `WRITE_NOT_APPLIED`.
+  `batch` take an optional `reason` of at most 500 characters, shown to whoever approves (the GM's approval window, or
+  the question in the MCP client for the headless agent). `keepId` is refused when the `_id` exists. Foundry validates
+  the input without writing (`DataModelValidationError.getAllFailures()`); a failure returns `VALIDATION_FAILED` with at
+  most 10 failures and their true count in 512 bytes, and nothing is written. `dryRun` validates and returns the
+  would-be result and calls no create, update or delete API. A write is not atomic across documents once Foundry starts
+  it; a hook that cancels part of a call reports `WRITE_NOT_APPLIED`.
 - **Replacing, batching, `actAs`, idempotency and handle inputs.** An argument a tool does not declare (for example a
   misspelled `dryrun`) is refused with `ARGS_INVALID` instead of being ignored. `replace_document` takes `uuid` and
   `data` (one JSON object text, the shape of a full read) plus `dryRun`, `actAs` and `paths`. It follows Foundry's JSON
@@ -446,14 +446,14 @@ stopped by its time limit or a disconnect is partly applied. Each document goes 
 write tools would: a document that still exists is replaced (a change of its area, and also a delete when embedded
 documents were added since, because they are removed; `allowOwnershipWrites` when its ownership differs), and a deleted
 one is created again with its id (`allowOwnershipWrites`, as for `create_documents` with that ownership).
-`restore_backup` takes an optional `reason` for the approval window. A replaced document gets back its own ownership and
-that of its first-level embedded documents; deeper embedded documents (for example the Items in a token's ActorDelta)
-come back with default ownership. A compendium target needs an unlocked pack. A document that fails (a closed gate, a
-permission set to Always deny, a denied approval, a pack or type that no longer exists, invalid data) is reported in its
-row and does not stop the others. `dryRun` runs every check with the gates and the Always deny permissions of a real
-run, never asks the GM, and writes nothing. The result counts `replaced`, `created`, `skipped`, `failed` and
-`secretLost`, shows up to 20 rows (failures first) and lists `differences` when the Foundry or system version differs
-from the backup's.
+`restore_backup` takes an optional `reason`, shown to whoever approves. A replaced document gets back its own ownership
+and that of its first-level embedded documents; deeper embedded documents (for example the Items in a token's
+ActorDelta) come back with default ownership. A compendium target needs an unlocked pack. A document that fails (a
+closed gate, a permission set to Always deny, a denied approval, a pack or type that no longer exists, invalid data) is
+reported in its row and does not stop the others. `dryRun` runs every check with the gates and the Always deny
+permissions of a real run, never asks the GM, and writes nothing. The result counts `replaced`, `created`, `skipped`,
+`failed` and `secretLost`, shows up to 20 rows (failures first) and lists `differences` when the Foundry or system
+version differs from the backup's.
 
 **Recycle bin only.** Wiretap never deletes a file permanently: `delete_backup`, and a partial file left by a failed
 backup, go through the recycle bin (the `trash` package). If the recycle bin refuses, the file stays. `delete_backup`
@@ -1160,7 +1160,8 @@ buttons:
 - **Approve this request** lets the rest of that one call write.
 - **Approve for this turn** lets every area and action the window lists through for 5 minutes, for that agent
   connection only (one MCP session); the grant lives in the GM client's memory and is gone when the page reloads.
-- **Deny** writes nothing. The agent gets `APPROVAL_DENIED` and is told not to retry without asking the user.
+- **Deny** writes nothing. The agent gets `APPROVAL_DENIED`, whose text names who was asked (the GM, or the person in
+  the MCP client), and is told not to retry without asking the user.
 
 The window waits 120 seconds, then counts as a Deny; closing it, cancelling the call in the agent and a dropped
 connection are a Deny too. A call asks once per area and action, however many writes it makes, and several windows

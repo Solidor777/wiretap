@@ -91,7 +91,33 @@ describe('createSidecarApprovals', () => {
          reason: 'MOCK_REASON',
       });
       socket.asks[0].ack({ answer: 'turn' });
-      await expect(pending).resolves.toEqual({ answer: 'turn' });
+      await expect(pending).resolves.toEqual({
+         answer: 'turn',
+         route: 'client',
+      });
+   });
+
+   it('names the MCP client as the route of each answer, with or without a connection key', async () => {
+      const { approvals, socket } = setup();
+      const keyed = approvals.request(makeRequest());
+      const unkeyed = approvals.request(makeRequest({
+         requestId: 'r-2',
+         connection: undefined,
+      }));
+      socket.asks[0].ack({
+         answer: 'deny',
+         cause: 'denied',
+      });
+      socket.asks[1].ack({ answer: 'once' });
+      await expect(keyed).resolves.toStrictEqual({
+         answer: 'deny',
+         cause: 'denied',
+         route: 'client',
+      });
+      await expect(unkeyed).resolves.toStrictEqual({
+         answer: 'once',
+         route: 'client',
+      });
    });
 
    it.each([
@@ -108,6 +134,7 @@ describe('createSidecarApprovals', () => {
       await expect(pending).resolves.toEqual({
          answer: 'deny',
          cause,
+         route: 'client',
       });
    });
 
@@ -126,13 +153,22 @@ describe('createSidecarApprovals', () => {
       expect(socket.emit).toHaveBeenCalledTimes(2);
       expect(socket.asks[1].payload.connection).toBe(OTHER);
       socket.asks[0].ack({ answer: 'once' });
-      await expect(first).resolves.toEqual({ answer: 'once' });
+      await expect(first).resolves.toEqual({
+         answer: 'once',
+         route: 'client',
+      });
       await vi.waitFor(() => expect(socket.emit).toHaveBeenCalledTimes(3));
       expect(socket.asks[2].payload.requestId).toBe('r-2');
       socket.asks[2].ack({ answer: 'once' });
       socket.asks[1].ack({ answer: 'once' });
-      await expect(second).resolves.toEqual({ answer: 'once' });
-      await expect(other).resolves.toEqual({ answer: 'once' });
+      await expect(second).resolves.toEqual({
+         answer: 'once',
+         route: 'client',
+      });
+      await expect(other).resolves.toEqual({
+         answer: 'once',
+         route: 'client',
+      });
    });
 
    it('re-checks the turn grant before the next question', async () => {
@@ -141,8 +177,14 @@ describe('createSidecarApprovals', () => {
       const second = approvals.request(makeRequest({ requestId: 'r-2' }));
       grants.grant(KEY, ['world.change'], Date.now() + 300000);
       socket.asks[0].ack({ answer: 'turn' });
-      await expect(first).resolves.toEqual({ answer: 'turn' });
-      await expect(second).resolves.toEqual({ answer: 'covered' });
+      await expect(first).resolves.toEqual({
+         answer: 'turn',
+         route: 'client',
+      });
+      await expect(second).resolves.toEqual({
+         answer: 'covered',
+         route: 'client',
+      });
       expect(socket.emit).toHaveBeenCalledTimes(1);
    });
 
@@ -187,7 +229,10 @@ describe('createSidecarApprovals', () => {
       });
       expect(socket.emit).toHaveBeenCalledTimes(1);
       await second;
-      await expect(request.mock.results[1].value).resolves.toEqual({ answer: 'covered' });
+      await expect(request.mock.results[1].value).resolves.toEqual({
+         answer: 'covered',
+         route: 'client',
+      });
    });
 
    it('denies at once with no connected socket', async () => {
@@ -202,6 +247,7 @@ describe('createSidecarApprovals', () => {
          await expect(approvals.request(makeRequest())).resolves.toEqual({
             answer: 'deny',
             cause: 'cancelled',
+            route: 'client',
          });
          if (socket !== undefined) {
             expect(socket.emit).not.toHaveBeenCalled();
@@ -223,6 +269,7 @@ describe('createSidecarApprovals', () => {
          await expect(pending).resolves.toEqual({
             answer: 'deny',
             cause: 'cancelled',
+            route: 'client',
          });
       }
    });

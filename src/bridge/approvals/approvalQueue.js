@@ -37,6 +37,8 @@ import { approvalGrants } from '~/bridge/approvals/grants.js';
  * (`denied` when none is given). It may answer before it returns.
  * @property {import('~/bridge/approvals/grants.js').GrantStore} grants - The turn grants, re-checked when a
  * request's turn comes.
+ * @property {import('~/bridge/approvals/callApproval.js').ApprovalRoute} route - Who this queue asks; set on every
+ * answer it gives, so a deny text names them.
  * @property {QueueTimers} [timers] - The timer functions (default: the global ones, read at call time).
  */
 
@@ -60,11 +62,12 @@ const GLOBAL_TIMERS = Object.freeze({
  * Make a queue that shows one approval question at a time, first come first served. A request is settled by the
  * first of: the opener's answer (a window's button or close, or the sidecar's answer), `APPROVAL_WAIT_MS` elapsing
  * after the question was shown, or its signal aborting. A request whose keys a turn grant covers when its turn comes
- * is settled without a question, so grants made by an earlier answer apply to the requests queued behind it.
- * @param {ApprovalQueueOptions} options - The question opener, the grant store and the timers.
+ * is settled without a question, so grants made by an earlier answer apply to the requests queued behind it. Every
+ * answer carries the queue's `route`.
+ * @param {ApprovalQueueOptions} options - The question opener, the grant store, the route and the timers.
  * @returns {ApprovalQueue} An empty queue whose `request` settles each request in turn.
  */
-export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
+export function createApprovalQueue({ open, grants, route, timers = GLOBAL_TIMERS }) {
    /** @type {QueueEntry[]} The entries waiting for their turn, first in first out. */
    const waiting = [];
 
@@ -156,7 +159,12 @@ export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
             /** @type {QueueEntry} The new entry. */
             const entry = {
                request,
-               resolve,
+               // Adds the route without a promise step: the asker's continuation must still run before the next
+               // question starts.
+               resolve: (answer) => resolve({
+                  ...answer,
+                  route,
+               }),
                unlisten: () => request.signal?.removeEventListener('abort', onAbort),
             };
 
@@ -174,7 +182,10 @@ export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
                if (index !== -1) {
                   waiting.splice(index, 1);
                   entry.unlisten();
-                  resolve({ answer: 'deny', cause: 'cancelled' });
+                  entry.resolve({
+                     answer: 'deny',
+                     cause: 'cancelled',
+                  });
                }
             }
 
@@ -193,6 +204,7 @@ export function createApprovalQueue({ open, grants, timers = GLOBAL_TIMERS }) {
 const windowQueue = createApprovalQueue({
    open: openWriteApproval,
    grants: approvalGrants,
+   route: 'window',
 });
 
 /**

@@ -1051,7 +1051,7 @@ export function createBackupTools(
                uuids: uuidsArg.describe('Only these documents.'),
                dryRun: z.boolean().optional().describe('Plan only; write nothing.'),
                timeoutMs: timeoutArg,
-               reason: z.string().max(REASON_MAX_CHARS).optional().describe('Why; shown in the approval window.'),
+               reason: z.string().max(REASON_MAX_CHARS).optional().describe('Why; shown to whoever approves.'),
             },
             handler: (args: RestoreArgs, extra: ToolExtra) => restoreBackup(args, {
                ...routing,

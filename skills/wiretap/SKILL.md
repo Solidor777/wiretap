@@ -46,9 +46,9 @@ entries. `actAs` (a user id) on a write only checks that user's permission first
 makes an empty world pack. `mcp__wiretap__delete_pack` (`id` is `world.<name>`) removes an unlocked world pack and every
 document in it; needs `allowPackDeletion`; Claude Code prompts on every call (per its docs; untested here). `dryRun`
 works with every gate closed. `PACK_LOCKED`: the GM unlocks it; `PACK_NOT_FOUND`; system and module packs refused.
-- **Changes and deletes may wait for the GM.** `update_documents`, `delete_documents`, `replace_document`, `batch` and
-`restore_backup` may open an approval window (creates and `dryRun` never; up to 120 s). Pass a short `reason` (at most
-500 characters); delete related items in one call.
+- **Changes and deletes may need approval.** `update_documents`, `delete_documents`, `replace_document`, `batch` and
+`restore_backup` may ask (not creates or `dryRun`; up to 120 s) in a GM tab's window, or the user in your MCP client
+on the headless agent. Pass a short `reason` (at most 500 characters); delete related items in one call.
 - **Backups.** Before a bulk update (about 10+ documents), any `replace_document`, delete or `delete_pack`, or a
 document-changing `execute_macro`, make or offer `mcp__wiretap__backup_documents`: `uuids` (an embedded one saves its
 parent) or one `folderUuid`, `documentName` or `pack` (`pack` before `delete_pack`), and a `note`. Tell the user its
@@ -82,5 +82,5 @@ signed-in user or last GM), `BACKUP_NOT_FOUND`, `BACKUP_BUSY` (one at a time; re
 macro may run on): it may still have applied; check before retrying. `GATE_DENIED`: a GM setting is closed
 (`allowMacroExecution`: execute_macro, writing macro code; a write permission set to Always deny; others), or the write
 is never allowed (a `wiretap.*` setting, a User password, the `flags.wiretap` scope, erasing `flags`). Tell the user
-which setting; you cannot open it. `APPROVAL_DENIED`: the GM said no; do not retry without asking the user.
-`APPROVAL_STALE`: the targets changed while the GM was asked; read again, then call again.
+which setting; you cannot open it. `APPROVAL_DENIED`: the GM or user said no, or your MCP client cannot ask (the text
+names the settings); ask the user before retrying. `APPROVAL_STALE`: targets changed while asked; read, then call again.

@@ -154,13 +154,24 @@ describe('approveWrite', () => {
    });
 
    it.each([
-      [undefined, 'The GM denied this write; nothing was written.'],
-      ['denied', 'The GM denied this write; nothing was written.'],
-      ['closed', 'The GM closed the approval window; nothing was written.'],
-      ['timeout', 'The GM did not answer within 120 s; nothing was written.'],
-      ['cancelled', 'The call was cancelled while it waited for the GM; nothing was written.'],
-   ])('throws APPROVAL_DENIED with the cause text on deny (%s)', async (cause, message) => {
-      const service = fakeService({ answer: 'deny', cause });
+      ['window', undefined, 'The GM denied this write; nothing was written.'],
+      ['window', 'denied', 'The GM denied this write; nothing was written.'],
+      ['window', 'closed', 'The GM closed the approval window; nothing was written.'],
+      ['window', 'timeout', 'The GM did not answer within 120 s; nothing was written.'],
+      ['window', 'cancelled', 'The call was cancelled while it waited for the GM; nothing was written.'],
+      ['client', 'denied', 'The person in the MCP client denied this write; nothing was written.'],
+      ['client', 'timeout', 'The person in the MCP client did not answer within 120 s; nothing was written.'],
+      [
+         'client',
+         'cancelled',
+         'The call was cancelled while it waited for the person in the MCP client; nothing was written.',
+      ],
+   ])('throws APPROVAL_DENIED naming who answered on a %s deny (%s)', async (route, cause, message) => {
+      const service = fakeService({
+         answer: 'deny',
+         cause,
+         route,
+      });
       const approval = createCallApproval({ connection: 'A'.repeat(22), service });
       const prepare = vi.fn(async (needs) => {
          needs.add(need('a'));

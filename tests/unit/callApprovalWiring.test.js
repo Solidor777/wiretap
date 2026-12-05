@@ -310,6 +310,7 @@ describe('bridge:cancel', () => {
          asked.signal.addEventListener('abort', () => resolve({
             answer: 'deny',
             cause: 'cancelled',
+            route: 'window',
          }));
       }));
       /** @type {{ signal?: AbortSignal }} What the handler saw. */
@@ -456,6 +457,7 @@ describe('a call the agent no longer waits for', () => {
          asked.signal.addEventListener('abort', () => resolve({
             answer: 'deny',
             cause: 'cancelled',
+            route: 'window',
          }));
       }));
       const socket = makeSocket();

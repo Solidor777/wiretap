@@ -83,6 +83,7 @@ export function createSidecarApprovals({ grants, timers, getSocket }) {
    const createQueue = () => createApprovalQueue({
       open: (request, onAnswer) => askSidecar(getSocket, request, onAnswer),
       grants,
+      route: 'client',
       timers,
    });
 
