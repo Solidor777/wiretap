@@ -180,16 +180,41 @@ describe('process helpers', () => {
 
       /** @type {typeof net.connect} The real connect, called with the probe's local port pinned to the target port. */
       const realConnect = net.connect;
+      /** @type {{ localAddress: string, localPort: number, remoteAddress: string, remotePort: number }[]} Probe ends */
+      const connections = [];
       // A port in the dynamic range can be handed to the probe's own socket, which then opens a TCP connection to
-      // itself with no listener present. Pinning the local port makes that self-connection happen every time.
-      const connect = vi.spyOn(net, 'connect').mockImplementation((options) => realConnect({
-         ...options,
-         localAddress: '127.0.0.1',
-         localPort: port,
-      }));
+      // itself with no listener present. Pinning the local port makes that self-connection happen every time. The
+      // recording listener is attached before isPortInUse adds its own, so it reads the ends before the probe is
+      // destroyed.
+      /** @type {import('vitest').MockInstance} The spy on net.connect that pins the probe's local port. */
+      const connect = vi.spyOn(net, 'connect').mockImplementation((options) => {
+         /** @type {net.Socket} The probe socket made by the real connect. */
+         const socket = realConnect({
+            ...options,
+            localAddress: '127.0.0.1',
+            localPort: port,
+         });
+         socket.once('connect', () => connections.push({
+            localAddress: socket.localAddress,
+            localPort: socket.localPort,
+            remoteAddress: socket.remoteAddress,
+            remotePort: socket.remotePort,
+         }));
+         return socket;
+      });
       try {
-         expect(await isPortInUse('127.0.0.1', port), 'a self-connection is not a listener').toBe(false);
+         /** @type {boolean} What the probe reported. */
+         const inUse = await isPortInUse('127.0.0.1', port);
          expect(connect, 'the probe went through the pinned connect').toHaveBeenCalledTimes(1);
+         expect(connections, 'the probe connected to itself').toEqual([
+            {
+               localAddress: '127.0.0.1',
+               localPort: port,
+               remoteAddress: '127.0.0.1',
+               remotePort: port,
+            },
+         ]);
+         expect(inUse, 'a self-connection is not a listener').toBe(false);
       }
       finally {
          connect.mockRestore();

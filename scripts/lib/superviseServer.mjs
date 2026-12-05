@@ -72,7 +72,7 @@ export function isAlive(pid) {
  * @param {string} host - The host to connect to.
  * @param {number} port - The port to connect to.
  * @param {number} [timeoutMs] - Connection timeout (default 1000).
- * @returns {Promise<boolean>} True when a connection succeeds.
+ * @returns {Promise<boolean>} True when a listener answers (a connection to a different socket).
  */
 export function isPortInUse(host, port, timeoutMs = 1000) {
    return new Promise((resolve) => {
@@ -84,7 +84,7 @@ export function isPortInUse(host, port, timeoutMs = 1000) {
 
       /**
        * Settles the probe once and releases the socket.
-       * @param {boolean} inUse - Whether the connection succeeded.
+       * @param {boolean} inUse - Whether a listener answered.
        * @returns {void}
        */
       const settle = (inUse) => {
