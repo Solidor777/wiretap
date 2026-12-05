@@ -12,8 +12,8 @@ import type { createFoundryBridge, IdentifyRefusal } from './foundryBridge.ts';
 // The first retry delay after a failed login or a lost session, in milliseconds.
 export const BACKOFF_FIRST_MS: number = 1_000;
 
-// The longest retry delay, in milliseconds; also the delay after a refused password, an unknown user or a refused
-// identify, which another try soon would not fix.
+// The longest retry delay, in milliseconds; also the delay after a refused password, an unknown user, a user below
+// Assistant GM or a refused identify, which another try soon would not fix.
 export const BACKOFF_MAX_MS: number = 60_000;
 
 // How long a session must have been ready, in milliseconds, for its loss to start the delays again from the first.
@@ -27,6 +27,9 @@ export const AGENT_LOG_PREFIX: string = 'Wiretap agent | ';
 
 // The Foundry role number of a full Gamemaster.
 const GAMEMASTER_ROLE: number = 4;
+
+// The Foundry role number of an Assistant GM, the lowest role whose Wiretap client identifies.
+const ASSISTANT_ROLE: number = 3;
 
 // The log text of the login failure word `timeout`, which covers both client boot waits of the login.
 const TIMEOUT_TEXT: string = 'timeout (Foundry\'s client did not finish loading)';
@@ -341,6 +344,12 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
          }
       });
       log(`logged in as ${user}`);
+      if (loggedIn.role < ASSISTANT_ROLE) {
+         log(`${user} is not an Assistant GM or Gamemaster; Wiretap connects only GM clients`);
+         endSession();
+         retryIn(BACKOFF_MAX_MS);
+         return;
+      }
       if (loggedIn.role === GAMEMASTER_ROLE && !warnedGamemaster) {
          warnedGamemaster = true;
          log(`warning: ${user} is a Gamemaster; an Assistant GM is enough`);

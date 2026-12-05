@@ -958,8 +958,9 @@ form, `bridge:credentials` push and env-var credential file were not built.
   asserts the notice the sidecar sends (`POST_WORK_FINDINGS.md`); the GM-tab drop bug was fixed inside M9 because it
   defeats the screen-space goal; WebSocket-only was accepted for the loopback sidecar; the restart e2e runs only when
   the :30000 Foundry was started by the same run.
-- Open owner questions from the reviews: a clear log line when the agent user is not a GM or Assistant (today it never
-  identifies, logs `lost (the Wiretap client did not identify)` after 30 s and backs off); whether to keep
+- A user below Assistant GM is named right after the login (`<user> is not an Assistant GM or Gamemaster; Wiretap
+  connects only GM clients`) and backed off 60 s like a wrong password (design §6.3, final-review fix).
+- Open owner questions from the reviews: whether to keep
   `requestSignal`'s guard for an `extra` that production always passes; whether untyped locals in test bodies stay the
   suite convention.
 - Owner check (manual, once): whether a real Claude Code CLI session shows the question is not yet run (Unverified).
