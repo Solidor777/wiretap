@@ -471,19 +471,6 @@ describe('session loss', () => {
       expect(lost.mock.calls).toEqual([['page closed']]);
    });
 
-   it('fires once when the context closes', async () => {
-      /** @type {ReturnType<typeof fakeBrowser>} The fake browser, context, page and main frame. */
-      const fakes = fakeBrowser();
-      /** @type {{ session: object }} The logged-in session. */
-      const { session } = await loggedIn(fakes);
-      /** @type {import('vitest').Mock} The loss listener. */
-      const lost = vi.fn();
-      session.onLost(lost);
-      fakes.context.emit('close');
-      fakes.page.emit('close');
-      expect(lost.mock.calls).toEqual([['page closed']]);
-   });
-
    it('fires once when the page crashes', async () => {
       /** @type {ReturnType<typeof fakeBrowser>} The fake browser, context, page and main frame. */
       const fakes = fakeBrowser();

@@ -289,7 +289,8 @@ async function closeQuietly(context: BrowserContext): Promise<void> {
 
 /**
  * Watch a logged-in page and build its session. The session is lost at most once: on a main-frame navigation to a
- * path other than `/game`, on the page or context closing, on a page crash or on the browser disconnecting.
+ * path other than `/game`, on the page closing (closing the context closes its page too), on a page crash or on the
+ * browser disconnecting.
  * @param {Browser} browser - The browser that holds the context.
  * @param {BrowserContext} context - The session's context.
  * @param {Page} page - The logged-in page.
@@ -346,7 +347,6 @@ function watchSession(browser: Browser, context: BrowserContext, page: Page, use
    });
    page.on('close', (): void => lose('page closed'));
    page.on('crash', (): void => lose('page crashed'));
-   context.on('close', (): void => lose('page closed'));
    browser.on('disconnected', onBrowserDisconnected);
    return {
       userId,
