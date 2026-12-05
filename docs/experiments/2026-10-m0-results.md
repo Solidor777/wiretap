@@ -130,11 +130,26 @@ the browser's process tree (the 9 Chrome processes whose command line holds Play
 |---|---|---|
 | 594.9 | 0.0 / 12.3 / 29.2 | 9 |
 
-Command: a throwaway Node script in the session scratchpad that started `scripts/e2e-foundry-server.mjs`, created and
-recorded the Assistant user with `createAgentUser`, started `startAgentSidecar()`, waited for the agent endpoint, idled
-60 s, ran a PowerShell sampler (`Get-CimInstance Win32_Process` filtered by that profile folder, 31 snapshots one
-second apart), then stopped the sidecar and removed the user through the running list (`settleRegistry`, nothing
-swept or left). Both scripts were recycled afterwards.
+Command: two throwaway scripts in the session scratchpad, recycled afterwards. The expressions below are copied from
+the recycled files, not reconstructed.
+
+- Node driver (`node measureIdle.mjs` from the scratchpad): spawned `node scripts/e2e-foundry-server.mjs` (module root
+  as cwd, `FOUNDRY_WATCH_PID` = its own pid) and polled `GET http://localhost:30000/join` for 200; on a GM page ran
+  `settleRegistry` and `createAgentUser`, closed it; `startAgentSidecar()`; polled
+  `readObservation([agentId]).agent` once per second (at most 90 tries) until it held the agent; idled with
+  `await sleep(60_000)`; ran the sampler with `execFileSync('powershell', args)`, where `args` is
+  `['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', 'sampleIdle.ps1']`;
+  then `stopSidecar`, `settleRegistry` on a new GM page (nothing swept or left) and `taskkill /PID <launcher> /T /F`.
+  Medians are over samples 2 to 31 (`rows.slice(1)`, 30 values; the first snapshot has no CPU value), the middle value
+  of the sorted list or the mean of the two middle values.
+- PowerShell sampler (`sampleIdle.ps1`), 31 snapshots in a loop, each padded to 1,000 ms
+  (`Start-Sleep -Milliseconds (1000 - elapsed)`):
+  - Process selection:
+    `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*playwright_chromiumdev_profile*' }`
+  - Working set: `($procs | Measure-Object -Property WorkingSetSize -Sum).Sum / 1MB`
+  - CPU: per pid `[double]$p.KernelModeTime + [double]$p.UserModeTime` (100 ns units); for pids present in both
+    snapshots the summed change `$d`, then `($d / 1e7) / ($t - $prev.t).TotalSeconds * 100` (% of one logical core)
+  - Browser version: `(Get-Item $exe).VersionInfo.ProductVersion` of the first process's `ExecutablePath`
 
 ## E4 role behaviour (MEASURED, `e4.json`)
 
