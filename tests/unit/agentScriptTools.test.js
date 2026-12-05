@@ -398,7 +398,9 @@ describe('saved tools', () => {
       );
       const second = store.find('agent__double').tool;
       await disable({ name: 'double' });
-      expect(text(await tools.handler(second, undefined, CONNECTION, ASK_FOR)({ n: 1 })).startsWith('TOOL_GONE: ')).toBe(true);
+      /** @type {string} The text of the call to the disabled tool. */
+      const goneText = text(await tools.handler(second, undefined, CONNECTION, ASK_FOR)({ n: 1 }));
+      expect(goneText.startsWith('TOOL_GONE: ')).toBe(true);
       expect(bridge.invokeWithImages).not.toHaveBeenCalled();
    });
 

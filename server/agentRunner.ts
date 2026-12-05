@@ -415,8 +415,8 @@ export function createAgentRunner(deps: AgentRunnerDeps): AgentRunner {
       start(): void {
          log(`starting as ${user}`);
          if (deps.config.password === undefined || deps.config.password === '') {
-            log('warning: the agent user has no password; anyone who can reach Foundry\'s login page can log in as this '
-               + 'Assistant GM');
+            log('warning: the agent user has no password; anyone who can reach Foundry\'s login page can log in '
+               + 'as this Assistant GM');
          }
          unsubscribeRegistry = deps.bridge.subscribe(checkReady);
          unsubscribeRefused = deps.bridge.onIdentifyRefused(onRefused);
