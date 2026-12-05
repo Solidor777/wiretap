@@ -115,7 +115,10 @@ export function createApprovalQueue({ open, grants, route, timers = GLOBAL_TIMER
          };
 
          if (request.signal?.aborted === true) {
-            settle({ answer: 'deny', cause: 'cancelled' }, false);
+            settle({
+               answer: 'deny',
+               cause: 'cancelled',
+            }, false);
             return;
          }
          if (grants.coversAll(request.connection, request.keys)) {
