@@ -184,13 +184,37 @@ describe('approveWrite', () => {
    });
 
    it('refuses when the re-plan differs', async () => {
-      const service = fakeService({ answer: 'once' });
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
       const approval = createCallApproval({ connection: 'A'.repeat(22), service });
       await expect(runWrite(approval, [['a'], ['a', 'b']])).rejects.toMatchObject({ code: 'APPROVAL_STALE' });
    });
 
+   it.each([
+      ['window', 'The documents to write changed while the GM was asked; nothing was written. Call again.'],
+      [
+         'client',
+         'The documents to write changed while the person in the MCP client was asked; nothing was written. Call again.',
+      ],
+   ])('names who was asked on the %s route when the re-plan differs', async (route, message) => {
+      const service = fakeService({
+         answer: 'once',
+         route,
+      });
+      const approval = createCallApproval({ connection: 'A'.repeat(22), service });
+      await expect(runWrite(approval, [['a'], ['a', 'b']])).rejects.toMatchObject({
+         code: 'APPROVAL_STALE',
+         message,
+      });
+   });
+
    it('refuses when the re-plan needs a key that was never approved', async () => {
-      const service = fakeService({ answer: 'once' });
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
       const approval = createCallApproval({ connection: 'A'.repeat(22), service });
       let calls = 0;
       await expect(approveWrite(approval, { dryRun: false, reason: undefined }, async (needs) => {

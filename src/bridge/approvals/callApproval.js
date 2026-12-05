@@ -51,8 +51,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @typedef {object} CallApproval
  * @property {Function} uncovered - Takes needs and returns those the GM has not approved for this call and no turn
  * grant covers.
- * @property {Function} ask - Takes needs and an optional reason, asks the GM about them and throws
- * `APPROVAL_DENIED` on any deny.
+ * @property {Function} ask - Takes needs and an optional reason, asks the GM or the person in the MCP client about
+ * them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
  * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
  * call runs it right before it writes, whatever the permission of its area.
  */
@@ -199,6 +199,7 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
          if (result.answer === 'turn') {
             service.grants.grant(connection, keys, now() + TURN_GRANT_MS);
          }
+         return /** @type {ApprovalRoute} */ (result.route);
       },
       // A cancelled call is a failed call to the agent, so nothing it writes after the cancel may happen.
       stopIfCancelled() {
@@ -242,13 +243,14 @@ export async function approveWrite(approval, { dryRun, reason }, prepare) {
    if (missing.length === 0) {
       return plan;
    }
-   await approval.ask(missing, reason);
+   /** @type {ApprovalRoute} Who answered the question, named in the stale text. */
+   const route = await approval.ask(missing, reason);
    const second = createNeedList();
    const replanned = await prepare(second);
    if (second.signature() !== first.signature() || approval.uncovered(second.list()).length > 0) {
       throw new ScriptError(
          APPROVAL_STALE,
-         'The documents to write changed while the GM was asked; nothing was written. Call again.',
+         `The documents to write changed while ${ANSWERER[route].object} was asked; nothing was written. Call again.`,
       );
    }
    approval.stopIfCancelled();
