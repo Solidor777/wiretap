@@ -166,8 +166,8 @@ export async function startAgentSidecar() {
 }
 
 /**
- * Stop a sidecar started by `startSidecar`, `startGateSidecar` or `startAgentSidecar` and wait until every port it listened on is released,
- * so the next file's sidecar can bind them.
+ * Stop a sidecar started by `startSidecar`, `startGateSidecar` or `startAgentSidecar` and wait until every port it
+ * listened on is released, so the next file's sidecar can bind them.
  * @param {import('node:child_process').ChildProcess | null} child - The sidecar process, or null.
  * @returns {Promise<void>} Resolves once the sidecar is gone and its ports are free.
  */

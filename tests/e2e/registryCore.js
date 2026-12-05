@@ -215,7 +215,7 @@ function writeRecord(file, record) {
  * @returns {RegistryRecord | null} The validated record, or null when no file exists.
  * @throws {Error} When the record is corrupt, belongs to another world, or holds an entry the teardown must not touch.
  */
-function readValidRecord(file, world) {
+export function readValidRecord(file, world) {
    /** @type {unknown} The parsed file. */
    const record = readRecord(file);
    if (record === null) {
