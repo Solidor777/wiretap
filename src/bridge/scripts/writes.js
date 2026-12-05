@@ -744,9 +744,9 @@ async function createChecked({
  * @property {boolean} [dryRun] - Validate and report; write nothing.
  * @property {boolean} [readback] - Add the canonical export of each updated document as `exported`.
  * @property {string} [actAs] - The id of a user whose permission to update is checked in advance (advisory).
- * @property {string} [reason] - Why the agent writes, shown to the GM when the write needs approval.
+ * @property {string} [reason] - Why the agent writes, shown to whoever is asked when the write needs approval.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
- * write that needs the GM's approval is refused without it.
+ * write that needs approval is refused without it.
  */
 
 /**
@@ -875,7 +875,7 @@ async function planUpdate(entry) {
  * Judge an update plan with the write guard.
  * @param {UpdatePlan} plan - The resolved update plan of one document.
  * @param {boolean} dryRun - Whether the update is only previewed, which the write permissions never judge.
- * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs the GM's approval.
+ * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs approval.
  * @returns {void}
  * @throws {ScriptError} `GATE_DENIED`.
  */
@@ -1007,7 +1007,7 @@ async function applyUpdate(plan, approval) {
  * @param {object | null} [options.actAsUser] - The user whose permission is checked in advance, if any.
  * @param {string} [options.prefix] - The path prefix of reported failures, for example `updates`.
  * @param {boolean} [options.dryRun] - Whether the updates are only previewed.
- * @param {import('~/bridge/approvals/needs.js').NeedList} [options.needs] - Receives what needs the GM's approval;
+ * @param {import('~/bridge/approvals/needs.js').NeedList} [options.needs] - Receives what needs approval;
  * required for a call that is not a preview.
  * @returns {Promise<UpdatePlan[]>} The plans, in the order given.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `GATE_DENIED`, `VALIDATION_FAILED` or
@@ -1142,7 +1142,7 @@ export async function runUpdates(plans, { dryRun = false, readback = false, appr
  * `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function updateDocuments({ updates, dryRun = false, readback = false, actAs, reason, approval }) {
-   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   /** @type {string | undefined} The reason that passed the length check, shown with the approval question. */
    const checkedReason = checkReason(reason);
    /** @type {UpdatePlan[]} The checked plans. */
    const plans = await approveWrite(approval, {
@@ -1183,9 +1183,9 @@ const PACK_UUID = /^Compendium\.[^.]+\.[^.]+$/;
  * @property {string[]} uuids - The documents to delete: world, embedded or pack documents.
  * @property {boolean} [dryRun] - List what would be deleted; delete nothing.
  * @property {string} [actAs] - The id of a user whose permission to delete is checked in advance (advisory).
- * @property {string} [reason] - Why the agent deletes, shown to the GM when the delete needs approval.
+ * @property {string} [reason] - Why the agent deletes, shown to whoever is asked when the delete needs approval.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; a
- * delete that needs the GM's approval is refused without it.
+ * delete that needs approval is refused without it.
  */
 
 /**
@@ -1322,7 +1322,7 @@ function previewDeletion(documents) {
  * @param {unknown} uuids - The uuids the call asked to delete.
  * @param {object | null} [actAsUser] - The user whose permission is checked in advance, if any.
  * @param {boolean} [dryRun] - Whether the deletion is only previewed, which the write permissions never judge.
- * @param {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives what needs the GM's approval; required
+ * @param {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives what needs approval; required
  * for a call that is not a preview.
  * @returns {Promise<object[]>} The live documents, in the order given.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `DELETE_REFUSED` or `ACT_AS_DENIED`.
@@ -1454,7 +1454,7 @@ export async function runDeletes(documents, approval = undefined) {
  * `DELETE_REFUSED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function deleteDocuments({ uuids, dryRun = false, actAs, reason, approval }) {
-   /** @type {string | undefined} The reason that passed the length check, shown in the approval window. */
+   /** @type {string | undefined} The reason that passed the length check, shown with the approval question. */
    const checkedReason = checkReason(reason);
    /** @type {object[]} The documents to delete. */
    const documents = await approveWrite(approval, {

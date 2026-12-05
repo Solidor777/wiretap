@@ -116,9 +116,10 @@ export const BRIDGE_REGISTRY = 'bridge:registry';
 export const BRIDGE_INVOKE = 'bridge:invoke';
 
 // Client → server, with an ack callback: asks the sidecar to keep waiting for the reply and the piece acks of the call
-// with this `requestId`, because the call waits for a person (a write approval window). The payload is a
-// `BridgeReplyWait`; the ack is `{ ok: true }` or `{ ok: false, error }`. Sent at once and every
-// `REPLY_HOLD_RENEW_MS` while the wait lasts, and once more with the call's remaining time when it ends.
+// with this `requestId`, because the call waits for a person (a write approval window, or an approval question in the
+// MCP client of an agent client). The payload is a `BridgeReplyWait`; the ack is `{ ok: true }` or
+// `{ ok: false, error }`. Sent at once and every `REPLY_HOLD_RENEW_MS` while the wait lasts, and once more with the
+// call's remaining time when it ends.
 export const BRIDGE_REPLY_WAIT = 'bridge:replyWait';
 
 // Client → server, with an ack callback: an agent-kind GM endpoint asks the person behind the MCP session of one of its

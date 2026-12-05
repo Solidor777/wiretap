@@ -20,8 +20,8 @@ import { approvalGrants } from '~/bridge/approvals/grants.js';
  * @typedef {object} QueueEntry
  * @property {ApprovalRequest} request - The request waiting or shown.
  * @property {(answer: ApprovalAnswer) => void} resolve - Settles the promise `request` returned.
- * @property {(answer: ApprovalAnswer) => void} [finish] - Set while the window is shown: settles the entry and
- * closes the window.
+ * @property {(answer: ApprovalAnswer) => void} [finish] - Set while the question is shown: settles the entry
+ * and closes the question.
  * @property {() => void} unlisten - Removes the abort listener of the request's signal.
  */
 
@@ -95,7 +95,7 @@ export function createApprovalQueue({ open, grants, route, timers = GLOBAL_TIMER
          /**
           * Settle the entry once.
           * @param {ApprovalAnswer} answer - The answer to resolve the request with.
-          * @param {boolean} closeWindow - Whether the queue closes the window (false when the GM already did).
+          * @param {boolean} closeWindow - Whether the queue closes the question (false when the answer came from it).
           * @returns {void}
           */
          const settle = (answer, closeWindow) => {

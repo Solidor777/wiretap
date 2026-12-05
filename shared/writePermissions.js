@@ -59,7 +59,8 @@ export const WRITE_PERMISSIONS = Object.freeze({
 });
 
 /**
- * How long an approval window waits for the GM, in milliseconds, before it counts as a deny.
+ * How long an approval question waits for an answer (the GM's window, or the MCP client's question on an agent
+ * client), in milliseconds, before it counts as a deny.
  * @type {number}
  */
 export const APPROVAL_WAIT_MS = 120000;
@@ -77,13 +78,14 @@ export const TURN_GRANT_MS = 300000;
 export const REASON_MAX_CHARS = 500;
 
 /**
- * The error code of a write the GM denied (or closed, let time out, or whose call was cancelled).
+ * The error code of a write denied by whoever was asked (the GM in the approval window or the person in the MCP
+ * client), or whose question was closed, timed out, could not be asked or was cancelled with its call.
  * @type {string}
  */
 export const APPROVAL_DENIED = 'APPROVAL_DENIED';
 
 /**
- * The error code of a write whose targets changed while the GM was asked.
+ * The error code of a write whose targets changed while its approval was asked.
  * @type {string}
  */
 export const APPROVAL_STALE = 'APPROVAL_STALE';

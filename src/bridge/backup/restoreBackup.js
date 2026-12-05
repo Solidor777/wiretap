@@ -1,12 +1,12 @@
 /**
  * The GM-client half of `restore_backup`: read the lines of a backup from the pieces the sidecar streams and put each
  * document back through the same code the write tools use. A document that still exists is replaced in restore mode
- * (`prepareReplace` / `runReplace` of `writeReplace.js`); a deleted one is created again with its id (`prepareCreate`
- * / `runCreate` of `writes.js` with `keepId`). Each document therefore meets every gate, the write guard and Foundry
+ * (`prepareReplace` / `runReplace` of `writeReplace.js`); a deleted one is created again with its id (`prepareCreate` /
+ * `runCreate` of `writes.js` with `keepId`). Each document therefore meets every gate, the write guard and Foundry
  * validation that the same write through `replace_document` or `create_documents` meets, and a dry run runs the same
- * checks with the gates and write permissions of a real run. A replace needs the GM's approval when its write
- * permission is `ask` (once per area and action, `approveWrite`); a dry run never asks. Creating a document again
- * is never judged.
+ * checks with the gates and write permissions of a real run. A replace needs approval (the GM's window, or the question
+ * in the MCP client of an agent client) when its write permission is `ask` (once per area and action, `approveWrite`);
+ * a dry run never asks. Creating a document again is never judged.
  *
  * Lines are applied in file order, one at a time as their bytes arrive, so memory holds about one piece. The backup
  * puts Folders first, parents first, so a Folder is created before the documents inside it. One document that fails
@@ -65,10 +65,10 @@ import { prepareCreate, runCreate } from '~/bridge/scripts/writes.js';
  * @typedef {object} RestoreState
  * @property {boolean} dryRun - Whether nothing is written.
  * @property {number} deadline - When the restore must stop, as a `Date.now()` value; it moves later by the time the
- * GM takes to answer an approval window.
+ * person asked takes to answer an approval question.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of this restore,
- * shared by every replace; once the GM denies, every later replace that needs asking fails the same way.
- * @property {string | undefined} reason - The agent's reason, shown to the GM with each approval window.
+ * shared by every replace; once a need is denied, every later replace that needs asking fails the same way.
+ * @property {string | undefined} reason - The agent's reason, shown with each approval question.
  * @property {Set<string>} plannedFolders - The Folder ids a dry run planned to create.
  * @property {number} secretLost - The documents counted in `RestoreResult.secretLost` so far.
  * @property {Record<'failed' | 'skipped' | 'created' | 'replaced', RestoreRow[]>} rows - The rows of each state.
@@ -297,11 +297,10 @@ function failedRow(uuid, error) {
 
 /**
  * Make the approval state of one restore: the call's own approval, which remembers each deny per area and action, so a
- * need the GM refused does not open a window again for the remaining lines, while a need the GM was never asked about
- * still asks.
+ * need that was refused is not asked again for the remaining lines, while a need never asked about still asks.
  * @param {import('~/bridge/pieces.js').OpInvocation} invocation - The op invocation.
- * @param {import('~/bridge/approvals/callApproval.js').CallWait} wait - Pauses the restore's time limit while the GM
- * is asked.
+ * @param {import('~/bridge/approvals/callApproval.js').CallWait} wait - Pauses the restore's time limit while an
+ * approval is asked.
  * @returns {import('~/bridge/approvals/callApproval.js').CallApproval} The approval state.
  */
 function createRestoreApproval(invocation, wait) {
@@ -406,7 +405,7 @@ function nextPiece(receiver, waitMs, signal, state) {
  * @param {RestoreParams} params - The header, the uuids to restore, `dryRun` and the time limit.
  * @param {import('~/bridge/pieces.js').OpInvocation} invocation - The op invocation, whose piece channel delivers the
  * backup lines; its connection key and signal belong to the approval state, and its hold keeps the sidecar waiting
- * while the GM is asked.
+ * while an approval is asked.
  * @returns {Promise<RestoreResult>} The counts and the rows.
  * @throws {ScriptError} `ARGS_INVALID` for a backup of another world, `BACKUP_INCOMPLETE` when the stream does not
  * match its end marker, `SCRIPT_TIMEOUT` at the time limit and `APPROVAL_DENIED` at a cancel (the restore is then
