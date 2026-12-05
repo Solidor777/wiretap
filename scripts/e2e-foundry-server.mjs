@@ -4,8 +4,10 @@ import {
    getAncestors,
    pickStandaloneWatchPid,
    pickWatchPid,
+   resolveWatchPid,
    superviseServer,
 } from './lib/superviseServer.mjs';
+import { recordFoundryMarker } from '../tests/e2e/foundryRestart.js';
 import { installFixturePlugin } from '../tests/e2e/pluginFixtureInstall.js';
 
 // Launcher for the Foundry server that e2e runs against. Used as Playwright's `webServer.command` and, with the
@@ -14,7 +16,11 @@ import { installFixturePlugin } from '../tests/e2e/pluginFixtureInstall.js';
 // ends (signals, exit) and whenever the watched process disappears. Under Playwright the watched process is the
 // nearest non-shell ancestor (the runner). With `--standalone` it is the process that launched the run: the shell or
 // program that ran `npm run foundry:start`, skipping the npm wrapper, which outlives a killed invoker.
-// Environment overrides: FOUNDRY_DATA_PATH, FOUNDRY_APP_DIR, FOUNDRY_PORT, FOUNDRY_WORLD, FOUNDRY_SERVER_LOG.
+// FOUNDRY_WATCH_PID, when set, names the watched process instead (the e2e restart ties a relaunched server to the
+// Playwright runner). A launched server is recorded in the marker of tests/e2e/foundryRestart.js with the watched pid,
+// so the restart test ends only a Foundry its own run started.
+// Environment overrides: FOUNDRY_DATA_PATH, FOUNDRY_APP_DIR, FOUNDRY_PORT, FOUNDRY_WORLD, FOUNDRY_SERVER_LOG,
+// FOUNDRY_WATCH_PID.
 
 /** @type {string} The module repository root (…/foundryuserdata/Data/modules/wiretap). */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -38,14 +44,26 @@ const standalone = process.argv.includes('--standalone');
 const ancestors = getAncestors(process.pid);
 
 /**
- * The process whose death stops the server: the launching process when standalone (`npm_execpath` set means the
- * run came through npm), otherwise the nearest non-shell ancestor (the Playwright runner). Falls back to the parent
- * when the chain is exhausted.
+ * The process picked from the ancestors: the launching process when standalone (`npm_execpath` set means the run came
+ * through npm), otherwise the nearest non-shell ancestor (the Playwright runner).
+ * @type {number | undefined}
+ */
+const pickedPid = standalone
+   ? pickStandaloneWatchPid(ancestors, Boolean(process.env.npm_execpath))
+   : pickWatchPid(ancestors);
+
+/**
+ * The process whose death stops the server: `FOUNDRY_WATCH_PID` when set, else the picked ancestor, else the parent
+ * when the chain is exhausted. An invalid `FOUNDRY_WATCH_PID` ends the launcher with code 1.
  * @type {number}
  */
-const watchPid = (standalone
-   ? pickStandaloneWatchPid(ancestors, Boolean(process.env.npm_execpath))
-   : pickWatchPid(ancestors)) ?? process.ppid;
+let watchPid;
+try {
+   watchPid = resolveWatchPid(process.env, pickedPid) ?? process.ppid;
+} catch (error) {
+   console.error(error.message);
+   process.exit(1);
+}
 
 /**
  * Timestamped copy of everything the launched server prints, so a server death mid-suite can be lined up
@@ -72,6 +90,10 @@ const handle = await superviseServer({
    watchPid,
    logFile,
 });
+
+if (handle.child) {
+   recordFoundryMarker(handle.child.pid, watchPid);
+}
 
 for (const signal of [
    'SIGINT',
