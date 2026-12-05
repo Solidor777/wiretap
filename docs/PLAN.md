@@ -338,7 +338,7 @@ entries of the same registry with the budgets of §2.6.
 | D24 | Default read view = compact; the canonical D14 export with `mode:"full"` or by `paths`, all under the hard cap | DECIDED |
 | D25 | DOM scripts route to the agent endpoint by default; a human GM tab only by explicit `endpoint` override | DECIDED |
 | D26 | Path-scoped reads and writes (§2.8): `paths` parameter on `get_document`, same grammar in `update_documents`, `read_handle`, `describe_schema`; no new tools; `edit` merged into `update_documents` | DECIDED |
-| D27 | The raw-socket executor (M11) is not built; it is logged in `docs/TODO.md`. It could only serve source reads and valid system-field updates when no client is live, and the sidecar cannot tell valid from invalid values without the system's DataModels, which exist only in a client (§4.3); the agent runner (M9) provides a client at a measured 440 MB and 1.8 s | DROPPED |
+| D27 | The raw-socket executor (M11) is not built; it is logged in `docs/TODO.md`. It could only serve source reads and valid system-field updates when no client is live, and the sidecar cannot tell valid from invalid values without the system's DataModels, which exist only in a client (§4.3); the agent runner (M9) provides a client (idle cost in `docs/experiments/2026-10-m0-results.md`, E3) | DROPPED |
 | D28 | Screenshot default expressed as pixel area (≤ 480,000 px, the 800×600 area, aspect kept) instead of an 800×600 box ( in §2.6) | DECIDED |
 | D29 | No undo history (M17 is not built; it is logged in `docs/TODO.md`). Write previews (`dryRun`), the write permissions (D36) that ask the GM before a change or delete, Claude Code `ask` rules and Foundry's world backups cover the risk. An undo would need a pre-write copy of every touched document, turn boundaries the MCP connection does not carry, drift checks, and still could not reverse macros, chat messages or system side effects | DROPPED |
 | D30 | Compendium pack tools `create_pack` and `delete_pack` for any unlocked world pack, with `create_pack` needing no gate (creating never asks, D36) and `delete_pack` behind `allowPackDeletion`, with `dryRun`; `delete_pack` carries `_meta["anthropic/requiresUserInteraction"]: true` so Claude Code prompts on every call at every permission level; the Foundry server, not Wiretap code, removes pack files (M18) | DECIDED |
@@ -871,8 +871,11 @@ dependency:** `playwright-core` (approved). **In:**
 - **Login:** open `<foundryUrl>/join`, wait for the join form's user list, choose the user by name, fill the password
   when given, submit, then wait for `/game` and `game.ready` (a bounded wait; a process start, exempt from the 1,000 ms
   rule). The agent is ready only when the sidecar's endpoint registry holds an `agent` endpoint for that user id (the
-  identify ack, M1). A Gamemaster agent user logs a warning (it competes with human GMs, D4); a user who is not a GM is
-  refused by identify (`NOT_GM`), which the sidecar's identify handler tells the runner.
+  identify ack, M1). A Gamemaster agent user logs a warning (it competes with human GMs, D4). A user who is not a GM
+  never identifies, because the Wiretap client connects to the sidecar only on a GM client: the runner logs
+  `lost (the Wiretap client did not identify)` when the identify wait ends and retries on the doubling back-off. An
+  identify the sidecar refuses (for example `PROTOCOL_MISMATCH` from an older client) is told to the runner by the
+  sidecar's identify handler.
 - **Recovery and back-off:** watched are the page leaving `/game` (Foundry restarted or the session ended), the page,
   context or browser closing or crashing, a login failure (Foundry not reachable, no world running, wrong password,
   unknown user, a load that does not finish) and an identify that never arrives or is refused. Recovery discards the
