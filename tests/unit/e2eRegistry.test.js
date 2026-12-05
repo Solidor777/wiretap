@@ -233,11 +233,18 @@ beforeEach(() => {
       },
    };
    globalThis.fromUuid = async (uuid) => documents.get(uuid) ?? null;
+   globalThis.CONST = {
+      USER_ROLES: {
+         ASSISTANT: 3,
+         GAMEMASTER: 4,
+      },
+   };
 });
 
 afterEach(() => {
    delete globalThis.game;
    delete globalThis.fromUuid;
+   delete globalThis.CONST;
 });
 
 describe('entryProblem and recordProblem', () => {
@@ -650,9 +657,18 @@ describe('identity rules and deletion order', () => {
 
    it('never deletes the signed-in user or a game master, recorded or swept', async () => {
       globalThis.game.user = { id: idOf(1) };
-      addDocument('User', 1, { isGM: true });
-      addDocument('User', 2, { isGM: true });
-      addDocument('User', 3, { isGM: false });
+      addDocument('User', 1, {
+         isGM: true,
+         role: 4,
+      });
+      addDocument('User', 2, {
+         isGM: true,
+         role: 4,
+      });
+      addDocument('User', 3, {
+         isGM: false,
+         role: 1,
+      });
       writeRaw(pendingOf([entryOf('User', 1)]));
       await expect(teardownRecorded(page, { file })).rejects.toThrow(/signed-in user or a game master/);
       writeRaw(pendingOf([entryOf('User', 2)]));
@@ -771,14 +787,67 @@ describe('safety of the record, the sweep and the world guard', () => {
       await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
    });
 
-   it('never deletes an assistant game master named with the prefix', async () => {
+   it('tears down a prefixed Assistant user', async () => {
       globalThis.game.user = { id: idOf(9) };
+      addDocument('User', 1, {
+         isGM: true,
+         role: 3,
+      });
+      addDocument('User', 2, {
+         isGM: true,
+         role: 3,
+      });
+      writeRaw(pendingOf([entryOf('User', 1)]));
+      await teardownRecorded(page, { file });
+      expect(deleted).toEqual([`User.${idOf(1)}`]);
+      // An unrecorded prefixed Assistant is swept like any other prefixed world document.
+      expect(await sweepUnrecorded(page)).toEqual([`User ${E2E_PREFIX}doc 2`]);
+      expect(documents.size).toBe(0);
+   });
+
+   it('refuses a prefixed signed-in Assistant user, recorded or swept', async () => {
+      globalThis.game.user = { id: idOf(1) };
       addDocument('User', 1, {
          isGM: true,
          role: 3,
       });
       writeRaw(pendingOf([entryOf('User', 1)]));
       await expect(teardownRecorded(page, { file })).rejects.toThrow(/signed-in user or a game master/);
+      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: User/);
+      expect(deleted).toEqual([]);
+   });
+
+   it('refuses a prefixed Gamemaster user', async () => {
+      globalThis.game.user = { id: idOf(9) };
+      /** @type {Record<string, any>} The Assistant that is promoted between the inspection and the delete. */
+      const promoted = addDocument('User', 1, {
+         isGM: true,
+         role: 3,
+      });
+      addDocument('User', 2, {
+         isGM: true,
+         role: 4,
+      });
+      // Refused at the inspection.
+      writeRaw(pendingOf([entryOf('User', 2)]));
+      await expect(teardownRecorded(page, { file })).rejects.toThrow(/signed-in user or a game master/);
+      // Refused right before the delete when the inspection passed.
+      writeRaw(pendingOf([entryOf('User', 1)]));
+      /** @type {number} The evaluate calls made so far. */
+      let calls = 0;
+      /** @type {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} A page that promotes the user. */
+      const racing = {
+         evaluate: async (fn, arg) => {
+            calls += 1;
+            // The inspection (call 2, after the world check) passed; the user becomes a Gamemaster before the delete.
+            if (calls === 3) {
+               promoted.role = 4;
+            }
+            return fn(arg);
+         },
+      };
+      await expect(teardownRecorded(racing, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      // Refused by the sweep.
       await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: User/);
       expect(deleted).toEqual([]);
    });

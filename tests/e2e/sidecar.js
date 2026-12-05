@@ -153,7 +153,20 @@ export async function startGateSidecar() {
 }
 
 /**
- * Stop a sidecar started by `startSidecar` or `startGateSidecar` and wait until every port it listened on is released,
+ * Start the e2e agent sidecar: the gate sidecar's composition and observer plus the agent runner, which logs a hidden
+ * browser into Foundry as `AGENT_USER` (`tests/e2e/agentSidecar.mjs`).
+ * @returns {Promise<import('node:child_process').ChildProcess>} The spawned sidecar process.
+ */
+export async function startAgentSidecar() {
+   return launch('npx tsx tests/e2e/agentSidecar.mjs', [
+      SIDECAR_PORT,
+      E2E_MCP_PORT,
+      GATE_OBSERVER_PORT,
+   ]);
+}
+
+/**
+ * Stop a sidecar started by `startSidecar`, `startGateSidecar` or `startAgentSidecar` and wait until every port it listened on is released,
  * so the next file's sidecar can bind them.
  * @param {import('node:child_process').ChildProcess | null} child - The sidecar process, or null.
  * @returns {Promise<void>} Resolves once the sidecar is gone and its ports are free.
