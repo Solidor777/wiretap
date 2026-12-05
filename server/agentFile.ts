@@ -166,8 +166,8 @@ function foundryOrigin(url: unknown): string | null {
  * Classify one path of the agent file with `lstat` (the link itself, never its destination). On Windows a directory
  * junction counts as a symbolic link.
  * @param {string} target - The `.wiretap` folder or the agent file.
- * @returns {'present' | 'missing' | { problem: string }} `missing` on ENOENT, a problem for a symbolic link or any other
- *          lstat error (named by its error code only), else `present`.
+ * @returns {'present' | 'missing' | { problem: string }} `missing` on ENOENT, a problem for a symbolic link or any
+ *          other lstat error (named by its error code only), else `present`.
  */
 function inspectPath(target: string): 'present' | 'missing' | { problem: string } {
    try {

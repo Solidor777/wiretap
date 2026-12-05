@@ -124,7 +124,10 @@ export function createApprovalQueue({ open, grants, route, timers = GLOBAL_TIMER
          }
          entry.finish = (answer) => settle(answer, true);
          // The timer starts before the opener runs, so an opener that answers at once leaves no timer behind.
-         timer = timers.setTimeout(() => settle({ answer: 'deny', cause: 'timeout' }, true), APPROVAL_WAIT_MS);
+         timer = timers.setTimeout(() => settle({
+            answer: 'deny',
+            cause: 'timeout',
+         }, true), APPROVAL_WAIT_MS);
          shown = open(request, (answer, cause) => {
             settle(answer === 'deny' ? {
                answer,
