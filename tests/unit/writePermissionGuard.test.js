@@ -89,7 +89,10 @@ beforeEach(() => {
    });
    stored = {};
    globalThis.game.settings.get = (module, key) => settingsGetter(stored)(module, key);
-   answerWith({ answer: 'once' });
+   answerWith({
+      answer: 'once',
+      route: 'window',
+   });
    actor = world.add('Actor', {
       name: 'MOCK_actor',
       type: 'npc',
@@ -386,7 +389,10 @@ describe('the plan is checked again after the GM answers', () => {
             name: 'MOCK_late_item',
             type: 'weapon',
          });
-         return { answer: 'once' };
+         return {
+            answer: 'once',
+            route: 'window',
+         };
       });
       // The first plan drops nothing, so it asks only for the change; the re-plan also drops the new item.
       const error = await outcome(() => replaceDocument({
@@ -409,7 +415,10 @@ describe('the plan is checked again after the GM answers', () => {
       });
       answerWith(async () => {
          world.byUuid.delete(other.uuid);
-         return { answer: 'once' };
+         return {
+            answer: 'once',
+            route: 'window',
+         };
       });
       const error = await outcome(() => deleteDocuments({
          uuids: [

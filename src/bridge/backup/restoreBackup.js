@@ -327,7 +327,7 @@ function createRestoreApproval(invocation, wait) {
             throw denials.get(denied);
          }
          try {
-            await approval.ask(needs, reason);
+            return await approval.ask(needs, reason);
          } catch (error) {
             if (error instanceof ScriptError && error.code === APPROVAL_DENIED) {
                for (const key of keys) {
