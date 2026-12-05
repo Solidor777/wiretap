@@ -25,15 +25,17 @@ const AGENT_READY_STEP_MS = 1000;
 /** @type {number} The limit of the setup and teardown hooks, which start processes and log in, in milliseconds. */
 const HOOK_LIMIT_MS = 180_000;
 
+/**
+ * @type {number} The longest wait for the sidecar to drop the human endpoint of a closed GM page, in milliseconds: a
+ * closed page's WebSocket closes with it, so the drop takes tens of milliseconds; a slower drop is a defect.
+ */
+const DROP_LIMIT_MS = 3000;
+
+/** @type {number} The time between two looks at whether the GM's human endpoint is gone, in milliseconds. */
+const DROP_STEP_MS = 100;
+
 /** @type {string} The reason the elicited update gives; the question must show it. */
 const REASON = 'MOCK_REASON';
-
-/**
- * @type {string} The sidecar address the GM pages of this spec use: a loopback port nothing serves, so a GM page never
- * becomes a Wiretap endpoint. A closed GM page's sidecar socket is sometimes only dropped by the sidecar's ping timeout
- * (about 45 s), which would leave a human endpoint registered while the agent is meant to serve the calls alone.
- */
-const UNREACHABLE_SIDECAR_URL = 'http://127.0.0.1:9';
 
 /** @type {string} The answer the elicitation handler gives. */
 const APPROVE_ONCE = 'Approve this request';
@@ -57,18 +59,14 @@ let actorUuid;
 let approvedName;
 
 /**
- * Open a GM page in a context of its own and log in. The page's Wiretap client points at `UNREACHABLE_SIDECAR_URL`
- * (Foundry keeps a client setting in localStorage under `<namespace>.<key>` as JSON), so it reads and writes the world
- * without ever registering a human endpoint on the e2e sidecar.
+ * Open a GM page in a context of its own and log in. While the e2e sidecar runs, the page's Wiretap client connects to
+ * it and registers a human endpoint of the GM.
  * @param {import('@playwright/test').Browser} browser - The test browser.
  * @returns {Promise<import('@playwright/test').Page>} The logged-in GM page; closing its context closes it.
  */
 async function openGmPage(browser) {
    /** @type {import('@playwright/test').BrowserContext} The GM page's own context. */
    const context = await browser.newContext();
-   await context.addInitScript((url) => {
-      localStorage.setItem('wiretap.serverUrl', JSON.stringify(url));
-   }, UNREACHABLE_SIDECAR_URL);
    /** @type {import('@playwright/test').Page} The GM page. */
    const page = await context.newPage();
    await login(page);
@@ -85,11 +83,34 @@ async function closeGmPage(page) {
 }
 
 /**
- * Build an MCP client for the e2e agent sidecar; `connectAndList` connects it.
- * @param {object} [capabilities] - The client capabilities to declare.
- * @returns {Promise<Client>} The client, not yet connected.
+ * Wait until an open GM page has registered the GM's human endpoint, so the drop checked after its close is real.
+ * @returns {Promise<void>} Resolves once the GM has a human endpoint; rejects after `POLL_MS`.
  */
-async function connectClient(capabilities = {}) {
+async function expectHumanEndpoint() {
+   await expect
+      .poll(async () => (await readObservation([gmUserId])).human, { timeout: POLL_MS })
+      .toEqual([gmUserId]);
+}
+
+/**
+ * Wait until the sidecar has dropped every human endpoint of the GM, as it must once every GM page is closed.
+ * @returns {Promise<void>} Resolves once the GM has no human endpoint; rejects after `DROP_LIMIT_MS`.
+ */
+async function expectNoHumanEndpoint() {
+   await expect
+      .poll(async () => (await readObservation([gmUserId])).human, {
+         timeout: DROP_LIMIT_MS,
+         intervals: [DROP_STEP_MS],
+      })
+      .toEqual([]);
+}
+
+/**
+ * Build an MCP client for the e2e agent sidecar, not yet connected; `connectAndList` connects it.
+ * @param {object} [capabilities] - The client capabilities to declare.
+ * @returns {Client} A client that declares the given capabilities.
+ */
+function newClient(capabilities = {}) {
    /** @type {Client} The new session's client. */
    const client = new Client(
       {
@@ -124,6 +145,7 @@ async function connectAndList(client) {
  * @returns {Promise<{ isError: boolean, text: string }>} Whether the call failed, and its text.
  */
 async function callText(client, name, args) {
+   /** @type {Awaited<ReturnType<Client['callTool']>>} The tool result. */
    const result = await client.callTool({
       name,
       arguments: args,
@@ -158,8 +180,8 @@ function renameArguments(uuid, name) {
 }
 
 /**
- * Set the world change permission to Ask on a GM page, close the page, and check that the GM has no human endpoint,
- * so the next call runs in the agent browser.
+ * Set the world change permission to Ask on a GM page, close the page, and wait until the GM has no human endpoint, so
+ * the next call runs in the agent browser.
  * @param {import('@playwright/test').Browser} browser - The test browser.
  * @returns {Promise<void>} Resolves once the GM page is closed and no human endpoint of the GM is registered.
  */
@@ -168,10 +190,11 @@ async function askForWorldChanges(browser) {
    const page = await openGmPage(browser);
    try {
       await setPermissions(page, ['worldChanges'], 'ask');
+      await expectHumanEndpoint();
    } finally {
       await closeGmPage(page);
    }
-   expect((await readObservation([gmUserId])).human).toEqual([]);
+   await expectNoHumanEndpoint();
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -225,18 +248,20 @@ test.afterAll(async ({ browser }) => {
 
 test.describe('wiretap agent runner', () => {
    test('serves create_documents with no human tab open', async ({ browser }) => {
-      /** @type {{ agent: string[], human: string[] }} The endpoints of the GM and the agent user. */
-      const observed = await readObservation([
-         agentUserId,
-         gmUserId,
-      ]);
-      expect(observed.human).toEqual([]);
-      expect(observed.agent).toEqual([agentUserId]);
+      /** @type {import('@playwright/test').Page} A GM page, open while the sidecar runs, then closed. */
+      const gmPage = await openGmPage(browser);
+      try {
+         await expectHumanEndpoint();
+      } finally {
+         await closeGmPage(gmPage);
+      }
+      await expectNoHumanEndpoint();
+      expect((await readObservation([agentUserId])).agent).toEqual([agentUserId]);
 
       /** @type {string} The actor name. */
       const name = `${E2E_PREFIX}Agent Actor`;
       /** @type {Client} The MCP session of this test. */
-      const client = await connectClient();
+      const client = newClient();
       /** @type {{ isError: boolean, text: string }} The create call's result. */
       let call;
       try {
@@ -273,7 +298,7 @@ test.describe('wiretap agent runner', () => {
       /** @type {string[]} The message of each question the client was asked. */
       const questions = [];
       /** @type {Client} The MCP session of this test; it answers form elicitations. */
-      const client = await connectClient({ elicitation: { form: {} } });
+      const client = newClient({ elicitation: { form: {} } });
       client.setRequestHandler(ElicitRequestSchema, async (request) => {
          questions.push(request.params.message);
          return {
@@ -307,7 +332,7 @@ test.describe('wiretap agent runner', () => {
    test('refuses an Ask at once for a client without elicitation', async ({ browser }) => {
       await askForWorldChanges(browser);
       /** @type {Client} The MCP session of this test; it declares no capability. */
-      const client = await connectClient();
+      const client = newClient();
       /** @type {{ isError: boolean, text: string }} The update call's result. */
       let call;
       try {

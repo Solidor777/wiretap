@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import { DEFAULT_RECORD_FILE, recordDocument } from './registryCore.js';
+import { DEFAULT_RECORD_FILE, TEST_WORLD, readValidRecord, recordDocument } from './registryCore.js';
 import { GATE_OBSERVER_PORT } from './ports.js';
 import { AGENT_USER } from './users.js';
 
@@ -16,14 +15,12 @@ const OBSERVER_TIMEOUT_MS = 1000;
 /**
  * Read the ids of the User documents the running list holds as pending.
  * @returns {string[]} The recorded User ids; empty when no list is pending.
+ * @throws {Error} When the running list is corrupt or belongs to another world (the registry's own refusal).
  */
 function recordedUserIds() {
-   if (!fs.existsSync(DEFAULT_RECORD_FILE)) {
-      return [];
-   }
-   /** @type {{ pending: boolean, entries: Array<{ documentName: string, id: string }> }} The running list. */
-   const record = JSON.parse(fs.readFileSync(DEFAULT_RECORD_FILE, 'utf8'));
-   if (!record.pending) {
+   /** @type {import('./registryCore.js').RegistryRecord | null} The validated running list, or null when none exists. */
+   const record = readValidRecord(DEFAULT_RECORD_FILE, TEST_WORLD);
+   if (record === null || !record.pending) {
       return [];
    }
    return record.entries.filter((entry) => entry.documentName === 'User').map((entry) => entry.id);
