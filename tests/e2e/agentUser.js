@@ -6,12 +6,11 @@ import { AGENT_USER } from './users.js';
 const OBSERVER_TIMEOUT_MS = 1000;
 
 /**
- * @type {number} The longest wait for Foundry to drop the agent user's connection after its sidecar is stopped, in
- * milliseconds. It waits on processes ending: `taskkill /T /F` returns while the agent's Chrome processes still exist,
- * and Foundry sees the agent's socket close only when they end (MEASURED: 1.7 s after a teardown deleted the user,
- * about 4 s after the stop), so it is exempt from the in-page wait rule as a process start is.
+ * @type {number} The longest in-page wait for Foundry to count the agent user inactive, in milliseconds. `stopSidecar`
+ * has already waited until the agent's Chrome processes ended, so only Foundry's handling of the closed socket and its
+ * `userActivity` broadcast to the GM page remain.
  */
-const AGENT_LOGOUT_MS = 30_000;
+const AGENT_LOGOUT_MS = 1000;
 
 /** @type {number} The time between two looks at whether Foundry still counts the agent user active, in milliseconds. */
 const AGENT_LOGOUT_STEP_MS = 100;
@@ -71,7 +70,8 @@ export async function createAgentUser(page) {
 }
 
 /**
- * Wait until Foundry no longer counts the agent user active, so its teardown deletes a user with no open connection.
+ * Wait until the GM page's Foundry no longer counts the agent user active, so the teardown deletes a user with no open
+ * connection. Call it after `stopSidecar` has stopped the agent sidecar.
  * Foundry keeps a user's activity until that user's last socket closes and sends the ids it holds to every join page
  * (`activeUsers` of `getJoinData`); a join page given the id of a deleted user throws in `Users#_initialize`
  * ("Cannot set properties of undefined (setting 'active')") and never draws its user list, so every login stalls until
@@ -79,24 +79,19 @@ export async function createAgentUser(page) {
  * `public/scripts/foundry.mjs` `Users#_initialize`).
  * @param {import('@playwright/test').Page} page - A logged-in GM page; its Foundry client tracks each user's `active`.
  * @param {string | undefined} userId - The agent user's id; undefined when the setup never created it.
- * @param {object} [options] - The wait bounds; a unit test passes short ones.
- * @param {number} [options.limitMs] - The longest wait, in milliseconds.
- * @param {number} [options.stepMs] - The time between two looks, in milliseconds.
  * @returns {Promise<void>} Resolves once the GM page sees the agent user inactive or absent.
- * @throws {Error} Naming the user when it is still active after `limitMs`.
+ * @throws {Error} Naming the user when it is still active after `AGENT_LOGOUT_MS`.
  */
-export async function waitForAgentLogout(
-   page,
-   userId,
-   { limitMs = AGENT_LOGOUT_MS, stepMs = AGENT_LOGOUT_STEP_MS } = {},
-) {
-   /** @type {number} The time after which the wait fails. */
-   const deadline = Date.now() + limitMs;
-   while (await page.evaluate((id) => game.users.get(id)?.active === true, userId)) {
-      if (Date.now() > deadline) {
-         throw new Error(`e2e agent user ${userId} was still active in Foundry after ${limitMs} ms`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, stepMs));
+export async function waitForAgentLogout(page, userId) {
+   try {
+      await page.waitForFunction((id) => game.users.get(id)?.active !== true, userId, {
+         timeout: AGENT_LOGOUT_MS,
+         polling: AGENT_LOGOUT_STEP_MS,
+      });
+   } catch (error) {
+      throw new Error(`e2e agent user ${userId} was still active in Foundry after ${AGENT_LOGOUT_MS} ms`, {
+         cause: error,
+      });
    }
 }
 
