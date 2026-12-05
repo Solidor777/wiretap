@@ -230,16 +230,30 @@ test.afterAll(async ({ browser }) => {
    } finally {
       /** @type {import('@playwright/test').Page} The GM page that restores the world. */
       const page = await openGmPage(browser);
+      /** @type {unknown} The error of the settings restore; the logout check and the settle still run after it. */
+      let restoreError = null;
       try {
          await restoreGateSettings(page);
-      } finally {
-         try {
-            // The settle deletes the agent user; Foundry must have closed that user's connection first.
-            await waitForAgentLogout(page, agentUserId);
-            settled = await settleRegistry(page);
-         } finally {
-            await closeGmPage(page);
+      } catch (error) {
+         restoreError = error;
+      }
+      try {
+         // The settle deletes the agent user; Foundry must have closed that user's connection first.
+         await waitForAgentLogout(page, agentUserId);
+         settled = await settleRegistry(page);
+      } catch (error) {
+         if (restoreError !== null) {
+            throw new AggregateError([
+               restoreError,
+               error,
+            ], 'agent spec teardown: the settings restore and a later step failed');
          }
+         throw error;
+      } finally {
+         await closeGmPage(page);
+      }
+      if (restoreError !== null) {
+         throw restoreError;
       }
    }
    assertSettled(settled);
