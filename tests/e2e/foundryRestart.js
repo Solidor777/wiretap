@@ -138,6 +138,27 @@ export function foundryRestartRefusal() {
 }
 
 /**
+ * End a process and its whole tree with `taskkill /T /F`.
+ * @param {number} pid - The pid at the root of the tree.
+ * @param {typeof spawnSync} [run] - The synchronous process runner; `spawnSync` unless a test passes a fake.
+ * @returns {void}
+ * @throws {Error} Naming taskkill and the pid when taskkill exits with any status but 0, so a failed kill is reported
+ * at once rather than as a port that stays busy.
+ */
+export function endProcessTree(pid, run = spawnSync) {
+   /** @type {import('node:child_process').SpawnSyncReturns<Buffer>} The finished taskkill run. */
+   const result = run('taskkill', [
+      '/PID',
+      String(pid),
+      '/T',
+      '/F',
+   ], { stdio: 'ignore' });
+   if (result.status !== 0) {
+      throw new Error(`e2e restart: taskkill /PID ${pid} exited with ${result.status}`);
+   }
+}
+
+/**
  * Poll a condition until it holds or a limit passes.
  * @param {() => Promise<boolean>} condition - The condition to look at.
  * @param {number} limitMs - The longest wait, in milliseconds.
@@ -202,12 +223,7 @@ export async function restartFoundry() {
    if (refusal !== null) {
       throw new Error(refusal);
    }
-   spawnSync('taskkill', [
-      '/PID',
-      String(pid),
-      '/T',
-      '/F',
-   ], { stdio: 'ignore' });
+   endProcessTree(pid);
    await waitUntil(async () => !(await isPortInUse('127.0.0.1', FOUNDRY_PORT)), PORT_FREE_MS, 'the port stayed busy');
    await waitUntil(lockReleased, LOCK_STALE_WAIT_MS, 'the user-data lock stayed live');
    // Detached, because a Windows child that is not detached sits in its parent's job object and is killed when the

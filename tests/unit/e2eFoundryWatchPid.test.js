@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { resolveWatchPid } from '../../scripts/lib/superviseServer.mjs';
-import { RESTART_REFUSAL, restartRefusal } from '../e2e/foundryRestart.js';
+import { RESTART_REFUSAL, endProcessTree, restartRefusal } from '../e2e/foundryRestart.js';
 
 /** @type {number} The pid the launcher picked from its ancestors. */
 const PICKED = 4242;
@@ -28,6 +28,28 @@ describe('resolveWatchPid', () => {
    ])('refuses FOUNDRY_WATCH_PID %j', (value) => {
       expect(() => resolveWatchPid({ FOUNDRY_WATCH_PID: value }, PICKED))
          .toThrow('[e2e-server] FOUNDRY_WATCH_PID must be a process id');
+   });
+});
+
+describe('endProcessTree', () => {
+   it('runs taskkill on the whole tree of the pid', () => {
+      /** @type {import('vitest').Mock} A taskkill runner that succeeds, so no real process is ended. */
+      const run = vi.fn(() => ({ status: 0 }));
+      endProcessTree(FOUNDRY_PID, run);
+      expect(run).toHaveBeenCalledWith('taskkill', [
+         '/PID',
+         String(FOUNDRY_PID),
+         '/T',
+         '/F',
+      ], { stdio: 'ignore' });
+   });
+
+   it('throws at once naming taskkill and the pid when taskkill fails', () => {
+      /** @type {import('vitest').Mock} A taskkill runner that fails as taskkill does for a pid it cannot end. */
+      const run = vi.fn(() => ({ status: 128 }));
+      /** @type {string} The message that names taskkill, the pid and the status. */
+      const message = `e2e restart: taskkill /PID ${FOUNDRY_PID} exited with 128`;
+      expect(() => endProcessTree(FOUNDRY_PID, run)).toThrow(message);
    });
 });
 
