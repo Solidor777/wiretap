@@ -283,3 +283,16 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   taken with `++` at `:637`); seen once while writing `tests/integration/approvalAsk.test.js` ("ends the question when
   the agent cancels the call"), which asserts only the cancel notice; not measured across cases. Status: Informational;
   outside Wiretap's code.
+
+- Title: Foundry's join page fails while it holds activity for a deleted user. Summary: Foundry 14 keeps a user's
+  activity until that user's last socket closes and sends the ids to every join page; `Users#_initialize` throws for
+  an id with no User, so no join page draws its user list until that socket closes. MEASURED in e2e (the closed bug "A
+  GM login after an agent spec ..."). A live client logs out when its own user is deleted, which closes the socket
+  (MEASURED once); Inferred, not checked: a GM who deletes an agent user while the agent's browser hangs would lock
+  every login until that browser ends. Status: Foundry behaviour; the e2e teardown waits for the logout.
+
+- Title: One `writeApproval.spec.js` failure in an instrumented full run. Summary: in a full run on 2026-12-05 with a
+  temporary join-page trace attached to every login, "lists a scene wall delete under Maps with the scene name, once
+  for the whole list" failed: the Deny button click timed out at 1000 ms although the button was visible, enabled and
+  stable, and the teardown then saw `MCP error -32000: Connection closed`. It did not recur in the next 2 full runs
+  without the trace. Cause not investigated. Status: Needs review if it recurs.

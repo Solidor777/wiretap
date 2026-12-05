@@ -1,5 +1,37 @@
 # Closed bugs
 
+## A GM login after an agent spec waits for a join page user list that never appears
+
+- **Was:** in the spec right after an agent spec's `afterAll` (`agentRestart.spec.js` or `agentRunner.spec.js`), a
+  GM `login` (`tests/e2e/fixtures.js`) waited at `select[name="userId"]` until the hook or test limit. Seen in 3 of
+  3 full `npx playwright test` runs (2 at `89dd74e`, 1 at `13d36d8`); 0 of 8 runs of the agent specs in smaller
+  sets (alone, the three agent specs, or after `addonSkills.spec.js`).
+- **Cause (MEASURED, 2026-12-05, a temporary join-page trace of every `login`: WebSocket frames, page errors, console;
+  a temporary `stopSidecar` trace: the sidecar's process tree, `taskkill` output and the agent's Chrome processes):**
+  the stalled page received its join data at once, then threw `TypeError: Cannot set properties of undefined
+  (setting 'active')` and drew no user list. Foundry's `getJoinData` sends `activeUsers`, the ids of
+  `game.activity.users`, which keeps a user until that user's last socket closes; the join page's
+  `Users#_initialize` sets `this.get(id).active = true` for each id, so an id with no User throws (READ: Foundry 14
+  `dist/server/views/join.mjs`, `dist/components/activity.mjs`, `public/scripts/foundry.mjs`). The agent specs'
+  teardown stops the agent sidecar with `taskkill /T /F`, which returns while the agent's Chrome processes still
+  exist (5 of 6 agent sidecar stops: still listed when `stopSidecar` returned, though `taskkill` reported them
+  terminated; gone 3.2 to 26.3 s later in 4, not seen gone within the probe in 1), then deletes the agent user.
+  In the failing run the agent user was deleted at 06:53:35.747 and the agent's socket closed at 06:53:37.496 (the
+  `userActivity` `active: false` broadcast the stalled page received); the stalled page read its join data at
+  06:53:36.739, between the two. A throwaway spec that made the server hold activity for a missing user id
+  (`userActivity` for `MOCKMISSING00001`) gave a join page with 0 options and the same `TypeError`. What the
+  measurements ruled out: Foundry not answering the join data request (it answered in 1 ms); the restarted Foundry as
+  a cause (the agent's Chrome outlived the stop in a run of `agentRunner.spec.js` alone, with no restart); load from
+  another Playwright run as a requirement (the deleted-but-connected id alone reproduces the throw); a change between
+  `47c9521` and `89dd74e` (that diff is docs, `endProcessTree` with the same `taskkill` call, and its unit test).
+  Deleting the agent user while its browser was live did not stall the next join page: Foundry's client logs out when
+  its own user is deleted, which closes the socket.
+- **Fix:** `waitForAgentLogout(page, userId)` (`tests/e2e/agentUser.js`): both agent specs' `afterAll` wait on the
+  GM page until Foundry no longer counts the agent user active, then restore the settings and delete the recorded
+  documents. `tests/unit/e2eAgentLogout.test.js` holds the wait to Foundry's view (it resolves only after the agent is
+  seen inactive, and rejects naming the user at its limit). After the fix: 2 full `npx playwright test` runs in a row,
+  each 107 passed and 1 skipped, the restart test run in both.
+
 ## A closed GM tab stays a human endpoint for about 45 s
 
 - **Was:** when a GM's Foundry page closed, navigated away or its browser closed, the sidecar sometimes kept that GM's
