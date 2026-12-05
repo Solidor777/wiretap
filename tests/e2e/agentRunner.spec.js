@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import { createAgentUser, readObservation } from './agentUser.js';
+import { createAgentUser, readObservation, waitForAgentLogout } from './agentUser.js';
 import { login } from './fixtures.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { E2E_MCP_PORT } from './ports.js';
@@ -225,12 +225,13 @@ test.afterAll(async ({ browser }) => {
    /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
    let settled;
    try {
-      // Stopping the sidecar closes the agent browser, so the agent user is logged out before its teardown.
+      // Stopping the sidecar ends the agent browser, which logs the agent user out of Foundry once its processes end.
       await stopSidecar(sidecar);
    } finally {
       /** @type {import('@playwright/test').Page} The GM page that restores the world. */
       const page = await openGmPage(browser);
       try {
+         await waitForAgentLogout(page, agentUserId);
          await restoreGateSettings(page);
       } finally {
          try {
