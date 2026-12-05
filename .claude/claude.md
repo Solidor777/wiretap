@@ -180,6 +180,13 @@ entry says which files its skill covers.
   - Owns: `server/agentScripts.ts`, `server/agentScriptTools.ts`, `src/bridge/scripts/agentScript.js`, their tests
   - Scope: The agent script store, `save_script`, `disable_script`, the saved-tool listing and call route, the client
     runner
+- `wiretap:wiretap-agents`
+  - Owns: `server/{agentFile,agentBrowser,agentRunner,approvalElicit}.ts`, `shared/approvalAsk.js`,
+    `src/bridge/approvals/{sidecarApproval,approvalService}.js`, their unit tests,
+    `tests/integration/{elicitationProof,approvalAsk,agentApproval,agentRunner}.test.js`,
+    `tests/e2e/{agentSidecar.mjs,agentUser.js,agentRunner.spec.js,agentRestart.spec.js,foundryRestart.js}`
+  - Scope: The agent file, `--agent`, the agent browser and its login, the supervisor and its back-off, the password
+    rule, the approval ask path from an agent client to a form elicitation in the MCP client
 - `wiretap:wiretap-markup`
   - Owns: the add-on module wiretap-markup (separate repository at `Data/modules/wiretap-markup`): `src/**`,
     `skills/**`, `tests/**`, `scripts/**` and its config files
