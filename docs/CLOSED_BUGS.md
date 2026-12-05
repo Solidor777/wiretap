@@ -1,5 +1,28 @@
 # Closed bugs
 
+## A closed GM tab stays a human endpoint for about 45 s
+
+- **Was:** when a GM's Foundry page closed, navigated away or its browser closed, the sidecar sometimes kept that GM's
+  socket, and so its human endpoint, until the Socket.IO ping timeout (pingInterval 25 s plus pingTimeout 20 s), and
+  calls could route to the dead human endpoint instead of the agent.
+- **Cause (MEASURED, 2026-12-05, throwaway e2e diagnostic: an instrumented sidecar logging each socket's Engine.IO
+  transport, upgrade and close reason, plus `Get-NetTCPConnection` on both ends):** the client
+  (`TerminalConnection.connect`) used Socket.IO's default transports, so every connection started as HTTP long-polling
+  and upgraded to WebSocket a few tens of milliseconds later. A long-polling socket has no request open between polls
+  or while it upgrades, so a page that closes in that window sends the sidecar nothing: its TCP connections were gone
+  on both ends, yet the sidecar's socket stayed until `ping timeout`. Closing a page right after it connected: 6 of 8
+  sockets were still `polling` and each was dropped only after 45.1 to 45.5 s (`ping timeout`); the 2 that had
+  upgraded were dropped at once (`transport close`). Closing pages whose socket had upgraded (page close, context
+  close, `about:blank`, browser close; with and without the agent runner): 16 of 16 dropped at once, `transport
+  close`, within 5 to 1,043 ms. What told the explanations apart: the transport at the moment of the close, not the way
+  the page closed and not the agent.
+- **Fix:** `TerminalConnection.connect` opens its socket with `transports: ['websocket']`, so the connection is a
+  WebSocket from the first packet and its TCP close always reaches the sidecar. After the fix the same early-close
+  diagnostic dropped 8 of 8 at once (`transport close`, 5 to 31 ms).
+  `tests/integration/terminalConnectionDrop.test.js` cuts a real client's connections right after it connects and
+  needs the sidecar to drop it within 1,000 ms; `tests/e2e/agentRunner.spec.js` closes its GM pages and polls until
+  the GM has no human endpoint.
+
 ## E2E setup fails on the join screen after the e2e Foundry moved to 14.370
 
 - **Was:** `npx playwright test` failed in the global setup at `login` (`tests/e2e/fixtures.js`): `page.selectOption`

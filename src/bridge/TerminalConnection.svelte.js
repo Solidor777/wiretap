@@ -99,7 +99,14 @@ export class TerminalConnection {
       }
 
       this.status = 'connecting';
-      const socket = ioFactory(url, { reconnection: true });
+      // WebSocket only, never HTTP long-polling: a polling connection has no request open between polls (and none while
+      // it upgrades), so a page that closes then sends the sidecar nothing, and the sidecar keeps the socket, and its
+      // bridge endpoint, until the ping timeout (pingInterval 25 s plus pingTimeout 20 s). A WebSocket's connection
+      // closes with the page, and the sidecar drops the socket at once.
+      const socket = ioFactory(url, {
+         reconnection: true,
+         transports: ['websocket'],
+      });
       this.#socket = socket;
       for (const listener of this.#socketListeners) {
          listener(socket);
