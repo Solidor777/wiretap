@@ -1,4 +1,4 @@
-import { spawn, execSync } from 'node:child_process';
+import { execFile, execSync, spawn } from 'node:child_process';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -166,21 +166,134 @@ export async function startAgentSidecar() {
 }
 
 /**
+ * @typedef {object} ProcessRow
+ * @property {number} pid - The process id.
+ * @property {number} parentPid - The id of the process that started it; Windows may have given that id to a newer
+ * process since.
+ * @property {string} name - The executable name, such as `chrome.exe`.
+ * @property {string} started - The creation time as a Windows file time (100 ns steps since 1601), in decimal digits;
+ * a process id with another creation time is another process.
+ */
+
+/** @type {number} The longest wait for a stopped sidecar's processes to end, in milliseconds: a process ending. */
+const PROCESS_END_MS = 60_000;
+
+/** @type {number} The time between two reads of the process table while a stopped sidecar ends, in milliseconds. */
+const PROCESS_END_STEP_MS = 250;
+
+/**
+ * @type {string} The PowerShell command that prints every process as JSON rows of `ProcessRow`, the creation time as
+ * a string so no digit is lost to a JSON number.
+ */
+const PROCESS_TABLE_COMMAND = 'Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ '
+   + 'pid = [int]$_.ProcessId; parentPid = [int]$_.ParentProcessId; name = [string]$_.Name; '
+   + 'started = if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { \'0\' } } } '
+   + '| ConvertTo-Json -Compress';
+
+/**
+ * Read every process on the machine.
+ * @returns {Promise<ProcessRow[]>} One row per process.
+ */
+function readProcessTable() {
+   return new Promise((resolve, reject) => {
+      execFile('powershell', [
+         '-NoProfile',
+         '-NonInteractive',
+         '-Command',
+         PROCESS_TABLE_COMMAND,
+      ], {
+         encoding: 'utf8',
+         maxBuffer: 16 * 1024 * 1024,
+         windowsHide: true,
+      }, (error, stdout) => {
+         if (error) {
+            reject(error);
+         } else {
+            resolve(JSON.parse(stdout));
+         }
+      });
+   });
+}
+
+/**
+ * List a process and every process it started, directly or through others. A row whose creation time is older than
+ * its listed parent's is skipped: its parent ended and Windows gave the parent's id to a newer process.
+ * @param {ProcessRow[]} table - Every process on the machine.
+ * @param {number} rootPid - The id of the root process.
+ * @returns {ProcessRow[]} The root and its descendants; empty when the root is not in the table.
+ */
+export function processTree(table, rootPid) {
+   /** @type {ProcessRow[]} The rows found so far; the root first. */
+   const tree = table.filter((row) => row.pid === rootPid);
+   for (let index = 0; index < tree.length; index++) {
+      /** @type {ProcessRow} The row whose children are looked up. */
+      const parent = tree[index];
+      for (const row of table) {
+         if (row.parentPid === parent.pid && row.pid !== parent.pid && BigInt(row.started) >= BigInt(parent.started)) {
+            tree.push(row);
+         }
+      }
+   }
+   return tree;
+}
+
+/**
+ * Wait until none of the given processes runs any more. A process still runs while the table lists its id with the
+ * same creation time.
+ * @param {ProcessRow[]} processes - The processes awaited.
+ * @param {() => Promise<ProcessRow[]>} read - Reads the process table.
+ * @param {object} [options] - The wait bounds; a unit test passes short ones.
+ * @param {number} [options.limitMs] - The longest wait, in milliseconds.
+ * @param {number} [options.stepMs] - The time between two reads, in milliseconds.
+ * @returns {Promise<void>} Resolves once none of them is listed.
+ * @throws {Error} Naming each process still listed after `limitMs`.
+ */
+export async function waitForProcessesGone(
+   processes,
+   read,
+   { limitMs = PROCESS_END_MS, stepMs = PROCESS_END_STEP_MS } = {},
+) {
+   /** @type {number} The time after which the wait fails. */
+   const deadline = Date.now() + limitMs;
+   /** @type {Set<string>} The awaited processes, as `<pid>:<started>` keys. */
+   const awaited = new Set(processes.map((row) => `${row.pid}:${row.started}`));
+   for (;;) {
+      /** @type {ProcessRow[]} The awaited processes the table still lists. */
+      const alive = (await read()).filter((row) => awaited.has(`${row.pid}:${row.started}`));
+      if (alive.length === 0) {
+         return;
+      }
+      if (Date.now() > deadline) {
+         throw new Error(`e2e sidecar: processes still alive ${limitMs} ms after taskkill: ${
+            alive.map((row) => `${row.name} ${row.pid}`).join(', ')}`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, stepMs));
+   }
+}
+
+/**
  * Stop a sidecar started by `startSidecar`, `startGateSidecar` or `startAgentSidecar` and wait until every port it
- * listened on is released, so the next file's sidecar can bind them.
+ * listened on is released, so the next file's sidecar can bind them. On Windows it also waits until every process of
+ * the sidecar's tree has ended: `taskkill /T /F` returns while processes it ended still run (MEASURED: the agent
+ * sidecar's Chrome processes, 3.2 to 26.3 s after it returned), and Foundry closes the agent user's connection only
+ * when the agent's Chrome has ended. Only processes this sidecar started are awaited: the tree is read before the kill.
  * @param {import('node:child_process').ChildProcess | null} child - The sidecar process, or null.
  * @returns {Promise<void>} Resolves once the sidecar is gone and its ports are free.
+ * @throws {Error} On Windows, naming each process of the sidecar's tree still alive `PROCESS_END_MS` after the kill.
  */
 export async function stopSidecar(child) {
    if (!child) {
       return;
    }
    if (process.platform === 'win32') {
+      /** @type {ProcessRow[]} The sidecar's process tree before the kill, with the agent browser's processes. */
+      const tree = processTree(await readProcessTable(), child.pid);
       try {
          execSync(`taskkill /PID ${child.pid} /T /F`, { stdio: 'ignore' });
       } catch {
          // Already gone.
       }
+      await waitForProcessesGone(tree, readProcessTable);
    } else {
       try {
          process.kill(-child.pid);

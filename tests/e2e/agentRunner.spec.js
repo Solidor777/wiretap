@@ -225,16 +225,17 @@ test.afterAll(async ({ browser }) => {
    /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
    let settled;
    try {
-      // Stopping the sidecar ends the agent browser, which logs the agent user out of Foundry once its processes end.
+      // The stop returns once the agent browser's processes have ended, so Foundry is closing the agent's connection.
       await stopSidecar(sidecar);
    } finally {
       /** @type {import('@playwright/test').Page} The GM page that restores the world. */
       const page = await openGmPage(browser);
       try {
-         await waitForAgentLogout(page, agentUserId);
          await restoreGateSettings(page);
       } finally {
          try {
+            // The settle deletes the agent user; Foundry must have closed that user's connection first.
+            await waitForAgentLogout(page, agentUserId);
             settled = await settleRegistry(page);
          } finally {
             await closeGmPage(page);
