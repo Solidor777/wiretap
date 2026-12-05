@@ -285,9 +285,10 @@ export async function waitForProcessesGone(
 
 /**
  * End a process and every process it started on Windows, then wait until each of them has ended. A child that has
- * already exited is left alone: Windows may have given its id to another program's process, which `taskkill /T` would
- * end with its whole tree. The tree is read before the kill, so only processes this child started are awaited; a failed
- * read does not stop the kill, only the wait, and is reported after the kill.
+ * already exited, before or during the table read, is left alone: Windows may have given its id to another program's
+ * process, which `taskkill /T` would end with its whole tree. The tree is read before the kill, so only processes this
+ * child started are awaited; a failed read does not stop the kill, only the wait, and is reported after the kill. A
+ * child that exits during the read is neither killed nor awaited, and a failed read is then not reported.
  * @param {{ pid: number, exitCode: number | null, signalCode: string | null }} child - The spawned process.
  * @param {object} [options] - The process table reader, the kill and the wait bounds; a unit test passes fakes.
  * @param {() => Promise<ProcessRow[]>} [options.read] - Reads the process table.
@@ -310,6 +311,9 @@ export async function killAndAwaitTree(child, { read = readProcessTable, kill = 
       tree = processTree(await read(), child.pid);
    } catch (error) {
       readError = error;
+   }
+   if (child.exitCode !== null || child.signalCode !== null) {
+      return;
    }
    kill(child.pid);
    if (tree === null) {
