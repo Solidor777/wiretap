@@ -189,6 +189,16 @@ Wiretap is done.
       `Endpoint` objects directly: gate state is shown only as one compact line.
 - [ ] More than one agent browser (left out of M9): the sidecar runs one agent browser for one agent user
       (`.wiretap/agent.json`).
+- [ ] The agent runner matches an identify refusal by the user id the refused socket claimed
+      (`server/foundryBridge.ts`, `server/agentRunner.ts`), so a loopback socket that sends a refused identify with
+      the agent's user id ends a healthy agent session for 60 s. Match by socket as well, or accept it as is.
+- [ ] `APPROVAL_ASK_CAUSES` (`shared/approvalAsk.js`) is exported but only its test reads it. Use it or remove it.
+- [ ] `resolveWatchPid` (`scripts/lib/superviseServer.mjs`) throws on a malformed `FOUNDRY_WATCH_PID`, which only the
+      e2e harness sets. Decide whether the check stays.
+- [ ] owner: decide whether the e2e sweep may delete an unrecorded `Wiretap E2E ` Assistant user. `sweepPrefixed`
+      (`tests/e2e/registryCore.js`) deletes any prefixed user below Gamemaster except the signed-in one; the M9 plan
+      both forbids deleting an unrecorded user and asks that a prefixed Assistant be swept. If the first is meant,
+      report a prefixed Assistant as a violation instead of deleting it.
 - [ ] owner: decide whether these writes need a gate; none is gated now. An author or user field a caller can set to
       any user id: ChatMessage `author`, Macro `author`, Drawing `author`, Note author, `Setting.user`,
       `FogExploration.user`.
