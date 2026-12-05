@@ -573,7 +573,10 @@ describe('restoreBackup: applying lines', () => {
       gates.worldChanges = 'ask';
       gates.mapChanges = 'ask';
       /** @type {import('vitest').Mock} The fake request: denies world changes, approves everything else. */
-      const request = vi.fn(async (asked) => ({ answer: asked.keys.includes('world.change') ? 'deny' : 'once' }));
+      const request = vi.fn(async (asked) => ({
+         answer: asked.keys.includes('world.change') ? 'deny' : 'once',
+         route: 'window',
+      }));
       shared.service.request = request;
       shared.service.grants = {
          covers: () => false,

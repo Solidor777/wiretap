@@ -72,6 +72,46 @@ describe('createApprovalQueue', () => {
       await expect(second).resolves.toEqual({ answer: 'turn' });
    });
 
+   it('names its route on every answer: an opener answer, a grant, a timeout and a cancel', async () => {
+      const { calls, open } = fakeOpener();
+      const grants = createGrantStore();
+      const queue = createApprovalQueue({
+         open,
+         grants,
+         route: 'client',
+      });
+      const waitingCancel = new AbortController();
+      const answered = queue.request(makeRequest());
+      const covered = queue.request(makeRequest());
+      const timedOut = queue.request(makeRequest({ keys: ['maps.delete'] }));
+      const cancelled = queue.request(makeRequest({
+         keys: ['maps.delete'],
+         signal: waitingCancel.signal,
+      }));
+      waitingCancel.abort();
+      grants.grant('C'.repeat(22), ['world.change'], Date.now() + 1000);
+      calls[0].onAnswer('turn');
+      await expect(answered).resolves.toStrictEqual({
+         answer: 'turn',
+         route: 'client',
+      });
+      await expect(covered).resolves.toStrictEqual({
+         answer: 'covered',
+         route: 'client',
+      });
+      await expect(cancelled).resolves.toStrictEqual({
+         answer: 'deny',
+         cause: 'cancelled',
+         route: 'client',
+      });
+      await vi.advanceTimersByTimeAsync(APPROVAL_WAIT_MS);
+      await expect(timedOut).resolves.toStrictEqual({
+         answer: 'deny',
+         cause: 'timeout',
+         route: 'client',
+      });
+   });
+
    it('answers a queued request covered by a grant made meanwhile without a window', async () => {
       const { open, calls } = fakeOpener();
       const grants = createGrantStore();

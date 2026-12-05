@@ -27,6 +27,12 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * covered every key by the time the window came up.
  * @property {'denied' | 'closed' | 'timeout' | 'cancelled' | 'unsupported'} [cause] - Why a deny happened;
  * `unsupported` means the MCP client of an agent client cannot answer approval questions.
+ * @property {ApprovalRoute} [route] - Who was asked; the approval queue that asked sets it on every answer.
+ */
+
+/**
+ * @typedef {'window' | 'client'} ApprovalRoute - Where a question was asked: `window` is the GM's approval window,
+ * `client` is the person in the MCP client of an agent client.
  */
 
 /**
@@ -52,26 +58,44 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  */
 
 /**
- * The error text of each deny cause.
- * @type {Readonly<Record<string, string>>}
+ * Who answers on each route, as a deny text names them at the start of a sentence (`subject`) and after a verb
+ * (`object`).
+ * @type {Readonly<Record<ApprovalRoute, { subject: string, object: string }>>}
+ */
+const ANSWERER = Object.freeze({
+   window: Object.freeze({
+      subject: 'The GM',
+      object: 'the GM',
+   }),
+   client: Object.freeze({
+      subject: 'The person in the MCP client',
+      object: 'the person in the MCP client',
+   }),
+});
+
+/**
+ * The error text of each deny cause but `unsupported`, worded for who was asked. `closed` comes only from the window.
+ * @type {Readonly<Record<string, (answerer: { subject: string, object: string }) => string>>}
  */
 const DENY_TEXT = Object.freeze({
-   denied: 'The GM denied this write; nothing was written.',
-   closed: 'The GM closed the approval window; nothing was written.',
-   timeout: 'The GM did not answer within 120 s; nothing was written.',
-   cancelled: 'The call was cancelled while it waited for the GM; nothing was written.',
+   denied: (answerer) => `${answerer.subject} denied this write; nothing was written.`,
+   closed: () => 'The GM closed the approval window; nothing was written.',
+   timeout: (answerer) => `${answerer.subject} did not answer within 120 s; nothing was written.`,
+   cancelled: (answerer) => `The call was cancelled while it waited for ${answerer.object}; nothing was written.`,
 });
 
 /**
  * Word the error text of a deny. An `unsupported` deny names the permission settings of the asked keys, so the person
- * knows what to change; at most 256 UTF-8 bytes even with all six settings named.
+ * knows what to change; at most 256 UTF-8 bytes even with all six settings named. Every other deny names who was
+ * asked.
  * @param {ApprovalAnswer['cause']} cause - Why the deny happened; `denied` when undefined.
+ * @param {ApprovalRoute} route - Who was asked.
  * @param {string[]} keys - The need keys asked about, `<area>.<action>`.
  * @returns {string} The error text.
  */
-function denyText(cause, keys) {
+function denyText(cause, route, keys) {
    if (cause !== 'unsupported') {
-      return DENY_TEXT[cause ?? 'denied'];
+      return DENY_TEXT[cause ?? 'denied'](ANSWERER[route]);
    }
    /** @type {string} The asked settings' names, joined. */
    const settings = keys
@@ -164,7 +188,10 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
             wait?.resume();
          }
          if (result.answer === 'deny') {
-            throw new ScriptError(APPROVAL_DENIED, denyText(result.cause, keys));
+            throw new ScriptError(
+               APPROVAL_DENIED,
+               denyText(result.cause, /** @type {ApprovalRoute} */ (result.route), keys),
+            );
          }
          for (const key of keys) {
             approved.add(key);

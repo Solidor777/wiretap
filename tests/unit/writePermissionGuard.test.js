@@ -192,6 +192,7 @@ describe('a write that needs the GM asks first and writes only after approve thi
       answerWith({
          answer: 'deny',
          cause: 'denied',
+         route: 'window',
       });
       const error = await outcome(() => updateDocuments({
          updates: [rename(actor)],
@@ -589,6 +590,7 @@ describe('restoreBackup asks once per area and action', () => {
       answerWith({
          answer: 'deny',
          cause: 'denied',
+         route: 'window',
       });
       addActor('MOCKACTOR0000001');
       addActor('MOCKACTOR0000002');
