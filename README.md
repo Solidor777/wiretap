@@ -133,7 +133,9 @@ The login waits up to 60 s for Foundry's join page to list its users and for the
   `page closed`, `page crashed`, `browser closed` or `the Wiretap client did not identify` (no identify within 30 s).
 - `login failed: <word>`: `unreachable`, `no-world`, `unknown-user`, `wrong-password`,
   `timeout (Foundry's client did not finish loading)` or `unexpected`.
-- `Foundry refused the agent's identify: <code>`: for example `NOT_GM` when the user is not a GM.
+- `Foundry refused the agent's identify: <code>`: for example `PROTOCOL_MISMATCH` when the page runs an older Wiretap
+  client. A user who is not a GM never identifies (Wiretap connects only GM clients to the sidecar), so it shows as
+  `lost (the Wiretap client did not identify)` and retries on the doubling wait.
 - `retrying in <n> s`, `stopped` (the sidecar is closing), and warnings for a missing password or a Gamemaster agent
   user (an Assistant GM is enough).
 
