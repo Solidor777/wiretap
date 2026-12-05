@@ -116,6 +116,26 @@ chromium-1223 (413 MB on disk), shell = chromium_headless_shell-1223 (273 MB).
   with `No Foundry GM client connected`. Identify travels over Engine.IO polling about 100 ms before the websocket
   upgrade (debug trace); the call succeeded once the identify request had completed.
 
+### M9 agent runner idle cost (MEASURED, one run, 2026-12-04)
+
+The agent browser the sidecar launches with `--agent` (`tests/e2e/agentSidecar.mjs`, the e2e agent sidecar), logged
+in as a throwaway Assistant user against Foundry 14 on world `test-titan`, with no other e2e run and no GM page open.
+Google Chrome 158.0.8127.108 (the Chrome channel, `C:\Program Files\Google\Chrome\Application\chrome.exe`),
+headless, `core.noCanvas` on (set by the runner before any page script). After the agent was ready it idled 60 s, then
+the browser's process tree (the 9 Chrome processes whose command line holds Playwright's temporary profile folder,
+`playwright_chromiumdev_profile`) was sampled once per second for 30 s: working set summed over the tree
+(Win32_Process `WorkingSetSize`), CPU as the change in summed kernel and user time per second, as % of one logical core.
+
+| Tree working set MB (median) | Idle CPU % of one core min / median / max | Processes |
+|---|---|---|
+| 594.9 | 0.0 / 12.3 / 29.2 | 9 |
+
+Command: a throwaway Node script in the session scratchpad that started `scripts/e2e-foundry-server.mjs`, created and
+recorded the Assistant user with `createAgentUser`, started `startAgentSidecar()`, waited for the agent endpoint, idled
+60 s, ran a PowerShell sampler (`Get-CimInstance Win32_Process` filtered by that profile folder, 31 snapshots one
+second apart), then stopped the sidecar and removed the user through the running list (`settleRegistry`, nothing
+swept or left). Both scripts were recycled afterwards.
+
 ## E4 role behaviour (MEASURED, `e4.json`)
 
 READ: roles PLAYER 1, TRUSTED 2, ASSISTANT 3, GAMEMASTER 4 (`common/constants.mjs:1243-1255`); `User#isGM` =

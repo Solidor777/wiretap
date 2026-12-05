@@ -274,6 +274,27 @@ export function pickStandaloneWatchPid(ancestors, viaNpm) {
 }
 
 /**
+ * Chooses the process whose death stops the server: the `FOUNDRY_WATCH_PID` environment value when it is set, so a
+ * launcher started by a test can be tied to the Playwright runner rather than to its own parent, else the picked
+ * ancestor.
+ * @param {{ FOUNDRY_WATCH_PID?: string }} env - The environment to read.
+ * @param {number | undefined} picked - The pid picked from the ancestor chain.
+ * @returns {number | undefined} The pid to watch, or undefined when none was picked and none is set.
+ * @throws {Error} When `FOUNDRY_WATCH_PID` is set to anything but a positive integer.
+ */
+export function resolveWatchPid(env, picked) {
+   /** @type {string | undefined} The override, when set. */
+   const value = env.FOUNDRY_WATCH_PID;
+   if (value === undefined) {
+      return picked;
+   }
+   if (!/^[1-9]\d*$/.test(value)) {
+      throw new Error('[e2e-server] FOUNDRY_WATCH_PID must be a process id');
+   }
+   return Number(value);
+}
+
+/**
  * Starts the server unless one already listens on the port, and guarantees the started server dies with
  * the run: on the watched process disappearing, on `stop()`, or on the server exiting by itself.
  * @param {SuperviseOptions} options - What to run and what to watch.
