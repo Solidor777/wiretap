@@ -1,5 +1,4 @@
 import { bridgeState, reidentifyBridge } from '~/bridge/foundryBridge.js';
-import WiretapSidebarTab from '~/apps/WiretapSidebarTab.js';
 import { registerGateSettings } from '~/settings/gates.js';
 import { registerWritePermissionSettings } from '~/settings/writePermissions.js';
 import { registerBridgeSettings } from '~/settings/bridgeSettings.js';
@@ -17,27 +16,11 @@ import {
 } from '~/components/terminalFontSize.svelte.js';
 
 /**
- * Foundry `init` handler. Registers the Wiretap sidebar tab, exposes the module API, and installs the
- * test-only probe when built for e2e. Runs before the sidebar renders so the tab is available in time.
+ * Foundry `init` handler. Registers the module settings, menus and sheet queries, exposes the module API, and
+ * installs the test-only probe when built for e2e. The sidebar tab is registered at `setup`, for GMs only.
  * @returns {void}
  */
 export default function onceInit() {
-   // The v14 sidebar namespace; guard against a version where it is unavailable.
-   const sidebar = foundry.applications.sidebar;
-   if (!sidebar?.AbstractSidebarTab || !sidebar?.Sidebar) {
-      console.error('Wiretap | AbstractSidebarTab unavailable; sidebar tab not registered.');
-      return;
-   }
-
-   // Register the tab application class so the Sidebar instantiates ui.wiretap from it.
-   CONFIG.ui.wiretap = WiretapSidebarTab;
-
-   // Add the sidebar navigation button (icon + tooltip) for the Wiretap tab.
-   sidebar.Sidebar.TABS.wiretap = {
-      tooltip: 'WIRETAP.SidebarTab',
-      icon: 'fa-solid fa-user-secret',
-   };
-
    // The sidecar URL is per-client (each GM's machine runs its own sidecar), so the setting is client-scoped.
    game.settings.register('wiretap', 'serverUrl', {
       name: 'WIRETAP.Settings.ServerUrl.Name',
@@ -116,8 +99,8 @@ export default function onceInit() {
    // The GM-only settings menu whose button opens the window listing the mutating calls agents made.
    registerWriteLogMenu();
 
-   // The sheet user queries, on every client: a player's client must be able to receive them. Each handler refuses a
-   // sender who is not a GM.
+   // The sheet user queries, on every client: a player's client must be able to receive them. The central query
+   // guard refuses a sender who is not a GM with QUERY_DENIED.
    registerSheetQueries();
 
    // Whether this client is a person's tab or an agent-runner browser; sent in the bridge identify. Not shown in the
