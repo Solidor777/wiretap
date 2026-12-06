@@ -166,7 +166,8 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
     * Save a new version of a script while the routed endpoint reports `allowAgentScripts` open.
     * @param {SaveArgs} args - The validated arguments.
     * @param {EndpointKind} [endpoint] - The kind the session routes to.
-    * @returns {Promise<CallToolResult>} The ack `{ ok, name, version }`, or the error.
+    * @returns {Promise<CallToolResult>} The ack `{ ok, name, version }`, with `warnings` when the save passed a
+    * guideline, or the error.
     */
    async function saveScript(args: SaveArgs, endpoint?: EndpointKind): Promise<CallToolResult> {
       try {
@@ -194,10 +195,12 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
          if (!saved.ok) {
             throw new BridgeError(saved.code, saved.message);
          }
+         // The ack fields are bounded to 256 bytes; the warnings are added beyond that bound.
          return textResult(JSON.stringify({
             ok: true,
             name: saved.name,
             version: saved.version,
+            ...(saved.warnings === undefined ? {} : { warnings: saved.warnings }),
          }));
       } catch (cause) {
          return toolFailure(cause);
@@ -292,7 +295,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
             description: SAVE_SCRIPT_DESCRIPTION,
             inputSchema: {
                name: z.string().min(1).max(43),
-               description: z.string().min(1).max(240),
+               description: z.string().min(1),
                inputSchema: z.record(z.string(), z.unknown()),
                code: z.string().min(1),
                requires: z.enum([
@@ -301,7 +304,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
                ]),
                mutates: z.boolean(),
                gate: z.string().max(64).optional(),
-               budgetBytes: z.number().int().min(1).max(16000).optional(),
+               budgetBytes: z.number().int().min(1).optional(),
             },
             handler: (args: SaveArgs): Promise<CallToolResult> => saveScript(args, endpoint),
             requiresUserInteraction: true,
