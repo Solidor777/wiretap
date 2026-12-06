@@ -34,6 +34,14 @@
       grouped by agent turn, with turn boundaries from Claude Code hooks or agent-called markers; a pre-write copy of
       each document a turn touches. A lighter option: each update, replace or delete returns a handle to the
       document's earlier version, restorable with the existing write tools
+- [ ] DOM scripts (docs/PLAN.md M15b, dropped by D37): `element_size`, `sheet_layout`, `inspect_sheet` and `screenshot`
+      measure a rendered sheet on the agent endpoint; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
+      Revisit if agents need to check how a sheet is drawn. A `screenshot` would capture through the agent browser
+      (Playwright clip) and must enforce the 480,000 px default area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
+      enforcer does not check today
+- [ ] External access (docs/PLAN.md M10, dropped by D38): a non-loopback bind with a required token on `/mcp` and on
+      `bridge:identify`, configurable CORS and TLS guidance; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
+      Revisit if Wiretap must be reached from another machine
 - [ ] Whole-world backup (a later option; M21 backs up lists and groups only). Today a whole-world backup is made on
       Foundry's setup screen with the world shut down
 - [ ] Script dispatcher mode for MCP clients that do not defer tool schemas: `list_scripts` / `describe_script` /
@@ -61,9 +69,6 @@
 - [ ] Run the live token calibration once: connect Claude Code to the Wiretap MCP server, compare `/context` before and
       after calls against the byte sizes printed by `npx tsx tests/measure/measureContext.mjs`, and replace the inferred
       bytes / 2 token column in `docs/PLAN.md` with the measured one
-- [ ] Screenshot capture must enforce the 480,000 px default area (`IMAGE_DEFAULT_MAX_PIXELS`) when the capture tool
-      exists; the result enforcer checks only the 1,000,000-character data size and the PNG type, and logs a warning
-      line past a 1280 px longest side, never the area
 
 - [ ] Make `destructiveHint` accurate for additive scripts: a definition has no field that declares a mutating script
       non-destructive, so the sidecar sets only `readOnlyHint` (`server/mcp.ts`) and every mutating script, including
@@ -78,8 +83,8 @@
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
       name them
-- [ ] `ctx.dom` is `{ document }` only. Define the DOM surface (layout measurement, region capture) with the first
-      `requires: 'dom'` script (docs/PLAN.md M15b); the client always identifies with `dom: true`
+- [ ] `ctx.dom` is `{ document }` only and no shipped script requires `dom` (DOM scripts dropped, D37); the client
+      always identifies with `dom: true`. Define the DOM surface with the first `requires: 'dom'` script, if one is added
 - [ ] The executing client's own gate check is covered by unit tests only: through the sidecar a closed gate is denied
       by the sidecar's snapshot before anything is sent (e2e `scripts.spec.js` shows that path). An e2e that reaches the
       client check needs a way to hold the sidecar's snapshot stale, for example a test-only observer command
@@ -153,7 +158,7 @@ Wiretap is done.
 - [ ] A condition toggle script through Foundry core `Actor#toggleStatusEffect` (`client/documents/actor.mjs:547`).
       Item use is not in Foundry core, so it belongs in a system add-on, not Wiretap.
 - [ ] Low priority: a player roll-request chat card, chat spoken as a token with whispers that fail on an ambiguous
-      name, installers, and a Foundry hosted over HTTPS (M10).
+      name, installers, and a Foundry hosted over HTTPS (external access dropped, D38).
 
 ## Deferred (later)
 
