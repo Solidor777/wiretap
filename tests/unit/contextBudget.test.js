@@ -547,6 +547,7 @@ describe('context budgets of the real MCP server', () => {
 
       it('lists a registered definition over a size guideline and refuses only a name over the maximum', async () => {
          harness = await startHarness();
+         const changed = harness.nextToolListChange();
          const ack = await harness.registerTools([
             registryEntry('registry_wide_name_that_is_over_thirty_two_characters'),
             registryEntry('registry_long', { description: 'd'.repeat(241) }),
@@ -572,6 +573,7 @@ describe('context budgets of the real MCP server', () => {
             skillsAccepted: 1,
             skillsRefused: 0,
          });
+         await changed;
          const report = await reportOn({});
          expect(report.totals.count).toBe(RESERVED_SCRIPT_NAMES.length + SHIPPED_COUNT + 2);
          expect(report.listing.map((tool) => tool.name)).toEqual(expect.arrayContaining([
