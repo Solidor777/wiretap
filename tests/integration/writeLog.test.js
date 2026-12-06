@@ -282,7 +282,10 @@ describe('the sidecar write log', () => {
    });
 
    it('logs a saved tool with the kind of the endpoint that ran it', async () => {
-      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The person's GM tab, the only endpoint that can run it. */
+      /**
+       * The person's GM tab, the only endpoint that can run it.
+       * @type {Awaited<ReturnType<typeof harness.connectGm>>}
+       */
       const gm = await harness.connectGm({
          answer: () => ({
             ok: true,

@@ -82,8 +82,8 @@ export interface InvokeOptions {
    requireGate?: RequiredGate;
    // How long to wait for the endpoint's reply, in milliseconds (default: `DEFAULT_REPLY_WAIT_MS`).
    replyWaitMs?: number;
-   // When true, the call needs a DOM-capable endpoint: an agent one first, else a human one, unless `endpoint` restricts
-   // the kind.
+   // When true, the call needs a DOM-capable endpoint: an agent one first, else a human one, unless `endpoint`
+   // restricts the kind.
    dom?: boolean;
    // Runs synchronously after the pick and the `requireGate` check and before the send, with the picked endpoint and
    // the invocation's requestId. An object it returns replaces `params`; a throw aborts the call with that error and
@@ -254,8 +254,8 @@ export const ROUTE_ORDER: readonly EndpointKind[] = ['agent', 'human'];
 
 // The endpoint kinds a script that `requires` the DOM routes to by default, in order: an agent endpoint first, because
 // a person's tab is where they are working and a DOM script (opening sheets, measuring layout) would disturb it, then a
-// person's GM tab when no DOM-capable agent endpoint is connected. Either must have identified as DOM-capable. A session
-// that restricts its endpoint kind (`?endpoint=human`) overrides this and is then routed to that kind alone.
+// person's GM tab when no DOM-capable agent endpoint is connected. Either must have identified as DOM-capable. A
+// session that restricts its endpoint kind (`?endpoint=human`) overrides this and is then routed to that kind alone.
 export const DOM_ROUTE_ORDER: readonly EndpointKind[] = ['agent', 'human'];
 
 // Milliseconds between probes of an unresponsive endpoint: restores a recovered tab within seconds while a stuck tab
