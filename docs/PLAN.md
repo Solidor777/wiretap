@@ -74,7 +74,7 @@ Budgets are derived from measurements recorded in [`docs/experiments/2026-10-con
 | 1 | Compact-by-default reads + `fields` projection + `paths` (path-scoped reads, §2.8) | Full 18 KB export 8,954 → projected +266 (≈96 above the floor); hero `system` 5.8 KB instead of 84.6 KB; a hero becomes readable at all (MEASURED (coord.)) | Low | Agent needs a field not in the view → `fields`/`paths` or explicit `mode:"full"` | M4 |
 | 2 | Hard result cap + saved-result handles | Removes the "exceeds maximum allowed tokens" failure; export/import/copy without the body entering context (INFERRED from R4) | Medium (sidecar in-memory store) | Memory growth → bounded per-session LRU in memory; no files, so no deletion | M13 |
 | 3 | Ack-only writes (`uuid`, changed paths) | +172 vs re-reading the document (+1,037 compact) (MEASURED (coord.)) | Low | Agent cannot see derived side effects → optional `paths` on the ack | M5 |
-| 4 | Measurements instead of screenshots | +172 vs +972 for one 800×600 image (MEASURED (coord.), single sample) | Medium (needs DOM endpoint) | Visual-only questions remain → `screenshot` as capped last resort | M15b |
+| 4 | Measurements instead of screenshots | +172 vs +972 for one 800×600 image (MEASURED (coord.), single sample) | Medium (needs DOM endpoint) | Visual-only questions remain; no screenshot tool is built (D37) | — |
 | 5 | Few-call recipes over the generic tools instead of composite scripts: copy by uuid (`create_documents` `fromUuids`) and the two-call actor build, documented in the user-facing skill (D35) | ≈170 per eliminated call + intermediate results (INFERRED from the floor) | Low | Recipe text drifts from the tools → the skill test checks every tool name it mentions | M15a |
 | 6 | Skills as the discovery layer (§2.7) | Tool descriptions stay one line; how-to text is paid only when a skill is invoked (INFERRED; not measured) | Low | Skill text drifts from tools → M13 test checks referenced tool names exist | M14 |
 | 7 | Pagination: default limit 20, a warning line past 100, continuation cursor | Bounded search results (INFERRED) | Low | Agent pages blindly → result carries `total` | M4 |
@@ -127,7 +127,7 @@ passes the sidecar enforcer: over budget → `{handle, bytes, summary}`.
 
 - `api`: any client endpoint (agent or human GM tab). Raw socket (B) only for source reads (D1), if built (D27).
 - `dom`: the agent endpoint by default; a human tab only with an explicit `endpoint` override (D25, DECIDED).
-  `screenshot` uses the region capture API that M15b defines. Unit tests cannot measure layout: happy-dom (READ
+  No shipped script requires `dom` (D37). Unit tests cannot measure layout: happy-dom (READ
   `vitest.config.mjs`) performs no layout, so sizes are mocked in unit tests and real only in e2e.
 - `none`: the sidecar (handle slices).
 
@@ -189,8 +189,7 @@ which the enforcer applies at runtime (over cap → handle).
 | Search page | ≤ 4 KB, default limit 20, a warning line past 100 | CI hard | Rows `[uuid, name, type]` |
 | Error | ≤ 512 B, first 10 failures + count | CI hard | — |
 | Text result hard cap | **8 KB default**, per-call `maxBytes` up to 16 KB; over cap → `{handle, bytes, summary}` | Runtime enforcer; CI hard on the behaviour | 18 KB was +8,954 tokens; 8 KB ≈ 4k tokens fits hero `system` (5.8 KB) and the median item (2.1 KB); 16 KB stays below the measured Claude Code inline lower bound (21.7 KB). Titan full actor exports are 5,738–12,492 B (E9): 3 of the 4 measured exceed 8 KB, so a full actor read returns a handle unless `maxBytes` is raised; titan items (634–1,697 B) fit |
-| `sheet_layout` | ≤ 4 KB | CI hard (fixture) and e2e hard | E9 prototype at depth 2: 401–441 B, but too shallow to be useful; the default depth is set in M15b by measurement |
-| Image | `screenshot` only; default ≤ 480,000 px (the 800×600 area), aspect kept (D28); a warning line past 1280 px longest side and past one image per result, never a refusal | CI hard (capture unit) | +972 measured at 800×600; larger sizes not measured. Titan sheets are 850×926 (actor) and 700×650 (item) (E9): the actor sheet does not fit an 800×600 box without distortion-free downscaling to 551×600, so the default is expressed as area |
+| Image | Tool-result images (add-on tools, M22): PNG only, within the data size limit; a warning line past 1280 px longest side and past one image per result, never a refusal. The 480,000 px default area (D28) belonged to `screenshot`, which is not built (D37), and is not enforced | Runtime enforcer | +972 measured at 800×600; larger sizes not measured |
 | Live recalibration | `tests/measure/measureContext.mjs`, manual, ≤ 6 `claude -p` runs | Report only | Tokenizers and Claude Code behaviour change between versions |
 
 The number of tools and their total definition size are not capped, for Wiretap's own tools or for plugins (owner
@@ -294,13 +293,9 @@ Budgets are the result cap in serialized bytes. "Replaces" counts the calls a ge
 | `delete_documents(uuids[], dryRun?, reason?)` | Document deletion through Foundry document calls (D12) | api | 256 B ack; `dryRun` lists names | write permissions (D36) | — |
 | `open_sheet(uuid, userId?)` | Render a sheet on the client of the connected user named by `userId` via the `wiretap.openSheet` query, else on the client running the call; never broadcast | api | 128 B `{ok, appId}` | — | — |
 | `close_sheet(uuid, userId?)` | Close it the same way, via the `wiretap.closeSheet` query (READ `client/applications/api/application.mjs:950` `close`) | api | 128 B | — | — |
-| `element_size(uuid, selector)` | `{x, y, w, h, scrollW, scrollH, visible}` of a selector inside the rendered sheet (`element` getter READ `application.mjs:327`) | dom | 256 B | — | screenshot |
-| `sheet_layout(uuid, depth=2, maxNodes=40)` | Compact tree `[selector, w, h, overflow]` of the sheet parts | dom | 4 KB | — | screenshot + N sizes |
-| `screenshot(uuid, selector?, maxSide=800)` | PNG, explicit last resort; default ≤ 800×600; the result enforcer logs a warning line past 1280 px longest side | dom + runner | 1 image | — | — |
 | `roll(formula, toChat=false)` | `{total, formula, dice}` | api | 512 B | — | — |
 | `read_handle(handle, paths? , offset?, length?)` | Slice a stored result (§2.8 grammar) | none | hard cap | — | — |
 | `read_skill(name?, file?)` | List the guide skills the GM allows (Wiretap's and add-on modules'), or read one's `SKILL.md` or another of its files | none | hard cap | — | a manual skill install |
-| `inspect_sheet(uuid, selectors[])` | Composite: open, measure k selectors plus a layout summary, close | dom | 2 KB | — | 2 + k |
 | `save_script(...)` / `disable_script(name)` | §2.5, only if D21 builds it | none | 256 B | `allowAgentScripts` for `save_script` and running; none for `disable_script` | — |
 
 The other generic core tools (M4/M5: `list_document_types`, `search_documents`, `describe_schema`,
@@ -316,7 +311,7 @@ entries of the same registry with the budgets of §2.6.
 | D3 | Agent user: the agent logs in from the local agent file `.wiretap/agent.json` (`user`, optional `password` with a warning at every start when absent, `foundryUrl`, `browserPath`), read only by the sidecar. No settings form, no `bridge:credentials` push, no env-var credential file | DECIDED |
 | D4 | Agent role: **ASSISTANT**, on a dedicated user per agent. An ASSISTANT has `isGM === true`, runs every Wiretap op tested, never outranks a GAMEMASTER for `activeGM`, and cannot promote anyone to GAMEMASTER; so a human GAMEMASTER always stays the active GM when online. Implication: with no GAMEMASTER online the agent **is** the active GM and runs any system/module automation gated on `activeGM` in the headless page (with `core.noCanvas` on; whether such automation needs the canvas is not measured). A GAMEMASTER agent would compete with humans by id order (`wtx-gm` won over `E2E GM 1`). Agents never share a human's user: the stock join form refuses an already-active user (E1) | DECIDED |
 | D5 | Routing: prefer an agent endpoint, fall back to a human GM tab, per-call `endpoint` override | DECIDED |
-| D6 | Trust: loopback unauthenticated (same machine is trusted). External access is an opt-in bind that requires a bearer token on `/mcp` and a token on socket identify, plus TLS/reverse-proxy guidance. Reopens the loopback-only rule when enabled | DECIDED |
+| D6 | Trust: loopback unauthenticated (same machine is trusted). External access is not built (D38): both ports stay on loopback, and remote use is Claude Code remote control on the same machine | DECIDED |
 | D7 | Acting user: optional advisory `actAs` pre-check (`testUserPermission` / `canUserModify`); the write runs as the endpoint user | DECIDED |
 | D8 | Every risky operation has a GM-only world setting (a gate), default OFF; gate settings can never be changed by any skill. Risky = irreversible, overwriting, arbitrary code, privilege or ownership escalation, file removal, external exposure or data at rest (rule in §4.6). Changing and deleting documents is judged by the six write permissions instead of boolean gates (D36) | DECIDED |
 | D9 | Plugin handlers run client-side only, in the GM's browser; no Node plugin code runs in the sidecar. An add-on module ships its tools as browser code and its skills as text files | DECIDED |
@@ -348,6 +343,8 @@ entries of the same registry with the budgets of §2.6.
 | D34 | Wiretap code removes a file only by moving it to the recycle bin through the `trash` npm package; no permanent-delete API appears in product code or tests | DECIDED |
 | D35 | M15a fills gaps only: `fromUuids` on `create_documents`, a content `version` with `ifChanged` on `get_document`, no composite tools (`build_actor`, `copy_document`, `add_embedded`, `export_to_handle`, `import_from_handle`; their jobs are documented recipes over the generic tools), no `diff_since`. Design: [`plans/2026-11-21-wiretap-m15a-design.md`](plans/2026-11-21-wiretap-m15a-design.md) | DECIDED |
 | D36 | Changing and deleting documents is judged by six three-way write permissions, not boolean gates: world, maps and compendiums, each for changes and for deletes (GM-only world settings, default Ask, choices Always allow, Ask, Always deny; a stored value that is none of the three reads as Ask). An Ask opens a window on the GM client that runs the write, with "Approve this request", "Approve for this turn" and "Deny", the agent's optional `reason` (at most 500 characters, plain text, never stored or logged) and a summary of what is touched. "Approve for this turn" lasts 5 minutes, covers every area and action the window lists, and applies only to that MCP session's connection. Creating never asks; a `dryRun` never asks and is never refused by a permission. The window waits 120 s and then denies; a closed window, a cancelled call and a dropped socket also deny. Targets are planned again after the answer, and the write is refused when they changed. Add-on tools can return PNG images beside their result, so a plugin can show the agent a picture; the sidecar accepts any number and logs a warning above one. There are no gates for deletes, replaces or compendium writes, and `create_pack` needs no gate (M22) | DECIDED |
+| D37 | The DOM scripts (M15b: `element_size`, `sheet_layout`, `inspect_sheet`, `screenshot`) are not built; logged in `docs/TODO.md`. They measure how a sheet is drawn, which is sheet-building work for system and module authors, who have browser dev tools and their own e2e; Wiretap is system agnostic and its goal is content work. The `dom` routing (D25) stays in the code with no script using it | DROPPED |
+| D38 | External access (M10) is not built; logged in `docs/TODO.md`. Remote use is Claude Code remote control of a session on the same machine (M9), so the sidecar stays loopback only (D6) | DROPPED |
 
 ## 4. Architecture
 
@@ -438,7 +435,7 @@ agent runner: agent file → playwright-core → /join as the agent user → /ga
 
 A mismatched `protocolVersion` is refused, not translated (no-backwards-compatibility rule).
 
-- `bridge:identify` gains: `kind`, `dom` (can render and measure), `protocolVersion`, `token?` (external mode only),
+- `bridge:identify` gains: `kind`, `dom` (can render and measure), `protocolVersion`,
   `gateState` (from M2).
 - `bridge:registry` carries `{apiVersion, scripts: [ScriptDefinition]}`.
   Wire shape and routing: the `wiretap:wiretap-mcp-bridge`, `wiretap:wiretap-mcp-sessions` and `wiretap:wiretap-scripts` skills.
@@ -492,15 +489,7 @@ against a module's own code.
 - **Default (D6):** both ports on `127.0.0.1`, no tokens. Any local process is trusted. This includes claiming a GM
   endpoint and receiving invocations (READ `server/foundryBridge.ts:40-44`), and calling any MCP tool without passing
   through Claude Code's permission system (§2.5 item 1).
-- **External opt-in (M10):**
-  - `WIRETAP_BIND` (or a sidecar config file) sets a non-loopback address.
-  - The sidecar refuses to start in external mode without `WIRETAP_TOKEN`.
-  - `/mcp` requires `Authorization: Bearer`.
-  - `bridge:identify` requires the token.
-  - CORS origin becomes configurable (today hard-coded `http://localhost:30000`, READ `server/server.ts:38`).
-  - Guidance: run behind a TLS reverse proxy; never expose plain HTTP.
-  - This deliberately reopens the loopback-only rule (`wiretap:wiretap-codebase-core`) for an explicit GM opt-in. The skill
-    text changes accordingly.
+- **No external access (D38):** reaching the sidecar from another machine is not built (`docs/TODO.md`).
 - **Agent file:**
   - `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`) is written by the owner and read only by the
     sidecar, never written by it. A symbolic link at the path or at `.wiretap` is refused.
@@ -556,7 +545,7 @@ Every milestone follows `.claude/claude.md`:
 - e2e in-page waits ≤ 1000 ms.
 - No dynamic imports in shipping builds.
 - Implementation via `wiretap:wiretap-coder` (sidecar, shared, tests) or `wiretap:foundry-module-dev` (client `.js`/`.svelte`), then
-  `wiretap:wiretap-spec-reviewer` → `wiretap:wiretap-code-reviewer`. `buddy-checking` for M9, M10, M16 (security or
+  `wiretap:wiretap-spec-reviewer` → `wiretap:wiretap-code-reviewer`. `buddy-checking` for M9, M16 (security or
   protocol).
 - **Context-budget criterion (required, D17):** each milestone states one; from M13 on, every tool and result it adds
   is covered by the M13 budget test, and a budget breach fails the milestone. A budget is raised only by the user.
@@ -577,8 +566,8 @@ Test tiers:
 - **Live e2e:** Playwright against Foundry on `:30000`, only where real Foundry behaviour is the subject; documents
   recorded and torn down per §4.8.
 
-**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M15b → M10 → M19 → M12. M11 is dropped
-(D27); M17 is dropped (D29).
+**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M19 → M12. M11 is dropped
+(D27); M17 is dropped (D29); M15b is dropped (D37); M10 is dropped (D38).
 
 ### M5 — Core write tools
 
@@ -635,7 +624,7 @@ the tool description); irreversible deletes (D12a, `dryRun`).
   creates them), and a write that stores an `executeScript` RegionBehavior's code, directly or in an Adventure's stored
   `scenes` (the code runs on region events).
 
-All as M14 scripts. `screenshot` is in M15b (it needs the agent runner). **Depends on:** M2, M5, M14. **Tests:** unit
+All as M14 scripts. **Depends on:** M2, M5, M14. **Tests:** unit
 (query handler checks); integration; e2e with a GM tab and a `wtx-player` context: the sheet opens on the player
 client only with permission; an offline user gives a clear error (READ `user.mjs:306`); rolls with `toChat: true`
 are recorded and torn down (§4.8). **Acceptance:** open-sheet semantics documented: on a chosen live user's client;
@@ -904,7 +893,7 @@ dependency:** `playwright-core` (approved). **In:**
   the agent client, per connection key, for 5 minutes.
 - **Protocol 7:** `bridge:approvalAsk` is added; nothing keeps protocol 6.
 
-**Non-goals:** external access to the sidecar (M10); the region capture API (M15b); a `list_endpoints` tool and more
+**Non-goals:** external access to the sidecar (not built, D38); the region capture API (not built, D37); a `list_endpoints` tool and more
 than one agent browser (`docs/TODO.md`); a Foundry settings form for agent logins, a `bridge:credentials` push and an
 env-var credential file; creating Foundry users or changing roles (the owner creates the agent user by hand);
 downloading a browser.
@@ -927,45 +916,6 @@ the write; it does not block the milestone. **Context budget:** no new MCP tool 
 unchanged); the elicitation message at most 2,000 bytes; the no-capability refusal and every new error text at most
 256 bytes. **Risks:** RAM and CPU on small hosts; with no GAMEMASTER online the agent becomes the active GM and runs
 `activeGM` automation headless (D4); whether Claude Code shows the question is Unverified until the owner check.
-
-### M15b — Script library: DOM scripts
-
-**Goal:** the `dom` rows of §2.9: `element_size`, `sheet_layout`, `inspect_sheet`, `screenshot`. **Depends on:** M6, M9, M14. E9 input: offscreen sheets render headless with
-`core.noCanvas` (actor 850×925 in 50 ms on the shell, item 700×650); the depth-2 `sheet_layout` prototype (401–441 B)
-reached only the window header and content wrappers, so this milestone measures depths 3–6 on titan sheets and sets
-the default depth to the shallowest that reaches the sheet's own parts within 4 KB. **In:** `ctx.dom`
-(render-and-wait for the app's `rendered` state, READ `application.mjs:367`; rect and overflow reads; layout walk with
-`maxNodes`); the region capture API for `screenshot` (a page clip by a client-supplied rectangle, downscaled to the
-§2.6 cap), and `screenshot` through it.
-
-**Tests:** unit with mocked rects (happy-dom has no layout); integration with a fake DOM endpoint; e2e on the agent
-endpoint against titan actor and item sheets: sizes are non-zero and stable across two runs; `inspect_sheet` equals
-`open_sheet` + k × `element_size` + `close_sheet`. **Acceptance:** all §2.9 `dom` scripts work on the agent
-endpoint; on a human-only setup they return the D25 error. **Context budget:** `element_size` ≤ 256 B,
-`sheet_layout` ≤ 4 KB, `inspect_sheet` ≤ 2 KB, screenshot within the §2.6 default (D28), one image; e2e asserts
-each. **Risks:**
-headless layout differs from a human's window size → results report the viewport.
-
-### M10 — External access opt-in
-
-**Goal:** D6. **Depends on:** M1, M3. **In:**
-
-- Bind address config.
-- Mandatory `WIRETAP_TOKEN` in external mode; refuse to start without it.
-- Bearer check on every `/mcp` request.
-- Token on `bridge:identify`; the client setting `sidecarToken` is client-scope.
-- Configurable CORS origin.
-- README TLS/reverse-proxy section.
-- Startup warning when external.
-- Update `wiretap:wiretap-codebase-core` "loopback only" text to "loopback by default; external opt-in requires tokens".
-
-**Tests:** integration (no token → 401 / identify refused; constant-time compare; loopback mode unchanged);
-`serverModes` style bind assertions. **Acceptance:** external mode cannot start without a token (test). **Context
-budget:** a 401 body is ≤ 128 B and never echoes the supplied token. **Risks:** token in the GM's `localStorage`.
-Information exposure (MEASURED (coord.) M0 P1): Foundry's own anonymous session (`GET /join` cookie, no login)
-receives the full user list with names and roles via `getJoinData`; agent user names are therefore visible to anyone
-who can reach Foundry. The README's external-mode section says so and requires passwords on agent users (Wiretap's
-external mode exposes the sidecar, not Foundry; Foundry's exposure is the GM's own configuration).
 
 ### M19 — Persistent handles
 
@@ -1033,7 +983,7 @@ next sync → a stated README limit, with a folder watcher as an optional later 
 
 **Goal:** end-to-end coverage for human-tab, agent and (if any) raw endpoints. Close the related `docs/TODO.md` entries
 (live bridge e2e, auto-wiring e2e). Final README, including a "Context budget" section with §2.6 and the permission
-guidance of §2.5. **Depends on:** M6, M7, M9, M15a, M15b (and M10/M16 if built). **Acceptance:** full `npm test`,
+guidance of §2.5. **Depends on:** M6, M7, M9, M15a, M16. **Acceptance:** full `npm test`,
 `npm run typecheck`, `npm run eslint`, `npm run test:e2e` green with output reported; the Wiretap census (§4.8) is
 zero after the run. **Context budget:** the e2e matrix asserts the §2.6 budget of every tool's live result on titan;
 `tests/measure/measureContext.mjs` re-run against the real sidecar and recorded next to §2.1.
@@ -1059,7 +1009,7 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
   properties of undefined (reading 'length')` in the server log (140 lines during M0); the caller still gets its reply.
   Log readers and e2e log assertions must not treat it as a Wiretap failure; it is a Foundry defect, not Wiretap's.
 - **Anonymous user listing** (MEASURED (coord.) M0 P1): a session from `GET /join` without login receives every user's
-  name and role. Relevant to M10 external guidance (agent users need passwords and neutral names).
+  name and role. Relevant if external access is ever built (D38): agent users would need passwords and neutral names.
 - **Active GM with only the agent online** (MEASURED (coord.) M0 E4): an ASSISTANT agent becomes `activeGM` when no
   GAMEMASTER is online and runs `activeGM`-gated automation headless with `core.noCanvas` on; whether titan or other
   modules' automation needs the canvas is not measured. A GAMEMASTER agent would compete with humans by id order.

@@ -216,7 +216,7 @@ unscoped Actor walk is 19.9 KB, which is why constraints need `path`).
 
 **As built:** see [`docs/PROGRESS.md`](PROGRESS.md) "As-built notes: M4" and the `wiretap-scripts` skill.
 
-## Dropped: M11
+## Dropped: M11, M15b, M10
 
 ### M11 — Raw-socket executor (option B)
 
@@ -241,3 +241,48 @@ comparing raw reads with the client path's source data. **Acceptance:** an ineli
 "needs a Foundry client" error.
 **Context budget:** raw results equal the client-path results plus at most 20 B (`executor`), asserted per certified
 op.
+
+### M15b — Script library: DOM scripts
+
+**Status: DROPPED (D37, owner decided 2026-12-05); not built, logged in `docs/TODO.md`.** The scope below is kept
+only to revisit if DOM scripts are ever wanted.
+
+**Goal:** the `dom` rows of §2.9: `element_size`, `sheet_layout`, `inspect_sheet`, `screenshot`. **Depends on:** M6, M9, M14. E9 input: offscreen sheets render headless with
+`core.noCanvas` (actor 850×925 in 50 ms on the shell, item 700×650); the depth-2 `sheet_layout` prototype (401–441 B)
+reached only the window header and content wrappers, so this milestone measures depths 3–6 on titan sheets and sets
+the default depth to the shallowest that reaches the sheet's own parts within 4 KB. **In:** `ctx.dom`
+(render-and-wait for the app's `rendered` state, READ `application.mjs:367`; rect and overflow reads; layout walk with
+`maxNodes`); the region capture API for `screenshot` (a page clip by a client-supplied rectangle, downscaled to the
+§2.6 cap), and `screenshot` through it.
+
+**Tests:** unit with mocked rects (happy-dom has no layout); integration with a fake DOM endpoint; e2e on the agent
+endpoint against titan actor and item sheets: sizes are non-zero and stable across two runs; `inspect_sheet` equals
+`open_sheet` + k × `element_size` + `close_sheet`. **Acceptance:** all §2.9 `dom` scripts work on the agent
+endpoint; on a human-only setup they return the D25 error. **Context budget:** `element_size` ≤ 256 B,
+`sheet_layout` ≤ 4 KB, `inspect_sheet` ≤ 2 KB, screenshot within the §2.6 default (D28), one image; e2e asserts
+each. **Risks:**
+headless layout differs from a human's window size → results report the viewport.
+
+### M10 — External access opt-in
+
+**Status: DROPPED (D38, owner decided 2026-12-05); not built, logged in `docs/TODO.md`.** The scope below is kept
+only to revisit if external access is ever wanted.
+
+**Goal:** D6. **Depends on:** M1, M3. **In:**
+
+- Bind address config.
+- Mandatory `WIRETAP_TOKEN` in external mode; refuse to start without it.
+- Bearer check on every `/mcp` request.
+- Token on `bridge:identify`; the client setting `sidecarToken` is client-scope.
+- Configurable CORS origin.
+- README TLS/reverse-proxy section.
+- Startup warning when external.
+- Update `wiretap:wiretap-codebase-core` "loopback only" text to "loopback by default; external opt-in requires tokens".
+
+**Tests:** integration (no token → 401 / identify refused; constant-time compare; loopback mode unchanged);
+`serverModes` style bind assertions. **Acceptance:** external mode cannot start without a token (test). **Context
+budget:** a 401 body is ≤ 128 B and never echoes the supplied token. **Risks:** token in the GM's `localStorage`.
+Information exposure (MEASURED (coord.) M0 P1): Foundry's own anonymous session (`GET /join` cookie, no login)
+receives the full user list with names and roles via `getJoinData`; agent user names are therefore visible to anyone
+who can reach Foundry. The README's external-mode section says so and requires passwords on agent users (Wiretap's
+external mode exposes the sidecar, not Foundry; Foundry's exposure is the GM's own configuration).
