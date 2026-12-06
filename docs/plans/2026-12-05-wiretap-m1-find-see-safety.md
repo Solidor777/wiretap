@@ -1493,8 +1493,8 @@ and backup restores, which build their data inside Wiretap, are not affected. Lo
   reads key segments canonically through `keyNames` of `shared/writeKeys.js` (so a prefixed spelling of `_stats` is
   caught too). The replace path drops `_stats` from agent replacement data at every depth (top level and every embedded
   document), so a full `get_document` export round-trips and nothing reaches `_stats`; a restore keeps its current
-  handling. When it drops any `_stats`, the replace result carries the warning
-  `_stats is read-only: it was dropped from the replacement and not written` (owner: "Drop it with a warning").
+  handling. When it drops any `_stats`, the replace result carries, in a `warnings`
+  array, the warning `_stats is read-only: it was dropped from the replacement and not written` (owner: "Drop it with a warning").
 
 - [ ] **Step 1: Add the check and pass the flag from each caller.**
 - [ ] **Step 2: Verify**
