@@ -95,6 +95,7 @@ plan numbers the four M23 to M26 because M1 to M4 are taken by finished mileston
 
 ## Model/Effort directives
 
+- Loop owner: the mainline session (Opus 5.5), not `sdd-dispatcher`.
 - Phase-1 test tasks (T1 to T14): `wiretap:wiretap-coder`.
 - Phase-2 client tasks (I1, I2, I4, I6, I7, I8, I9, I13; `src/**/*.js`, `.svelte`, `examples/`):
   `wiretap:foundry-module-dev`.
