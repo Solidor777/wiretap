@@ -25,7 +25,7 @@ import {
    BRIDGE_RESTORE_PIECE,
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
-import { registryPayload, script, shippedScripts } from './scriptFixtures.js';
+import { PNG_BASE64, registryPayload, script, shippedScripts } from './scriptFixtures.js';
 import { fakeTrash, scratchRoot } from './backupTestHelpers.js';
 import { reservePort } from '../portPool.js';
 
@@ -34,6 +34,8 @@ import { reservePort } from '../portPool.js';
  * @property {boolean} ok - Whether the fake GM client reports success.
  * @property {unknown} [result] - The result of a successful operation.
  * @property {{ code: string, message: string }} [error] - The error of a failed operation.
+ * @property {{ data: string, mimeType: string }[]} [images] - The images a successful operation carries beside its
+ * result.
  */
 
 /**
@@ -856,6 +858,118 @@ export const FIXTURES = {
                arguments: {
                   documentName: 'Item',
                   cursor: 'MOCK',
+               },
+            });
+         },
+      },
+   ],
+   browse_files: [
+      {
+         label: 'page of 12 folders and 60 files with a cursor',
+         budget: 'SEARCH_PAGE_MAX_BYTES',
+         run: ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               path: 'mock-art/tokens',
+               dirs: Array.from({ length: 12 }, (_, index) => `MOCK_FOLDER_${String(index).padStart(2, '0')}`),
+               files: Array.from({ length: 60 }, (_, index) => (
+                  `MOCK_TOKEN_${String(index).padStart(3, '0')}_${'x'.repeat(16)}.webp`
+               )),
+               total: 240,
+               nextCursor: 'W' + 'c'.repeat(120),
+            }));
+            return client.callTool({
+               name: 'browse_files',
+               arguments: { path: 'mock-art/tokens' },
+            });
+         },
+      },
+   ],
+   find_files: [
+      {
+         label: 'page of 50 full paths cut at the folder cap',
+         budget: 'SEARCH_PAGE_MAX_BYTES',
+         run: ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               files: Array.from({ length: 50 }, (_, index) => (
+                  `mock-art/tokens/MOCK_FOLDER_${String(index % 12).padStart(2, '0')}/` +
+                     `MOCK_GOBLIN_${String(index).padStart(3, '0')}.webp`
+               )),
+               visited: 200,
+               cut: true,
+               nextCursor: 'W' + 'c'.repeat(120),
+            }));
+            return client.callTool({
+               name: 'find_files',
+               arguments: {
+                  path: 'mock-art',
+                  name: 'goblin',
+               },
+            });
+         },
+      },
+   ],
+   view_scene: [
+      {
+         label: 'text part with a legend of 150 numbers and a cut count; the image is not measured',
+         budget: 'SEARCH_PAGE_MAX_BYTES',
+         run: ({ client, setGmAck }) => {
+            setGmAck({
+               ...okAck({
+                  scene: 'MOCKSCENE0000001',
+                  level: 'MOCKLEVEL0000001',
+                  region: [
+                     0,
+                     0,
+                     4000,
+                     3000,
+                  ],
+                  scale: 0.32,
+                  overlays: [
+                     'walls',
+                     'tokens',
+                     'tiles',
+                     'lights',
+                  ],
+                  legend: Object.fromEntries([
+                     ...Array.from({ length: 120 }, (_, index) => [
+                        `w${index + 1}`,
+                        `MOCKWALL${String(index).padStart(8, '0')}`,
+                     ]),
+                     ...Array.from({ length: 30 }, (_, index) => [
+                        `t${index + 1}`,
+                        `MOCKTOKN${String(index).padStart(8, '0')}`,
+                     ]),
+                  ]),
+                  legendCut: 210,
+               }),
+               images: [
+                  {
+                     data: PNG_BASE64,
+                     mimeType: 'image/png',
+                  },
+               ],
+            });
+            return client.callTool({
+               name: 'view_scene',
+               arguments: {},
+            });
+         },
+      },
+   ],
+   reset_fog: [
+      {
+         label: 'reset ack',
+         budget: 'ACK_MAX_BYTES',
+         run: ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               uuid: 'Scene.MOCKSCENE0000001',
+               reset: true,
+            }));
+            return client.callTool({
+               name: 'reset_fog',
+               arguments: {
+                  scene: 'MOCKSCENE0000001',
+                  reason: 'MOCK clear the explored areas',
                },
             });
          },
