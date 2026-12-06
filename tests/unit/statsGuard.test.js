@@ -291,7 +291,7 @@ describe('_stats in agent update data', () => {
 });
 
 describe('_stats in replace data', () => {
-   it('drops a top-level _stats from replace data without writing it', async () => {
+   it('drops _stats at every depth from replace data without writing it', async () => {
       /** @type {Record<string, unknown>} The stored stats before the replace. */
       const before = structuredClone(actor._source._stats);
       const row = await replaceDocument({
@@ -304,11 +304,21 @@ describe('_stats in replace data', () => {
                modifiedTime: 99,
                compendiumSource: 'Compendium.world.other.Actor.MOCKOLD000000001',
             },
+            items: [{
+               _id: sword.id,
+               name: 'MOCK_sword',
+               type: 'weapon',
+               _stats: { createdTime: 99 },
+            }],
          },
       });
       expect(row.uuid).toBe(actor.uuid);
       expect(actor.update).toHaveBeenCalledTimes(1);
-      expect(Object.hasOwn(actor.update.mock.calls[0][0], '_stats')).toBe(false);
+      /** @type {Record<string, unknown>} The replacement data sent to Foundry. */
+      const [sent] = actor.update.mock.calls[0];
+      expect(Object.hasOwn(sent, '_stats'), 'top-level _stats reaches Foundry').toBe(false);
+      expect(sent.items, 'the embedded item reaches Foundry').toHaveLength(1);
+      expect(Object.hasOwn(sent.items[0], '_stats'), 'embedded _stats reaches Foundry').toBe(false);
       expect(actor._source._stats).toEqual(before);
    });
 });
