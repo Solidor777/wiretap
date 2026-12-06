@@ -1310,10 +1310,10 @@ describe('the guidelines warn for every source', () => {
       }
    });
 
-   it('refuses a reused object 32 levels deep past the process ceiling, on both sides and for every source', () => {
-      /** @type {object} One object reused as both properties of the level above, 32 object levels in all. */
+   it('refuses a reused object 21 levels deep past the process ceiling, on both sides and for every source', () => {
+      /** @type {object} One object reused as both properties of the level above, 21 object levels in all. */
       let node = { type: 'boolean' };
-      for (let level = 0; level < 32; level += 1) {
+      for (let level = 0; level < 21; level += 1) {
          node = {
             type: 'object',
             properties: {
@@ -1329,8 +1329,9 @@ describe('the guidelines warn for every source', () => {
          reason: 'the schema could not be processed: it expands to more than 1000000 nodes, more than this process '
             + 'can walk',
       };
-      // Fully expanded, this schema has 2^33 - 1 nodes, so a walk that did not stop after 1,000,001 would never end and
-      // the per-test limit fails it. No wall-clock bound: the suite runs in parallel and its speed varies with load.
+      // Fully expanded, this schema has 2^22 - 1 (4,194,303) nodes: past the ceiling, yet small enough that a walk with
+      // no ceiling still ends and the refusal check fails. The per-test limit cannot stop a synchronous walk, so the
+      // shape itself must be finite. No wall-clock bound: the suite runs in parallel and its speed varies with load.
       for (const source of ['plugin', 'shipped']) {
          expect(compileSchema(node, { source }), source).toEqual(refusal);
          expect(jsonSchemaToZodShape(node, false, source), source).toEqual(refusal);
