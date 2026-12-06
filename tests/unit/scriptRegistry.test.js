@@ -342,6 +342,42 @@ describe('script registry: refusals', () => {
       expect(registry.definitions()).toEqual([]);
    });
 
+   it('refuses a plugin schema too large to walk before it measures the listed size', () => {
+      const { registry, lines } = make();
+      /**
+       * @type {object} One object reused at each of 32 levels: a few dozen objects in memory, but about 2^33 nodes
+       * when walked or serialized, so serializing it before the walk refuses it would freeze the browser.
+       */
+      let inputSchema = { type: 'string' };
+      for (let level = 0; level < 32; level += 1) {
+         inputSchema = {
+            type: 'object',
+            properties: {
+               a: inputSchema,
+               b: inputSchema,
+            },
+         };
+      }
+      /** @type {string} The refusal reason for a schema past the process ceiling. */
+      const reason = 'the schema could not be processed: it expands to more than 1000000 nodes, more than this ' +
+         'process can walk';
+      /** @type {{ ok: boolean, reason?: string }} The outcome of the registration. */
+      const outcome = registry.register(
+         script('my-mod__huge', {
+            moduleId: 'my-mod',
+            inputSchema,
+         }),
+         noop,
+         'plugin',
+      );
+      expect(outcome).toEqual({
+         ok: false,
+         reason,
+      });
+      expect(lines).toEqual([`Wiretap | script registry refused "my-mod__huge": ${reason}`]);
+      expect(registry.definitions()).toEqual([]);
+   }, 5000);
+
    it('registers a definition within the budget as received but over it as listed, with the size warning', () => {
       const { registry, lines } = make();
       /** @type {object} A schema that is within the budget as received. */
