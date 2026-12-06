@@ -417,9 +417,11 @@ export function argumentSchema(converted: { shape: ZodRawShape; strict: boolean 
  * patterns, formats, defaults, constants) refuses the schema for every source: a pattern is attacker-supplied
  * regular-expression work and a combinator or reference cannot be bounded. Server protection, for every source:
  * `schemaProcessProblem` of `shared/schemaValidate.js` walks the schema first and refuses one that expands past
- * `SCHEMA_PROCESS_NODES_MAX` nodes (a reused object counted every time it appears) or contains itself, and a walk or
- * conversion that exhausts the call stack is refused with `SCHEMA_TOO_DEEP_REASON`; each refusal concerns this schema
- * only. Name lookups use sets, so the conversion is linear in the schema.
+ * `SCHEMA_PROCESS_NODES_MAX` nodes (a reused object counted every time it appears), contains itself, or nests objects
+ * and arrays past `SCHEMA_PROCESS_DEPTH_MAX` values deep (`SCHEMA_TOO_DEEP_REASON`, which also refuses a conversion
+ * that exhausts the call stack), so no later recursive step (the SDK's listing, zod parsing) sees a schema deep enough
+ * to exhaust the stack; each refusal concerns this schema only. Name lookups use sets, so the conversion is linear in
+ * the schema.
  * Every size and complexity rule warns, whoever wrote the schema, with the same rules and texts as `compileSchema`
  * (`schemaWarnings`): the guidelines of `SCHEMA_GUIDELINES`, then nesting past `SCHEMA_PLUGIN_DEPTH_MAX` levels and
  * more than `SCHEMA_EXPANDED_NODES_MAX` expanded nodes. An array without `maxItems` has no `.max()`. The item

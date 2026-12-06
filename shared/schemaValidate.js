@@ -12,9 +12,10 @@
  *
  * Server protection, for every source: `schemaProcessProblem` walks the schema before anything else reads it, and
  * refuses a schema that expands past `SCHEMA_PROCESS_NODES_MAX` (1,000,000) nodes, each reused object counted every
- * time it appears, a schema that contains itself, and a schema whose walk exhausts the call stack; a compile that
- * exhausts the stack is refused the same way. Each refusal concerns that one schema only, so a hostile schema cannot
- * stop either side. The name lookups use sets, so the compile takes time linear in the schema.
+ * time it appears, a schema that contains itself, and a schema that nests objects and arrays past
+ * `SCHEMA_PROCESS_DEPTH_MAX` (256) values deep, too deep for the recursive steps that process it later. Each refusal
+ * concerns that one schema only, so a hostile schema cannot stop either side. The name lookups use sets, so the
+ * compile takes time linear in the schema.
  *
  * Every size and complexity rule warns and never refuses, whoever wrote the schema: the guidelines
  * (`SCHEMA_GUIDELINES`: nesting of 4 levels, the root being level 1; 64 schema nodes; 32 properties per object; 32
@@ -110,7 +111,17 @@ export const SCHEMA_EXPANDED_NODES_MAX = 60_000;
 export const SCHEMA_PROCESS_NODES_MAX = 1_000_000;
 
 /**
- * The refusal of a schema whose walk exhausts the call stack.
+ * Server protection: the deepest nesting of objects and arrays, the root being 1, that `schemaProcessProblem` accepts;
+ * a deeper schema is refused before any recursive step reads it. Each object schema level costs two values (the schema
+ * and its `properties` map), so this allows 127 object levels. Measured on Node 26 with zod 4: the SDK's listing of
+ * the converted schema (`toJsonSchemaCompat`) exhausts the call stack from about 800 object levels in a fresh process,
+ * and the depth at which it does so falls as the caller's stack grows, so the ceiling sits well below it.
+ * @type {number}
+ */
+export const SCHEMA_PROCESS_DEPTH_MAX = 256;
+
+/**
+ * The refusal of a schema nested past `SCHEMA_PROCESS_DEPTH_MAX`, or whose walk exhausts the call stack.
  * @type {string}
  */
 export const SCHEMA_TOO_DEEP_REASON = 'the schema could not be processed: it nests deeper than this process can walk';
@@ -784,10 +795,11 @@ function listedNode(node) {
 /**
  * Find what stops a schema from being processed, before anything else reads it: a walk of every object and array value
  * it holds, a reused one counted every time it appears. Nothing serializes or compiles the schema first, so a schema
- * that expands to billions of nodes from a few shared objects costs at most `SCHEMA_PROCESS_NODES_MAX` visits.
+ * that expands to billions of nodes from a few shared objects costs at most `SCHEMA_PROCESS_NODES_MAX` visits, and a
+ * schema nested past `SCHEMA_PROCESS_DEPTH_MAX` stops the walk at that depth.
  * @param {unknown} schema - The untrusted schema.
- * @returns {string | null} `SCHEMA_TOO_LARGE_REASON`, `SCHEMA_CYCLE_REASON` or `SCHEMA_TOO_DEEP_REASON` (the walk
- * exhausted the call stack), or null when the schema can be processed.
+ * @returns {string | null} `SCHEMA_TOO_LARGE_REASON`, `SCHEMA_CYCLE_REASON` or `SCHEMA_TOO_DEEP_REASON` (nested past
+ * the depth ceiling, or the walk exhausted the call stack), or null when the schema can be processed.
  * @throws {Error} When reading the schema throws anything other than the stack's `RangeError` (a throwing getter).
  */
 export function schemaProcessProblem(schema) {
@@ -804,8 +816,7 @@ export function schemaProcessProblem(schema) {
 }
 
 /**
- * Walk one value of a schema for `schemaProcessProblem`; recursive, so a schema too deep for the stack throws a
- * `RangeError`.
+ * Walk one value of a schema for `schemaProcessProblem`; recursive, at most `SCHEMA_PROCESS_DEPTH_MAX` calls deep.
  * @param {unknown} value - The value to walk.
  * @param {{ count: number }} visited - The objects and arrays visited so far.
  * @param {Set<object>} ancestors - The objects and arrays on the path from the root to this value.
@@ -817,6 +828,10 @@ function processProblem(value, visited, ancestors) {
    }
    if (ancestors.has(value)) {
       return SCHEMA_CYCLE_REASON;
+   }
+   // The ancestors are exactly the objects and arrays above this value, so this value sits one level below them.
+   if (ancestors.size >= SCHEMA_PROCESS_DEPTH_MAX) {
+      return SCHEMA_TOO_DEEP_REASON;
    }
    visited.count += 1;
    if (visited.count > SCHEMA_PROCESS_NODES_MAX) {

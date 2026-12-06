@@ -614,8 +614,9 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
          return failure(AGENT_SCRIPT_INVALID, `${cleanForLog(input.name, NAME_LOG_BYTES)} already has version `
             + `${version - 1}; a saved script's version may be at most ${VERSION_MAX}; save it under another name.`);
       }
-      // The new entry, a copy so the held content never shares the caller's objects.
-      const entry: AgentScriptEntry = structuredClone({
+      // The new entry as the caller gave it; judged before it is copied, because the depth check must come before any
+      // recursive step (the copy is one) reads the schema.
+      const draft: AgentScriptEntry = {
          name: input.name,
          version,
          sha256: sha256Hex(input.code),
@@ -628,12 +629,14 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
          ...(input.budgetBytes === undefined ? {} : { budgetBytes: input.budgetBytes }),
          savedAt: now().toISOString(),
          enabled: true,
-      });
+      };
       // The validator's verdict on the new entry.
-      const judged: AgentToolOutcome = sanitizeAgentDefinition(definitionOf(entry), entry.sha256);
+      const judged: AgentToolOutcome = sanitizeAgentDefinition(definitionOf(draft), draft.sha256);
       if (!judged.ok) {
          return failure(AGENT_SCRIPT_INVALID, truncateUtf8(judged.reason, MESSAGE_MAX_BYTES));
       }
+      // The new entry, a copy so the held content never shares the caller's objects.
+      const entry: AgentScriptEntry = structuredClone(draft);
       warnings.push(...judged.warnings);
       // The next content: every older entry of the name disabled, then the new entry.
       const next: AgentScriptsFile = {

@@ -157,6 +157,26 @@ function overCapEntries() {
 }
 
 /**
+ * Build an argument schema whose root holds a chain of nested object schemas.
+ * @param {number} levels - How many object levels below the root.
+ * @returns {object} The root object schema that holds the chain.
+ */
+function deepSchema(levels) {
+   /** @type {object} The innermost schema so far. */
+   let node = { type: 'string' };
+   for (let level = 0; level < levels; level += 1) {
+      node = {
+         type: 'object',
+         properties: { n: node },
+      };
+   }
+   return {
+      type: 'object',
+      properties: { n: node },
+   };
+}
+
+/**
  * Build the text of a store file that the store must find unusable.
  * @param {string} kind - Which fault the file has.
  * @returns {string} The file text.
@@ -491,6 +511,42 @@ describe('createAgentScriptStore', () => {
          name: 'agent__bad',
          disabled: 1,
       });
+   });
+
+   it('refuses only a stored entry whose schema nests 1,200 object levels, logs it once and loads the rest', () => {
+      writeFile(root, formatAgentScriptsFile({
+         version: 1,
+         entries: [
+            entryOf(input({ name: 'agent__good' }), 1, true),
+            entryOf(input({
+               name: 'agent__deep',
+               inputSchema: deepSchema(1200),
+            }), 1, true),
+         ],
+      }));
+      /** @type {AgentScriptStore} The store over the file holding the deep entry. */
+      const loaded = createAgentScriptStore(options);
+      expect(loaded.usable()).toBe(true);
+      expect(loaded.listed().map((listing) => listing.tool.name)).toEqual(['agent__good']);
+      expect(lines).toEqual([
+         'Wiretap sidecar | agent script agent__deep version 1 is not listed: the schema could not be processed: it '
+            + 'nests deeper than this process can walk',
+      ]);
+      expect(loaded.save(input({ name: 'agent__other' })).ok).toBe(true);
+      expect(loaded.disable('agent__deep')).toEqual({
+         ok: true,
+         name: 'agent__deep',
+         disabled: 1,
+      });
+   });
+
+   it('refuses to save a schema that nests 1,200 object levels and writes nothing', () => {
+      expect(store.save(input({ inputSchema: deepSchema(1200) }))).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPT_INVALID',
+         message: 'the schema could not be processed: it nests deeper than this process can walk',
+      });
+      expect(fs.existsSync(store.file)).toBe(false);
    });
 
    it.each([

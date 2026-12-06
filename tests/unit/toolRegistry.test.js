@@ -268,6 +268,35 @@ describe('sanitizeRegistry: accepted tools', () => {
       ]);
    });
 
+   it('refuses only a schema 1,200 object levels deep with the deep-schema reason and keeps the rest of the push',
+      () => {
+      /** @type {object} A schema nested 1,200 object levels deep, which the SDK's listing cannot process. */
+      let deep = { type: 'string' };
+      for (let level = 0; level < 1200; level += 1) {
+         deep = {
+            type: 'object',
+            properties: { n: deep },
+         };
+      }
+      const { outcome, lines } = run([
+         entry({ name: 'first' }),
+         entry({
+            name: 'deep_tool',
+            inputSchema: deep,
+         }),
+         entry({ name: 'third' }),
+      ]);
+      expect(outcome.tools.map((tool) => tool.name)).toEqual([
+         'first',
+         'third',
+      ]);
+      expect(outcome.refused).toBe(1);
+      expect(lines).toEqual([
+         'Wiretap sidecar | registry refused tool "deep_tool": the schema could not be processed: it nests deeper ' +
+            'than this process can walk',
+      ]);
+   });
+
    it('refuses only a schema past the process ceiling and keeps the rest of the push', () => {
       /** @type {object} The one boolean schema every property reuses. */
       const leaf = { type: 'boolean' };
@@ -628,6 +657,21 @@ describe('sanitizeRegistry: definition guideline', () => {
 describe('sanitizeAgentDefinition', () => {
    /** @type {string} A synthetic SHA-256 of a saved script's code. */
    const SHA = 'a'.repeat(64);
+
+   it('refuses an agent definition whose schema nests 1,200 object levels with the deep-schema reason', () => {
+      /** @type {object} A schema nested 1,200 object levels deep. */
+      let deep = { type: 'string' };
+      for (let level = 0; level < 1200; level += 1) {
+         deep = {
+            type: 'object',
+            properties: { n: deep },
+         };
+      }
+      expect(sanitizeAgentDefinition(script('agent__deep', { inputSchema: deep }), SHA)).toEqual({
+         ok: false,
+         reason: 'the schema could not be processed: it nests deeper than this process can walk',
+      });
+   });
 
    it('builds a listed tool whose signature is its name, version and sha256', () => {
       /** @type {object} An agent definition that declares a gate. */

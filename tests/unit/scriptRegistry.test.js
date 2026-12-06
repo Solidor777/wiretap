@@ -345,11 +345,13 @@ describe('script registry: refusals', () => {
    it('refuses a plugin schema too large to walk before it measures the listed size', () => {
       const { registry, lines } = make();
       /**
-       * @type {object} One object reused at each of 32 levels: a few dozen objects in memory, but about 2^33 nodes
-       * when walked or serialized, so serializing it before the walk refuses it would freeze the browser.
+       * @type {object} One object reused at each of 21 levels: a few dozen objects in memory, but 2^22 - 1
+       * (4,194,303) nodes when walked or serialized. That is past the process ceiling, yet a walk with no ceiling still
+       * ends, so a broken ceiling fails this test instead of hanging the run: the per-test limit cannot stop a walk
+       * that never yields.
        */
       let inputSchema = { type: 'string' };
-      for (let level = 0; level < 32; level += 1) {
+      for (let level = 0; level < 21; level += 1) {
          inputSchema = {
             type: 'object',
             properties: {
