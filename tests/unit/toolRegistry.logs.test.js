@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { sanitizeRegistry } from '../../server/toolRegistry.ts';
-import { registryPayload, script } from './scriptFixtures.js';
+import { paddedSchema, registryPayload, script } from './scriptFixtures.js';
 
 /** @type {string} The Unicode line and paragraph separators. */
 const LINE_SEPARATORS = String.fromCharCode(0x2028, 0x2029);
@@ -38,6 +38,23 @@ describe('sanitizeRegistry: log lines are safe', () => {
       const outcome = sanitizeRegistry(registryPayload([entryWith(schema)]), (line) => lines.push(line));
       expect(outcome.tools).toEqual([]);
       expect(lines).toHaveLength(1);
+      expect(lines[0]).not.toMatch(CONTROL);
+      expect(Buffer.byteLength(lines[0], 'utf8')).toBeLessThanOrEqual(400);
+   });
+
+   it('writes one bounded warning line, not a refusal, for a shipped tool listed over 800 bytes', () => {
+      /** @type {string[]} The log lines written during the call. */
+      const lines = [];
+      const outcome = sanitizeRegistry(registryPayload([entryWith(paddedSchema(1500))]), (line) => lines.push(line));
+      expect(outcome.tools.map((tool) => tool.name)).toEqual(['mock_tool']);
+      expect(outcome.refused).toBe(0);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(
+         new RegExp(
+            '^Wiretap sidecar \\| registry warning for tool "mock_tool": listed definition is \\d+ bytes, ' +
+               'over the 800-byte guideline$',
+         ),
+      );
       expect(lines[0]).not.toMatch(CONTROL);
       expect(Buffer.byteLength(lines[0], 'utf8')).toBeLessThanOrEqual(400);
    });

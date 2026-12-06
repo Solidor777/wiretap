@@ -13,6 +13,13 @@ import { jsonSchemaToZodShape, sanitizeAgentDefinition, sanitizeRegistry } from 
 import { paddedSchema, registryPayload, script, skillEntry } from './scriptFixtures.js';
 
 /**
+ * Per-test limit, in milliseconds, for the test that converts a schema of 70,000 nodes; the full suite runs files in
+ * parallel and slows it past the 5 s default.
+ * @type {number}
+ */
+const HEAVY_TEST_LIMIT_MS = 60_000;
+
+/**
  * Build a valid script definition named `mock_tool`; fields in `overrides` replace the defaults.
  * @param {object} [overrides] - Fields to set on the definition.
  * @returns {object} A definition that passes every budget.
@@ -141,20 +148,124 @@ describe('sanitizeRegistry: accepted tools', () => {
       expect(lines[0]).toContain('name');
    });
 
-   it('accepts a description of exactly the hard maximum and refuses one character more', () => {
+   it('accepts a shipped description one character over the hard maximum and logs the guideline warning', () => {
       const limit = getBudget('DESCRIPTION_MAX_CHARS').value;
       /** @type {object} The smallest schema, so only the description length decides. */
       const inputSchema = { type: 'object' };
-      expect(run([entry({
-         description: 'd'.repeat(limit),
-         inputSchema,
-      })]).outcome.tools).toHaveLength(1);
       const { outcome, lines } = run([entry({
          description: 'd'.repeat(limit + 1),
          inputSchema,
       })]);
-      expect(outcome.tools).toEqual([]);
-      expect(lines[0]).toContain('description');
+      expect(outcome.tools).toHaveLength(1);
+      expect(outcome.refused).toBe(0);
+      expect(lines).toEqual([
+         'Wiretap sidecar | registry warning for tool "mock_tool": description is 241 characters, over the ' +
+            '240-character guideline',
+      ]);
+   });
+
+   it('accepts a shipped malformed version and a budget over the per-call maximum, clamped, with one warning each',
+      () => {
+         const { outcome, lines } = run([entry({
+            version: 'one',
+            result: { budgetBytes: 16001 },
+         })]);
+         expect(outcome.tools).toHaveLength(1);
+         expect(outcome.tools[0].budgetBytes).toBe(16000);
+         expect(lines).toEqual([
+            'Wiretap sidecar | registry warning for tool "mock_tool": version is not semver-like (MAJOR.MINOR.PATCH, ' +
+               'for example 1.0.0)',
+            'Wiretap sidecar | registry warning for tool "mock_tool": result.budgetBytes is 16001, over the ' +
+               '16000-byte result cap; the cap applies',
+         ]);
+      });
+
+   it('lists a shipped tool whose array has no maxItems, with the S7 warning', () => {
+      const { outcome, lines } = run([entry({
+         inputSchema: {
+            type: 'object',
+            properties: {
+               ids: {
+                  type: 'array',
+                  items: { type: 'string' },
+               },
+            },
+         },
+      })]);
+      expect(outcome.tools).toHaveLength(1);
+      expect(lines).toEqual([
+         'Wiretap sidecar | registry warning for tool "mock_tool": an array schema declares no maxItems; the ' +
+            'guideline is a maxItems of at most 1000',
+      ]);
+   });
+
+   it('lists a tool whose schema nests 40 levels and one of 70,000 expanded nodes, each with its warning', () => {
+      /** @type {object} A schema nested 40 object levels deep. */
+      let deep = { type: 'string' };
+      for (let level = 0; level < 40; level += 1) {
+         deep = {
+            type: 'object',
+            properties: { n: deep },
+         };
+      }
+      /** @type {object} A flat schema of 70,000 nodes: the root and 69,999 boolean properties. */
+      const wide = {
+         type: 'object',
+         properties: Object.fromEntries(Array.from({ length: 69_999 }, (_, index) => [
+            `b${index}`,
+            { type: 'boolean' },
+         ])),
+      };
+      const { outcome, lines } = run([
+         entry({
+            name: 'deep_tool',
+            inputSchema: deep,
+         }),
+         entry({
+            name: 'wide_tool',
+            inputSchema: wide,
+         }),
+      ]);
+      expect(outcome.tools.map((tool) => tool.name)).toEqual([
+         'deep_tool',
+         'wide_tool',
+      ]);
+      expect(lines).toContain(
+         'Wiretap sidecar | registry warning for tool "deep_tool": schema nests 40 levels deep, over the 32-level ' +
+            'server guideline',
+      );
+      expect(lines).toContain(
+         'Wiretap sidecar | registry warning for tool "wide_tool": schema expands to 70000 nodes, over the ' +
+            '60000-node server guideline',
+      );
+   }, HEAVY_TEST_LIMIT_MS);
+
+   it('refuses only a schema too deep to walk and keeps the rest of the push', () => {
+      /** @type {object} A schema nested 20,000 object levels deep. */
+      let deep = { type: 'string' };
+      for (let level = 0; level < 20_000; level += 1) {
+         deep = {
+            type: 'object',
+            properties: { n: deep },
+         };
+      }
+      const { outcome, lines } = run([
+         entry({ name: 'first' }),
+         entry({
+            name: 'deep_tool',
+            inputSchema: deep,
+         }),
+         entry({ name: 'third' }),
+      ]);
+      expect(outcome.tools.map((tool) => tool.name)).toEqual([
+         'first',
+         'third',
+      ]);
+      expect(outcome.refused).toBe(1);
+      expect(lines).toEqual([
+         'Wiretap sidecar | registry refused tool "deep_tool": the schema could not be processed: it nests deeper ' +
+            'than this process can walk',
+      ]);
    });
 });
 
@@ -253,11 +364,6 @@ describe('sanitizeRegistry: refused tools', () => {
          'description',
       ],
       [
-         'a description over the hard maximum',
-         { description: 'd'.repeat(241) },
-         'description',
-      ],
-      [
          'a missing schema',
          { inputSchema: undefined },
          'inputSchema',
@@ -288,18 +394,8 @@ describe('sanitizeRegistry: refused tools', () => {
          'budgetBytes',
       ],
       [
-         'a byte budget over the per-call maximum',
-         { result: { budgetBytes: 16001 } },
-         'budgetBytes',
-      ],
-      [
          'a missing version',
          { version: undefined },
-         'version',
-      ],
-      [
-         'a malformed version',
-         { version: 'one' },
          'version',
       ],
       [
@@ -436,8 +532,8 @@ describe('sanitizeRegistry: refused tools', () => {
    });
 });
 
-describe('sanitizeRegistry: definition budget', () => {
-   it('refuses a schema whose received definition is over the definition budget', () => {
+describe('sanitizeRegistry: definition guideline', () => {
+   it('accepts a schema whose received definition is over the definition guideline and logs the warning', () => {
       const properties = Object.fromEntries(
          Array.from({ length: 12 }, (_, index) => [
             `field${index}`,
@@ -451,8 +547,13 @@ describe('sanitizeRegistry: definition budget', () => {
          type: 'object',
          properties,
       } })]);
-      expect(outcome.tools).toEqual([]);
-      expect(lines[0]).toMatch(/definition is \d+ bytes, at most 800 bytes/);
+      expect(outcome.tools).toHaveLength(1);
+      expect(lines).toEqual([
+         expect.stringMatching(new RegExp(
+            '^Wiretap sidecar \\| registry warning for tool "mock_tool": listed definition is \\d+ bytes, ' +
+               'over the 800-byte guideline$',
+         )),
+      ]);
    });
 
    it('measures the definition as the client will list it, not as it was received', () => {
@@ -480,9 +581,13 @@ describe('sanitizeRegistry: definition budget', () => {
       const description = 'd'.repeat(790 - base);
       expect(description.length).toBeGreaterThan(0);
       const { outcome, lines } = run([entry({ description, inputSchema })]);
-      expect(outcome.tools).toEqual([]);
-      expect(lines).toHaveLength(1);
-      expect(lines[0]).toMatch(/listed definition is \d+ bytes, at most 800 bytes/);
+      expect(outcome.tools).toHaveLength(1);
+      expect(lines).toEqual([
+         expect.stringMatching(new RegExp(
+            '^Wiretap sidecar \\| registry warning for tool "mock_tool": listed definition is \\d+ bytes, ' +
+               'over the 800-byte guideline$',
+         )),
+      ]);
    });
 
    it('accepts a definition that is within the budget as listed', () => {
@@ -523,7 +628,7 @@ describe('sanitizeAgentDefinition', () => {
       expect(outcome.tool.schemaSignature).toBe(run([entry()]).outcome.tools[0].schemaSignature);
    });
 
-   it('holds the schema to the strict rules of shipped scripts', () => {
+   it('accepts an array with no maxItems and refuses a keyword the converter does not support', () => {
       /** @type {object} An array schema with no maxItems. */
       const uncapped = {
          type: 'object',
@@ -534,7 +639,7 @@ describe('sanitizeAgentDefinition', () => {
             },
          },
       };
-      expect(sanitizeAgentDefinition(script('agent__list', { inputSchema: uncapped }), SHA).ok).toBe(false);
+      expect(sanitizeAgentDefinition(script('agent__list', { inputSchema: uncapped }), SHA).ok).toBe(true);
       expect(sanitizeAgentDefinition(script('agent__pattern', {
          inputSchema: {
             type: 'object',
@@ -554,7 +659,7 @@ describe('sanitizeAgentDefinition', () => {
       expect(sanitizeAgentDefinition(script('plain'), SHA).reason).toBe('name must be agent__<name>');
    });
 
-   it('refuses a definition within the size limit as received but over it as listed', () => {
+   it('accepts a definition within the size guideline as received but over it as listed', () => {
       /** @type {object} A schema that leaves room for a description within the limit as received. */
       const inputSchema = {
          type: 'object',
@@ -585,8 +690,8 @@ describe('sanitizeAgentDefinition', () => {
          description,
          inputSchema,
       }), SHA);
-      expect(outcome.ok).toBe(false);
-      expect(outcome.reason).toMatch(/^listed definition is \d+ bytes, at most 800 bytes$/);
+      expect(outcome.ok).toBe(true);
+      expect(outcome.tool.name).toBe('agent__long');
    });
 });
 
@@ -1283,7 +1388,7 @@ describe('jsonSchemaToZodShape: refused constructs', () => {
       expect(result.reason.length).toBeLessThan(200);
    });
 
-   it('refuses nesting deeper than four levels and accepts four', () => {
+   it('accepts nesting deeper than four levels with the depth warning', () => {
       /**
        * Wrap a leaf schema in object levels.
        * @param {number} levels - How many object levels.
@@ -1299,19 +1404,28 @@ describe('jsonSchemaToZodShape: refused constructs', () => {
          }
          return node;
       }
-      expect(jsonSchemaToZodShape(nest(4)).ok).toBe(true);
-      expect(jsonSchemaToZodShape(nest(5)).ok).toBe(false);
+      expect(jsonSchemaToZodShape(nest(4)).warnings).toEqual([]);
+      /** @type {ReturnType<typeof jsonSchemaToZodShape>} The outcome one level past the guideline. */
+      const deeper = jsonSchemaToZodShape(nest(5));
+      expect(deeper.ok).toBe(true);
+      expect(deeper.warnings).toEqual(['schema nests objects and arrays 5 levels deep, over the 4-level guideline']);
    });
 
-   it('refuses a schema with more properties than the node budget', () => {
+   it('accepts a schema with more properties than the node guideline with the node and property warnings', () => {
       const properties = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [
          `p${index}`,
          { type: 'string' },
       ]));
-      expect(jsonSchemaToZodShape({
+      /** @type {ReturnType<typeof jsonSchemaToZodShape>} The outcome of 100 properties. */
+      const outcome = jsonSchemaToZodShape({
          type: 'object',
          properties,
-      }).ok).toBe(false);
+      });
+      expect(outcome.ok).toBe(true);
+      expect(outcome.warnings).toEqual([
+         'schema has 101 nodes, over the 64-node guideline',
+         'an object schema has 100 properties, over the 32-property guideline',
+      ]);
    });
 
    it('refuses a self-referencing structure instead of looping', () => {
