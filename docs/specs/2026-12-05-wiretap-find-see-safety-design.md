@@ -37,10 +37,15 @@ Goals:
   registers, with a test that proves every registered one refuses a non-GM.
 - G7. The Wiretap sidebar tab and its terminal exist only for GM users.
 - G8. Agent writes to `_stats` are refused.
-- G9. No size limit on tool definitions (owner): the definition-size and schema best-practice limits that refuse a
-  shipped or agent-saved script today become one warning line, as they already are for plugin scripts; the context
-  budget test reports definition sizes instead of failing on them. Limits that bound memory or the wire (the registry
-  push bound, result and image bounds, the schema node and depth caps that stop a runaway walk) stay.
+- G9. Wiretap's size and complexity rules are warnings, never refusals (owner: "we don't tell other people that
+  they have to follow our own best practices"). Every rule that refuses a shipped, plugin or agent-saved tool, its
+  definition, schema or result becomes one warning line: definition and description sizes, schema guidelines, schema
+  depth and node counts, result and image sizes. The context budget test reports sizes instead of failing. Kept and
+  enforced (owner): the Socket.IO message size, left at the engine.io default of 1,000,000 B
+  (`maxHttpBufferSize`, READ `node_modules/engine.io/build/server.js:44`; a larger message closes the GM's
+  connection), and Wiretap's bounds that keep a message under it: the 900,000 B result and registry push bounds, and
+  the 1,048,576 B MCP request body cap (a call's arguments travel to the GM over the same connection). Their
+  refusal texts name the connection limit, not a best practice.
 
 Non-goals:
 
