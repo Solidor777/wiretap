@@ -50,6 +50,10 @@ function identify(overrides = {}) {
    };
 }
 
+/** @type {string} The refusal of a dom call when no endpoint of either kind can run DOM scripts. */
+const NO_DOM_ENDPOINT =
+   'No DOM-capable GM endpoint is connected: enable an agent, or open a GM tab in Foundry with Wiretap enabled.';
+
 /**
  * Register an endpoint of a kind in a registry.
  * @param {ReturnType<typeof createEndpointRegistry>} registry - The registry that receives the endpoint.
@@ -1877,14 +1881,11 @@ describe('router invokeTool', () => {
       expect(sent.map((entry) => entry.socketId)).toEqual(['a']);
    });
 
-   it('does not fall back from the agent to a human tab for a dom script', async () => {
+   it('falls back to a DOM-capable human tab for a dom script when no agent endpoint is connected', async () => {
       const listed = tool('shot', { requires: 'dom' });
       const { router, sent } = setup([['h', 'human', [listed]]]);
-      await expect(router.invokeTool('shot', {}, { listed })).rejects.toMatchObject({
-         name: 'BridgeError',
-         code: NO_ENDPOINT,
-      });
-      expect(sent).toEqual([]);
+      await router.invokeTool('shot', {}, { listed });
+      expect(sent.map((entry) => entry.socketId)).toEqual(['h']);
    });
 
    it('still falls back from the agent to a human tab for an api script', async () => {
@@ -1894,18 +1895,31 @@ describe('router invokeTool', () => {
       expect(sent.map((entry) => entry.socketId)).toEqual(['h']);
    });
 
-   it('names the missing endpoint kind in an error of at most 256 bytes', async () => {
+   it('names both kinds when no DOM-capable endpoint is connected', async () => {
       const listed = tool('shot', { requires: 'dom' });
-      const { router } = setup([['h', 'human', [listed]]]);
+      const { router, registry, sent } = setup([]);
+      add(registry, 'h', 'human', false);
+      registry.setTools('h', [listed]);
+      add(registry, 'a', 'agent', false);
+      registry.setTools('a', [listed]);
       const error = await router.invokeTool('shot', {}, { listed }).catch((cause) => cause);
-      expect(error.message).toContain("'agent'");
-      expect(error.message).toContain('DOM');
+      expect(error).toMatchObject({
+         code: NO_ENDPOINT,
+         message: NO_DOM_ENDPOINT,
+      });
       expect(Buffer.byteLength(error.message)).toBeLessThanOrEqual(256);
+      expect(sent).toEqual([]);
       const named = await router.invokeTool('shot', {}, {
          endpoint: 'agent',
          listed,
       }).catch((cause) => cause);
       expect(named.message).toContain("'agent'");
+   });
+
+   it('resolves the kind of the endpoint that ran the tool', async () => {
+      const listed = tool('echo');
+      const { router } = setup([['h', 'human', [listed]]]);
+      expect((await router.invokeTool('echo', {}, { listed })).kind).toBe('human');
    });
 
    it('refuses a dom script when the only agent endpoint cannot run DOM scripts', async () => {
@@ -2501,10 +2515,10 @@ describe('router dom option', () => {
       };
    }
 
-   it('gives the snapshot of a DOM-capable agent endpoint only when dom is set', () => {
+   it('gives the snapshot of a DOM-capable endpoint, of the agent kind first, when dom is set', () => {
       const { router, registry } = setup();
       expect(router.snapshot().socketId).toBe('a1');
-      expect(router.snapshot({ dom: true })).toBeUndefined();
+      expect(router.snapshot({ dom: true }).socketId).toBe('h1');
       add(registry, 'a2', 'agent', true);
       expect(router.snapshot({ dom: true }).socketId).toBe('a2');
       expect(router.snapshot({
@@ -2513,17 +2527,20 @@ describe('router dom option', () => {
       }).socketId).toBe('h1');
    });
 
-   it('routes a plain invoke with dom set to a DOM-capable agent endpoint, or names the DOM requirement', async () => {
+   it('routes a plain invoke with dom set to a DOM-capable agent endpoint first, else to a DOM-capable human one', async () => {
       const { router, registry, sent } = setup();
+      await expect(router.invoke('runAgentScript', {}, { dom: true })).resolves.toBe('done');
+      registry.remove('h1');
       await expect(router.invoke('runAgentScript', {}, { dom: true })).rejects.toMatchObject({
          code: NO_ENDPOINT,
-         message: expect.stringContaining("No DOM-capable 'agent' GM endpoint is connected"),
+         message: NO_DOM_ENDPOINT,
       });
-      expect(sent).toEqual([]);
+      add(registry, 'h2', 'human', true);
       add(registry, 'a2', 'agent', true);
       await expect(router.invoke('runAgentScript', {}, { dom: true })).resolves.toBe('done');
       await expect(router.invoke('runAgentScript', {})).resolves.toBe('done');
       expect(sent).toEqual([
+         'h1',
          'a2',
          'a1',
       ]);
