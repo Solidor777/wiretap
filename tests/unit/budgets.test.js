@@ -24,13 +24,13 @@ const EXPECTED = [
       'SCRIPT_VERSION_MAX_CHARS',
       32,
       'chars',
-      'hard',
+      'warn',
    ],
    [
       'DEFINITION_MAX_BYTES',
       800,
       'bytes',
-      'hard',
+      'warn',
    ],
    [
       'DESCRIPTION_TARGET_CHARS',
@@ -42,7 +42,7 @@ const EXPECTED = [
       'DESCRIPTION_MAX_CHARS',
       240,
       'chars',
-      'hard',
+      'warn',
    ],
    [
       'INSTRUCTIONS_MAX_CHARS',
@@ -204,7 +204,7 @@ const EXPECTED = [
       'IMAGE_DATA_MAX_BYTES',
       1000000,
       'chars',
-      'hard',
+      'warn',
    ],
    [
       'HANDLE_ENTRY_MAX_BYTES',
@@ -252,7 +252,7 @@ const EXPECTED = [
       'SCHEMA_ARRAY_ITEMS_MAX',
       1000,
       'count',
-      'hard',
+      'warn',
    ],
    [
       'REGISTRY_PUSHES_PER_SECOND_MAX',
@@ -346,6 +346,19 @@ describe('getBudget', () => {
       expect(Object.hasOwn(BUDGETS, 'ALWAYS_LISTED_TOOLS_MAX')).toBe(false);
       expect(Object.hasOwn(BUDGETS, 'ALL_DEFINITIONS_MAX_BYTES')).toBe(false);
       expect(() => getBudget('ALWAYS_LISTED_TOOLS_MAX')).toThrow('Unknown budget: ALWAYS_LISTED_TOOLS_MAX');
+   });
+
+   it('marks the five definition and size rules WARN and keeps MCP_BODY_MAX_BYTES HARD', () => {
+      for (const name of [
+         'DEFINITION_MAX_BYTES',
+         'DESCRIPTION_MAX_CHARS',
+         'SCRIPT_VERSION_MAX_CHARS',
+         'SCHEMA_ARRAY_ITEMS_MAX',
+         'IMAGE_DATA_MAX_BYTES',
+      ]) {
+         expect(getBudget(name).severity, name).toBe(BUDGET_SEVERITY.WARN);
+      }
+      expect(getBudget('MCP_BODY_MAX_BYTES').severity).toBe(BUDGET_SEVERITY.HARD);
    });
 
    it('throws for an unknown budget name', () => {

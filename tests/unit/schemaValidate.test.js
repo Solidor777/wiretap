@@ -338,7 +338,8 @@ const ACCEPTED_SCHEMAS = [
 ];
 
 /**
- * Schemas judged by the sidecar, one construct each; `acceptedByBoth` marks the cases at a bound that both accept.
+ * Schemas judged by the sidecar, one construct each; `acceptedByBoth` marks the cases both accept: at a bound, or
+ * past a guideline, which only warns.
  * @type {Array<{ label: string, schema: unknown }>}
  */
 const SCHEMA_JUDGEMENTS = [
@@ -441,10 +442,12 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'enum with 33 values',
+      acceptedByBoth: true,
       schema: textSchema({ enum: Array.from({ length: 33 }, (_, index) => `v${index}`) }),
    },
    {
       label: 'enum value over 64 characters',
+      acceptedByBoth: true,
       schema: textSchema({ enum: ['x'.repeat(65)] }),
    },
    {
@@ -462,6 +465,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'maxLength over the bound',
+      acceptedByBoth: true,
       schema: textSchema({ maxLength: 100_001 }),
    },
    {
@@ -502,6 +506,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'array without maxItems',
+      acceptedByBoth: true,
       schema: {
          type: 'object',
          properties: {
@@ -514,6 +519,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'maxItems over the shared cap',
+      acceptedByBoth: true,
       schema: {
          type: 'object',
          properties: {
@@ -614,6 +620,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'a description over 240 characters',
+      acceptedByBoth: true,
       schema: textSchema({ description: 'd'.repeat(241) }),
    },
    {
@@ -622,6 +629,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: '33 properties',
+      acceptedByBoth: true,
       schema: {
          type: 'object',
          properties: Object.fromEntries(Array.from({ length: 33 }, (_, index) => [`p${index}`, { type: 'string' }])),
@@ -637,6 +645,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'nesting deeper than 4 levels',
+      acceptedByBoth: true,
       schema: {
          type: 'object',
          properties: {
@@ -687,6 +696,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'arrays count toward depth',
+      acceptedByBoth: true,
       schema: {
          type: 'object',
          properties: {
@@ -712,6 +722,7 @@ const SCHEMA_JUDGEMENTS = [
    },
    {
       label: 'more than 64 nodes',
+      acceptedByBoth: true,
       schema: {
          type: 'object',
          properties: {
@@ -1083,7 +1094,7 @@ const rootOf = (node) => {
    };
 };
 
-describe('the plugin switch: guidelines warn for plugin schemas and refuse shipped ones', () => {
+describe('the guidelines warn for every source', () => {
    it.each([
       [
          'depth',
@@ -1164,7 +1175,7 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
          }),
          'a schema description is 241 characters, over the 240-character guideline',
       ],
-   ])('a plugin schema over the %s guideline compiles with one warning on both sides; a shipped one is refused',
+   ])('a plugin or shipped schema over the %s guideline compiles with one warning on both sides',
       (_, schema, warning) => {
          const client = compileSchema(schema, { source: 'plugin' });
          const sidecar = jsonSchemaToZodShape(schema, false, 'plugin');
@@ -1176,8 +1187,8 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
             strictUnions: true,
             pipeStrategy: 'input',
          }));
-         expect(compileSchema(schema).ok).toBe(false);
-         expect(jsonSchemaToZodShape(schema).ok).toBe(false);
+         expect(compileSchema(schema).warnings).toEqual([warning]);
+         expect(jsonSchemaToZodShape(schema).warnings).toEqual([warning]);
       });
 
    it('warns once per guideline, in guideline order, with the largest measured value', () => {
@@ -1206,22 +1217,35 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
       expect(jsonSchemaToZodShape(schema, false, 'plugin').warnings).toEqual(expected);
    });
 
-   it('refuses a plugin schema deeper than 32 levels on both sides without overflowing the stack', () => {
-      for (const levels of [33, 5000]) {
-         const client = compileSchema(depth(levels), { source: 'plugin' });
-         const sidecar = jsonSchemaToZodShape(depth(levels), false, 'plugin');
-         expect(client).toEqual({
-            ok: false,
-            reason: 'schema nests objects and arrays deeper than 32 levels',
-         });
-         expect(sidecar).toEqual({
-            ok: false,
-            reason: 'schema nests objects and arrays deeper than 32 levels',
-         });
+   it('accepts a schema deeper than 32 levels with the server-guideline warning on both sides, any source', () => {
+      for (const source of ['plugin', 'shipped']) {
+         expect(compileSchema(depth(32), { source }).warnings, source).not.toContain(
+            'schema nests 32 levels deep, over the 32-level server guideline',
+         );
+         for (const levels of [33, 40]) {
+            /** @type {string} The server-guideline warning of this depth. */
+            const warning = `schema nests ${levels} levels deep, over the 32-level server guideline`;
+            const client = compileSchema(depth(levels), { source });
+            const sidecar = jsonSchemaToZodShape(depth(levels), false, source);
+            expect(client.ok, source).toBe(true);
+            expect(client.warnings, source).toContain(warning);
+            expect(sidecar.ok, source).toBe(true);
+            expect(sidecar.warnings, source).toContain(warning);
+         }
       }
-      expect(compileSchema(depth(32), { source: 'plugin' }).ok).toBe(true);
-      expect(jsonSchemaToZodShape(depth(32), false, 'plugin').ok).toBe(true);
    });
+
+   it('refuses a schema too deep to walk on both sides, for every source, without throwing', () => {
+      /** @type {{ ok: false, reason: string }} The refusal of a schema the walk cannot finish. */
+      const refusal = {
+         ok: false,
+         reason: 'the schema could not be processed: it nests deeper than this process can walk',
+      };
+      for (const source of ['plugin', 'shipped']) {
+         expect(compileSchema(depth(20_000), { source }), source).toEqual(refusal);
+         expect(jsonSchemaToZodShape(depth(20_000), false, source), source).toEqual(refusal);
+      }
+   }, HEAVY_TEST_LIMIT_MS);
 
    it('lists a plugin array without maxItems with no item cap and parses more than 1000 items on both sides', () => {
       const schema = rootOf({
@@ -1268,19 +1292,20 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
       }
    });
 
-   it('still refuses a shipped array without maxItems for every other tool, on both sides', () => {
+   it('warns for a shipped array without maxItems for every other tool, on both sides', () => {
       const schema = rootOf({
          type: 'array',
          items: { type: 'integer' },
       });
-      /** @type {{ ok: false, reason: string }} The item guideline refusal. */
-      const refusal = {
-         ok: false,
-         reason: `an array schema needs a maxItems of 0 to ${getBudget('SCHEMA_ARRAY_ITEMS_MAX').value}`,
-      };
+      /** @type {string} The item guideline warning. */
+      const warning = 'an array schema declares no maxItems; the guideline is a maxItems of at most ' +
+         `${getBudget('SCHEMA_ARRAY_ITEMS_MAX').value}`;
       for (const tool of [undefined, 'roll', 'backup_documents']) {
-         expect(compileSchema(schema, { tool }), String(tool)).toEqual(refusal);
-         expect(jsonSchemaToZodShape(schema, false, 'shipped', tool), String(tool)).toEqual(refusal);
+         /** @type {ReturnType<typeof compileSchema>} The client outcome for this tool. */
+         const client = compileSchema(schema, { tool });
+         expect(client.ok, String(tool)).toBe(true);
+         expect(client.warnings, String(tool)).toEqual([warning]);
+         expect(jsonSchemaToZodShape(schema, false, 'shipped', tool).warnings, String(tool)).toEqual([warning]);
       }
    });
 
@@ -1342,7 +1367,7 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
       expect(client.validate({ from: {} }).ok).toBe(false);
    });
 
-   it('accepts a plugin schema of exactly the expanded-node limit and refuses one node more, on both sides', () => {
+   it('warns for a schema one node past the expanded-node guideline on both sides, for every source', () => {
       expect(SCHEMA_EXPANDED_NODES_MAX).toBe(60_000);
       /**
        * Build an object root with `count - 1` boolean properties, so the schema has `count` nodes.
@@ -1364,13 +1389,16 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
       expect(compileSchema(atLimit, { source: 'plugin' }).warnings).toEqual(warnings);
       expect(jsonSchemaToZodShape(atLimit, false, 'plugin').warnings).toEqual(warnings);
       const overLimit = flat(SCHEMA_EXPANDED_NODES_MAX + 1);
-      /** @type {{ ok: false, reason: string }} The refusal of one node more. */
-      const refusal = {
-         ok: false,
-         reason: 'schema expands to more than 60000 nodes, more than one registry message can carry',
-      };
-      expect(compileSchema(overLimit, { source: 'plugin' })).toEqual(refusal);
-      expect(jsonSchemaToZodShape(overLimit, false, 'plugin')).toEqual(refusal);
+      /** @type {string} The server-guideline warning of one node more. */
+      const warning = 'schema expands to 60001 nodes, over the 60000-node server guideline';
+      for (const source of ['plugin', 'shipped']) {
+         const client = compileSchema(overLimit, { source });
+         const sidecar = jsonSchemaToZodShape(overLimit, false, source);
+         expect(client.ok, source).toBe(true);
+         expect(client.warnings, source).toContain(warning);
+         expect(sidecar.ok, source).toBe(true);
+         expect(sidecar.warnings, source).toContain(warning);
+      }
    }, HEAVY_TEST_LIMIT_MS);
 
    it.each([
@@ -1499,7 +1527,7 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
       expect(jsonSchemaToZodShape(validSchema).warnings).toEqual([]);
    });
 
-   it('refuses a malformed bound as not a non-negative integer and a shipped bound over the guideline by its limit',
+   it('refuses a malformed bound as not a non-negative integer and warns for a shipped bound over the guideline',
       () => {
          for (const sidecar of [false, true]) {
             /**
@@ -1520,27 +1548,21 @@ describe('the plugin switch: guidelines warn for plugin schemas and refuse shipp
             expect(judge(rootOf({
                type: 'string',
                minLength: 100001,
-            }))).toEqual({
-               ok: false,
-               reason: 'minLength must be at most 100000',
-            });
+            })).warnings).toEqual(['a length or item bound is 100001, over the 100000 guideline']);
             expect(judge(rootOf({
                type: 'array',
                items: { type: 'string' },
                maxItems: 10,
                minItems: 100001,
-            }))).toEqual({
-               ok: false,
-               reason: 'minItems must be at most 100000',
-            });
+            })).warnings).toEqual(['a length or item bound is 100001, over the 100000 guideline']);
             expect(judge(rootOf({
                type: 'array',
                items: { type: 'string' },
                maxItems: 100001,
-            }))).toEqual({
-               ok: false,
-               reason: 'an array schema needs a maxItems of 0 to 1000',
-            });
+            })).warnings).toEqual([
+               'a length or item bound is 100001, over the 100000 guideline',
+               'an array schema allows 100001 items, over the 1000-item guideline',
+            ]);
          }
       });
 
