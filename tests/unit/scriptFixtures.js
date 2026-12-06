@@ -16,9 +16,12 @@ import {
    updateDocumentsDefinition,
 } from '../../src/bridge/scripts/definitions.js';
 import { drawTableDefinition, rollDefinition } from '../../src/bridge/scripts/diceDefinitions.js';
+import { browseFilesDefinition, findFilesDefinition } from '../../src/bridge/scripts/fileDefinitions.js';
+import { resetFogDefinition } from '../../src/bridge/scripts/fogDefinitions.js';
 import { executeMacroDefinition } from '../../src/bridge/scripts/macroDefinitions.js';
 import { createPackDefinition, deletePackDefinition } from '../../src/bridge/scripts/packDefinitions.js';
 import { closeSheetDefinition, openSheetDefinition } from '../../src/bridge/scripts/sheetDefinitions.js';
+import { viewSceneDefinition } from '../../src/bridge/scripts/viewDefinitions.js';
 
 /**
  * Build a valid shipped script definition; fields in `overrides` replace the defaults.
@@ -134,6 +137,10 @@ export function shippedScripts() {
       executeMacroDefinition,
       createPackDefinition,
       deletePackDefinition,
+      browseFilesDefinition,
+      findFilesDefinition,
+      viewSceneDefinition,
+      resetFogDefinition,
    ].map((definition) => structuredClone(definition));
 }
 

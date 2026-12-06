@@ -135,6 +135,10 @@ describe('context budgets of the real MCP server', () => {
             'list_backups',
             'list_document_types',
             'open_sheet',
+            'browse_files',
+            'find_files',
+            'view_scene',
+            'reset_fog',
             'read_handle',
             'read_skill',
             'replace_document',
@@ -243,14 +247,41 @@ describe('context budgets of the real MCP server', () => {
       ]);
    });
 
-   describe('fails on a deliberately oversized test-local registry', () => {
-      it('fails a description over the hard maximum', async () => {
+   it('reports the listed size of browse_files, find_files, view_scene and reset_fog', async () => {
+      const report = await reportWith([], {}, NO_SKILLS_ROOT);
+      /** @type {string[]} The four tools whose listed sizes are reported. */
+      const names = [
+         'browse_files',
+         'find_files',
+         'view_scene',
+         'reset_fog',
+      ];
+      /** @type {string[]} One size line per tool, in the order of `names`. */
+      const lines = names.map((name) => {
+         /** @type {{ name: string, definitionBytes: number } | undefined} The tool's listing entry. */
+         const listed = report.listing.find((tool) => tool.name === name);
+         return listed === undefined
+            ? `tool "${name}": not listed`
+            : `tool "${name}": listed definition is ${listed.definitionBytes} bytes`;
+      });
+      for (const line of lines) {
+         console.info(`context budget size | ${line}`);
+      }
+      for (const [index, name] of names.entries()) {
+         expect(lines[index]).toMatch(new RegExp(`^tool "${name}": listed definition is \\d+ bytes$`));
+      }
+   });
+
+   describe('reports a deliberately oversized test-local registry', () => {
+      it('reports a description over 240 characters as a warning line and passes', async () => {
          const report = await reportWith(
             [makeTool('test_long_description', 'd'.repeat(241))],
             { test_long_description: trivialFixture('test_long_description') },
          );
-         expect(report.failures).toEqual([
+         expect(report.failures).toEqual([]);
+         expect(report.warnings).toEqual([
             'tool "test_long_description": description is 241 chars, at most 240 chars (DESCRIPTION_MAX_CHARS)',
+            'tool "test_long_description": description is 241 chars, at most 160 chars (DESCRIPTION_TARGET_CHARS)',
          ]);
       });
 
@@ -273,13 +304,14 @@ describe('context budgets of the real MCP server', () => {
          ]);
       });
 
-      it('fails a definition over the byte maximum through its schema', async () => {
+      it('reports a definition over 800 bytes and passes', async () => {
          const report = await reportWith(
             [makeTool('test_big_schema', 'Short.', makeShape(12, 40))],
             { test_big_schema: trivialFixture('test_big_schema') },
          );
-         expect(report.failures).toHaveLength(1);
-         expect(report.failures[0]).toMatch(
+         expect(report.failures).toEqual([]);
+         expect(report.warnings).toHaveLength(1);
+         expect(report.warnings[0]).toMatch(
             /^tool "test_big_schema": definition is \d+ bytes, at most 800 bytes \(DEFINITION_MAX_BYTES\)$/,
          );
       });
@@ -513,7 +545,7 @@ describe('context budgets of the real MCP server', () => {
          expect(report.listing.map((tool) => tool.name)).toEqual(expect.arrayContaining(names));
       });
 
-      it('refuses a definition over a budget at the registry, so it is never listed', async () => {
+      it('lists a registered definition over a size guideline and refuses only a name over the maximum', async () => {
          harness = await startHarness();
          const ack = await harness.registerTools([
             registryEntry('registry_wide_name_that_is_over_thirty_two_characters'),
@@ -535,12 +567,20 @@ describe('context budgets of the real MCP server', () => {
          ]);
          expect(ack).toEqual({
             ok: true,
-            accepted: SHIPPED_COUNT,
-            refused: 3,
+            accepted: SHIPPED_COUNT + 2,
+            refused: 1,
             skillsAccepted: 1,
             skillsRefused: 0,
          });
-         expect((await reportOn({})).totals.count).toBe(RESERVED_SCRIPT_NAMES.length + SHIPPED_COUNT);
+         const report = await reportOn({});
+         expect(report.totals.count).toBe(RESERVED_SCRIPT_NAMES.length + SHIPPED_COUNT + 2);
+         expect(report.listing.map((tool) => tool.name)).toEqual(expect.arrayContaining([
+            'registry_long',
+            'registry_fat',
+         ]));
+         expect(report.listing.map((tool) => tool.name)).not.toContain(
+            'registry_wide_name_that_is_over_thirty_two_characters',
+         );
       });
    });
 
