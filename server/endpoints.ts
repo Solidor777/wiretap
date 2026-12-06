@@ -172,12 +172,13 @@ export interface EndpointRegistry {
 /** The router that picks an endpoint for an invocation and runs it, and probes endpoints that stop answering. */
 export interface Router {
    invoke: (op: string, params: object, options?: InvokeOptions) => Promise<unknown>;
-   // Like `invoke`, and also answers the images the client acked beside the result (none when it acked none).
+   // Like `invoke`, and also answers the images the client acked beside the result (none when it acked none) and the
+   // kind of the endpoint that ran the call.
    invokeWithImages: (
       op: string,
       params: object,
       options?: InvokeOptions,
-   ) => Promise<{ result: unknown; images: AckImage[] }>;
+   ) => Promise<{ result: unknown; images: AckImage[]; kind: EndpointKind }>;
    // Runs the `callTool` operation for a registry tool on the picked endpoint. The tool is resolved by name on that
    // endpoint: its own declaration (not the listed one) supplies the gates that are judged in order against that
    // endpoint's snapshot and is returned with the result. Fails with TOOL_GONE when the endpoint no longer registers
@@ -1291,14 +1292,15 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
        * @param {string} op - The operation name.
        * @param {object} params - The operation parameters.
        * @param {InvokeOptions} [options] - The same options as `invoke`.
-       * @returns {Promise<{ result: unknown, images: AckImage[] }>} The operation result and the acked images (none
-       *          when the client acked none); rejects as `invoke` does, and with OP_FAILED for a malformed images ack.
+       * @returns {Promise<{ result: unknown, images: AckImage[], kind: EndpointKind }>} The operation result, the
+       *          acked images (none when the client acked none) and the kind of the endpoint that ran it; rejects as
+       *          `invoke` does, and with OP_FAILED for a malformed images ack.
        */
       async invokeWithImages(
          op: string,
          params: object,
          options: InvokeOptions = {},
-      ): Promise<{ result: unknown; images: AckImage[] }> {
+      ): Promise<{ result: unknown; images: AckImage[]; kind: EndpointKind }> {
          // The outcome of the dispatch.
          const outcome: Awaited<ReturnType<typeof dispatch>> = await dispatch(
             op,
@@ -1309,6 +1311,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
          return {
             result: outcome.result,
             images: outcome.images,
+            kind: outcome.kind,
          };
       },
 

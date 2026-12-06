@@ -2720,7 +2720,7 @@ describe('router images of an ack', () => {
       });
    }
 
-   it('keeps the acked images with invokeWithImages and answers none when the ack has none', async () => {
+   it('keeps the acked images and the kind that ran the call with invokeWithImages, no images when none', async () => {
       /** @type {{ data: string, mimeType: string }[]} The images of the ack. */
       const images = [
          {
@@ -2735,6 +2735,7 @@ describe('router images of an ack', () => {
       }).invokeWithImages('op', {})).toEqual({
          result: 'r',
          images,
+         kind: 'human',
       });
       expect(await routerAnswering({
          ok: true,
@@ -2742,6 +2743,7 @@ describe('router images of an ack', () => {
       }).invokeWithImages('op', {})).toEqual({
          result: 'r',
          images: [],
+         kind: 'human',
       });
    });
 

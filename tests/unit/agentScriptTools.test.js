@@ -148,6 +148,7 @@ beforeEach(() => {
       invokeWithImages: vi.fn(async () => ({
          result: { doubled: 4 },
          images: [],
+         kind: 'agent',
       })),
    };
    lines = [];
@@ -359,6 +360,25 @@ describe('saved tools', () => {
          ask: ASK,
       });
       expect(text(result)).toBe('{"doubled":4}');
+   });
+
+   it('reports the kind of the endpoint that ran a call, and none for a call that failed', async () => {
+      await save(saveArgs());
+      const saved = store.find('agent__double').tool;
+      /** @type {string[]} The kinds the handler reported. */
+      const ran = [];
+      /**
+       * Record one reported kind.
+       * @param {string} kind - The kind the handler reported.
+       * @returns {void}
+       */
+      const report = (kind) => {
+         ran.push(kind);
+      };
+      await tools.handler(saved, undefined, CONNECTION, ASK_FOR, report)({ n: 2 });
+      bridge.invokeWithImages.mockRejectedValueOnce(new BridgeError('OP_FAILED', 'the script threw'));
+      await tools.handler(saved, undefined, CONNECTION, ASK_FOR, report)({ n: 2 });
+      expect(ran).toEqual(['agent']);
    });
 
    it('sends the MCP request signal with a saved tool call, and none when the request has none', async () => {

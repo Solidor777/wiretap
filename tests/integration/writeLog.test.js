@@ -5,6 +5,7 @@ import { io as ioClient } from 'socket.io-client';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { closedGateState } from '../../shared/gates.js';
 import { BRIDGE_WRITE_LOG } from '../../shared/protocol.js';
 import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { createHarness, entry } from './mcpHarness.js';
@@ -278,6 +279,42 @@ describe('the sidecar write log', () => {
          expect(typeof line.session, line.tool).toBe('string');
          expect(typeof line.code, line.tool).toBe('string');
       }
+   });
+
+   it('logs a saved tool with the kind of the endpoint that ran it', async () => {
+      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The person's GM tab, the only endpoint that can run it. */
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: true,
+            result: { created: [{ uuid: 'Actor.MOCKACTOR0000005' }] },
+         }),
+      });
+      await gm.register([]);
+      await gm.pushGates({
+         ...closedGateState(),
+         allowAgentScripts: true,
+      });
+      /** @type {Client} The agent session, which routes to no endpoint kind in particular. */
+      const client = await connectSidecarClient();
+      await call(client, 'save_script', {
+         name: 'mock_dom',
+         description: 'A mock script that needs the page.',
+         inputSchema: { type: 'object' },
+         code: 'return 1;',
+         requires: 'dom',
+         mutates: true,
+      });
+      await waitForLines(1);
+      await waitForTool(client, 'agent__mock_dom');
+      await call(client, 'agent__mock_dom', {});
+      /** @type {LogLine[]} The save's line, then the saved tool's line. */
+      const lines = await waitForLines(2);
+      expect(lines[1]).toMatchObject({
+         tool: 'agent__mock_dom',
+         endpoint: 'human',
+         code: 'OK',
+         uuids: ['Actor.MOCKACTOR0000005'],
+      });
    });
 
    it('answers bridge:writeLog for a registered GM endpoint, newest first', async () => {

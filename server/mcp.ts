@@ -402,14 +402,14 @@ function resultOutcome(result: CallToolResult): { result?: unknown; code: string
  * @param {ToolHandler<Args>} handler - The handler to wrap.
  * @param {string} tool - The tool name.
  * @param {WriteLog} writeLog - The write log.
- * @param {WriteLogCall} call - The endpoint kind and session key the line names.
+ * @param {() => WriteLogCall} callOf - Reads the endpoint kind and session key the line names once the call ended.
  * @returns {ToolHandler<Args>} The logging handler.
  */
 function loggedHandler<Args>(
    handler: ToolHandler<Args>,
    tool: string,
    writeLog: WriteLog,
-   call: WriteLogCall,
+   callOf: () => WriteLogCall,
 ): ToolHandler<Args> {
    return async (args: Args, extra: ToolExtra): Promise<CallToolResult> => {
       // Whether the call asked for a dry run.
@@ -422,13 +422,13 @@ function loggedHandler<Args>(
          void writeLog.append(entryOf(tool, {
             code: causeCode(cause),
             dryRun,
-         }, call));
+         }, callOf()));
          throw cause;
       }
       void writeLog.append(entryOf(tool, {
          ...resultOutcome(result),
          dryRun,
-      }, call));
+      }, callOf()));
       return result;
    };
 }
@@ -451,10 +451,10 @@ function withWriteLog(
    }
    return {
       ...registration,
-      handler: loggedHandler(registration.handler, registration.name, writeLog, {
+      handler: loggedHandler(registration.handler, registration.name, writeLog, (): WriteLogCall => ({
          endpoint: null,
          session: connection,
-      }),
+      })),
    };
 }
 
@@ -935,24 +935,36 @@ export function startMcpServer(
 
    /**
     * Build the call handler of a listed saved tool in a session: the agent script route, which writes one write log
-    * line per call when the saved definition says `mutates: true` and there is a write log. The route does not
-    * report which endpoint kind ran the call, so the line names the kind the session routes to, or null when the
-    * session takes the router's default order.
+    * line per call when the saved definition says `mutates: true` and there is a write log. The line names the kind
+    * of the endpoint that answered the call with a result, or null for a call that ended in an error.
     * @param {RegistryTool} tool - The saved tool as listed.
     * @param {McpSession} session - The session.
     * @returns {ToolHandler<Record<string, unknown>>} The handler.
     */
    function savedHandler(tool: RegistryTool, session: McpSession): ToolHandler<Record<string, unknown>> {
-      // The agent script route's handler.
-      const handler: ToolHandler<Record<string, unknown>> =
-         agentTools.handler(tool, session.endpoint, session.connection, session.askFor);
       if (writeLog === undefined || !tool.mutates) {
-         return handler;
+         return agentTools.handler(tool, session.endpoint, session.connection, session.askFor);
       }
-      return loggedHandler(handler, tool.name, writeLog, {
-         endpoint: session.endpoint ?? null,
-         session: session.connection,
-      });
+      // The write log, held for the calls.
+      const log: WriteLog = writeLog;
+      return (args: Record<string, unknown>, extra: ToolExtra): Promise<CallToolResult> => {
+         // The kind of the endpoint that ran this call; null until one answers it with a result.
+         let ranOn: EndpointKind | null = null;
+         // This call's handler, which reports the kind that ran it.
+         const handler: ToolHandler<Record<string, unknown>> = agentTools.handler(
+            tool,
+            session.endpoint,
+            session.connection,
+            session.askFor,
+            (kind: EndpointKind): void => {
+               ranOn = kind;
+            },
+         );
+         return loggedHandler(handler, tool.name, log, (): WriteLogCall => ({
+            endpoint: ranOn,
+            session: session.connection,
+         }))(args, extra);
+      };
    }
 
    // The names of the tools every session has, which a registered tool may not reuse.
