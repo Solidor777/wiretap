@@ -10,6 +10,7 @@ import {
    BRIDGE_REGISTRY,
    BRIDGE_REPLY_WAIT,
    BRIDGE_RESTORE_PIECE,
+   BRIDGE_WRITE_LOG,
    NOT_GM,
    OP_FAILED,
    PIECE_REFUSED,
@@ -41,6 +42,7 @@ import { describeCause } from './logText.ts';
 import type { ApprovalQuestion } from './approvalElicit.ts';
 import { sanitizeRegistry, type RegistryOutcome, type RegistryTool } from './toolRegistry.ts';
 import type { RegistrySkill } from './skillRegistry.ts';
+import type { WriteLog, WriteLogQuery } from './writeLog.ts';
 
 // Longest identify `userId`, in characters, that an identify refusal passes on to its listeners.
 const REFUSAL_USER_ID_MAX_CHARS: number = 64;
@@ -236,12 +238,49 @@ interface RegistryPushState {
    timer?: ReturnType<typeof setTimeout>;
 }
 
+/**
+ * Read a `bridge:writeLog` payload as a write log query: an object whose `tool`, `uuid` and `cursor` are strings
+ * and whose `limit` is a positive integer, each when present; other fields are left out.
+ * @param {unknown} payload - The untrusted payload.
+ * @returns {WriteLogQuery | null} The query, or null when the payload is not an object or a field has the wrong type.
+ */
+function parseWriteLogQuery(payload: unknown): WriteLogQuery | null {
+   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
+      return null;
+   }
+   // The payload viewed as its fields.
+   const fields: Record<string, unknown> = payload as Record<string, unknown>;
+   // The query being built.
+   const query: WriteLogQuery = {};
+   for (const key of [
+      'tool',
+      'uuid',
+      'cursor',
+   ] as const) {
+      if (fields[key] !== undefined) {
+         if (typeof fields[key] !== 'string') {
+            return null;
+         }
+         query[key] = fields[key];
+      }
+   }
+   if (fields.limit !== undefined) {
+      if (!Number.isInteger(fields.limit) || (fields.limit as number) < 1) {
+         return null;
+      }
+      query.limit = fields.limit as number;
+   }
+   return query;
+}
+
 /** The injectable collaborators of the bridge. */
 export interface FoundryBridgeOptions {
    // Receives one sidecar log line (default: `console.log`).
    log?: (line: string) => void;
    // The clock the refusal-log throttle reads, in epoch milliseconds (default: `Date.now`).
    now?: () => number;
+   // The write log `bridge:writeLog` reads; absent, a read answers no entries.
+   writeLog?: WriteLog;
 }
 
 /**
@@ -695,6 +734,56 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    }
 
    /**
+    * Answer a `bridge:writeLog` read: a socket that is not a registered GM endpoint is refused with `NOT_GM`, a
+    * malformed query with `ARGS_INVALID`; otherwise the ack carries one page of the write log, newest first (no
+    * entries when the sidecar keeps none). A read the file system fails is acked `OP_FAILED` and logged.
+    * @param {Socket} socket - The sending socket.
+    * @param {unknown} payload - The untrusted payload.
+    * @param {unknown} ack - The ack callback; without one there is no one to answer.
+    * @returns {Promise<void>} Resolves once acked.
+    */
+   async function answerWriteLog(socket: Socket, payload: unknown, ack: unknown): Promise<void> {
+      if (typeof ack !== 'function') {
+         return;
+      }
+      if (registry.get(socket.id) === undefined) {
+         ack({
+            ok: false,
+            code: NOT_GM,
+         });
+         return;
+      }
+      // The query the payload asks for.
+      const query: WriteLogQuery | null = parseWriteLogQuery(payload);
+      if (query === null) {
+         ack({
+            ok: false,
+            code: 'ARGS_INVALID',
+         });
+         return;
+      }
+      if (options.writeLog === undefined) {
+         ack({
+            ok: true,
+            page: { entries: [] },
+         });
+         return;
+      }
+      try {
+         ack({
+            ok: true,
+            page: await options.writeLog.read(query),
+         });
+      } catch (cause) {
+         log(`Wiretap sidecar | write log read failed: ${describeCause(cause)}`);
+         ack({
+            ok: false,
+            code: OP_FAILED,
+         });
+      }
+   }
+
+   /**
     * Apply a `bridge:registry` push subject to the per-socket rate limit. Up to `REGISTRY_PUSHES_PER_SECOND_MAX`
     * pushes per window apply at once; a later push replaces the deferred one (the replaced push is acked
     * `{ ok: true, coalesced: true }`) and the latest is applied when the window ends. A push from a socket that is not
@@ -1045,6 +1134,9 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
          });
          socket.on(BRIDGE_REGISTRY, (payload: unknown, ack?: unknown) => {
             pushRegistry(socket, payload, ack);
+         });
+         socket.on(BRIDGE_WRITE_LOG, (payload: unknown, ack?: unknown): Promise<void> => {
+            return answerWriteLog(socket, payload, ack);
          });
          socket.on(BRIDGE_BACKUP_PIECE, (payload: unknown, ack?: unknown) => {
             void receivePiece(socket, payload, ack);
