@@ -52,12 +52,15 @@ const NAME_LOG_BYTES: number = 64;
 
 /** The slice of the Foundry bridge the agent script tools use. */
 export interface AgentScriptBridge {
-   /** Send one op to the GM endpoint the options route to and answer what its client acked, images included. */
+   /**
+    * Send one op to the GM endpoint the options route to and answer what its client acked, images included, and the
+    * kind of that endpoint.
+    */
    invokeWithImages(
       op: string,
       params: object,
       options?: InvokeOptions,
-   ): Promise<{ result: unknown; images: AckImage[] }>;
+   ): Promise<{ result: unknown; images: AckImage[]; kind: EndpointKind }>;
    /** The snapshot of the GM endpoint the options route to, or undefined when none can be reached. */
    snapshot(options?: InvokeOptions): EndpointSnapshot | undefined;
 }
@@ -70,13 +73,15 @@ export interface AgentScriptTools {
    listed(endpoint?: EndpointKind): RegistryTool[];
    /**
     * The call handler of a listed saved tool in a session that routes to `endpoint`, holds `connection` and builds
-    * each call's approval ask with `askFor`.
+    * each call's approval ask with `askFor`; `ran`, when given, is told the kind of the endpoint that answered a call
+    * with a result, and is not called for a call that ended in an error.
     */
    handler(
       tool: RegistryTool,
       endpoint: EndpointKind | undefined,
       connection: string,
       askFor: AskFor,
+      ran?: (kind: EndpointKind) => void,
    ): ToolHandler<Record<string, unknown>>;
 }
 
@@ -242,6 +247,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
     * @param {string} connection - The session's connection key, sent with the call.
     * @param {AbortSignal | undefined} signal - The MCP request's abort signal, which cancels the call at the client.
     * @param {ApprovalAsk} ask - Puts an approval question of the call to the person behind its MCP request.
+    * @param {(kind: EndpointKind) => void} [ran] - Told the kind of the endpoint that answered with a result.
     * @returns {Promise<CallToolResult>} The script's result as a text item followed by its image items, or the error.
     */
    async function callSaved(
@@ -251,6 +257,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
       connection: string,
       signal: AbortSignal | undefined,
       ask: ApprovalAsk,
+      ran?: (kind: EndpointKind) => void,
    ): Promise<CallToolResult> {
       try {
          // The enabled version of the name, read once before the send.
@@ -266,8 +273,8 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
                'The saved code does not match its sha256; it is not run.',
             );
          }
-         // What the client answered: the result and the images acked beside it.
-         const { result, images } = await bridge.invokeWithImages(OP_RUN_AGENT_SCRIPT, {
+         // What the client answered: the result, the images acked beside it and the kind of the endpoint that ran it.
+         const { result, images, kind } = await bridge.invokeWithImages(OP_RUN_AGENT_SCRIPT, {
             name: found.entry.name,
             version: found.entry.version,
             sha256: found.entry.sha256,
@@ -282,6 +289,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
             signal,
             ask,
          });
+         ran?.(kind);
          return { content: toolContent(result, images) };
       } catch (cause) {
          return failureResult(cause);
@@ -329,9 +337,18 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
          endpoint: EndpointKind | undefined,
          connection: string,
          askFor: AskFor,
+         ran?: (kind: EndpointKind) => void,
       ): ToolHandler<Record<string, unknown>> => (
          args: Record<string, unknown>,
          extra: ToolExtra,
-      ): Promise<CallToolResult> => callSaved(tool, args, endpoint, connection, requestSignal(extra), askFor(extra)),
+      ): Promise<CallToolResult> => callSaved(
+         tool,
+         args,
+         endpoint,
+         connection,
+         requestSignal(extra),
+         askFor(extra),
+         ran,
+      ),
    };
 }
