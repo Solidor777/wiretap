@@ -6,6 +6,7 @@ import { getBudget } from '../../shared/budgets.js';
 import {
    SCHEMA_EXPANDED_NODES_MAX,
    SCHEMA_GUIDELINES,
+   SCHEMA_PROCESS_DEPTH_MAX,
    SCHEMA_PROCESS_NODES_MAX,
    UNCAPPED_LIST_TOOLS,
    compileSchema,
@@ -1247,6 +1248,59 @@ describe('the guidelines warn for every source', () => {
          expect(jsonSchemaToZodShape(depth(20_000), false, source), source).toEqual(refusal);
       }
    }, HEAVY_TEST_LIMIT_MS);
+
+   it('refuses a schema 1,200 object levels deep, which the listing cannot process, on both sides', () => {
+      /** @type {{ ok: false, reason: string }} The refusal of a schema nested past the process depth ceiling. */
+      const refusal = {
+         ok: false,
+         reason: 'the schema could not be processed: it nests deeper than this process can walk',
+      };
+      // The SDK's listing of the converted schema exhausts the stack from about 800 object levels in a fresh process,
+      // while the compile and the conversion alone still finish at 1,200.
+      expect(compileSchema(depth(1200))).toEqual(refusal);
+      expect(jsonSchemaToZodShape(depth(1200))).toEqual(refusal);
+   });
+
+   it('accepts values nested exactly at the process depth ceiling and refuses one level more, on both sides', () => {
+      /**
+       * Build a schema whose deepest value sits `count` objects and arrays deep: the root, its properties map, then
+       * a chain of array schemas ending in a string schema.
+       * @param {number} count - The nesting of the deepest value, the root being 1.
+       * @returns {object} The schema.
+       */
+      const nested = (count) => {
+         /** @type {object} The innermost schema so far. */
+         let node = { type: 'string' };
+         for (let level = 3; level < count; level += 1) {
+            node = {
+               type: 'array',
+               items: node,
+            };
+         }
+         return {
+            type: 'object',
+            properties: { a: node },
+         };
+      };
+      expect(SCHEMA_PROCESS_DEPTH_MAX).toBe(256);
+      expect(compileSchema(nested(SCHEMA_PROCESS_DEPTH_MAX)).ok).toBe(true);
+      expect(jsonSchemaToZodShape(nested(SCHEMA_PROCESS_DEPTH_MAX)).ok).toBe(true);
+      /** @type {{ ok: false, reason: string }} The refusal one level past the ceiling. */
+      const refusal = {
+         ok: false,
+         reason: 'the schema could not be processed: it nests deeper than this process can walk',
+      };
+      expect(compileSchema(nested(SCHEMA_PROCESS_DEPTH_MAX + 1))).toEqual(refusal);
+      expect(jsonSchemaToZodShape(nested(SCHEMA_PROCESS_DEPTH_MAX + 1))).toEqual(refusal);
+      // The deepest accepted object chain (127 object levels, 255 nested values) lists through the SDK.
+      /** @type {ReturnType<typeof jsonSchemaToZodShape>} The conversion of the deepest accepted object chain. */
+      const deepest = jsonSchemaToZodShape(depth(127));
+      expect(deepest.ok).toBe(true);
+      expect(() => toJsonSchemaCompat(argumentSchema(deepest), {
+         strictUnions: true,
+         pipeStrategy: 'input',
+      })).not.toThrow();
+   });
 
    it('lists a plugin array without maxItems with no item cap and parses more than 1000 items on both sides', () => {
       const schema = rootOf({
