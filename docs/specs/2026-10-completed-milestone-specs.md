@@ -216,7 +216,7 @@ unscoped Actor walk is 19.9 KB, which is why constraints need `path`).
 
 **As built:** see [`docs/PROGRESS.md`](PROGRESS.md) "As-built notes: M4" and the `wiretap-scripts` skill.
 
-## Dropped: M11, M15b, M10
+## Dropped: M11, M15b, M10, M19
 
 ### M11 — Raw-socket executor (option B)
 
@@ -286,3 +286,22 @@ Information exposure (MEASURED (coord.) M0 P1): Foundry's own anonymous session 
 receives the full user list with names and roles via `getJoinData`; agent user names are therefore visible to anyone
 who can reach Foundry. The README's external-mode section says so and requires passwords on agent users (Wiretap's
 external mode exposes the sidecar, not Foundry; Foundry's exposure is the GM's own configuration).
+
+### M19 — Persistent handles
+
+**Status: DROPPED (D32, owner decided 2026-12-05); not built, logged in `docs/TODO.md`.** The scope below is kept
+only to revisit if persistent handles are ever wanted.
+
+**Goal:** D32. **Depends on:** M13, M3. **In:**
+
+- World-scope `restricted` setting `persistHandles` (default OFF); the sidecar learns it from the gate snapshot.
+- A protected file under `.wiretap/` (0o600, symlink refusal, overwrite-only like `mcpConfigFile.ts`); entries keep the
+  64 MB total, per-entry and 30 minute idle bounds, and expired entries are overwritten; a file is removed only through
+  the recycle bin (D34).
+- The at-rest protection (key handling) is specified in the first task of the milestone and approved before code.
+- A restarted sidecar rebinds handles to a session by a stable owner token the client presents; a foreign owner reads
+  nothing.
+
+**Tests:** unit (round trip, bounds, symlink refusal, no permanent-delete API (D34)), integration (restart keeps a
+handle readable by its owner only). **Acceptance:** behaviour is unchanged with the setting OFF. **Context budget:**
+unchanged (handles ≤ 256 B). **Risks:** world data at rest; documented in the README.

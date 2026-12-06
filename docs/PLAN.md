@@ -329,7 +329,7 @@ entries of the same registry with the budgets of §2.6.
 | D20 | Budgets of §2.6 enforced in bytes; constructed outputs CI-hard, requested outputs bounded by the runtime hard cap | DECIDED |
 | D21 | Agent-saved scripts are governed by Claude Code permissions plus minimal Wiretap safeguards (§2.5) | DECIDED: option (b) |
 | D22 | Ad-hoc agent code `run_js` is not built. Rationale: arbitrary GM-authority code per call defeats the gate hard rule (§4.6); its code travels in every call's arguments (the opposite of the context goal); `execute_macro` (gated) and D21 cover reuse | DECIDED |
-| D23 | Saved-result handles: sidecar store per MCP session, LRU-bounded (64 MB total, 30 min idle). In memory by default and lost on sidecar restart; an opt-in setting persists them to a protected file (D32) | DECIDED |
+| D23 | Saved-result handles: sidecar store per MCP session, LRU-bounded (64 MB total, 30 min idle). In memory only and lost on sidecar restart (D32) | DECIDED |
 | D24 | Default read view = compact; the canonical D14 export with `mode:"full"` or by `paths`, all under the hard cap | DECIDED |
 | D25 | DOM scripts route to the agent endpoint by default; a human GM tab only by explicit `endpoint` override | DECIDED |
 | D26 | Path-scoped reads and writes (§2.8): `paths` parameter on `get_document`, same grammar in `update_documents`, `read_handle`, `describe_schema`; no new tools; `edit` merged into `update_documents` | DECIDED |
@@ -338,7 +338,7 @@ entries of the same registry with the budgets of §2.6.
 | D29 | No undo history (M17 is not built; it is logged in `docs/TODO.md`). Write previews (`dryRun`), the write permissions (D36) that ask the GM before a change or delete, Claude Code `ask` rules and Foundry's world backups cover the risk. An undo would need a pre-write copy of every touched document, turn boundaries the MCP connection does not carry, drift checks, and still could not reverse macros, chat messages or system side effects | DROPPED |
 | D30 | Compendium pack tools `create_pack` and `delete_pack` for any unlocked world pack, with `create_pack` needing no gate (creating never asks, D36) and `delete_pack` behind `allowPackDeletion`, with `dryRun`; `delete_pack` carries `_meta["anthropic/requiresUserInteraction"]: true` so Claude Code prompts on every call at every permission level; the Foundry server, not Wiretap code, removes pack files (M18) | DECIDED |
 | D31 | Add-on skills reach agents as files in the folder a terminal-launched `claude` receives with `--add-dir`, and through the sidecar tool `read_skill`, behind `allowedPluginModules`; a risky skill (one that can run commands, §4.6) reaches them only once the GM allows its exact version (M20) | DECIDED |
-| D32 | Handle persistence is opt-in (`persistHandles`, default OFF): a protected file under `.wiretap/`, overwrite-only, with the same size and idle bounds; the at-rest protection is specified at the M19 start (M19) | DECIDED |
+| D32 | Handles are not persisted (M19 is not built; it is logged in `docs/TODO.md`). A handle lost to a sidecar restart costs one repeated read, handles expire after 30 minutes idle anyway, and a restart also resets the MCP session; saving world data to disk would need an at-rest protection design and a security review for that small gain | DROPPED |
 | D33 | Document backups instead of undo: `backup_documents`, `list_backups`, `restore_backup`, `delete_backup`; the GM client exports and applies, the sidecar writes JSON Lines files to `<module root>/.wiretap/backups/` (changeable by the `backupFolder` world setting) or any folder the call names behind `allowBackupAnyFolder`; new files only; the user-facing skill tells the agent to make or offer a backup before bulk or risky changes. Design: [`specs/2026-11-21-wiretap-backups-design.md`](specs/2026-11-21-wiretap-backups-design.md) (M21) | DECIDED |
 | D34 | Wiretap code removes a file only by moving it to the recycle bin through the `trash` npm package; no permanent-delete API appears in product code or tests | DECIDED |
 | D35 | M15a fills gaps only: `fromUuids` on `create_documents`, a content `version` with `ifChanged` on `get_document`, no composite tools (`build_actor`, `copy_document`, `add_embedded`, `export_to_handle`, `import_from_handle`; their jobs are documented recipes over the generic tools), no `diff_since`. Design: [`plans/2026-11-21-wiretap-m15a-design.md`](plans/2026-11-21-wiretap-m15a-design.md) | DECIDED |
@@ -499,7 +499,7 @@ against a module's own code.
     why.
   - The agent password never appears in any log line, MCP result, socket payload or error text, and no Playwright or
     JSON parser error text is logged from a path that saw it.
-- **Handles** hold world data scoped to the MCP session that created them: in sidecar memory by default, in a protected file only when `persistHandles` is on (D32).
+- **Handles** hold world data scoped to the MCP session that created them: in sidecar memory only (D32).
 
 ### 4.8 Test-data cleanup pattern (adopted from TITAN, READ)
 
@@ -566,8 +566,8 @@ Test tiers:
 - **Live e2e:** Playwright against Foundry on `:30000`, only where real Foundry behaviour is the subject; documents
   recorded and torn down per §4.8.
 
-**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M19 → M12. M11 is dropped
-(D27); M17 is dropped (D29); M15b is dropped (D37); M10 is dropped (D38).
+**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M12. M11 is dropped
+(D27); M17 is dropped (D29); M15b is dropped (D37); M10 is dropped (D38); M19 is dropped (D32).
 
 ### M5 — Core write tools
 
@@ -916,22 +916,6 @@ the write; it does not block the milestone. **Context budget:** no new MCP tool 
 unchanged); the elicitation message at most 2,000 bytes; the no-capability refusal and every new error text at most
 256 bytes. **Risks:** RAM and CPU on small hosts; with no GAMEMASTER online the agent becomes the active GM and runs
 `activeGM` automation headless (D4); whether Claude Code shows the question is Unverified until the owner check.
-
-### M19 — Persistent handles
-
-**Goal:** D32. **Depends on:** M13, M3. **In:**
-
-- World-scope `restricted` setting `persistHandles` (default OFF); the sidecar learns it from the gate snapshot.
-- A protected file under `.wiretap/` (0o600, symlink refusal, overwrite-only like `mcpConfigFile.ts`); entries keep the
-  64 MB total, per-entry and 30 minute idle bounds, and expired entries are overwritten; a file is removed only through
-  the recycle bin (D34).
-- The at-rest protection (key handling) is specified in the first task of the milestone and approved before code.
-- A restarted sidecar rebinds handles to a session by a stable owner token the client presents; a foreign owner reads
-  nothing.
-
-**Tests:** unit (round trip, bounds, symlink refusal, no permanent-delete API (D34)), integration (restart keeps a
-handle readable by its owner only). **Acceptance:** behaviour is unchanged with the setting OFF. **Context budget:**
-unchanged (handles ≤ 256 B). **Risks:** world data at rest; documented in the README.
 
 ### M20 — Add-on skills
 

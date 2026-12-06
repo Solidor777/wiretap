@@ -42,6 +42,9 @@
 - [ ] External access (docs/PLAN.md M10, dropped by D38): a non-loopback bind with a required token on `/mcp` and on
       `bridge:identify`, configurable CORS and TLS guidance; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
       Revisit if Wiretap must be reached from another machine
+- [ ] Persistent handles (docs/PLAN.md M19, dropped by D32): an opt-in setting that saves result handles to a
+      protected file so they survive a sidecar restart; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
+      Revisit if lost handles cost agents real work
 - [ ] Whole-world backup (a later option; M21 backs up lists and groups only). Today a whole-world backup is made on
       Foundry's setup screen with the world shut down
 - [ ] Script dispatcher mode for MCP clients that do not defer tool schemas: `list_scripts` / `describe_script` /
