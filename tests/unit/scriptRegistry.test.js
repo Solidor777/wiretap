@@ -361,21 +361,39 @@ describe('script registry: refusals', () => {
       /** @type {string} The refusal reason for a schema past the process ceiling. */
       const reason = 'the schema could not be processed: it expands to more than 1000000 nodes, more than this ' +
          'process can walk';
-      /** @type {{ ok: boolean, reason?: string }} The outcome of the registration. */
-      const outcome = registry.register(
-         script('my-mod__huge', {
-            moduleId: 'my-mod',
-            inputSchema,
-         }),
-         noop,
-         'plugin',
-      );
-      expect(outcome).toEqual({
-         ok: false,
-         reason,
+      /** @type {typeof JSON.stringify} The real serializer, which the spy calls for every other value. */
+      const stringify = JSON.stringify;
+      /**
+       * @type {import('vitest').MockInstance} A serializer that throws at once when handed this schema, directly or as
+       * the inputSchema of its argument. Serializing the schema never returns (it walks every expanded node), and the
+       * per-test limit cannot interrupt code that never yields, so a registry that serializes before it refuses fails
+       * here instead of hanging the run.
+       */
+      const spy = vi.spyOn(JSON, 'stringify').mockImplementation((value, replacer, space) => {
+         if (value === inputSchema || value?.inputSchema === inputSchema) {
+            throw new TypeError('the test schema was serialized before the registry refused it');
+         }
+         return stringify(value, replacer, space);
       });
-      expect(lines).toEqual([`Wiretap | script registry refused "my-mod__huge": ${reason}`]);
-      expect(registry.definitions()).toEqual([]);
+      try {
+         /** @type {{ ok: boolean, reason?: string }} The outcome of the registration. */
+         const outcome = registry.register(
+            script('my-mod__huge', {
+               moduleId: 'my-mod',
+               inputSchema,
+            }),
+            noop,
+            'plugin',
+         );
+         expect(outcome).toEqual({
+            ok: false,
+            reason,
+         });
+         expect(lines).toEqual([`Wiretap | script registry refused "my-mod__huge": ${reason}`]);
+         expect(registry.definitions()).toEqual([]);
+      } finally {
+         spy.mockRestore();
+      }
    }, 5000);
 
    it('registers a definition within the budget as received but over it as listed, with the size warning', () => {
