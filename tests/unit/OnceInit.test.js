@@ -55,6 +55,12 @@ describe('onceInit settings registration', () => {
       };
    });
 
+   it('does not add the sidebar tab at init', () => {
+      onceInit();
+      expect(CONFIG.ui.wiretap).toBeUndefined();
+      expect(foundry.applications.sidebar.Sidebar.TABS.wiretap).toBeUndefined();
+   });
+
    it('registers serverUrl with the IPv4 loopback default the sidecar binds', () => {
       onceInit();
       expect(registered.get('serverUrl').default).toBe('http://127.0.0.1:31416');
