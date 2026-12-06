@@ -3,7 +3,8 @@
  * Every operation follows one order, so nothing is written unless the whole call is acceptable:
  *
  * 1. The arguments are checked and every target is resolved.
- * 2. `guardWrite` judges the whole call (password rule, Wiretap setting rule, write permissions, category gates).
+ * 2. `guardWrite` judges the whole call (the `_stats` rule for agent data, password rule, Wiretap setting rule, write
+ * permissions, category gates).
  * A change or delete whose permission is `ask` is not refused by the guard: the planner collects it as a need and
  * `approveWrite` puts it to the GM before any write, then plans again and refuses when the targets changed.
  * 3. The input is validated by Foundry without writing (`DataModelValidationError.getAllFailures()`, see
@@ -436,9 +437,11 @@ export function rowOf(document, dryRun) {
  * @param {string} [params.prefix] - The path prefix of reported failures, for example `creates[1]`.
  * @param {import('~/bridge/scripts/sizeNotes.js').SizeNotes} [params.sizeNotes] - The call's best-practice size
  * notes, given to the idempotency lookup.
+ * @param {boolean} [params.agentData] - Whether an agent gave the data, which may then not hold `_stats`; false for
+ * data Wiretap builds itself (a copy by uuid, a backup restore).
  * @returns {Promise<CreatePlan>} The plan to run.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or
- * `IDEMPOTENCY_CONFLICT`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `STATS_READ_ONLY`, `GATE_DENIED`, `VALIDATION_FAILED`,
+ * `ACT_AS_DENIED` or `IDEMPOTENCY_CONFLICT`.
  */
 export async function prepareCreate({
    documentName,
@@ -451,6 +454,7 @@ export async function prepareCreate({
    actAsUser = null,
    prefix = '',
    sizeNotes,
+   agentData = false,
 }) {
    checkObjects(data, 'documents');
    for (const item of data) {
@@ -462,6 +466,7 @@ export async function prepareCreate({
       documentName,
       action: 'create',
       values: data,
+      agentData,
       ...(documentName === 'Setting' ? { settingTargets: data.map((item) => settingKeyOf(item.key)) } : {}),
    });
    /** @type {Record<string, unknown>[]} The data with the idempotency record added. */
@@ -700,6 +705,8 @@ async function createChecked({
       requestData,
       actAsUser: resolveActAs(actAs),
       sizeNotes,
+      // A copy by uuid carries `requestData`; its data is built by Wiretap from the source documents.
+      agentData: requestData === undefined,
    });
    if (plan.replay !== null) {
       return plan.replay.map((row, index) => {
@@ -877,7 +884,7 @@ async function planUpdate(entry) {
  * @param {boolean} dryRun - Whether the update is only previewed, which the write permissions never judge.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs approval.
  * @returns {void}
- * @throws {ScriptError} `GATE_DENIED`.
+ * @throws {ScriptError} `STATS_READ_ONLY` or `GATE_DENIED`.
  */
 function guardUpdate(plan, dryRun, needs) {
    /** @type {string} The class of the document. */
@@ -903,6 +910,7 @@ function guardUpdate(plan, dryRun, needs) {
       needs,
       targets,
       dryRun,
+      agentData: true,
       // Each patch is judged as the dotted-key object it writes (a delete writes null), so a password, ownership or
       // flag-scope segment in the path counts, and a `flags` path with a value that is not an object is caught.
       values: plan.patches.map((patch) => ({ [patch.path]: patch.op === 'delete' ? null : patch.value })),
@@ -1010,8 +1018,8 @@ async function applyUpdate(plan, approval) {
  * @param {import('~/bridge/approvals/needs.js').NeedList} [options.needs] - Receives what needs approval;
  * required for a call that is not a preview.
  * @returns {Promise<UpdatePlan[]>} The plans, in the order given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `GATE_DENIED`, `VALIDATION_FAILED` or
- * `ACT_AS_DENIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `STATS_READ_ONLY`, `GATE_DENIED`,
+ * `VALIDATION_FAILED` or `ACT_AS_DENIED`.
  */
 export async function prepareUpdates(updates, { actAsUser = null, prefix = '', dryRun = false, needs } = {}) {
    checkObjects(updates, 'updates');

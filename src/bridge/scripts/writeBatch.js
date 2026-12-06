@@ -277,6 +277,7 @@ export async function batchDocuments({
                ...entry,
                actAsUser,
                prefix: `creates[${index}]`,
+               agentData: true,
             }),
          );
       }

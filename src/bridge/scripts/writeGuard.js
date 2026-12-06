@@ -3,6 +3,10 @@
  * core write operations (`writes.js`) calls `guardWrite` for the whole call before any Foundry write API runs, so a
  * refusal leaves the world untouched. The guard applies, in this order:
  *
+ * 0. The `_stats` rule, for data an agent gave (`agentData`): a key segment `_stats` at any depth of the written
+ * values, dotted keys and patch paths included, is refused with `STATS_READ_ONLY`, whatever the gates and on a dry run
+ * too. `_stats` is Foundry's bookkeeping. Data Wiretap builds itself (a copy by uuid, a backup restore) is not judged
+ * by this rule.
  * 1. The operator rule: a key or value in the written data that spells an update operator (a `==` or `-=` key prefix, a
  * `__$OPERATOR$__` object, an operator object) is refused. Operators exist only through the `op` field of a patch,
  * and the guard sees them in the CLEANED changes (`targets`), where every spelling has become an operator object.
@@ -21,7 +25,8 @@
  * (`allowMacroExecution`: a Macro `command`, a Macro `type` changed to `script`, an Adventure's stored `macros` that
  * hold a macro, a region behavior of type `executeScript` at any nesting, all code that later runs).
  *
- * The first refusal is thrown as a `GATE_DENIED` script error whose text names the rule, the gate or the permission.
+ * The first refusal is thrown as a script error: `STATS_READ_ONLY` for the `_stats` rule, otherwise `GATE_DENIED`
+ * whose text names the rule, the gate or the permission.
  */
 
 import {
@@ -47,6 +52,25 @@ import { analyzeChanges, isOperatorObject, isPlainObject, walkEmbedded } from '~
  * @type {RegExp}
  */
 const PASSWORD_KEY = /password/i;
+
+/**
+ * The top-level field that holds Foundry's bookkeeping of a document (creation and change times, core version,
+ * compendium source). The server writes it; an agent's data may not.
+ * @type {string}
+ */
+const STATS_KEY = '_stats';
+
+/**
+ * The code of the refusal of agent data that holds `_stats`.
+ * @type {string}
+ */
+const STATS_READ_ONLY = 'STATS_READ_ONLY';
+
+/**
+ * The text of the refusal of agent data that holds `_stats`.
+ * @type {string}
+ */
+const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; remove _stats from the data.";
 
 /**
  * Matches text that is a base64 data URI, the form the server turns into an uploaded file when it sits in a file-path
@@ -267,6 +291,8 @@ export const WRITE_SCAN_NODES_MAX = 200_000;
  * @property {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives a need for each document and action
  * whose permission is `ask`; required for a change or delete.
  * @property {boolean} [dryRun] - Whether the call only previews; a preview is never judged by the write permissions.
+ * @property {boolean} [agentData] - Whether `values` is data an agent gave, which may not hold `_stats`; false for
+ * data Wiretap builds itself (a copy by uuid, a backup restore, a replacement built by the import).
  */
 
 /**
@@ -367,6 +393,37 @@ export function scanWriteValues(values, { operators = 'refuse' } = {}) {
 }
 
 /**
+ * Tell whether written values hold a key segment `_stats` at any depth, without recursion. Keys are read canonically
+ * through `keyNames`, so a dotted key and a prefixed spelling count. Visits at most `WRITE_SCAN_NODES_MAX` values and
+ * then stops: values that large are refused by the operator rule of `scanWriteValues`, which reports everything past
+ * the same bound.
+ * @param {unknown[]} values - The data objects, or the patches as the dotted-key objects they write.
+ * @returns {boolean} True when a key segment is `_stats`.
+ */
+function holdsStats(values) {
+   /** @type {unknown[]} Values still to visit. */
+   const pending = [...values];
+   /** @type {number} Count of values visited so far, bounded by the scan limit. */
+   let visited = 0;
+   while (pending.length > 0 && visited < WRITE_SCAN_NODES_MAX) {
+      /** @type {unknown} The value to visit. */
+      const node = pending.pop();
+      visited += 1;
+      if (Array.isArray(node)) {
+         pending.push(...node);
+      } else if (typeof node === 'object' && node !== null) {
+         for (const key of Object.keys(node)) {
+            if (keyNames(key).includes(STATS_KEY)) {
+               return true;
+            }
+            pending.push(node[key]);
+         }
+      }
+   }
+   return false;
+}
+
+/**
  * Build the refusal of a rule that holds whatever the gates say.
  * @param {string} message - The text, at most 256 bytes.
  * @returns {ScriptError} A `GATE_DENIED` error.
@@ -424,11 +481,15 @@ function judgePermissions(intent, removes) {
  * Judge a write. Returns when the write may go ahead and throws the first refusal otherwise; it never writes.
  * @param {WriteIntent} intent - What the call is about to write.
  * @returns {void}
+ * @throws {ScriptError} `STATS_READ_ONLY`: agent data that holds `_stats`, before every other rule.
  * @throws {ScriptError} `GATE_DENIED`: an operator spelling, a password field, the reserved flag scope, a Wiretap
  * setting, a write permission set to deny, or a closed gate (a category gate, `allowMacroExecution` for macro or region
  * script code).
  */
 export function guardWrite(intent) {
+   if (intent.agentData === true && holdsStats(intent.values ?? [])) {
+      throw new ScriptError(STATS_READ_ONLY, STATS_MESSAGE);
+   }
    /** @type {string} The class written. */
    const documentName = intent.documentName;
    /** @type {WriteScan} What the written values contain. */
