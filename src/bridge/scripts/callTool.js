@@ -30,6 +30,20 @@ export const SCRIPT_TIMEOUT_MS = 8000;
 export const RESULT_WIRE_MAX_BYTES = 900_000;
 
 /**
+ * The sidecar's Socket.IO `maxHttpBufferSize`, in bytes: the most one message from this client can carry.
+ * @type {number}
+ */
+const SOCKET_MESSAGE_MAX_BYTES = 1_000_000;
+
+/**
+ * The refusal text of a result, with its images, that cannot fit in one Socket.IO message to the sidecar.
+ * @type {string}
+ */
+const RESULT_TOO_LARGE_TEXT =
+   `The script result is over ${RESULT_WIRE_MAX_BYTES} bytes; one Socket.IO message to the sidecar carries at most ` +
+   `${SOCKET_MESSAGE_MAX_BYTES} bytes.`;
+
+/**
  * Plain base64 text: the standard alphabet with up to two `=` pad characters, and no data-URL prefix.
  * @type {RegExp}
  */
@@ -65,14 +79,16 @@ export const SCRIPT_BUSY = 'SCRIPT_BUSY';
  */
 
 /**
- * Check the images of an image result: PNG only, plain base64 starting with the PNG signature, each within
- * `IMAGE_DATA_MAX_BYTES` characters.
+ * Check the images of an image result: PNG only, plain base64 starting with the PNG signature. An image over the
+ * `IMAGE_DATA_MAX_BYTES` guideline is accepted with one warning line; the Socket.IO message bound is checked after.
  * @param {import('~/bridge/scripts/imageResult.js').ResultImage[]} images - The images the handler returned.
+ * @param {string} toolName - The script's name, for the warning lines.
+ * @param {(line: string) => void} log - Receives one warning line per image over the guideline.
  * @returns {void}
- * @throws {ScriptError} `IMAGE_LIMIT` for the first image that fails a check.
+ * @throws {ScriptError} `IMAGE_LIMIT` for the first image that fails a format check.
  */
-function checkImages(images) {
-   /** @type {number} The most base64 characters one image may hold. */
+function checkImages(images, toolName, log) {
+   /** @type {number} The guideline for the base64 characters of one image. */
    const max = getBudget('IMAGE_DATA_MAX_BYTES').value;
    for (const [index, image] of images.entries()) {
       /** @type {number} The image's position counted from 1, as the error texts name it. */
@@ -88,9 +104,9 @@ function checkImages(images) {
          throw new ScriptError(IMAGE_LIMIT, `Image ${number} is not PNG data in plain base64.`);
       }
       if (image.data.length > max) {
-         throw new ScriptError(
-            IMAGE_LIMIT,
-            `Image ${number} is ${image.data.length} characters of base64; at most ${max}.`,
+         log(
+            `Wiretap | ${toolName} result image ${number}: image data is ${image.data.length} characters, over the ` +
+               `${max}-character guideline`,
          );
       }
    }
@@ -194,7 +210,7 @@ export function createCallTool({
       if (result instanceof ImageResult) {
          images = result.images;
          result = result.result;
-         checkImages(images);
+         checkImages(images, definition.name, registry.log);
       }
       /** @type {string | undefined} The result as JSON text; undefined for no value. */
       let text;
@@ -208,10 +224,7 @@ export function createCallTool({
          /** @type {unknown} The result as it is acked; null for no value. */
          const plain = text === undefined ? null : JSON.parse(text);
          if (utf8Bytes(JSON.stringify({ result: plain, images })) > RESULT_WIRE_MAX_BYTES) {
-            throw new ScriptError(
-               IMAGE_LIMIT,
-               `The result with its images is over ${RESULT_WIRE_MAX_BYTES} bytes; send a smaller image.`,
-            );
+            throw new ScriptError('RESULT_TOO_LARGE', RESULT_TOO_LARGE_TEXT);
          }
          return new ImageResult(plain, images);
       }
@@ -219,7 +232,7 @@ export function createCallTool({
          return null;
       }
       if (utf8Bytes(text) > RESULT_WIRE_MAX_BYTES) {
-         throw new ScriptError('RESULT_TOO_LARGE', `The script result is over ${RESULT_WIRE_MAX_BYTES} bytes.`);
+         throw new ScriptError('RESULT_TOO_LARGE', RESULT_TOO_LARGE_TEXT);
       }
       return JSON.parse(text);
    }

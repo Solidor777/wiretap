@@ -1303,7 +1303,14 @@ export function startMcpServer(
     */
    function refuseBody(req: http.IncomingMessage, res: http.ServerResponse, failure: BodyFailure): void {
       if (failure.tooLarge) {
-         sendError(req, res, 413, -32600, 'Payload Too Large');
+         sendError(
+            req,
+            res,
+            413,
+            -32600,
+            `The request body is over ${bodyMaxBytes} bytes; a call travels to the GM in one Socket.IO message of ` +
+               'at most 1000000 bytes.',
+         );
          return;
       }
       // A malformed body or a stream error mid-read becomes a clean 400.
