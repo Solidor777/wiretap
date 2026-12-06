@@ -342,6 +342,105 @@ describe('_stats in replace data', () => {
       expect(row.uuid).toBe(actor.uuid);
       expect(row.warnings ?? []).not.toContain(STATS_DROPPED_WARNING);
    });
+
+   it('returns the _stats warning in the replace_document tool result, on a real run and a dry run', async () => {
+      /** @type {ReturnType<typeof createScriptRegistry>} A registry holding the shipped scripts. */
+      const registry = createScriptRegistry({ log: () => {} });
+      registerShippedScripts(registry);
+      /** @type {(params: unknown) => Promise<Record<string, unknown>>} The callTool handler over the scripts. */
+      const callTool = createCallTool({ registry });
+      /** @type {Record<string, unknown>} Replace data that holds `_stats`. */
+      const withStats = {
+         name: 'MOCK_replaced',
+         type: 'npc',
+         _stats: { createdTime: 99 },
+      };
+      for (const dryRun of [
+         false,
+         true,
+      ]) {
+         const result = await callTool({
+            name: 'replace_document',
+            arguments: {
+               uuid: actor.uuid,
+               data: JSON.stringify(withStats),
+               dryRun,
+            },
+         });
+         expect(result.warnings, `the tool result warns, dryRun ${dryRun}`).toEqual([STATS_DROPPED_WARNING]);
+      }
+      const plain = await callTool({
+         name: 'replace_document',
+         arguments: {
+            uuid: actor.uuid,
+            data: JSON.stringify({
+               name: 'MOCK_replaced',
+               type: 'npc',
+            }),
+         },
+      });
+      expect(Object.hasOwn(plain, 'warnings'), 'a replace with no _stats carries no warnings').toBe(false);
+   });
+
+   it('keeps the live _stats of each embedded document the replacement keeps by _id', async () => {
+      /** @type {Record<string, unknown>} The stored stats of the live embedded document. */
+      const liveStats = {
+         createdTime: 7,
+         modifiedTime: 8,
+         compendiumSource: 'Compendium.world.other.Item.MOCKSRC000000001',
+         duplicateSource: 'Item.MOCKDUP000000001',
+      };
+      /** @type {object} A live item whose `_stats` must survive the replace. */
+      const shield = world.addChild(actor, 'Item', {
+         _id: 'MOCKSHIELD000001',
+         name: 'MOCK_shield',
+         type: 'weapon',
+         _stats: liveStats,
+      });
+      for (const [label, given] of [
+         [
+            'data with no _stats',
+            {
+               _id: shield.id,
+               name: 'MOCK_shield',
+               type: 'weapon',
+            },
+         ],
+         [
+            "data with the agent's own _stats",
+            {
+               _id: shield.id,
+               name: 'MOCK_shield',
+               type: 'weapon',
+               _stats: { createdTime: 99 },
+            },
+         ],
+      ]) {
+         actor.update.mockClear();
+         await replaceDocument({
+            uuid: actor.uuid,
+            data: {
+               name: 'MOCK_replaced',
+               type: 'npc',
+               items: [
+                  given,
+                  {
+                     name: 'MOCK_new',
+                     type: 'weapon',
+                  },
+               ],
+            },
+         });
+         /** @type {Record<string, unknown>} The replacement data sent to Foundry. */
+         const [sent] = actor.update.mock.calls[0];
+         /** @type {Record<string, unknown> | undefined} The kept item as sent. */
+         const kept = sent.items.find((item) => item._id === shield.id);
+         expect(kept?._stats, label).toEqual(liveStats);
+         /** @type {Record<string, unknown> | undefined} The new item as sent. */
+         const added = sent.items.find((item) => item._id !== shield.id);
+         expect(Object.hasOwn(added, '_stats'), `${label}: a new item gets no _stats`).toBe(false);
+      }
+   });
 });
 
 describe('_stats in batch data', () => {
@@ -452,6 +551,9 @@ describe('_stats that Wiretap builds itself', () => {
       expect(row.uuid).toBe(actor.uuid);
       expect(row.warnings ?? [], 'a restore writes _stats without the drop warning')
          .not.toContain(STATS_DROPPED_WARNING);
+      /** @type {Record<string, unknown>} The restored data sent to Foundry. */
+      const [restored] = actor.update.mock.calls[0];
+      expect(restored.items[0]._stats, 'the restore writes the backed-up embedded _stats').toEqual(stats);
       const created = await prepareCreate({
          documentName: 'Actor',
          data: [{

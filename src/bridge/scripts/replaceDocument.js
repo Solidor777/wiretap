@@ -13,7 +13,8 @@ import { ackReplaced, attachReadback } from '~/bridge/scripts/writeAck.js';
  * @param {Record<string, unknown>} args - The validated arguments.
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context.
  * @returns {Promise<Record<string, unknown>>} The row `{ uuid, changed }` (`dryRun: true` on a dry run, `more` when
- * the list of fields was cut), with `values` and `missing` when `paths` was given.
+ * the list of fields was cut, `dropped` when embedded documents were removed, `warnings` when `_stats` was dropped
+ * from the data), with `values` and `missing` when `paths` was given.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `VALIDATION_FAILED`,
  * `ACT_AS_DENIED`, `WRITE_NOT_APPLIED` or a `PATH_*` code.
  */
