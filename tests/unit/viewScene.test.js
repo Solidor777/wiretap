@@ -99,6 +99,7 @@ function collection(documents) {
  * @param {object} [options.textures] - Placement fields that replace the defaults.
  * @param {(canvas: object) => string} [options.encode] - The base64 text after the PNG prefix for a canvas.
  * @param {(src: string) => boolean} [options.loads] - Whether an image path decodes.
+ * @param {{ elevation: number, src: string }[]} [options.tiles] - The tiles, each with its elevation and image path.
  * @returns {FakeEnv} The environment.
  */
 function makeEnv({
@@ -110,6 +111,12 @@ function makeEnv({
    textures = {},
    encode = () => `${PNG_BASE64_START}AAAA`,
    loads = () => true,
+   tiles = [
+      {
+         elevation: 0,
+         src: 'tiles/mock.png',
+      },
+   ],
 } = {}) {
    /** @type {RecordedCall[]} Every context call. */
    const calls = [];
@@ -175,20 +182,18 @@ function makeEnv({
          level: level.id,
          _stats: { createdTime: row + 1 },
       }))),
-      tiles: collection([
-         {
-            id: 'TILE000000000001',
-            x: 500,
-            y: 500,
-            width: 200,
-            height: 200,
-            elevation: 0,
-            sort: 0,
-            levels: new Set(),
-            texture: { src: 'tiles/mock.png' },
-            _stats: { createdTime: 1 },
-         },
-      ]),
+      tiles: collection(tiles.map((tile, row) => ({
+         id: idOf('TILE', row),
+         x: 500,
+         y: 500,
+         width: 200,
+         height: 200,
+         elevation: tile.elevation,
+         sort: row,
+         levels: new Set(),
+         texture: { src: tile.src },
+         _stats: { createdTime: row + 1 },
+      }))),
       lights: collection([
          {
             id: 'LIGHT00000000001',
@@ -420,6 +425,44 @@ describe('viewScene', () => {
       const tooLarge = makeEnv({ encode: () => PNG_BASE64_START + 'A'.repeat(880000) });
       await expect(viewScene({}, {}, tooLarge.deps)).rejects.toMatchObject({ code: 'VIEW_TOO_LARGE' });
       expect(tooLarge.encodes.count).toBe(6);
+   });
+
+   it('draws every tile image by default, only those below the level top for ground, none for none', async () => {
+      /**
+       * Render a scene with one ground tile and one overhead tile and list the tile images drawn.
+       * @param {object} args - The view_scene arguments.
+       * @returns {Promise<string[]>} The image path of every tile `drawImage` call, sorted.
+       */
+      async function tileImagesDrawn(args) {
+         /** @type {FakeEnv} A scene whose level top is 20, with a tile at 0 and a tile at 20. */
+         const env = makeEnv({
+            tiles: [
+               {
+                  elevation: 0,
+                  src: 'tiles/ground.png',
+               },
+               {
+                  elevation: 20,
+                  src: 'tiles/overhead.png',
+               },
+            ],
+         });
+         await viewScene(args, {}, env.deps);
+         return env.calls
+            .filter((call) => call.name === 'drawImage' && String(call.args[0]?.src).startsWith('tiles/'))
+            .map((call) => call.args[0].src)
+            .sort();
+      }
+      expect(await tileImagesDrawn({})).toEqual([
+         'tiles/ground.png',
+         'tiles/overhead.png',
+      ]);
+      expect(await tileImagesDrawn({ tiles: 'all' })).toEqual([
+         'tiles/ground.png',
+         'tiles/overhead.png',
+      ]);
+      expect(await tileImagesDrawn({ tiles: 'ground' })).toEqual(['tiles/ground.png']);
+      expect(await tileImagesDrawn({ tiles: 'none' })).toEqual([]);
    });
 
    it('declares view_scene with requires dom and mutates false', async () => {
