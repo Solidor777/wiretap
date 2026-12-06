@@ -1,10 +1,11 @@
 /**
- * The example module's entry: registers `create_spell`, `spell_card` and the `spells` guide skill when Wiretap fires
- * `wiretap.registerTools`. Wiretap fires the hook once from its `ready` hook on every client, after its own tools are
- * registered, so a module that loads before or after Wiretap registers the same way. The skill reaches agents as
- * `wiretap-example-spells__spells` once the GM lists this module in `allowedPluginModules`.
+ * The example module's entry: registers `create_spell`, `spell_card`, `spell_area` and the `spells` guide skill
+ * when Wiretap fires `wiretap.registerTools`. Wiretap fires the hook once from its `ready` hook on every client,
+ * after its own tools are registered, so a module that loads before or after Wiretap registers the same way. The skill
+ * reaches agents as `wiretap-example-spells__spells` once the GM lists this module in `allowedPluginModules`.
  */
 
+import { spellAreaTool } from './areaTool.js';
 import { spellCardHandler, spellCardTool } from './spellCardTool.js';
 import { createSpellHandler, createSpellTool } from './spellTool.js';
 
@@ -45,6 +46,15 @@ async function registerSpellToolAndSkill(api) {
    });
    if (!cardOutcome.ok) {
       console.warn(`${MODULE_ID} | Wiretap refused spell_card: ${cardOutcome.reason}`);
+   }
+   /** @type {{ ok: boolean, name?: string, reason?: string }} The spell area registration outcome. */
+   const areaOutcome = api.registerTool({
+      ...spellAreaTool.definition,
+      moduleId: MODULE_ID,
+      handler: spellAreaTool.handler,
+   });
+   if (!areaOutcome.ok) {
+      console.warn(`${MODULE_ID} | Wiretap refused spell_area: ${areaOutcome.reason}`);
    }
    /** @type {{ ok: boolean, name?: string, reason?: string }} The skill registration outcome. */
    const skillOutcome = await api.registerSkill({
