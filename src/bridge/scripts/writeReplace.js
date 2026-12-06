@@ -11,7 +11,11 @@
  * 2. `toObject()` and the steps of `WorldCollection#fromCompendium` (`client/documents/abstract/world-collection.mjs`):
  * `_id`, `sort` and `active` are dropped and `ownership` is cleared recursively.
  * 3. The fields in `metadata.preserveOnImport` (`_id`, `sort`, `ownership`, `folder`, `active` for a Scene) are
- * dropped, so the live document keeps them; `_stats` is dropped too.
+ * dropped, so the live document keeps them; `_stats` is dropped too. `_stats` is Foundry's bookkeeping and an agent
+ * cannot write it: outside restore mode, `_stats` is dropped from the data given and from the replacement at every
+ * depth (the document and every embedded document), so a full read round-trips, and when the data given held any the
+ * result carries the warning `STATS_DROPPED_WARNING` in `warnings`. Restore mode keeps the embedded `_stats` of the
+ * backup.
  * 4. `document.update(data, { diff: false, recursive: false })`.
  *
  * What the update writes (MEASURED live on a throwaway actor, Foundry 14.364): `toObject()` of the imported document
@@ -45,7 +49,7 @@ import { cleanForLog } from '$shared/logText.js';
 import { exportDocument } from '~/bridge/scripts/canonical.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
-import { FLAG_SCOPE } from '$shared/writeKeys.js';
+import { FLAG_SCOPE, keyNames } from '$shared/writeKeys.js';
 import { isPlainObject, walkEmbedded } from '~/bridge/scripts/writeFields.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
@@ -78,6 +82,7 @@ import {
  * when none.
  * @property {Record<string, unknown>} [exported] - The canonical export, only when read-back was requested.
  * @property {true} [partial] - Set with `exported` when the export left part of the document out at a redaction bound.
+ * @property {string[]} [warnings] - What the replace left out of the data given; absent when nothing was left out.
  */
 
 /**
@@ -87,6 +92,7 @@ import {
  * @property {string[]} changed - The top-level fields the replacement writes, in data order.
  * @property {number} dropped - How many embedded documents (nested ones included) the replacement removes.
  * @property {boolean} dryRun - True when the replace is only previewed.
+ * @property {string[]} warnings - What the replace left out of the data given, for the result.
  */
 
 /**
@@ -109,6 +115,40 @@ const RESTORED_FIELDS = Object.freeze([
 
 // The ownership an embedded document is created with when its data names none, which grants no permission.
 const DEFAULT_OWNERSHIP = Object.freeze({ default: 0 });
+
+/**
+ * The field of Foundry's bookkeeping of a document, which an agent's replacement data may not write.
+ * @type {string}
+ */
+const STATS_KEY = '_stats';
+
+/**
+ * The warning a replace result carries when `_stats` was dropped from the data given.
+ * @type {string}
+ */
+export const STATS_DROPPED_WARNING = '_stats is read-only: it was dropped from the replacement and not written';
+
+/**
+ * Remove `_stats` from a document's data and from every embedded document in it, at any depth, in place. A key counts
+ * by its first segment read through `keyNames`, so a dotted key into `_stats` is removed too.
+ * @param {Function} documentClass - The document class of the root data.
+ * @param {Record<string, unknown>} root - The data tree, a copy the caller owns.
+ * @returns {boolean} True when any `_stats` was removed.
+ * @throws {ScriptError} `ARGS_INVALID` when the data nests embedded documents past the depth the walk follows.
+ */
+function dropStats(documentClass, root) {
+   /** @type {boolean} Whether a `_stats` key was removed. */
+   let removed = false;
+   walkEmbedded(documentClass, root, undefined, (model, data) => {
+      for (const key of Object.keys(data)) {
+         if (keyNames(key)[0] === STATS_KEY) {
+            delete data[key];
+            removed = true;
+         }
+      }
+   });
+   return removed;
+}
 
 /**
  * Remove the `wiretap` scope from every `flags` object of a data tree, in place, so a full read can be sent back.
@@ -372,6 +412,8 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
    stripWiretapFlags(given);
    /** @type {Function} The configured document class of the target. */
    const documentClass = CONFIG[documentName].documentClass;
+   /** @type {boolean} Whether `_stats` was dropped from the agent's data; a restore writes the backup's own. */
+   const statsDropped = !restore && dropStats(documentClass, given);
    guardReplace(
       target,
       restore ? withoutUnchangedOwnership(given, target.toObject(), documentClass) : given,
@@ -382,6 +424,10 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
    const actAsUser = resolveActAs(actAs);
    /** @type {Record<string, unknown>} The data an update writes. */
    const replacement = await replacementOf(documentClass, target, given);
+   if (!restore) {
+      // The import fills each embedded document's `_stats` with defaults; none of it is the agent's to write.
+      dropStats(documentClass, replacement);
+   }
    /** @type {Record<string, unknown>} The live data. */
    const live = target.toObject();
    /** @type {number} How many embedded documents the replacement removes. */
@@ -403,6 +449,7 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
       changed: Object.keys(replacement),
       dropped,
       dryRun,
+      warnings: statsDropped ? [STATS_DROPPED_WARNING] : [],
    };
 }
 
@@ -431,6 +478,7 @@ export async function runReplace(plan, readback = false, approval = undefined) {
       uuid: plan.target.uuid,
       changed: plan.changed,
       ...(plan.dropped > 0 ? { dropped: plan.dropped } : {}),
+      ...(plan.warnings.length > 0 ? { warnings: plan.warnings } : {}),
    };
    if (readback) {
       /** @type {ReturnType<typeof exportDocument>} The canonical export, or its refusal. */
@@ -472,6 +520,7 @@ export async function replaceDocument({ uuid, data, dryRun = false, readback = f
          changed: plan.changed,
          dryRun: true,
          ...(plan.dropped > 0 ? { dropped: plan.dropped } : {}),
+         ...(plan.warnings.length > 0 ? { warnings: plan.warnings } : {}),
       };
    }
    return runReplace(plan, readback, approval);
