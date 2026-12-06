@@ -81,6 +81,7 @@ describe('TerminalConnection against the real sidecar', () => {
       /** @type {ReturnType<typeof createWiretapServer>} The sidecar under test. */
       const server = createWiretapServer(port, 0, 'mcp-only', {
          agentScripts: { root: scratchRoot('terminalConnectionDrop') },
+         writeLog: { root: scratchRoot('terminalConnectionDrop-write-log') },
       });
       cleanups.push(() => server.dispose());
       await server.ready;

@@ -14,6 +14,7 @@ import { E2E_MCP_PORT, GATE_OBSERVER_PORT, SIDECAR_PORT } from './ports.js';
 /** @type {ReturnType<typeof createWiretapServer>} The started sidecar: Socket.IO server, bridge and MCP server. */
 const server = createWiretapServer(SIDECAR_PORT, E2E_MCP_PORT, 'mcp-only', {
    agentScripts: { root: scratchRoot('agent-scripts-gate-sidecar') },
+   writeLog: { root: scratchRoot('write-log-gate-sidecar') },
 });
 await server.ready;
 

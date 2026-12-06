@@ -136,6 +136,7 @@ describe('createWiretapServer loopback binding', () => {
    it('binds the Socket.IO server to 127.0.0.1 only', async () => {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       expect(server.io.httpServer.address()).toMatchObject({ address: '127.0.0.1', family: 'IPv4' });
@@ -144,6 +145,7 @@ describe('createWiretapServer loopback binding', () => {
    it('accepts a loopback connection and a socket.io client connects', async () => {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */
@@ -156,6 +158,7 @@ describe('createWiretapServer loopback binding', () => {
    it('dispose closes the underlying HTTP server', async () => {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {import('node:http').Server} The HTTP server Socket.IO is attached to. */
@@ -177,6 +180,7 @@ describe('createWiretapServer loopback binding', () => {
       }
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */
@@ -212,6 +216,7 @@ describe('createWiretapServer modes', () => {
       server = createWiretapServer(0, await reservePort(), 'full', {
          skills: scratchSkills(),
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       client = await connect(server.io.httpServer.address().port);
@@ -225,6 +230,7 @@ describe('createWiretapServer modes', () => {
       server = createWiretapServer(0, await reservePort(), undefined, {
          skills: scratchSkills(),
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {object[]} Terminal state payloads received. */
@@ -242,6 +248,7 @@ describe('createWiretapServer modes', () => {
       server = createWiretapServer(0, mcpPort, 'full', {
          skills,
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       /** @type {string} The directory Claude Code reads the skills from. */
       const skillsDir = path.join(skills.root, '.wiretap', `skills-${mcpPort}`, '.claude', 'skills');
@@ -259,6 +266,7 @@ describe('createWiretapServer modes', () => {
          server = createWiretapServer(0, await reservePort(), 'full', {
             skills,
             agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+            writeLog: { root: scratchRoot('write-log-sidecar') },
          });
          await server.ready;
          expect(logSpy).toHaveBeenCalledWith(
@@ -275,6 +283,7 @@ describe('createWiretapServer modes', () => {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          skills,
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       expect(fs.existsSync(path.join(skills.root, '.wiretap'))).toBe(false);
@@ -285,6 +294,7 @@ describe('createWiretapServer modes', () => {
       const mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {string[]} Terminal events that reached the client. */
@@ -310,6 +320,7 @@ describe('createWiretapServer modes', () => {
       const mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       client = await connect(server.io.httpServer.address().port);
@@ -331,6 +342,7 @@ describe('createWiretapServer modes', () => {
       const mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */

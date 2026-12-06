@@ -51,6 +51,7 @@ describe('backup pieces over Socket.IO', () => {
    async function connect() {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {import('socket.io-client').Socket} The fake client. */

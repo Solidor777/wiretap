@@ -55,4 +55,15 @@ describe('the e2e sidecars use a scratch agent script store', () => {
          expect(launcher, starter).toContain("import { scratchRoot } from '../unit/backupTestHelpers.js';");
       }
    });
+
+   it('each e2e launcher passes writeLog with a scratch root', () => {
+      for (const [starter, command] of launchCommands()) {
+         /** @type {string} The launcher file the command runs. */
+         const launcher = fs.readFileSync(path.join(repoRoot, command.replace('npx tsx ', '')), 'utf8');
+         /** @type {RegExpMatchArray[]} The sidecar compositions the launcher starts. */
+         const compositions = [...launcher.matchAll(/createWiretapServer\(([^;]*?)\);/gs)];
+         expect(compositions, starter).toHaveLength(1);
+         expect(compositions[0][1], starter).toMatch(/writeLog: \{ root: scratchRoot\('[\w-]+'\) \}/);
+      }
+   });
 });
