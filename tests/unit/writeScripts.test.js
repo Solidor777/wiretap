@@ -139,6 +139,10 @@ describe('shipped scripts', () => {
          'execute_macro',
          'create_pack',
          'delete_pack',
+         'browse_files',
+         'find_files',
+         'view_scene',
+         'reset_fog',
       ]);
    });
 });
