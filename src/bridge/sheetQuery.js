@@ -1,16 +1,17 @@
 /**
  * The `wiretap.openSheet` and `wiretap.closeSheet` user queries: a GM's client asks another connected user's client
- * to open or close a document's sheet. They are registered in `CONFIG.queries` on every client, players included,
- * because the receiving client, not the sender, judges the request. Foundry lets players query users by default
- * (`QUERY_USER`), so each handler first refuses a sender who is not a GM; the open handler also requires OBSERVER for
- * this client's user, stricter than Foundry's own LIMITED sheet threshold. The handlers never throw: Foundry would
- * pass a thrown error to the sender as text only, losing the code, so each answers `{ ok: false, code, message }`.
+ * to open or close a document's sheet. They are registered through `registerQuery` of `queryGuard.js` on every
+ * client, players included, because the receiving client, not the sender, judges the request: the guard refuses a
+ * sender who is not a GM before a handler runs, and the open handler also requires OBSERVER for this client's user,
+ * stricter than Foundry's own LIMITED sheet threshold. The handlers never throw: Foundry would pass a thrown error to
+ * the sender as text only, losing the code, so each answers `{ ok: false, code, message }`.
  */
 
 import { resolveDocument } from '~/bridge/scripts/canonical.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { closeSheet, renderSheet } from '~/bridge/scripts/sheets.js';
 import { describeCause } from '$shared/logText.js';
+import { registerQuery } from '~/bridge/queryGuard.js';
 
 /**
  * The query that opens a document's sheet on the receiving client.
@@ -45,9 +46,7 @@ const CAUSE_MAX_BYTES = 200;
  */
 
 /**
- * @typedef {object} QueryContext
- * @property {{ isGM?: boolean }} [user] - The sending user, set by the server from the authenticated socket.
- * @property {number} [timeout] - The timeout the sender set, in milliseconds.
+ * @typedef {import('~/bridge/queryGuard.js').QueryContext} QueryContext
  */
 
 /**
@@ -85,17 +84,14 @@ async function resolveQueried(data) {
 }
 
 /**
- * Handle `wiretap.openSheet`: render the named document's sheet on this client for a GM sender, when this client's
- * user has OBSERVER on the document.
+ * Handle `wiretap.openSheet`: render the named document's sheet on this client when this client's user has OBSERVER
+ * on the document. The query guard has already refused a sender who is not a GM.
  * @param {unknown} data - The query data, `{ uuid }`.
  * @param {QueryContext} context - The query context Foundry passes.
  * @returns {Promise<SheetOutcome>} The sheet id, or the refusal; never rejects.
  */
 export async function handleOpenSheetQuery(data, context) {
    try {
-      if (context.user?.isGM !== true) {
-         return refuse('SHEET_DENIED', 'Only a GM may open a sheet on another user\'s client.');
-      }
       /** @type {{ document: object } | { refusal: QueryRefusal }} The document, or why it is not available. */
       const resolved = await resolveQueried(data);
       if ('refusal' in resolved) {
@@ -111,16 +107,14 @@ export async function handleOpenSheetQuery(data, context) {
 }
 
 /**
- * Handle `wiretap.closeSheet`: close the named document's sheet on this client for a GM sender, when it is open.
+ * Handle `wiretap.closeSheet`: close the named document's sheet on this client when it is open. The query guard has
+ * already refused a sender who is not a GM.
  * @param {unknown} data - The query data, `{ uuid }`.
  * @param {QueryContext} context - The query context Foundry passes.
  * @returns {Promise<CloseOutcome>} Whether a sheet was closed, or the refusal; never rejects.
  */
 export async function handleCloseSheetQuery(data, context) {
    try {
-      if (context.user?.isGM !== true) {
-         return refuse('SHEET_DENIED', 'Only a GM may close a sheet on another user\'s client.');
-      }
       /** @type {{ document: object } | { refusal: QueryRefusal }} The document, or why it is not available. */
       const resolved = await resolveQueried(data);
       if ('refusal' in resolved) {
@@ -133,11 +127,11 @@ export async function handleCloseSheetQuery(data, context) {
 }
 
 /**
- * Register both sheet queries in `CONFIG.queries`. Runs at `init` on every client, so a player's client can receive
- * them.
+ * Register both sheet queries behind the GM check of `registerQuery`. Runs at `init` on every client, so a player's
+ * client can receive them.
  * @returns {void}
  */
 export function registerSheetQueries() {
-   CONFIG.queries[OPEN_SHEET_QUERY] = handleOpenSheetQuery;
-   CONFIG.queries[CLOSE_SHEET_QUERY] = handleCloseSheetQuery;
+   registerQuery(OPEN_SHEET_QUERY, handleOpenSheetQuery);
+   registerQuery(CLOSE_SHEET_QUERY, handleCloseSheetQuery);
 }
