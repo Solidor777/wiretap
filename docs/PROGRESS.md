@@ -185,6 +185,10 @@ that run outside the browser, and sections 2.7, 2.9 and the M7 and M20 sections 
 specifications moved to `specs/2026-10-completed-milestone-specs.md`, both are logged in `TODO.md`, the order is now
 M19 then M12, D6 says the sidecar stays loopback only, and the four DOM rows left section 2.9.
 
+**Revision 12 (2026-12-05):** the owner dropped M19, persistent handles (D32 rewritten as DROPPED; D23 now says
+handles are in memory only). The specification moved to `specs/2026-10-completed-milestone-specs.md`, it is logged in
+`TODO.md`, and M12 is the last milestone in the order.
+
 ## As-built notes (moved from PLAN.md)
 
 Per-milestone implementation notes: argument shapes, measured results, review fixes. The current state of the code is in the `wiretap-*` skills; this section is the record.
