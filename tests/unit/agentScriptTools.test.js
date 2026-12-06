@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import fs from 'node:fs';
+import { z } from 'zod';
 import {
    DISABLE_SCRIPT_DESCRIPTION,
    SAVE_SCRIPT_DESCRIPTION,
@@ -233,23 +234,55 @@ describe('save_script and disable_script', () => {
    });
 
    it('names what to change in a refused save, writes nothing and never quotes the code', async () => {
-      for (const [args, code] of [
-         [
-            saveArgs({ code: '// MARKER_CODE_TEXT ' + '€'.repeat(2667) }),
-            'AGENT_SCRIPT_TOO_LARGE',
-         ],
-         [
-            saveArgs({ name: 'Bad' }),
-            'AGENT_SCRIPT_INVALID',
-         ],
-      ]) {
-         const result = await save(args);
-         expect(result.isError).toBe(true);
-         expect(text(result).startsWith(code + ': ')).toBe(true);
-         expect(Buffer.byteLength(text(result))).toBeLessThanOrEqual(256);
-         expect(text(result)).not.toContain('MARKER_CODE_TEXT');
-      }
+      const result = await save(saveArgs({
+         name: 'Bad',
+         code: '// MARKER_CODE_TEXT',
+      }));
+      expect(result.isError).toBe(true);
+      expect(text(result).startsWith('AGENT_SCRIPT_INVALID: ')).toBe(true);
+      expect(Buffer.byteLength(text(result))).toBeLessThanOrEqual(256);
+      expect(text(result)).not.toContain('MARKER_CODE_TEXT');
       expect(fs.existsSync(store.file)).toBe(false);
+   });
+
+   it('accepts a description over 240 characters and a budget over 16000 in the save_script arguments', () => {
+      /** @type {z.ZodObject} The argument schema the MCP SDK validates a save_script call against. */
+      const schema = z.object(byName(tools.fixed(), 'save_script').inputSchema);
+      expect(schema.safeParse(saveArgs({
+         description: 'd'.repeat(241),
+         budgetBytes: 20_000,
+      })).success).toBe(true);
+   });
+
+   it.each([
+      [
+         'a description over 240 characters',
+         { description: 'd'.repeat(241) },
+         'description is 241 characters, over the 240-character guideline',
+      ],
+      [
+         'a result budget over 16000 bytes, clamped to 16000',
+         { budgetBytes: 20_000 },
+         'result.budgetBytes is 20000, over the 16000-byte result cap; the cap applies',
+      ],
+      [
+         'code over 8000 bytes',
+         { code: '// MARKER_CODE_TEXT ' + '€'.repeat(2667) },
+         'code is 8021 bytes, over the 8000-byte guideline',
+      ],
+   ])('saves %s, returns the warning in the ack and logs it', async (_label, overrides, warning) => {
+      const result = await save(saveArgs(overrides));
+      expect(result.isError).toBeUndefined();
+      expect(JSON.parse(text(result))).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 1,
+         warnings: [warning],
+      });
+      expect(text(result)).not.toContain('MARKER_CODE_TEXT');
+      expect(store.find('agent__double').entry.version).toBe(1);
+      expect(store.find('agent__double').tool.budgetBytes).toBeLessThanOrEqual(16_000);
+      expect(lines).toContain(`Wiretap sidecar | agent script agent__double version 1 warning: ${warning}`);
    });
 
    it('cuts a refusal whose code and store message pass 256 bytes to 256 bytes in all', async () => {

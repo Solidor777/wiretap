@@ -6,6 +6,7 @@ import { getBudget } from '../../shared/budgets.js';
 import {
    SCHEMA_EXPANDED_NODES_MAX,
    SCHEMA_GUIDELINES,
+   SCHEMA_PROCESS_NODES_MAX,
    UNCAPPED_LIST_TOOLS,
    compileSchema,
    guidelineWarning,
@@ -1309,7 +1310,7 @@ describe('the guidelines warn for every source', () => {
       }
    });
 
-   it('refuses a reused object 32 levels deep by its expanded size, on both sides and for every source', () => {
+   it('refuses a reused object 32 levels deep past the process ceiling, on both sides and for every source', () => {
       /** @type {object} One object reused as both properties of the level above, 32 object levels in all. */
       let node = { type: 'boolean' };
       for (let level = 0; level < 32; level += 1) {
@@ -1321,21 +1322,19 @@ describe('the guidelines warn for every source', () => {
             },
          };
       }
-      /** @type {string} The expanded-size refusal. */
-      const reason = `schema expands to more than ${SCHEMA_EXPANDED_NODES_MAX} nodes, more than one registry message ` +
-         'can carry';
-      // Fully expanded, this schema has 2^33 - 1 nodes, so a walk that did not stop after 60,001 would never end and
+      expect(SCHEMA_PROCESS_NODES_MAX).toBe(1_000_000);
+      /** @type {{ ok: false, reason: string }} The refusal of a schema the walk stops on. */
+      const refusal = {
+         ok: false,
+         reason: 'the schema could not be processed: it expands to more than 1000000 nodes, more than this process '
+            + 'can walk',
+      };
+      // Fully expanded, this schema has 2^33 - 1 nodes, so a walk that did not stop after 1,000,001 would never end and
       // the per-test limit fails it. No wall-clock bound: the suite runs in parallel and its speed varies with load.
-      expect(compileSchema(node, { source: 'plugin' })).toEqual({
-         ok: false,
-         reason,
-      });
-      expect(jsonSchemaToZodShape(node, false, 'plugin')).toEqual({
-         ok: false,
-         reason,
-      });
-      expect(compileSchema(node).ok).toBe(false);
-      expect(jsonSchemaToZodShape(node).ok).toBe(false);
+      for (const source of ['plugin', 'shipped']) {
+         expect(compileSchema(node, { source }), source).toEqual(refusal);
+         expect(jsonSchemaToZodShape(node, false, source), source).toEqual(refusal);
+      }
    }, HEAVY_TEST_LIMIT_MS);
 
    it('compiles a schema that reuses one small sub-schema in two properties', () => {
