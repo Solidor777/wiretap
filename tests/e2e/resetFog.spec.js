@@ -69,14 +69,15 @@ async function callText(name, args) {
 }
 
 /**
- * Count the FogExploration documents of a scene in the page.
+ * Count the FogExploration documents of a scene in the page. The match reads the stored scene id from `_source`,
+ * because the `scene` field resolves to the Scene document on the client.
  * @param {import('@playwright/test').Page} page - The Foundry page.
  * @param {string} id - The scene id.
  * @returns {Promise<number>} How many fog records the scene has.
  */
 async function fogCount(page, id) {
    return page.evaluate(
-      (scene) => game.collections.get('FogExploration').filter((fog) => fog.scene === scene).length,
+      (scene) => game.collections.get('FogExploration').filter((fog) => fog._source.scene === scene).length,
       id,
    );
 }
