@@ -125,9 +125,11 @@ function documentRow(entry, level) {
 /**
  * Build the acknowledgement row of one updated document at a level: as many paths as fit one row, the rest counted
  * in `more`; at the coarsest level only `changedCount`.
- * @param {{ uuid: string, changed: string[], dryRun?: boolean, dropped?: number }} entry - The updated document.
+ * @param {{ uuid: string, changed: string[], dryRun?: boolean, dropped?: number, warnings?: string[] }} entry - The
+ * updated document.
  * @param {number} level - The detail level; 0 is the most detailed.
- * @returns {Record<string, unknown>} The uuid and the paths at the level, with `dryRun` and `dropped` when set.
+ * @returns {Record<string, unknown>} The uuid and the paths at the level, with `dryRun`, `dropped` and `warnings`
+ * when set.
  */
 function updateRow(entry, level) {
    /** @type {number} The most bytes one row may take. */
@@ -160,6 +162,9 @@ function updateRow(entry, level) {
    if (typeof entry.dropped === 'number') {
       row.dropped = entry.dropped;
    }
+   if (entry.warnings !== undefined) {
+      row.warnings = entry.warnings;
+   }
    return row;
 }
 
@@ -187,8 +192,9 @@ export function ackUpdates(updates) {
 
 /**
  * Build the acknowledgement of a replaced document: one `{ uuid, changed }` row, with the changed top-level fields
- * listed as far as the row bound allows and the rest counted in `more`.
- * @param {{ uuid: string, changed: string[], dryRun?: boolean }} replaced - The replaced document.
+ * listed as far as the row bound allows and the rest counted in `more`, and the replace's `warnings` when it has any.
+ * @param {{ uuid: string, changed: string[], dryRun?: boolean, dropped?: number, warnings?: string[] }} replaced - The
+ * replaced document.
  * @returns {Record<string, unknown>[]} A list holding the one row, within the ack budgets.
  */
 export function ackReplaced(replaced) {

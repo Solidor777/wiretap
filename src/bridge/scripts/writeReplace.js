@@ -14,8 +14,10 @@
  * dropped, so the live document keeps them; `_stats` is dropped too. `_stats` is Foundry's bookkeeping and an agent
  * cannot write it: outside restore mode, `_stats` is dropped from the data given and from the replacement at every
  * depth (the document and every embedded document), so a full read round-trips, and when the data given held any the
- * result carries the warning `STATS_DROPPED_WARNING` in `warnings`. Restore mode keeps the embedded `_stats` of the
- * backup.
+ * result carries the warning `STATS_DROPPED_WARNING` in `warnings`. Each embedded document that stays (matched by
+ * `_id`) is then written with the live document's `_stats`, so the replace keeps its `compendiumSource`,
+ * `duplicateSource` and `createdTime` (the scene view numbers documents by `createdTime`); a new embedded document
+ * gets none and Foundry stamps it. Restore mode keeps the embedded `_stats` of the backup.
  * 4. `document.update(data, { diff: false, recursive: false })`.
  *
  * What the update writes (MEASURED live on a throwaway actor, Foundry 14.364): `toObject()` of the imported document
@@ -197,6 +199,23 @@ function carryWiretapFlags(replacement, live, documentClass) {
             ...replacementData.flags,
             [FLAG_SCOPE]: structuredClone(record),
          };
+      }
+   });
+}
+
+/**
+ * Copy the live `_stats` of each surviving embedded document into the replacement, in place, so the write keeps
+ * Foundry's bookkeeping of the documents that stay. An embedded document survives when the replacement holds an
+ * element with the same `_id`; the root document is skipped, since its `_stats` is left out of the write.
+ * @param {Record<string, unknown>} replacement - The data that will be written, without any `_stats`.
+ * @param {Record<string, unknown>} live - `toObject()` of the live document.
+ * @param {{ schema: object }} documentClass - The class of both.
+ * @returns {void}
+ */
+function carryLiveStats(replacement, live, documentClass) {
+   walkEmbedded(documentClass, live, replacement, (model, liveData, replacementData) => {
+      if (liveData !== live && replacementData !== undefined && liveData[STATS_KEY] !== undefined) {
+         replacementData[STATS_KEY] = structuredClone(liveData[STATS_KEY]);
       }
    });
 }
@@ -436,6 +455,8 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
    carryWiretapFlags(replacement, live, documentClass);
    if (restore) {
       restoreKeptFields(replacement, given, documentClass);
+   } else {
+      carryLiveStats(replacement, live, documentClass);
    }
    checkActAs(actAsUser, 'update', [
       {
