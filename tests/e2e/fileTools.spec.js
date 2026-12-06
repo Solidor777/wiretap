@@ -111,9 +111,11 @@ test.describe('wiretap file tools', () => {
       /** @type {{ files: string[] }} The walk's result. */
       const { files } = await callJson('find_files', {
          path: FILE_FIXTURE_FOLDER,
-         name: 'Wiretap E2E Map',
+         name: 'goblin art',
       });
       expect(files).toHaveLength(1);
+      // The name has spaces, so the path loads only when its encoding is right.
+      expect(decodeURIComponent(files[0])).toBe(`${FILE_FIXTURE_FOLDER}/tokens/Wiretap E2E Goblin Art.png`);
       /** @type {{ status: number, type: string }} The page's fetch of the returned path. */
       const loaded = await page.evaluate(async (source) => {
          /** @type {Response} The response to the returned path, resolved as a document image path is. */
