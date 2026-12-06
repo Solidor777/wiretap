@@ -2527,7 +2527,8 @@ describe('router dom option', () => {
       }).socketId).toBe('h1');
    });
 
-   it('routes a plain invoke with dom set to a DOM-capable agent endpoint first, else to a DOM-capable human one', async () => {
+   it('routes a plain invoke with dom set to a DOM-capable agent endpoint first, '
+      + 'else to a DOM-capable human one', async () => {
       const { router, registry, sent } = setup();
       await expect(router.invoke('runAgentScript', {}, { dom: true })).resolves.toBe('done');
       registry.remove('h1');
