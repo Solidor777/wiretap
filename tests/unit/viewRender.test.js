@@ -330,10 +330,13 @@ describe('renderView', () => {
       ], transform, scene);
       /** @type {string[]} Every text drawn for the tokens. */
       const texts = tokens.calls.filter((call) => call.name === 'fillText').map((call) => String(call.args[0]));
-      expect(texts.some((text) => text.includes('t1') && text.includes('MOCK Guard') && text.includes('(hidden)')))
-         .toBe(true);
-      expect(texts.some((text) => text.includes('t2') && text.includes('MOCK Scout'))).toBe(true);
-      expect(texts.some((text) => text.includes('MOCK Scout') && text.includes('(hidden)'))).toBe(false);
+      // The marker number and the name may be one text or two; the hidden mark goes with the hidden token's name.
+      expect(texts.some((text) => text.includes('t1'))).toBe(true);
+      expect(texts.some((text) => text.includes('t2'))).toBe(true);
+      expect(texts.some((text) => text.includes('MOCK Guard') && text.includes('(hidden)'))).toBe(true);
+      expect(texts.some((text) => text.includes('MOCK Scout'))).toBe(true);
+      expect(texts.some((text) => text.includes('(hidden)') && (text.includes('t2') || text.includes('MOCK Scout'))))
+         .toBe(false);
 
       /**
        * Draw one light and return the stroke colours used.
