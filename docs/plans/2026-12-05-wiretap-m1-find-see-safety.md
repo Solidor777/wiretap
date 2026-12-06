@@ -692,7 +692,7 @@ settings: newest first, filter by tool and by document, each uuid a link that op
 task writes its failing tests. Load skills `wiretap:wiretap-client`, `web-ui:svelte-5`, `foundry-vtt:foundry-svelte`.
 
 **Files:**
-- Create: `tests/unit/writeLogRequest.test.js`, `tests/unit/WriteLog.test.js`, `tests/unit/WriteLogApp.test.js`,
+- Create: `tests/unit/writeLogRequest.test.js`, `tests/unit/WriteLogView.test.js`, `tests/unit/WriteLogApp.test.js`,
   `tests/unit/writeLogMenu.test.js`, `tests/e2e/writeLog.spec.js`
 - Modify: `tests/unit/OnceInit.test.js` (one new test)
 
@@ -722,7 +722,7 @@ it('rejects with NOT_CONNECTED when no socket is connected', async () => {
    await expect(readWriteLog({})).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
 });
 it('rejects with the code of a refusal ack', async () => { /* ack { ok: false, code: 'NOT_GM' } */ });
-// WriteLog.test.js
+// WriteLogView.test.js
 it('lists the entries in the order read returns them, with time, tool, code and paths', async () => {});
 it('renders each uuid as a link that calls openUuid', async () => {});
 it('reads again with { tool, uuid } when a filter is applied', async () => {});
@@ -749,7 +749,7 @@ test('the write log window lists a write and its uuid opens the document', async
 
 - [ ] **Step 3: Run and see them fail**
 
-Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLog.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
+Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLogView.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
 Expected: the four new files FAIL with "Failed to resolve import"; in `OnceInit.test.js` only the new test fails.
 Run: `npx playwright test tests/e2e/writeLog.spec.js --list` — Expected: one test listed.
 
@@ -1393,7 +1393,7 @@ Load skills `wiretap:wiretap-client`, `web-ui:svelte-5`, `foundry-vtt:foundry-sv
 - Modify: `src/bridge/foundryBridge.js` (call `setWriteLogSocket(socket)` inside the existing `connection.onSocket`
   callback beside `setApprovalSocket(socket)`), `src/hooks/OnceInit.js` (call `registerWriteLogMenu()` beside
   `registerSkillReviewMenu()`), `lang/en.json` (the `WIRETAP.WriteLog` keys)
-- Turns green: `tests/unit/writeLogRequest.test.js`, `WriteLog.test.js`, `WriteLogApp.test.js`,
+- Turns green: `tests/unit/writeLogRequest.test.js`, `WriteLogView.test.js`, `WriteLogApp.test.js`,
   `writeLogMenu.test.js`, the menu test of `OnceInit.test.js`
 - Waits on: I5 (`BRIDGE_WRITE_LOG` in `shared/protocol.js`)
 
@@ -1412,7 +1412,7 @@ Load skills `wiretap:wiretap-client`, `web-ui:svelte-5`, `foundry-vtt:foundry-sv
   never as HTML.
 - [ ] **Step 2: Verify**
 
-Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLog.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
+Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLogView.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
 Expected: PASS except `OnceInit.test.js`'s `'does not add the sidebar tab at init'`, which I8 turns green.
 Run: `npx eslint src/bridge/writeLogRequest.js src/apps/WriteLogApp.js src/components/WriteLog.svelte src/settings/writeLogMenu.js src/bridge/foundryBridge.js src/hooks/OnceInit.js` and `npm run stylelint` — Expected: clean.
 
@@ -1684,7 +1684,7 @@ phase-1 task.
 | T3 route tests | `tests/unit/endpoints.test.js`, `tests/integration/scriptRegistry.test.js` | none | none | R3 routing and write log | phase end | yes |
 | T4 fog tests | `tests/unit/resetFog.test.js`, `tests/e2e/resetFog.spec.js` | none | none | R4 fog | phase end | yes |
 | T5 write log sidecar tests | `tests/unit/{writeLog,noPermanentDelete,e2eSidecarStore}.test.js`, `tests/integration/writeLog.test.js`, every `createWiretapServer` start site (`tests/integration/*.test.js` named in T5, `tests/integration/mcpHarness.js`, `tests/unit/contextBudgetHarness.js`, `tests/unit/mcp.test.js`, `tests/e2e/{agentSidecar,fullSidecar,gateSidecar}.mjs`) | none | none | R3 | phase end | yes |
-| T6 write log window tests | `tests/unit/{writeLogRequest,WriteLog,WriteLogApp,writeLogMenu,OnceInit}.test.js`, `tests/e2e/writeLog.spec.js` | none | none | R3 | phase end | no |
+| T6 write log window tests | `tests/unit/{writeLogRequest,WriteLogView,WriteLogApp,writeLogMenu,OnceInit}.test.js`, `tests/e2e/writeLog.spec.js` | none | none | R3 | phase end | no |
 | T7 query guard tests | `tests/unit/{queryGuard,sheetQuery,pluginApi}.test.js` | none | none | R5 GM boundary | phase end | yes |
 | T8 GM-only tab tests | `tests/unit/{OnceSetup,OnceInit}.test.js`, `tests/e2e/gmOnlyTab.spec.js` | none | T6 | R5 | phase end | yes |
 | T9 _stats tests | `tests/unit/statsGuard.test.js` and the agent-data `_stats` tests its search finds | none | none | R6 stats | phase end | yes |
@@ -1726,6 +1726,9 @@ phase-1 task.
 ---
 
 ## Spec deltas
+
+- The write log window's component test is `tests/unit/WriteLogView.test.js`: Windows file names ignore case, so
+  `WriteLog.test.js` and the sidecar's `writeLog.test.js` would be one file.
 
 Where the spec and the code disagree, the plan follows the code; where the spec leaves a choice, the plan's choice is
 listed here.
