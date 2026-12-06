@@ -8,8 +8,9 @@ import { defaultConfigRoot, ensureWiretapDir } from './mcpConfigFile.ts';
  * The write log: one JSON line per mutating tool call in `<root>/.wiretap/write-log.jsonl`, naming the tool, the
  * endpoint kind, the MCP session key, the document uuids and changed paths the tool's ack names, and the result code.
  * It never holds document values: only strings under a `uuid` key, the first item of each `rows` entry and the
- * strings of a `changed` array are read from an ack. A full file is moved to the recycle bin with `trash` and a new one starts;
- * this module is one of the three importers of `trash` (with `server/backups.ts` and `server/skillFolder.ts`).
+ * strings of a `changed` array are read from an ack. A full file is moved to the recycle bin with `trash` and a new
+ * one starts; this module is one of the three importers of `trash` (with `server/backups.ts` and
+ * `server/skillFolder.ts`).
  */
 
 // The log file's name inside `<root>/.wiretap/`.
