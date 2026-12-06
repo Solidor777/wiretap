@@ -97,15 +97,20 @@ export function requireBackground(target) {
 }
 
 /**
- * Load an image through the DOM document's own image class. Foundry serves a stored path from the page's own origin.
+ * Load an image through the DOM document's own image class. A stored path may be a full URL on another origin.
  * @param {Document} document - The DOM document that owns the image.
  * @param {string} src - The image path as the document stores it.
+ * @param {string} [crossOrigin] - The image's `crossOrigin` mode; none when omitted. With `anonymous`, an image from
+ * another origin that sends no CORS headers fails to load instead of loading and tainting the canvas it is drawn on.
  * @returns {Promise<HTMLImageElement>} The decoded image.
  * @throws {ScriptError} BACKGROUND_UNREADABLE when the image fails to load or decode.
  */
-export async function loadImage(document, src) {
+export async function loadImage(document, src, crossOrigin) {
    /** @type {HTMLImageElement} The image element. */
    const image = new document.defaultView.Image();
+   if (crossOrigin !== undefined) {
+      image.crossOrigin = crossOrigin;
+   }
    image.src = src;
    try {
       await image.decode();
