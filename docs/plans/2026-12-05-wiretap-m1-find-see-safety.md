@@ -1526,7 +1526,10 @@ that tool only, so a deep schema cannot stop the sidecar. Load skills `wiretap:w
   `the schema could not be processed: it expands to more than 1000000 nodes, more than this process can walk`
   (owner: protect the sidecar); 60,000 stays a warning. `save_script` and the agent script store warn, never refuse,
   for a description over 240 characters, `budgetBytes` over 16,000 (clamped to 16,000), code over 8,000 bytes and a
-  store file over 1,000,000 bytes; the warnings are returned in the `save_script` result and logged.
+  store file over 1,000,000 bytes; the warnings are returned in the `save_script` result and logged (the 256-byte
+  save-result bound counts the ack fields only; `warnings` is added beyond it). On both sides the ceiling walk runs
+  before any step that serializes the schema (the listed-size measure), so a schema whose shared parts expand past the
+  ceiling is refused before a huge string is built.
 
 - [ ] **Step 1: Turn each best-practice refusal into its warning for every source, change the five severities, and add
   the walk refusal.**
