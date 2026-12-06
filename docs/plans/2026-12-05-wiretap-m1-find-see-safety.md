@@ -1483,13 +1483,16 @@ and backup restores, which build their data inside Wiretap, are not affected. Lo
 - Modify: `src/bridge/scripts/writeGuard.js` (`guardWrite` near line 431 and the `WriteIntent` typedef),
   `src/bridge/scripts/writes.js` (`prepareCreate` near 443 gains `agentData = false`; `createDocuments` near 662
   passes it; `prepareUpdates` near 1016 passes `agentData: true`), `src/bridge/scripts/writeBatch.js` (its `prepareCreate`
-  and `prepareUpdates` calls near 276 and 287 pass `agentData: true`)
+  and `prepareUpdates` calls near 276 and 287 pass `agentData: true`), `src/bridge/scripts/writeReplace.js` (agent
+  replacement data drops `_stats` at every depth, embedded documents included, near line 222; a restore keeps its
+  current handling)
 - Turns green: `tests/unit/statsGuard.test.js` and the tests T9 changed
 
 **Interfaces:**
 - Produces: as in T9's Interfaces block. The `_stats` check runs first in `guardWrite`, before the operator rule, and
   reads key segments canonically through `keyNames` of `shared/writeKeys.js` (so a prefixed spelling of `_stats` is
-  caught too). The replace path keeps dropping `replacement._stats` (near line 222); a restore keeps its current
+  caught too). The replace path drops `_stats` from agent replacement data at every depth (top level and every embedded
+  document), so a full `get_document` export round-trips and nothing reaches `_stats`; a restore keeps its current
   handling.
 
 - [ ] **Step 1: Add the check and pass the flag from each caller.**
@@ -1699,9 +1702,9 @@ phase-1 task.
 | I4 reset_fog | `src/bridge/scripts/{fog,fogDefinitions,resetFog}.js` | none | phase 1 | R4 | on landing | yes |
 | I5 write log sidecar | `server/{writeLog,mcp,foundryBridge,server}.ts`, `shared/protocol.js` | none | I3 | R3 | on landing | yes |
 | I6 write log window | `src/bridge/{writeLogRequest,foundryBridge}.js`, `src/apps/WriteLogApp.js`, `src/components/WriteLog.svelte`, `src/settings/writeLogMenu.js`, `src/hooks/OnceInit.js`, `lang/en.json` | none | I5 | R3 | on landing | no |
-| I7 query guard | `src/bridge/{queryGuard,sheetQuery,pluginApi}.js` | none | phase 1 | R5 | on landing | yes |
+| I7 query guard | `src/bridge/{queryGuard,sheetQuery,pluginApi}.js` | none | I2 | R5 | on landing | yes |
 | I8 GM-only tab | `src/hooks/{OnceSetup,OnceInit}.js`, `src/index.js` | none | I6 | R5 | on landing | yes |
-| I9 _stats | `src/bridge/scripts/{writeGuard,writes,writeBatch}.js` | none | phase 1 | R6 | on landing | yes |
+| I9 _stats | `src/bridge/scripts/{writeGuard,writes,writeBatch,writeReplace}.js` | none | phase 1 | R6 | on landing | yes |
 | I10 definition warnings | `shared/{scripts,schemaValidate,budgets}.js`, `src/bridge/scripts/registry.js`, `server/toolRegistry.ts` | none | phase 1 | R7 | on landing | yes |
 | I11 result warnings | `src/bridge/scripts/callTool.js`, `server/{resultBudget,mcp}.ts` | none | I5, I13 | R7 | on landing | yes |
 | I12 sweep | `tests/e2e/registryCore.js` | none | phase 1 | R8 | on landing | no |
@@ -1726,6 +1729,12 @@ phase-1 task.
 ---
 
 ## Spec deltas
+
+- `replace_document` drops `_stats` from agent replacement data at every depth, embedded documents included (the
+  owner's rule is that agents cannot write `_stats`; a full export carries `_stats` on embedded documents too, so a
+  refusal would break the read-edit-replace round trip). Test: T9's `'drops _stats at every depth from replace data
+  without writing it'`.
+- I7 waits on I2: `tests/unit/pluginApi.test.js` imports `scriptFixtures.js`, which imports `viewDefinitions.js`.
 
 - The write log window's component test is `tests/unit/WriteLogView.test.js`: Windows file names ignore case, so
   `WriteLog.test.js` and the sidecar's `writeLog.test.js` would be one file.
