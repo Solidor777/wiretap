@@ -470,7 +470,9 @@ export async function teardownRecorded(page, { file = DEFAULT_RECORD_FILE, world
 /**
  * Find and delete, in the page, the world documents named with the e2e prefix and the packs titled with it. Runs in
  * the browser. A candidate is deleted only when it is a world document of an allowed type or a world pack; anything
- * else named with the prefix is reported as a violation and left alone. A locked pack is unlocked first because
+ * else named with the prefix is reported as a violation and left alone. A User that is the signed-in user or holds
+ * game-master powers (`isGM`: an Assistant or a Gamemaster) is a violation too: an unrecorded one is reported, never
+ * deleted. A locked pack is unlocked first because
  * `deleteCompendium` throws for a locked one (`client/documents/collections/compendium-collection.mjs`). The key of
  * each deleted pack, and no other key, is then removed from the core setting `configSetting`; the setting is written
  * only when one of those keys is present.
@@ -521,7 +523,7 @@ async function sweepPrefixed({ prefix, order, rules, packType, configSetting }) 
             document.documentName !== documentName ||
             document.pack ||
             document.parent ||
-            (documentName === 'User' && (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER))
+            (documentName === 'User' && (document.id === game.user.id || document.isGM))
          ) {
             violations.push(`${documentName} ${document.uuid}`);
             continue;
