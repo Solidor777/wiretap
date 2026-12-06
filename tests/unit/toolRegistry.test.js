@@ -267,6 +267,36 @@ describe('sanitizeRegistry: accepted tools', () => {
             'than this process can walk',
       ]);
    });
+
+   it('refuses only a schema past the process ceiling and keeps the rest of the push', () => {
+      /** @type {object} The one boolean schema every property reuses. */
+      const leaf = { type: 'boolean' };
+      /** @type {object} A flat schema of 1,000,001 nodes: the root and 1,000,000 boolean properties. */
+      const huge = {
+         type: 'object',
+         properties: Object.fromEntries(Array.from({ length: 1_000_000 }, (_, index) => [
+            `b${index}`,
+            leaf,
+         ])),
+      };
+      const { outcome, lines } = run([
+         entry({ name: 'first' }),
+         entry({
+            name: 'huge_tool',
+            inputSchema: huge,
+         }),
+         entry({ name: 'third' }),
+      ]);
+      expect(outcome.tools.map((tool) => tool.name)).toEqual([
+         'first',
+         'third',
+      ]);
+      expect(outcome.refused).toBe(1);
+      expect(lines).toEqual([
+         'Wiretap sidecar | registry refused tool "huge_tool": the schema could not be processed: it expands to more ' +
+            'than 1000000 nodes, more than this process can walk',
+      ]);
+   }, HEAVY_TEST_LIMIT_MS);
 });
 
 describe('sanitizeRegistry: refused tools', () => {
