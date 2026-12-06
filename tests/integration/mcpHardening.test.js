@@ -125,6 +125,16 @@ describe('MCP HTTP hardening and session robustness', () => {
          expect(result.answer.startsWith('HTTP/1.1 413')).toBe(true);
       });
 
+      it('answers a body over 1,048,576 bytes with 413 naming the connection limit', async () => {
+         await harness.start();
+         const res = await raw(harness.mcp().port(), { body: { filler: 'x'.repeat(1_048_576) } });
+         expect(res.status).toBe(413);
+         expect(JSON.parse(res.text).error.message).toBe(
+            'The request body is over 1048576 bytes; a call travels to the GM in one Socket.IO message of at most ' +
+               '1000000 bytes.',
+         );
+      });
+
       it('accepts a body just under the limit', async () => {
          await harness.start({ limits: { bodyMaxBytes: 4000 } });
          expect((await raw(harness.mcp().port(), { body: INITIALIZE })).status).toBe(200);

@@ -7,6 +7,10 @@ import { createScriptRegistry, ScriptError } from '~/bridge/scripts/registry.js'
 import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { PNG_BASE64 as PNG, script } from './scriptFixtures.js';
 
+/** @type {string} The refusal text of a result that cannot fit in one Socket.IO message to the sidecar. */
+const RESULT_TOO_LARGE_TEXT =
+   'The script result is over 900000 bytes; one Socket.IO message to the sidecar carries at most 1000000 bytes.';
+
 /** @type {Record<string, unknown>} The stored gate setting values the fake game returns. */
 let stored;
 
@@ -359,10 +363,16 @@ describe('callTool: context and result', () => {
       }
    });
 
-   it('refuses a result larger than the wire bound', async () => {
+   it('refuses a result larger than the wire bound with a text naming the connection limit', async () => {
       registry.register(script('huge'), async () => 'x'.repeat(RESULT_WIRE_MAX_BYTES + 1));
       registry.register(script('edge'), async () => 'x'.repeat(RESULT_WIRE_MAX_BYTES - 2));
-      expect((await failure({ name: 'huge', arguments: { text: 'x' } })).code).toBe('RESULT_TOO_LARGE');
+      expect(await failure({
+         name: 'huge',
+         arguments: { text: 'x' },
+      })).toMatchObject({
+         code: 'RESULT_TOO_LARGE',
+         message: RESULT_TOO_LARGE_TEXT,
+      });
       await expect(callTool({ name: 'edge', arguments: { text: 'x' } })).resolves.toHaveLength(
          RESULT_WIRE_MAX_BYTES - 2,
       );
@@ -796,21 +806,31 @@ describe('callTool: image results', () => {
       });
    });
 
-   it('refuses an image over the data bound', async () => {
-      /** @type {number} The data bound. */
-      const max = getBudget('IMAGE_DATA_MAX_BYTES').value;
-      await expect(callWithImages([
-         {
-            data: PNG.replace(/=+$/, '') + 'A'.repeat(max),
-            mimeType: 'image/png',
-         },
-      ])).rejects.toMatchObject({
-         code: 'IMAGE_LIMIT',
-         message: expect.stringMatching(/^Image 1 is \d+ characters of base64; at most 1000000\.$/),
+   it('refuses an image over 1,000,000 characters as RESULT_TOO_LARGE naming the connection limit, not IMAGE_LIMIT',
+      async () => {
+         /** @type {string[]} The lines the registry log received. */
+         const lines = [];
+         registry = createScriptRegistry({ log: (line) => lines.push(line) });
+         callTool = createCallTool({ registry });
+         /** @type {number} The image data guideline in base64 characters. */
+         const max = getBudget('IMAGE_DATA_MAX_BYTES').value;
+         /** @type {string} The PNG signature without its padding. */
+         const head = PNG.replace(/=+$/, '');
+         await expect(callWithImages([
+            {
+               data: head + 'A'.repeat(max + 1 - head.length),
+               mimeType: 'image/png',
+            },
+         ])).rejects.toMatchObject({
+            code: 'RESULT_TOO_LARGE',
+            message: RESULT_TOO_LARGE_TEXT,
+         });
+         expect(lines).toEqual([expect.stringContaining(
+            `image data is ${max + 1} characters, over the 1000000-character guideline`,
+         )]);
       });
-   });
 
-   it('refuses images that push the bridge message past the Socket.IO bound', async () => {
+   it('refuses images that push the bridge message past the Socket.IO bound as RESULT_TOO_LARGE', async () => {
       /** @type {string} An image of 460,000 characters. */
       const data = PNG.replace(/=+$/, '') + 'A'.repeat(460_000 - PNG.length);
       await expect(callWithImages([
@@ -823,8 +843,8 @@ describe('callTool: image results', () => {
             mimeType: 'image/png',
          },
       ])).rejects.toMatchObject({
-         code: 'IMAGE_LIMIT',
-         message: 'The result with its images is over 900000 bytes; send a smaller image.',
+         code: 'RESULT_TOO_LARGE',
+         message: RESULT_TOO_LARGE_TEXT,
       });
    });
 });
