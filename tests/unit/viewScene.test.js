@@ -100,6 +100,8 @@ function collection(documents) {
  * @param {(canvas: object) => string} [options.encode] - The base64 text after the PNG prefix for a canvas.
  * @param {(src: string) => boolean} [options.loads] - Whether an image path decodes.
  * @param {{ elevation: number, src: string }[]} [options.tiles] - The tiles, each with its elevation and image path.
+ * @param {(src: string) => boolean} [options.foreign] - Whether an image path is served from another origin that
+ * sends no CORS headers.
  * @returns {FakeEnv} The environment.
  */
 function makeEnv({
@@ -111,6 +113,7 @@ function makeEnv({
    textures = {},
    encode = () => `${PNG_BASE64_START}AAAA`,
    loads = () => true,
+   foreign = () => false,
    tiles = [
       {
          elevation: 0,
@@ -221,11 +224,15 @@ function makeEnv({
       grid: { units: 'ft' },
    };
    /**
-    * A stand-in for the DOM image class: it decodes when `loads` says the path loads.
+    * A stand-in for the DOM image class: it decodes when `loads` says the path loads. A path from another origin
+    * without CORS headers fails to decode when the image asks for CORS, as a browser refuses it.
     */
    class FakeImage {
       /** @type {string} The image path. */
       src = '';
+
+      /** @type {string | null} The CORS mode the image is requested with; null for none, as in the DOM. */
+      crossOrigin = null;
 
       /** @type {number} The decoded image width in pixels. */
       naturalWidth = width;
@@ -238,6 +245,9 @@ function makeEnv({
        * @returns {Promise<void>} Resolves when the path loads, else rejects.
        */
       decode() {
+         if (foreign(this.src) && this.crossOrigin !== null) {
+            return Promise.reject(new Error('MOCK CORS failure'));
+         }
          return loads(this.src) ? Promise.resolve() : Promise.reject(new Error('MOCK decode failure'));
       }
    }
@@ -255,6 +265,10 @@ function makeEnv({
             getContext: () => fakeContext(calls),
             toDataURL: (type) => {
                encodes.count += 1;
+               if (calls.some((call) => call.name === 'drawImage' && call.args[0] instanceof FakeImage
+                  && foreign(call.args[0].src) && call.args[0].crossOrigin === null)) {
+                  throw Object.assign(new Error('MOCK tainted canvas'), { name: 'SecurityError' });
+               }
                expect(type).toBe('image/png');
                return PNG_DATA_URL_PREFIX + encode(canvas);
             },
@@ -463,6 +477,25 @@ describe('viewScene', () => {
       ]);
       expect(await tileImagesDrawn({ tiles: 'ground' })).toEqual(['tiles/ground.png']);
       expect(await tileImagesDrawn({ tiles: 'none' })).toEqual([]);
+   });
+
+   it('draws a tile from another origin without CORS as its outline and still returns the view', async () => {
+      /** @type {string} A tile image path on another origin that sends no CORS headers. */
+      const foreignTile = 'https://assets.example/tiles/mock.png';
+      /** @type {FakeEnv} A scene with one tile served from that origin. */
+      const env = makeEnv({
+         tiles: [
+            {
+               elevation: 0,
+               src: foreignTile,
+            },
+         ],
+         foreign: (src) => src === foreignTile,
+      });
+      /** @type {ImageResult} The view. */
+      const result = await viewScene({}, {}, env.deps);
+      expect(result.images).toHaveLength(1);
+      expect(env.calls.some((call) => call.name === 'drawImage' && call.args[0]?.src === foreignTile)).toBe(false);
    });
 
    it('declares view_scene with requires dom and mutates false', async () => {

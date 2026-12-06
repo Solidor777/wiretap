@@ -120,7 +120,9 @@ function numberedOnLevel(target, kind) {
 
 /**
  * Load the tile images the `tiles` argument asks for, in drawing order: ascending elevation, then ascending sort.
- * A tile whose image does not load keeps a null image and is drawn as its outline.
+ * A tile whose image does not load keeps a null image and is drawn as its outline. Each image is requested with CORS,
+ * so an image from another origin that sends no CORS headers fails to load rather than tainting the canvas, which
+ * would make the whole view unencodable.
  * @param {import('~/bridge/view/target.js').ViewTarget} target - The resolved scene and level.
  * @param {string} mode - `all`, `ground` (only tiles below the level's top elevation) or `none`.
  * @param {Document} document - The DOM document that loads the images.
@@ -137,7 +139,7 @@ async function loadTiles(target, mode, document) {
       .sort((first, second) => first.elevation - second.elevation || first.sort - second.sort);
    return Promise.all(tiles.map(async (tile) => ({
       document: tile,
-      image: await loadImage(document, tile.texture.src).catch(() => null),
+      image: await loadImage(document, tile.texture.src, 'anonymous').catch(() => null),
    })));
 }
 
