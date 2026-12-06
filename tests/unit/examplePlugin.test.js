@@ -151,7 +151,7 @@ describe('the example spell-text plugin', () => {
          registerTool,
          registerSkill,
       });
-      expect(registerTool).toHaveBeenCalledTimes(2);
+      expect(registerTool).toHaveBeenCalledTimes(3);
       expect(registerSkill).toHaveBeenCalledTimes(1);
       expect(registerSkill.mock.calls[0][0]).toEqual({
          moduleId: 'wiretap-example-spells',
@@ -200,10 +200,13 @@ describe('the example spell-text plugin', () => {
             name: 'wiretap-example-spells__spells',
          }),
       });
-      // The refusing stub refuses both tools, one warning each.
-      expect(console.warn).toHaveBeenCalledTimes(2);
-      expect(console.warn.mock.calls[0][0]).toContain('create_spell: MOCK reason');
-      expect(console.warn.mock.calls[1][0]).toContain('spell_card: MOCK reason');
+      // The refusing stub refuses all three tools, one warning each.
+      expect(console.warn).toHaveBeenCalledTimes(3);
+      /** @type {string[]} The warning lines. */
+      const lines = console.warn.mock.calls.map((call) => call[0]);
+      expect(lines.some((line) => line.includes('create_spell: MOCK reason'))).toBe(true);
+      expect(lines.some((line) => line.includes('spell_card: MOCK reason'))).toBe(true);
+      expect(lines.some((line) => line.includes('spell_area: MOCK reason'))).toBe(true);
    });
 
    it('warns when Wiretap refuses the skill', async () => {
@@ -291,6 +294,114 @@ describe('the example spell-text plugin', () => {
             mimeType: 'image/png',
          },
       ]);
+   });
+
+   it('registers spell_area, which draws through ctx.core.viewScene and returns its result', async () => {
+      globalThis.Hooks = { once: vi.fn() };
+      await import('../../examples/spell-text-plugin/index.js');
+      // The area module is loaded inside the test, so the other tests of this file run while it does not exist yet.
+      /** @type {typeof import('../../examples/spell-text-plugin/areaTool.js')} The area module `index.js` imported. */
+      const { spellAreaTool } = await import('../../examples/spell-text-plugin/areaTool.js');
+      /** @type {Function} The registered hook callback. */
+      const callback = globalThis.Hooks.once.mock.calls[0][1];
+      /** @type {import('vitest').Mock} The registration call of a version 1 API. */
+      const registerTool = vi.fn((input) => ({
+         ok: true,
+         name: `wiretap-example-spells__${input.name}`,
+      }));
+      await callback({
+         apiVersion: 1,
+         registerTool,
+         registerSkill: async () => ({
+            ok: true,
+            name: 'wiretap-example-spells__spells',
+         }),
+      });
+      /** @type {Record<string, unknown> | undefined} The spell_area registration. */
+      const registered = registerTool.mock.calls.map((call) => call[0]).find((input) => input.name === 'spell_area');
+      expect(registered).toMatchObject({
+         moduleId: 'wiretap-example-spells',
+         name: 'spell_area',
+         requires: 'dom',
+         mutates: false,
+         handler: spellAreaTool.handler,
+      });
+      /** @type {{ ok: boolean }} The definition as the plugin route validates it. */
+      const validated = validateScriptDefinition(
+         {
+            ...spellAreaTool.definition,
+            name: 'wiretap-example-spells__spell_area',
+            moduleId: 'wiretap-example-spells',
+            result: { budgetBytes: 2000 },
+         },
+         'plugin',
+      );
+      expect(validated.ok).toBe(true);
+
+      /** @type {ImageResult} The value the core view resolves. */
+      const view = new ImageResult({ scene: 'MOCKSCENE0000001' }, []);
+      /** @type {import('vitest').Mock} The core view. */
+      const viewScene = vi.fn(async () => view);
+      /** @type {unknown} The saved `game` global, put back after the handler runs. */
+      const savedGame = globalThis.game;
+      /** @type {object} The scene the handler may read the grid size from. */
+      const scene = {
+         id: 'MOCKSCENE0000001',
+         dimensions: {
+            size: 100,
+            distance: 5,
+         },
+         grid: {
+            size: 100,
+            distance: 5,
+         },
+      };
+      globalThis.game = {
+         ...savedGame,
+         scenes: {
+            viewed: scene,
+            get: (id) => (id === scene.id ? scene : undefined),
+         },
+      };
+      /** @type {unknown} The handler's answer. */
+      let answer;
+      try {
+         answer = await spellAreaTool.handler(
+            {
+               scene: 'MOCKSCENE0000001',
+               x: 500,
+               y: 500,
+               radius: 2,
+            },
+            {
+               shape,
+               core: { viewScene },
+            },
+         );
+      } finally {
+         globalThis.game = savedGame;
+      }
+      expect(answer).toBe(view);
+      expect(viewScene).toHaveBeenCalledTimes(1);
+      /** @type {[{ scene: string, region: number[] }, { draw: Function }]} The view call's arguments. */
+      const [viewArgs, options] = viewScene.mock.calls[0];
+      expect(viewArgs.scene).toBe('MOCKSCENE0000001');
+      expect(viewArgs.region).toHaveLength(4);
+      expect(typeof options.draw).toBe('function');
+      /** @type {{ arc: import('vitest').Mock }} A context stub that records the circle. */
+      const pen = new Proxy({ arc: vi.fn() }, {
+         get: (target, name) => target[name] ?? (typeof name === 'string' ? () => {} : undefined),
+         set: () => true,
+      });
+      await options.draw(pen, {
+         toImage: (x, y) => [
+            x,
+            y,
+         ],
+         scale: 1,
+         region: viewArgs.region,
+      });
+      expect(pen.arc).toHaveBeenCalled();
    });
 
    it('refuses a spell card for a UUID no document has', async () => {
