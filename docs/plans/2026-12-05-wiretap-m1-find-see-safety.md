@@ -1493,7 +1493,8 @@ and backup restores, which build their data inside Wiretap, are not affected. Lo
   reads key segments canonically through `keyNames` of `shared/writeKeys.js` (so a prefixed spelling of `_stats` is
   caught too). The replace path drops `_stats` from agent replacement data at every depth (top level and every embedded
   document), so a full `get_document` export round-trips and nothing reaches `_stats`; a restore keeps its current
-  handling.
+  handling. When it drops any `_stats`, the replace result carries the warning
+  `_stats is read-only: it was dropped from the replacement and not written` (owner: "Drop it with a warning").
 
 - [ ] **Step 1: Add the check and pass the flag from each caller.**
 - [ ] **Step 2: Verify**
@@ -1513,12 +1514,19 @@ that tool only, so a deep schema cannot stop the sidecar. Load skills `wiretap:w
 - Modify: `shared/scripts.js` (`validateScriptDefinition`, lines 370 to 545), `shared/schemaValidate.js` (guideline
   refusal near 336; depth and node refusals near 648 to 672), `shared/budgets.js` (severities),
   `src/bridge/scripts/registry.js` (`register`, lines 163 to 235), `server/toolRegistry.ts` (guideline refusal near
-  189, depth and node refusals near 231 to 249, `listTool` near 533 to 600, the agent validation near 688)
+  189, depth and node refusals near 231 to 249, `listTool` near 533 to 600, the agent validation near 688),
+  `server/agentScriptTools.ts` (`save_script` description and `budgetBytes` bounds near 295 and 304),
+  `server/agentScripts.ts` (the 8,000-byte code cap and the 1,000,000-byte store file cap)
 - Turns green: the tests T10 changed
 
 **Interfaces:**
 - Produces: as in T10's Interfaces block. The stack-exhaustion refusal catches only a `RangeError` thrown by the walk,
-  per tool, on both sides.
+  per tool, on both sides. A walk past `SCHEMA_PROCESS_NODES_MAX` (1,000,000 expanded nodes, `shared/schemaValidate.js`)
+  stops and refuses that tool only, reason
+  `the schema could not be processed: it expands to more than 1000000 nodes, more than this process can walk`
+  (owner: protect the sidecar); 60,000 stays a warning. `save_script` and the agent script store warn, never refuse,
+  for a description over 240 characters, `budgetBytes` over 16,000 (clamped to 16,000), code over 8,000 bytes and a
+  store file over 1,000,000 bytes; the warnings are returned in the `save_script` result and logged.
 
 - [ ] **Step 1: Turn each best-practice refusal into its warning for every source, change the five severities, and add
   the walk refusal.**
@@ -1729,6 +1737,10 @@ phase-1 task.
 ---
 
 ## Spec deltas
+
+- Owner 2026-12-06: replace drops `_stats` at every depth with a warning in its result; a schema too large for the
+  process to walk (over 1,000,000 expanded nodes) is refused for that tool ("protect the sidecar"); the `save_script`
+  and agent script store size limits become warnings.
 
 - `replace_document` drops `_stats` from agent replacement data at every depth, embedded documents included (the
   owner's rule is that agents cannot write `_stats`; a full export carries `_stats` on embedded documents too, so a
