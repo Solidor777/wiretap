@@ -46,6 +46,7 @@ describe('Wiretap sidecar terminal manager', () => {
    it('launches a command and streams output, then exits', async () => {
       server = createWiretapServer(0, 0, 'full', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       const port = server.io.httpServer.address().port;
@@ -66,6 +67,7 @@ describe('Wiretap sidecar terminal manager', () => {
    it('forwards input to the PTY and closes on demand', async () => {
       server = createWiretapServer(0, 0, 'full', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       const port = server.io.httpServer.address().port;

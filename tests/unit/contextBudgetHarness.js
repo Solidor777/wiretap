@@ -1331,6 +1331,7 @@ export async function startHarness({ tools = [], instructions, registry, backups
       const server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          backups: backupOptions,
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       teardown.push(() => server.dispose());
       await server.ready;

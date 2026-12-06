@@ -103,6 +103,7 @@ describe('createWiretapServer dispose ordering', () => {
       const server = createWiretapServer(0, mcpPort, 'full', {
          skills: scratchSkills(),
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */
@@ -121,6 +122,7 @@ describe('createWiretapServer dispose ordering', () => {
       const server = createWiretapServer(0, mcpPort, 'full', {
          skills: scratchSkills(),
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */

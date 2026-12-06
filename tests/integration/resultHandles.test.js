@@ -93,6 +93,7 @@ describe('large results become handles', () => {
    async function start() {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       gm = ioClient(`http://127.0.0.1:${server.io.httpServer.address().port}`);
