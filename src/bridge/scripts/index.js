@@ -1,5 +1,6 @@
 import { createDocumentsHandler } from '~/bridge/scripts/createDocuments.js';
 import { batchHandler } from '~/bridge/scripts/batch.js';
+import { browseFilesHandler } from '~/bridge/scripts/browseFiles.js';
 import { closeSheetHandler } from '~/bridge/scripts/closeSheet.js';
 import { createPackHandler } from '~/bridge/scripts/createPack.js';
 import {
@@ -19,17 +20,23 @@ import { describeSchemaHandler } from '~/bridge/scripts/describeSchema.js';
 import { drawTableDefinition, rollDefinition } from '~/bridge/scripts/diceDefinitions.js';
 import { drawTableHandler } from '~/bridge/scripts/drawTable.js';
 import { executeMacroHandler } from '~/bridge/scripts/executeMacro.js';
+import { browseFilesDefinition, findFilesDefinition } from '~/bridge/scripts/fileDefinitions.js';
+import { findFilesHandler } from '~/bridge/scripts/findFiles.js';
+import { resetFogDefinition } from '~/bridge/scripts/fogDefinitions.js';
 import { getDocumentHandler } from '~/bridge/scripts/getDocument.js';
 import { listDocumentTypesHandler } from '~/bridge/scripts/listDocumentTypes.js';
 import { executeMacroDefinition } from '~/bridge/scripts/macroDefinitions.js';
 import { openSheetHandler } from '~/bridge/scripts/openSheet.js';
 import { createPackDefinition, deletePackDefinition } from '~/bridge/scripts/packDefinitions.js';
 import { replaceDocumentHandler } from '~/bridge/scripts/replaceDocument.js';
+import { resetFogHandler } from '~/bridge/scripts/resetFog.js';
 import { rollHandler } from '~/bridge/scripts/roll.js';
 import { searchDocumentsHandler } from '~/bridge/scripts/searchDocuments.js';
 import { scriptRegistry } from '~/bridge/scripts/registry.js';
 import { closeSheetDefinition, openSheetDefinition } from '~/bridge/scripts/sheetDefinitions.js';
 import { updateDocumentsHandler } from '~/bridge/scripts/updateDocuments.js';
+import { viewSceneDefinition } from '~/bridge/scripts/viewDefinitions.js';
+import { viewSceneHandler } from '~/bridge/scripts/viewScene.js';
 
 /**
  * The scripts that ship in the bundle, each with its handler. Static imports only: nothing is loaded at run time.
@@ -99,6 +106,22 @@ export const SHIPPED_SCRIPTS = Object.freeze([
    {
       definition: deletePackDefinition,
       handler: deletePackHandler,
+   },
+   {
+      definition: browseFilesDefinition,
+      handler: browseFilesHandler,
+   },
+   {
+      definition: findFilesDefinition,
+      handler: findFilesHandler,
+   },
+   {
+      definition: viewSceneDefinition,
+      handler: viewSceneHandler,
+   },
+   {
+      definition: resetFogDefinition,
+      handler: resetFogHandler,
    },
 ]);
 
