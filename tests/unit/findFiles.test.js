@@ -81,7 +81,10 @@ function useTree(tree) {
    });
 }
 
-/** @type {Record<string, { dirs?: string[], files?: string[] }>} A small art tree with three goblin files. */
+/**
+ * @type {Record<string, { dirs?: string[], files?: string[] }>} A small art tree with four goblin files. The match in
+ * `art/maps/old` sorts after `art/tokens/Goblin.png` only in a breadth-first walk; a depth-first walk lists it first.
+ */
 const goblinTree = {
    'art': {
       dirs: [
@@ -89,7 +92,11 @@ const goblinTree = {
          'tokens',
       ],
    },
-   'art/maps': { files: ['Goblin Lair.png'] },
+   'art/maps': {
+      dirs: ['old'],
+      files: ['Goblin Lair.png'],
+   },
+   'art/maps/old': { files: ['goblin-old.png'] },
    'art/tokens': {
       dirs: ['deep'],
       files: [
@@ -111,9 +118,10 @@ describe('find_files', () => {
       expect(result.files).toEqual([
          'art/maps/Goblin Lair.png',
          'art/tokens/Goblin.png',
+         'art/maps/old/goblin-old.png',
          'art/tokens/deep/goblin-2.png',
       ]);
-      expect(result.visited).toBe(4);
+      expect(result.visited).toBe(5);
       expect(result.cut).toBeUndefined();
    });
 

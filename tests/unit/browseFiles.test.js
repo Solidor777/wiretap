@@ -135,18 +135,36 @@ describe('browse_files', () => {
       expect(third.total).toBe(25);
    });
 
-   it('keeps a page within 4,000 bytes', async () => {
+   it('keeps each page within 4,000 bytes and loses no name when the cursor is followed', async () => {
       /** @type {string[]} 100 file names of 200 characters each. */
-      const names = Array.from({ length: 100 }, (unused, index) => `${String(index).padStart(3, '0')}`.padEnd(196, 'n') +
-         '.png');
+      const names = Array.from({ length: 100 }, (unused, index) => String(index).padStart(3, '0').padEnd(196, 'n')
+         + '.png');
       browse.mockResolvedValue(listing('art', [], names));
-      /** @type {object} The one page the call returns. */
-      const page = await browseFilesHandler({
+      /** @type {object} The first page. */
+      const first = await browseFilesHandler({
          path: 'art',
          limit: 100,
       }, ctx);
-      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(4000);
-      expect(page.nextCursor).toBeDefined();
+      expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThanOrEqual(4000);
+      expect(first.nextCursor).toBeDefined();
+      /** @type {string[]} Every name of every page, in page order. */
+      const seen = [...first.files];
+      /** @type {string | undefined} The cursor of the next page. */
+      let cursor = first.nextCursor;
+      // Each page holds at least one name, so 100 pages reach the end; the bound stops a cursor that never ends.
+      for (let pages = 1; cursor !== undefined && pages < names.length; pages++) {
+         /** @type {object} The page the cursor names. */
+         const page = await browseFilesHandler({
+            path: 'art',
+            limit: 100,
+            cursor,
+         }, ctx);
+         expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThanOrEqual(4000);
+         seen.push(...page.files);
+         cursor = page.nextCursor;
+      }
+      expect(cursor).toBeUndefined();
+      expect(seen).toEqual(names);
    });
 
    it('refuses a user without FILES_BROWSE and browses nothing', async () => {

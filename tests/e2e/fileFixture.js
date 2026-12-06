@@ -24,7 +24,8 @@ const DEFAULT_DATA_PATH = process.env.FOUNDRY_DATA_PATH ?? path.resolve(repoRoot
 export const FILE_FIXTURE_FOLDER = 'wiretap-e2e-files';
 
 /** @type {string} A fixed 1x1 PNG as base64, so the image files load as images. */
-const PIXEL_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+const PIXEL_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJ'
+   + 'RU5ErkJggg==';
 
 /** @type {Record<string, Buffer>} Each fixture file, as a path relative to the fixture folder, and its content. */
 const FIXTURE_CONTENT = {
