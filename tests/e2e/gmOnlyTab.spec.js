@@ -57,7 +57,7 @@ test.describe('wiretap sidebar tab is GM-only', () => {
 
       // The sidebar has rendered its navigation, so a missing Wiretap button is not a page still loading.
       await expect(playerPage.locator(CHAT_BUTTON)).toHaveCount(1, { timeout: POLL_MS });
-      await expect(playerPage.locator(TAB_BUTTON)).toHaveCount(0);
+      await expect(playerPage.locator(TAB_BUTTON)).toHaveCount(0, { timeout: POLL_MS });
       // `typeof` because Playwright returns a class from the page as undefined, which would hide a registered tab.
       expect(await playerPage.evaluate(() => typeof CONFIG.ui.wiretap)).toBe('undefined');
    });
