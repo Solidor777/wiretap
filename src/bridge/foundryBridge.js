@@ -31,6 +31,7 @@ import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { ScriptError, scriptRegistry } from '~/bridge/scripts/registry.js';
 import { buildRegistryPayload } from '~/bridge/scripts/registryPayload.js';
 import { skillRegistry } from '~/bridge/skillRegistry.js';
+import { setWriteLogSocket } from '~/bridge/writeLogRequest.js';
 
 /**
  * Live bridge state; `identified` is true only from an ok identify ack until the next disconnect, refusal or
@@ -229,6 +230,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
    connection.onSocket((socket) => {
       // An agent client asks its write approvals through the sidecar on this socket.
       setApprovalSocket(socket);
+      // The write log window reads the sidecar's write log on this socket.
+      setWriteLogSocket(socket);
       /** @type {import('~/bridge/pieces.js').PieceChannel} This socket's piece channel, shared by its invocations. */
       const pieces = createPieceChannel(socket);
       /** @type {Map<string, AbortController>} The controllers of this socket's running invocations by requestId. */

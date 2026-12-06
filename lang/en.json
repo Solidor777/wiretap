@@ -141,6 +141,26 @@
          "Notice": "Wiretap: {count} add-on skills can run commands on this computer and wait for your choice. Click this notice to review them.",
          "NoticeOne": "Wiretap: 1 add-on skill can run commands on this computer and waits for your choice. Click this notice to review it."
       },
+      "WriteLog": {
+         "Title": "Wiretap write log",
+         "MenuName": "Write log",
+         "MenuLabel": "Open the write log",
+         "MenuHint": "List the calls agents made that change the world, newest first.",
+         "FilterTool": "Tool",
+         "FilterDocument": "Document",
+         "Columns": {
+            "Time": "Time",
+            "Tool": "Tool",
+            "Endpoint": "Endpoint",
+            "Code": "Code",
+            "Documents": "Documents",
+            "Paths": "Changed paths"
+         },
+         "LoadMore": "Load more",
+         "Empty": "No calls are logged.",
+         "NotConnected": "Wiretap is not connected to the sidecar. Start the sidecar and open this window again.",
+         "Failed": "Wiretap could not read the write log ({code})."
+      },
       "WriteApproval": {
          "Title": "Agent write approval",
          "Reason": "Reason from the agent",

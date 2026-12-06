@@ -4,6 +4,7 @@ import { registerGateSettings } from '~/settings/gates.js';
 import { registerWritePermissionSettings } from '~/settings/writePermissions.js';
 import { registerBridgeSettings } from '~/settings/bridgeSettings.js';
 import { registerSkillReviewMenu } from '~/settings/skillReviewMenu.js';
+import { registerWriteLogMenu } from '~/settings/writeLogMenu.js';
 import { registerTerminalSettings } from '~/settings/terminalSettings.js';
 import { registerSheetQueries } from '~/bridge/sheetQuery.js';
 import { TERMINAL_THEME_CHOICES, terminalTheme } from '~/components/terminalThemes.svelte.js';
@@ -111,6 +112,9 @@ export default function onceInit() {
 
    // The GM-only settings menu whose button opens the window where the GM allows or blocks risky plugin skills.
    registerSkillReviewMenu();
+
+   // The GM-only settings menu whose button opens the window listing the mutating calls agents made.
+   registerWriteLogMenu();
 
    // The sheet user queries, on every client: a player's client must be able to receive them. Each handler refuses a
    // sender who is not a GM.
