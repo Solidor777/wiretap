@@ -11,6 +11,9 @@ import { settingsGetter } from './writePermissionsFixture.js';
 /** @type {string} The refusal text of a write that holds `_stats`. */
 const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; remove _stats from the data.";
 
+/** @type {string} The warning a replace carries when it drops `_stats` from the agent's data. */
+const STATS_DROPPED_WARNING = '_stats is read-only: it was dropped from the replacement and not written';
+
 /** @type {string} The id of the compendium pack that holds copy sources. */
 const SOURCE_PACK_ID = 'world.mocksources';
 
@@ -320,6 +323,24 @@ describe('_stats in replace data', () => {
       expect(sent.items, 'the embedded item reaches Foundry').toHaveLength(1);
       expect(Object.hasOwn(sent.items[0], '_stats'), 'embedded _stats reaches Foundry').toBe(false);
       expect(actor._source._stats).toEqual(before);
+      expect(row.warnings, 'the replace result warns that _stats was dropped').toContain(STATS_DROPPED_WARNING);
+   });
+
+   it('carries no _stats warning on a replace whose data holds no _stats', async () => {
+      const row = await replaceDocument({
+         uuid: actor.uuid,
+         data: {
+            name: 'MOCK_replaced',
+            type: 'npc',
+            items: [{
+               _id: sword.id,
+               name: 'MOCK_sword',
+               type: 'weapon',
+            }],
+         },
+      });
+      expect(row.uuid).toBe(actor.uuid);
+      expect(row.warnings ?? []).not.toContain(STATS_DROPPED_WARNING);
    });
 });
 
@@ -429,6 +450,8 @@ describe('_stats that Wiretap builds itself', () => {
       });
       const row = await runReplace(plan);
       expect(row.uuid).toBe(actor.uuid);
+      expect(row.warnings ?? [], 'a restore writes _stats without the drop warning')
+         .not.toContain(STATS_DROPPED_WARNING);
       const created = await prepareCreate({
          documentName: 'Actor',
          data: [{
