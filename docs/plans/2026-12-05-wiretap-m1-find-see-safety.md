@@ -1406,8 +1406,8 @@ Load skills `wiretap:wiretap-client`, `web-ui:svelte-5`, `foundry-vtt:foundry-sv
 
 - [ ] **Step 1: Build the four files and the three edits.** The component reads the first page on mount (limit 50),
   shows rows in the order received with columns time, tool, endpoint, code, documents (uuid buttons styled as links;
-  "+<n>" when `uuidCount` is larger) and changed paths; a tool filter and a document filter (text inputs, applied on
-  Enter or a button) start a new read; "Load more" appears while a `nextCursor` exists; `NOT_CONNECTED` shows
+  "+<n>" when `uuidCount` is larger) and changed paths; a tool filter and a document filter (text inputs, applied when
+  Enter is pressed in either one) start a new read; "Load more" appears while a `nextCursor` exists; `NOT_CONNECTED` shows
   `WIRETAP.WriteLog.NotConnected`; an empty page shows `WIRETAP.WriteLog.Empty`. Uuids and paths are shown as text,
   never as HTML.
 - [ ] **Step 2: Verify**
