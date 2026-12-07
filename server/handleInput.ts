@@ -1,4 +1,4 @@
-import { getBudget } from '../shared/budgets.js';
+import { getBudget, limitWarning } from '../shared/budgets.js';
 import { HANDLE_STORE_MAX_BYTES, type HandleError, type HandleStore, type ReadResult } from './handles.ts';
 
 /**
@@ -50,6 +50,20 @@ function tooLargeMessage(totalMax: number): string {
 }
 
 /**
+ * The sidecar warning line of a call whose texts pass the per-call bound.
+ * @param {number} total - The call's running byte total when it passed the bound.
+ * @param {number} totalMax - The bound, in bytes.
+ * @returns {string} The line; it never carries argument text.
+ */
+function tooLargeWarning(total: number, totalMax: number): string {
+   return limitWarning('Wiretap sidecar', {
+      budget: 'HANDLE_STORE_MAX_BYTES',
+      value: total,
+      limit: totalMax,
+   }, 'refused the handle arguments of one call');
+}
+
+/**
  * Tell whether a stored text is one JSON object, the text of one document.
  * @param {string} text - The stored text.
  * @returns {boolean} True when it parses to a non-null, non-array object.
@@ -80,6 +94,8 @@ function isDocumentText(text: string): boolean {
  * @param {string} ownerKey - The session that makes the call, the only owner whose handles it may use.
  * @param {Record<string, unknown>} args - The validated arguments; not changed.
  * @param {readonly string[]} handleArgs - The names of the arguments that may carry references.
+ * @param {(line: string) => void} [log] - The sidecar log; a `HANDLE_TOO_LARGE` refusal writes one warning line to it,
+ *        naming `HANDLE_STORE_MAX_BYTES`, the call's running byte total and the bound (default: `console.log`).
  * @returns {HandleInputOutcome} The arguments with the references replaced, or the first failure.
  */
 export function resolveHandleArgs(
@@ -87,6 +103,7 @@ export function resolveHandleArgs(
    ownerKey: string,
    args: Record<string, unknown>,
    handleArgs: readonly string[],
+   log: (line: string) => void = (line) => console.log(line),
 ): HandleInputOutcome {
    // The names that hold a text or a list of texts in this call, with whether the value was a list.
    const present: Array<{ name: string; list: boolean; texts: unknown[] }> = [];
@@ -131,6 +148,7 @@ export function resolveHandleArgs(
       }
    }
    if (total > totalMax) {
+      log(tooLargeWarning(total, totalMax));
       return failed('HANDLE_TOO_LARGE', tooLargeMessage(totalMax));
    }
    // The arguments being built.
@@ -150,6 +168,7 @@ export function resolveHandleArgs(
          }
          total += read.bytes;
          if (total > totalMax) {
+            log(tooLargeWarning(total, totalMax));
             return failed('HANDLE_TOO_LARGE', tooLargeMessage(totalMax));
          }
          if (!isDocumentText(read.text)) {
