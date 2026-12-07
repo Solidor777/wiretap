@@ -1,40 +1,40 @@
 ---
 name: wiretap
-description: Use when working with the live Foundry VTT world through the Wiretap MCP server (tools named mcp__wiretap__*), for example reading, creating, updating, replacing or deleting documents, copying documents by uuid, backing up or restoring documents, opening or closing sheets, rolling dice or drawing from a table, running a macro, creating or deleting a compendium pack, or reading a large stored result.
+description: Use when working with the live Foundry VTT world through the Wiretap MCP server (tools named mcp__wiretap__*), for example reading, creating, updating, replacing or deleting documents, copying documents by uuid, backing up or restoring documents, opening or closing sheets, rolling dice or drawing from a table, running a macro, creating or deleting a compendium pack, browsing or finding files, viewing a scene as an image, resetting a scene's fog, or reading a large stored result.
 ---
-# Wiretap: Foundry VTT tools
 Wiretap acts on the live Foundry world via a connected GM's browser; with none, a call fails with `NO_ENDPOINT`,
 naming what to start. Undeclared arguments are refused. `mcp__wiretap__read_skill` lists and reads the add-on guides.
 Deletes, packs, restores: see `reference.md` beside this file (`read_skill` `name: "wiretap"`, `file: "reference.md"`).
 - **Read a document.** `mcp__wiretap__get_document` with `uuid`, or `documentName` and `id` (plus `parentUuid` if
-embedded, `pack` if in a compendium). The default is a compact view (name, type, `version`, key fields, embedded `[id,
-name, type]` rows; `cut: true`: data left out, not just a name shortened with "…"); `paths` (like `items.*.name`, keyed
-by `_id`; `derived: true` reads prepared values) and `fields` give `version` too; `mode: "full"` gives all (large
-becomes a handle). `version` hashes all you can read, embedded too; `ifChanged: <version>` gives `{unchanged: true}`
-(derived vs derived). `maxBytes` allows up to 16,000. `partial: true` (any read): even a full export lacks part.
-Passwords, credential and `wiretap.*` settings are unreadable; secret-named setting and flag keys are dropped.
+embedded, `pack` if in a compendium). Default: a compact view (name, type, `version`, key fields, embedded `[id, name,
+type]` rows; `cut: true`: data left out, not just a name shortened with "…"); `paths` (like `items.*.name`, keyed by
+`_id`; `derived: true` reads prepared values) and `fields` give `version` too; `mode: "full"` gives all (large becomes a
+handle). `version` hashes all you can read, embedded too; `ifChanged: <version>` gives `{unchanged: true}` (derived vs
+derived). `maxBytes` allows up to 16,000. `partial: true` (any read): even a full export lacks part. Passwords,
+credential and `wiretap.*` settings are unreadable; secret-named setting and flag keys are dropped.
 - **Find documents.** `mcp__wiretap__list_document_types` lists classes and subtypes. `mcp__wiretap__search_documents`
 needs `documentName`; narrow with `type`, `query` (name text), `filters` (`path=value`), `pack` or `parentUuid`. Rows
 are `[uuid, name, type]`, 20 per page by default (`limit`); follow `nextCursor` as `cursor`, also after a `cut`.
 `mcp__wiretap__describe_schema` (`documentName`, `subtype`; `path` narrows it) shows the data shape to create.
-- **Create documents.** `mcp__wiretap__create_documents` takes `documentName` and `data`: one JSON object text per
-document, for example `["{\"name\":\"Bob\",\"type\":\"npc\"}"]`. Add `parentUuid` for embedded documents (an Item under
-an Actor), `pack` for a compendium, `keepId` to keep each `_id`. The ack is `{uuid, name, type}` per document; `paths`
-adds those paths of each. Pass `idempotencyKey` (up to 64 letters, digits, `._:-`) so a retry after a timeout returns
-the first ack; the same key with other data is `IDEMPOTENCY_CONFLICT`.
-- **Copy documents.** `mcp__wiretap__create_documents` with `fromUuids` (world, embedded or compendium documents of
-class `documentName`) instead of `data`, plus `pack` or `parentUuid` as for `data`: one call; the source body never
-enters your context. A copy gets a new `_id` (unless `keepId`), no `folder`, `sort` or `flags.wiretap`, and no ownership
-of its source: Foundry makes the creating user its OWNER, as for any create. A `User` cannot be copied; rename or adjust
-a copy with `update_documents`. **Build an actor** in two calls: the Actor with its own items and effects inline in
-`data`, then `documentName: "Item"`, `parentUuid` the new actor, `fromUuids` the compendium items. **Re-read only on
-change:** keep the `version` of a `get_document` result and pass it as `ifChanged`.
+- **Files, views, fog.** `mcp__wiretap__browse_files` lists a user-data folder; `mcp__wiretap__find_files` finds files
+by `name` (text or `/regex/`) below `path`. `mcp__wiretap__view_scene` draws a scene level as a PNG with numbered walls,
+tokens, tiles, lights. `mcp__wiretap__reset_fog` (`scene`) resets its fog for all; no undo; asks as a map delete.
+- **Create documents.** `mcp__wiretap__create_documents` takes `documentName` and `data`: one JSON object text each,
+e.g. `["{\"name\":\"Bob\",\"type\":\"npc\"}"]`. Add `parentUuid` if embedded (an Item in an Actor), `pack` for a
+compendium, `keepId` to keep each `_id`. Ack: `{uuid, name, type}` each; `paths` adds those paths. With `idempotencyKey`
+(up to 64 letters, digits, `._:-`) a retry after a timeout gets the first ack; same key, other data:
+`IDEMPOTENCY_CONFLICT`. **Copy documents.** Pass `fromUuids` (world, embedded or compendium, of `documentName`) instead
+of `data`, plus `pack` or `parentUuid` as for `data`: one call; the source body never enters your context. A copy gets a
+new `_id` (unless `keepId`), no `folder`, `sort` or `flags.wiretap`, not its source's ownership: Foundry makes the
+creating user OWNER. A `User` cannot be copied; rename or adjust a copy with `update_documents`. **Build an actor** in
+two calls: the Actor, its items and effects inline in `data`, then `documentName: "Item"`, `parentUuid` the new actor,
+`fromUuids` the compendium items. **Re-read only on change:** pass a `get_document` result's `version` as `ifChanged`.
 - **Update documents.** `mcp__wiretap__update_documents` takes `updates`, one patch per entry: `uuid`, `path`, `value`
 (JSON text, so a string is `"\"x\""`) and `op`: `set` merges (default), `replace` swaps the whole value, `delete`
-removes the field (no value). Entries with one uuid form one update; embedded documents use `items.<_id>.system.x` (ids
-from `get_document`; no wildcards; `_id` itself is never a path). The ack is `{uuid, changed}`; `changed: []` means
-Foundry applied nothing (no change, or a hook cancelled it). `dryRun: true` on a write previews it (and works with every
-gate closed); on `mcp__wiretap__delete_documents` (irreversible) it lists what would go.
+removes the field (no value). Entries with one uuid form one update; embedded ones use `items.<_id>.system.x` (ids from
+`get_document`; no wildcards; `_id` itself is never a path). Ack: `{uuid, changed}`; `changed: []`: Foundry applied
+nothing (no change, or a hook cancelled it). `dryRun: true` on a write previews it (even with every gate closed); on
+`mcp__wiretap__delete_documents` (irreversible) it lists what would go.
 - **Replace and batch.** `mcp__wiretap__replace_document` takes `uuid` and `data`, the JSON text of a full read,
 changed: each top-level field is replaced, so one left out resets to its default (omit `items`: they go; omit `flags`:
 other modules' flags go). Leave `ownership` out; `_id`, `sort`, `folder` stay. Not for Users: use `update_documents`.
@@ -60,7 +60,7 @@ re-create a deleted document; a pack must be unlocked. Whole world: Foundry's se
 - **Save a script.** Code sent twice: `mcp__wiretap__save_script` (`name`, `description`, `inputSchema`: a JSON Schema
 object, `code`: async function body of ctx, args, `requires`, `mutates`) makes the tool `agent__<name>`; each save makes
 a version. Needs `allowAgentScripts`; the human sees the code. `mcp__wiretap__disable_script` (`name`) turns one off.
-- **Read a large result.** A result over 8,000 bytes is returned as `{"handle", "bytes", "summary"}`. Call
+- **Read a large result.** A result over 8,000 bytes comes as `{"handle", "bytes", "summary"}`. Call
 `mcp__wiretap__read_handle` with that `handle` and `paths` (`*` is one wildcard over a list), or `offset` and `length`
 for non-JSON text, or a larger `maxBytes`. A handle expires after 30 minutes unused (`HANDLE_NOT_FOUND`). To write a
 stored full read, give `"handle:<handle>"` as a `data` text of `create_documents` or `replace_document`; the gates still

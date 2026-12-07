@@ -137,6 +137,7 @@ describe('the sidecar with the agent option', () => {
       const mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
          ...(agent === undefined ? {} : { agent }),
       });
       await server.ready;

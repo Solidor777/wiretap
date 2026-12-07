@@ -239,7 +239,8 @@ function acknowledge(operations, states, deleted) {
 /**
  * Run creates, updates and deletes as one batch. See the file header for what Foundry guarantees.
  * @param {BatchParams} params - The operations.
- * @returns {Promise<{ created: object[], updated: object[], deleted: object[], dryRun?: true }>} The rows by kind.
+ * @returns {Promise<{ created: object[], updated: object[], deleted: object[], dryRun?: true, warnings?: string[] }>}
+ * The rows by kind, with `warnings` (each warning once) when a create dropped `_stats` from the data given.
  * The created rows come create entry by create entry, each entry's documents in data order, whatever order Foundry
  * answers in; one updated row per update entry, in the order given; one deleted row per uuid, in the order given.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `VALIDATION_FAILED`, `DELETE_REFUSED`,
@@ -277,6 +278,7 @@ export async function batchDocuments({
                ...entry,
                actAsUser,
                prefix: `creates[${index}]`,
+               agentData: true,
             }),
          );
       }
@@ -301,8 +303,13 @@ export async function batchDocuments({
    });
    /** @type {BatchOperation[]} The operations to send. */
    const operations = buildOperations(createPlans, updatePlans, deleted);
+   /** @type {string[]} What the creates left out of the data given, each warning once. */
+   const warnings = [...new Set(createPlans.flatMap((plan) => plan.warnings))];
+   /** @type {{ warnings?: string[] }} The warnings part of the result; empty when nothing was left out. */
+   const warned = warnings.length > 0 ? { warnings } : {};
    if (dryRun) {
       return {
+         ...warned,
          dryRun: true,
          created: createPlans.flatMap((plan) => plan.built.map((document) => rowOf(document, true))),
          updated: updatePlans.map((plan) => ({
@@ -324,5 +331,8 @@ export async function batchDocuments({
    if (!isComplete(states)) {
       throw incomplete(states);
    }
-   return acknowledge(operations, states, deleted);
+   return {
+      ...acknowledge(operations, states, deleted),
+      ...warned,
+   };
 }

@@ -7,14 +7,14 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import { isInitializeRequest, type CallToolResult, type RequestId } from '@modelcontextprotocol/sdk/types.js';
 import { z, type ZodRawShape } from 'zod';
 import { getBudget } from '../shared/budgets.js';
-import { ENDPOINT_KINDS } from '../shared/protocol.js';
+import { ENDPOINT_KINDS, OP_FAILED } from '../shared/protocol.js';
 import { RESERVED_SCRIPT_NAMES, USER_INTERACTION_META_KEY } from '../shared/scripts.js';
 import { createApprovalAsk, type ApprovalAsk, type AskFor } from './approvalElicit.ts';
 import { createAgentScriptStore, type AgentScriptStore, type AgentScriptStoreOptions } from './agentScripts.ts';
 import { createAgentScriptTools, type AgentScriptTools } from './agentScriptTools.ts';
 import { createBackupTools, type BackupBridge } from './backupTools.ts';
 import { createBackupStore, type BackupStoreOptions } from './backups.ts';
-import { type EndpointKind, type InvokeOptions, type Router } from './endpoints.ts';
+import { BridgeError, type EndpointKind, type InvokeOptions, type Router } from './endpoints.ts';
 import { createHandleStore, type HandleStore, type SliceResult } from './handles.ts';
 import {
    LIST_CHANGED_MAX_WAIT_MS,
@@ -41,6 +41,7 @@ import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
 import { toolContent } from './resultContent.ts';
 import { createSkillTool, type SkillBridge } from './skillTool.ts';
 import { argumentSchema, type RegistryTool } from './toolRegistry.ts';
+import { entryOf, type WriteLog, type WriteLogCall } from './writeLog.ts';
 
 /** The slice of the Foundry bridge the MCP layer needs, with the slices of the backup tools and the guide reader. */
 interface FoundryBridge extends BackupBridge, SkillBridge {
@@ -147,6 +148,8 @@ export interface McpServerOptions {
    backups?: BackupStoreOptions;
    /** The agent script store behind `save_script`, `disable_script` and the saved tools (default: the module root). */
    agentScripts?: AgentScriptStoreOptions;
+   /** The write log that receives one line per mutating call; absent, nothing is logged. */
+   writeLog?: WriteLog;
 }
 
 /** The arguments of `read_handle`. */
@@ -353,6 +356,108 @@ interface McpSession extends ManagedSession {
    askFor: AskFor;
 }
 
+// The sidecar's own tools that change something outside the sidecar's memory, each logged in the write log.
+const LOGGED_SIDECAR_TOOLS: ReadonlySet<string> = new Set([
+   'restore_backup',
+   'delete_backup',
+   'save_script',
+]);
+
+/**
+ * Read the code of an error a call ended with: a BridgeError's own code, else `OP_FAILED`.
+ * @param {unknown} cause - The thrown value.
+ * @returns {string} The code.
+ */
+function causeCode(cause: unknown): string {
+   return cause instanceof BridgeError ? cause.code : OP_FAILED;
+}
+
+/**
+ * Read what a finished tool result says for the write log: an error result's code from its `<code>: <message>` text
+ * (`OP_FAILED` for a text without one), or `OK` with the result text parsed as JSON for its uuids and paths.
+ * @param {CallToolResult} result - The tool result.
+ * @returns {{ result?: unknown, code: string }} The ack, when its text is JSON, and the code.
+ */
+function resultOutcome(result: CallToolResult): { result?: unknown; code: string } {
+   // The first text item's text.
+   const text: string | undefined = result.content.find((item) => item.type === 'text')?.text;
+   if (result.isError === true) {
+      // The code at the start of the error text.
+      const code: string | undefined = text?.match(/^([A-Z][A-Z0-9_]*): /)?.[1];
+      return { code: code ?? OP_FAILED };
+   }
+   try {
+      return {
+         result: JSON.parse(text ?? ''),
+         code: 'OK',
+      };
+   } catch {
+      return { code: 'OK' };
+   }
+}
+
+/**
+ * Wrap a tool handler so each call it serves writes one write log line once it ends: the result's code and the uuids
+ * and paths its ack names, or the code of what it threw (which is thrown on). The append is not awaited.
+ * @param {ToolHandler<Args>} handler - The handler to wrap.
+ * @param {string} tool - The tool name.
+ * @param {WriteLog} writeLog - The write log.
+ * @param {() => WriteLogCall} callOf - Reads the endpoint kind and session key the line names once the call ended.
+ * @returns {ToolHandler<Args>} The logging handler.
+ */
+function loggedHandler<Args>(
+   handler: ToolHandler<Args>,
+   tool: string,
+   writeLog: WriteLog,
+   callOf: () => WriteLogCall,
+): ToolHandler<Args> {
+   return async (args: Args, extra: ToolExtra): Promise<CallToolResult> => {
+      // Whether the call asked for a dry run.
+      const dryRun: boolean = (args as { dryRun?: unknown }).dryRun === true;
+      // What the handler returned.
+      let result: CallToolResult;
+      try {
+         result = await handler(args, extra);
+      } catch (cause) {
+         void writeLog.append(entryOf(tool, {
+            code: causeCode(cause),
+            dryRun,
+         }, callOf()));
+         throw cause;
+      }
+      void writeLog.append(entryOf(tool, {
+         ...resultOutcome(result),
+         dryRun,
+      }, callOf()));
+      return result;
+   };
+}
+
+/**
+ * Wrap the handler of a sidecar tool that the write log records (`LOGGED_SIDECAR_TOOLS`); its lines name no endpoint.
+ * Any other tool, or any tool while there is no write log, is returned as it is.
+ * @param {ToolRegistration} registration - The tool.
+ * @param {WriteLog | undefined} writeLog - The write log, when there is one.
+ * @param {string} connection - The session's connection key.
+ * @returns {ToolRegistration} The tool, its handler logging when it is recorded.
+ */
+function withWriteLog(
+   registration: ToolRegistration,
+   writeLog: WriteLog | undefined,
+   connection: string,
+): ToolRegistration {
+   if (writeLog === undefined || !LOGGED_SIDECAR_TOOLS.has(registration.name)) {
+      return registration;
+   }
+   return {
+      ...registration,
+      handler: loggedHandler(registration.handler, registration.name, writeLog, (): WriteLogCall => ({
+         endpoint: null,
+         session: connection,
+      })),
+   };
+}
+
 /**
  * Build the handler of a tool a Foundry client registered: it runs `callTool` through the bridge, which resolves the
  * tool by name on the endpoint it actually picks, so the gate and the result budget come from that endpoint's own
@@ -365,6 +470,10 @@ interface McpSession extends ManagedSession {
  *        `budgetBytes` is replaced by the picked endpoint's.
  * @param {string} connection - The session's connection key, sent with each call.
  * @param {AskFor} askFor - Builds the approval ask of the call's own MCP request, sent with each call.
+ * @param {WriteLog | undefined} writeLog - The write log; a call of a tool whose definition says `mutates: true`
+ *        writes one line to it when it ends, `OK` with the ack or the code of the error that ended it.
+ * @param {(line: string) => void} log - The sidecar log, which receives the warning of a call whose handle arguments
+ *        pass the handle store size.
  * @returns {ToolHandler<Record<string, unknown>>} The enforcing handler; a BridgeError becomes an error result. The
  *          request's abort signal is passed on so a cancelled request cancels the call at the client.
  */
@@ -375,8 +484,29 @@ function makeRegistryToolHandler(
    enforcer: ResultBudgetOptions,
    connection: string,
    askFor: AskFor,
+   writeLog: WriteLog | undefined,
+   log: (line: string) => void,
 ): ToolHandler<Record<string, unknown>> {
    return async (args: Record<string, unknown>, extra: ToolExtra): Promise<CallToolResult> => {
+      /**
+       * Write the call's line when the tool mutates and there is a write log; the append is not awaited.
+       * @param {string} code - `OK` or the code of the error that ended the call.
+       * @param {unknown} [result] - The ack.
+       * @param {EndpointKind} [kind] - The kind of the endpoint that ran the call; absent when none ran it.
+       * @returns {void}
+       */
+      const record = (code: string, result?: unknown, kind?: EndpointKind): void => {
+         if (writeLog !== undefined && tool.mutates) {
+            void writeLog.append(entryOf(tool.name, {
+               result,
+               code,
+               dryRun: args.dryRun === true,
+            }, {
+               endpoint: kind ?? null,
+               session: connection,
+            }));
+         }
+      };
       // The arguments sent to the client: those given, with the handle references of the tool's text arguments
       // replaced by the stored texts. This runs before the call leaves the sidecar, so the client's gates, write guard
       // and validation judge the resolved content like inline content.
@@ -388,8 +518,10 @@ function makeRegistryToolHandler(
             enforcer.ownerKey,
             args,
             tool.handleArgs,
+            log,
          );
          if (!resolved.ok) {
+            record(resolved.error.code);
             return {
                content: [
                   {
@@ -413,8 +545,10 @@ function makeRegistryToolHandler(
             ask: askFor(extra),
          });
       } catch (cause) {
+         record(causeCode(cause));
          return failureResult(cause);
       }
+      record('OK', outcome.result, outcome.kind);
       return withResultBudget(
          async () => ({ content: toolContent(outcome.result, outcome.images) }),
          {
@@ -800,6 +934,43 @@ export function startMcpServer(
       store: agentStore,
       log,
    });
+   // The write log of the mutating calls; absent, nothing is logged.
+   const writeLog: WriteLog | undefined = options.writeLog;
+
+   /**
+    * Build the call handler of a listed saved tool in a session: the agent script route, which writes one write log
+    * line per call when the saved definition says `mutates: true` and there is a write log. The line names the kind
+    * of the endpoint that answered the call with a result, or null for a call that ended in an error.
+    * @param {RegistryTool} tool - The saved tool as listed.
+    * @param {McpSession} session - The session.
+    * @returns {ToolHandler<Record<string, unknown>>} The handler.
+    */
+   function savedHandler(tool: RegistryTool, session: McpSession): ToolHandler<Record<string, unknown>> {
+      if (writeLog === undefined || !tool.mutates) {
+         return agentTools.handler(tool, session.endpoint, session.connection, session.askFor);
+      }
+      // The write log, held for the calls.
+      const log: WriteLog = writeLog;
+      return (args: Record<string, unknown>, extra: ToolExtra): Promise<CallToolResult> => {
+         // The kind of the endpoint that ran this call; null until one answers it with a result.
+         let ranOn: EndpointKind | null = null;
+         // This call's handler, which reports the kind that ran it.
+         const handler: ToolHandler<Record<string, unknown>> = agentTools.handler(
+            tool,
+            session.endpoint,
+            session.connection,
+            session.askFor,
+            (kind: EndpointKind): void => {
+               ranOn = kind;
+            },
+         );
+         return loggedHandler(handler, tool.name, log, (): WriteLogCall => ({
+            endpoint: ranOn,
+            session: session.connection,
+         }))(args, extra);
+      };
+   }
+
    // The names of the tools every session has, which a registered tool may not reuse.
    const fixedNames: Set<string> = new Set([
       ...RESERVED_SCRIPT_NAMES,
@@ -910,10 +1081,7 @@ export function startMcpServer(
                },
                // A saved tool runs through the agent script route; a GM client's tool through `callTool`.
                isSaved
-                  ? withResultBudget(
-                     agentTools.handler(tool, session.endpoint, session.connection, session.askFor),
-                     enforcer,
-                  )
+                  ? withResultBudget(savedHandler(tool, session), enforcer)
                   : makeRegistryToolHandler(
                      bridge,
                      tool,
@@ -921,6 +1089,8 @@ export function startMcpServer(
                      enforcer,
                      session.connection,
                      session.askFor,
+                     writeLog,
+                     log,
                   ),
             ),
          });
@@ -1000,8 +1170,8 @@ export function startMcpServer(
          bridge,
          store,
          skillTool(endpoint),
-         backupTools(endpoint, connection, askFor),
-         agentTools.fixed(endpoint),
+         backupTools(endpoint, connection, askFor).map((tool) => withWriteLog(tool, writeLog, connection)),
+         agentTools.fixed(endpoint).map((tool) => withWriteLog(tool, writeLog, connection)),
          extraTools,
          instructions,
          id,
@@ -1150,7 +1320,14 @@ export function startMcpServer(
     */
    function refuseBody(req: http.IncomingMessage, res: http.ServerResponse, failure: BodyFailure): void {
       if (failure.tooLarge) {
-         sendError(req, res, 413, -32600, 'Payload Too Large');
+         sendError(
+            req,
+            res,
+            413,
+            -32600,
+            `Request body is over ${bodyMaxBytes} bytes, the most the Wiretap sidecar reads into memory for one ` +
+               'request.',
+         );
          return;
       }
       // A malformed body or a stream error mid-read becomes a clean 400.

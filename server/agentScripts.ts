@@ -8,8 +8,9 @@
  * file: the store has no removal method, and the file is only ever overwritten with content that keeps every entry.
  * The GM can move the file to the recycle bin by hand and restart the sidecar to start an empty store.
  *
- * Caps: code of at most `AGENT_SCRIPT_CODE_MAX_BYTES` UTF-8 bytes per entry, and a save that would make the file pass
- * `AGENT_SCRIPTS_FILE_MAX_BYTES` is refused (a disable is never refused for size).
+ * Guidelines, never refusals: code over `AGENT_SCRIPT_CODE_MAX_BYTES` UTF-8 bytes and a save that makes the file pass
+ * `AGENT_SCRIPTS_FILE_MAX_BYTES` are saved with a warning, as are the definition's best practices (description,
+ * result budget, schema and listed size); the save returns the warnings and logs one line each.
  *
  * The file's content is loaded once, when the store is created (each write re-reads it only to detect a change). A file
  * that is a symbolic link, unreadable, not JSON, of another shape, or holding a malformed entry, an entry whose hash
@@ -49,20 +50,14 @@ export const AGENT_SCRIPTS_FILE_NAME: string = 'agent-scripts.json';
 /** The format version of the store file; a file of another version is unusable. */
 export const AGENT_SCRIPTS_FORMAT_VERSION: number = 1;
 
-/** The largest saved code, in UTF-8 bytes. */
+/** The guideline for saved code, in UTF-8 bytes; larger code is saved with a warning. */
 export const AGENT_SCRIPT_CODE_MAX_BYTES: number = 8000;
 
-/** The largest store file a save may produce, in UTF-8 bytes. */
+/** The guideline for the store file, in UTF-8 bytes; a save that makes the file larger is written with a warning. */
 export const AGENT_SCRIPTS_FILE_MAX_BYTES: number = 1_000_000;
 
 /** The store file could not be read or judged, so nothing is listed and saving is off. */
 export const AGENT_SCRIPTS_UNUSABLE: string = 'AGENT_SCRIPTS_UNUSABLE';
-
-/** The save would make the store file pass `AGENT_SCRIPTS_FILE_MAX_BYTES`. */
-export const AGENT_SCRIPTS_FULL: string = 'AGENT_SCRIPTS_FULL';
-
-/** The saved code is over `AGENT_SCRIPT_CODE_MAX_BYTES`. */
-export const AGENT_SCRIPT_TOO_LARGE: string = 'AGENT_SCRIPT_TOO_LARGE';
 
 /** No enabled entry has the name a disable names. */
 export const AGENT_SCRIPT_NOT_FOUND: string = 'AGENT_SCRIPT_NOT_FOUND';
@@ -121,11 +116,6 @@ const SHA256_PATTERN: RegExp = /^[0-9a-f]{64}$/;
 /** The refusal of a store that could not read its file. */
 const UNUSABLE_MESSAGE: string = `The saved-script file ${AGENT_SCRIPTS_FILE_NAME} could not be read, so saving is `
    + 'off; the GM can move it from the module\'s .wiretap folder to the recycle bin by hand and restart the sidecar.';
-
-/** The refusal of a save that would make the file too large. */
-const FULL_MESSAGE: string = `The saved-script file would pass ${AGENT_SCRIPTS_FILE_MAX_BYTES} bytes; the GM can `
-   + `move .wiretap/${AGENT_SCRIPTS_FILE_NAME} to the recycle bin by hand and restart the sidecar to start an empty `
-   + 'one.';
 
 /** The refusal of a write over a file that changed on disk after the store read it. */
 const CHANGED_MESSAGE: string = 'The saved-script file changed on disk after the sidecar read it; restart the sidecar '
@@ -203,8 +193,8 @@ export interface AgentScriptListing {
 /** A refused save or disable. */
 export type StoreFailure = { ok: false; code: string; message: string };
 
-/** The outcome of a save: the name and new version, or the refusal. */
-export type SaveOutcome = { ok: true; name: string; version: number } | StoreFailure;
+/** The outcome of a save: the name, the new version and the warnings when there are any, or the refusal. */
+export type SaveOutcome = { ok: true; name: string; version: number; warnings?: string[] } | StoreFailure;
 
 /** The outcome of a disable: the name and the disabled version, or the refusal. */
 export type DisableOutcome = { ok: true; name: string; disabled: number } | StoreFailure;
@@ -611,9 +601,10 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
       }
       // The code size in UTF-8 bytes.
       const codeBytes: number = utf8Bytes(input.code);
+      // The guidelines the save passes, in the order they are returned and logged.
+      const warnings: string[] = [];
       if (codeBytes > AGENT_SCRIPT_CODE_MAX_BYTES) {
-         return failure(AGENT_SCRIPT_TOO_LARGE, `code is ${codeBytes} bytes of UTF-8, at most `
-            + `${AGENT_SCRIPT_CODE_MAX_BYTES}; shorten it or split it into two scripts.`);
+         warnings.push(`code is ${codeBytes} bytes, over the ${AGENT_SCRIPT_CODE_MAX_BYTES}-byte guideline`);
       }
       // The new version: one past the highest version of the name in the file.
       const version: number = 1 + content.entries
@@ -623,8 +614,9 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
          return failure(AGENT_SCRIPT_INVALID, `${cleanForLog(input.name, NAME_LOG_BYTES)} already has version `
             + `${version - 1}; a saved script's version may be at most ${VERSION_MAX}; save it under another name.`);
       }
-      // The new entry, a copy so the held content never shares the caller's objects.
-      const entry: AgentScriptEntry = structuredClone({
+      // The new entry as the caller gave it; judged before it is copied, because the depth check must come before any
+      // recursive step (the copy is one) reads the schema.
+      const draft: AgentScriptEntry = {
          name: input.name,
          version,
          sha256: sha256Hex(input.code),
@@ -637,12 +629,15 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
          ...(input.budgetBytes === undefined ? {} : { budgetBytes: input.budgetBytes }),
          savedAt: now().toISOString(),
          enabled: true,
-      });
+      };
       // The validator's verdict on the new entry.
-      const judged: AgentToolOutcome = sanitizeAgentDefinition(definitionOf(entry), entry.sha256);
+      const judged: AgentToolOutcome = sanitizeAgentDefinition(definitionOf(draft), draft.sha256);
       if (!judged.ok) {
          return failure(AGENT_SCRIPT_INVALID, truncateUtf8(judged.reason, MESSAGE_MAX_BYTES));
       }
+      // The new entry, a copy so the held content never shares the caller's objects.
+      const entry: AgentScriptEntry = structuredClone(draft);
+      warnings.push(...judged.warnings);
       // The next content: every older entry of the name disabled, then the new entry.
       const next: AgentScriptsFile = {
          version: 1,
@@ -658,8 +653,12 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
       };
       // The next file text.
       const text: string = formatAgentScriptsFile(next);
-      if (utf8Bytes(text) > AGENT_SCRIPTS_FILE_MAX_BYTES) {
-         return failure(AGENT_SCRIPTS_FULL, FULL_MESSAGE);
+      // The size of the next file text in UTF-8 bytes.
+      const fileBytes: number = utf8Bytes(text);
+      if (fileBytes > AGENT_SCRIPTS_FILE_MAX_BYTES) {
+         warnings.push(
+            `the agent script store is ${fileBytes} bytes, over the ${AGENT_SCRIPTS_FILE_MAX_BYTES}-byte guideline`,
+         );
       }
       // The refusal of a failed write.
       const written: StoreFailure | null = commit(next, text);
@@ -667,11 +666,16 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
          return written;
       }
       log(`Wiretap sidecar | agent script ${entry.name} version ${version} saved`);
+      for (const warning of warnings) {
+         log(`Wiretap sidecar | agent script ${entry.name} version ${version} warning: `
+            + cleanForLog(warning, REASON_LOG_BYTES));
+      }
       notify();
       return {
          ok: true,
          name: entry.name,
          version,
+         ...(warnings.length === 0 ? {} : { warnings }),
       };
    }
 

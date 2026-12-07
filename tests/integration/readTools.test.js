@@ -59,6 +59,7 @@ describe('the core read tools over the bridge', () => {
       await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toEqual([
          'backup_documents',
          'batch',
+         'browse_files',
          'close_sheet',
          'create_documents',
          'create_pack',
@@ -69,6 +70,7 @@ describe('the core read tools over the bridge', () => {
          'disable_script',
          'draw_table',
          'execute_macro',
+         'find_files',
          'get_document',
          'list_backups',
          'list_document_types',
@@ -76,21 +78,26 @@ describe('the core read tools over the bridge', () => {
          'read_handle',
          'read_skill',
          'replace_document',
+         'reset_fog',
          'restore_backup',
          'roll',
          'save_script',
          'search_documents',
          'update_documents',
+         'view_scene',
       ]);
       /** @type {{ tools: Array<{ name: string }> }} The tools the session lists. */
       const { tools } = await client.listTools();
       for (const name of [
+         'browse_files',
          'close_sheet',
          'describe_schema',
+         'find_files',
          'get_document',
          'list_document_types',
          'open_sheet',
          'search_documents',
+         'view_scene',
       ]) {
          expect(tools.find((tool) => tool.name === name).annotations).toMatchObject({ readOnlyHint: true });
       }
@@ -103,6 +110,7 @@ describe('the core read tools over the bridge', () => {
          'draw_table',
          'execute_macro',
          'replace_document',
+         'reset_fog',
          'roll',
          'update_documents',
       ]) {

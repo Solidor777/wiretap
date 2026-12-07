@@ -28,6 +28,7 @@ fs.writeFileSync(
 /** @type {ReturnType<typeof createWiretapServer>} The started sidecar: Socket.IO server, bridge, MCP and agent. */
 const server = createWiretapServer(SIDECAR_PORT, E2E_MCP_PORT, 'mcp-only', {
    agentScripts: { root: scratchRoot('agent-scripts-agent-sidecar') },
+   writeLog: { root: scratchRoot('write-log-agent-sidecar') },
    agent: { root },
 });
 await server.ready;

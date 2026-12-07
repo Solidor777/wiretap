@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SCRIPT_API_VERSION } from '$shared/scripts.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { createPluginApi } from '~/bridge/pluginApi.js';
@@ -359,5 +359,158 @@ describe('plugin API registerSkill', () => {
       void api.registerSkill(skillInput());
       await skills.settled();
       expect(skills.skills().map((skill) => skill.name)).toEqual(['my-mod__guide']);
+   });
+});
+
+describe('plugin API registerQuery', () => {
+   /** @type {object} The `CONFIG` global before the test replaced it. */
+   let savedConfig;
+   /** @type {Array<[string, Function]>} The names and handlers the API passed to the query registration. */
+   let registered;
+   /** @type {ReturnType<typeof createPluginApi>} An API whose query registration records each call. */
+   let queryApi;
+
+   /**
+    * Build the plugin API on the shared fakes with the given query registration.
+    * @param {(name: string, handler: Function) => void} registerQuery - Stands in for the query guard's registration:
+    * puts the handler, wrapped or not, in `CONFIG.queries` under the name.
+    * @returns {ReturnType<typeof createPluginApi>} A fresh plugin API that differs from the shared one only in its
+    * query registration.
+    */
+   function apiWith(registerQuery) {
+      return createPluginApi({
+         registry,
+         skills,
+         isModuleActive: (id) => active.has(id),
+         isGM: () => gm,
+         readText: (path) => readText(path),
+         registerQuery,
+      });
+   }
+
+   beforeEach(() => {
+      savedConfig = globalThis.CONFIG;
+      globalThis.CONFIG = { queries: {} };
+      registered = [];
+      queryApi = apiWith((name, handler) => {
+         registered.push([
+            name,
+            handler,
+         ]);
+         CONFIG.queries[name] = handler;
+      });
+   });
+
+   afterEach(() => {
+      globalThis.CONFIG = savedConfig;
+   });
+
+   it('registerQuery registers wiretap.<moduleId>__<name> behind the GM check', () => {
+      gm = false;
+      /** @type {import('vitest').Mock} The add-on's handler. */
+      const handler = vi.fn();
+      expect(Object.isFrozen(queryApi)).toBe(true);
+      expect(queryApi.apiVersion).toBe(1);
+      expect(queryApi.registerQuery({
+         moduleId: 'my-mod',
+         name: 'ping',
+         handler,
+      })).toEqual({
+         ok: true,
+         name: 'wiretap.my-mod__ping',
+      });
+      // The registration that wraps the handler in the GM check receives the author's handler under the full name.
+      expect(registered).toEqual([
+         [
+            'wiretap.my-mod__ping',
+            handler,
+         ],
+      ]);
+   });
+
+   it('registerQuery refuses an inactive module, a prefixed short name, a bad name and a repeat with the registerTool '
+      + 'texts', () => {
+      expect(queryApi.registerQuery({
+         moduleId: 'sleeper',
+         name: 'ping',
+         handler: vi.fn(),
+      })).toEqual({
+         ok: false,
+         reason: 'moduleId "sleeper" is not an active module in this world: pass your own module\'s id and enable '
+            + 'the module',
+      });
+      expect(lines.at(-1)).toContain('Wiretap | plugin query refused "');
+      expect(queryApi.registerQuery({
+         moduleId: 'My.Mod',
+         name: 'ping',
+         handler: vi.fn(),
+      })).toEqual({
+         ok: false,
+         reason: 'moduleId must be your module\'s id from module.json: one or more of A-Z, a-z, 0-9, _ and - (no dots '
+            + 'or spaces)',
+      });
+      expect(queryApi.registerQuery({
+         moduleId: 'my-mod',
+         name: 'my-mod__ping',
+         handler: vi.fn(),
+      })).toEqual({
+         ok: false,
+         reason: 'name already starts with "my-mod__"; pass only the short name, Wiretap adds the prefix',
+      });
+      for (const name of [
+         'my query',
+         'my.query',
+         '',
+         undefined,
+         42,
+      ]) {
+         expect(queryApi.registerQuery({
+            moduleId: 'my-mod',
+            name,
+            handler: vi.fn(),
+         })).toEqual({
+            ok: false,
+            reason: 'name is your query\'s short name: one or more of A-Z, a-z, 0-9, _ and -; Wiretap adds '
+               + '"my-mod__" itself',
+         });
+      }
+      expect(registered).toEqual([]);
+      expect(queryApi.registerQuery({
+         moduleId: 'my-mod',
+         name: 'ping',
+         handler: vi.fn(),
+      }).ok).toBe(true);
+      expect(queryApi.registerQuery({
+         moduleId: 'my-mod',
+         name: 'ping',
+         handler: vi.fn(),
+      })).toEqual({
+         ok: false,
+         reason: 'name "wiretap.my-mod__ping" is already registered: choose another query name',
+      });
+      expect(registered.map(([name]) => name)).toEqual(['wiretap.my-mod__ping']);
+   });
+
+   it('registerQuery never throws and refuses a call that is not one object', () => {
+      for (const input of [
+         null,
+         'my-mod',
+         [],
+      ]) {
+         expect(queryApi.registerQuery(input)).toEqual({
+            ok: false,
+            reason: expect.stringMatching(/^registerQuery takes one object/),
+         });
+      }
+      const hostile = {
+         get moduleId() {
+            throw new Error('boom');
+         },
+      };
+      expect(queryApi.registerQuery(hostile)).toEqual({
+         ok: false,
+         reason: 'the registration could not be processed',
+      });
+      expect(registered).toEqual([]);
    });
 });

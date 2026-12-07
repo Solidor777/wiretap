@@ -28,6 +28,9 @@ const ACK_MAX = 256;
 /** @type {number} The most bytes the ack of a 50-document write may take. */
 const ACK_BATCH_MAX = 4000;
 
+/** @type {string} The warning a create result carries, once, when it drops `_stats` from the agent's data. */
+const STATS_CREATE_WARNING = '_stats is read-only: it was dropped from the created data and not written';
+
 /** @type {import('node:child_process').ChildProcess | undefined} The e2e sidecar of this spec file. */
 let sidecar;
 test.beforeAll(async () => {
@@ -1527,6 +1530,7 @@ test.describe('wiretap core write tools', () => {
          data: [reference],
          dryRun: true,
       });
+      // The full export carries `_stats`, which the create drops and reports once, after the document rows.
       expect(preview).toEqual([
          {
             uuid: null,
@@ -1534,12 +1538,17 @@ test.describe('wiretap core write tools', () => {
             type: actorType,
             dryRun: true,
          },
+         { warnings: [STATS_CREATE_WARNING] },
       ]);
-      const [clone] = await callJson('create_documents', {
+      /** @type {Record<string, unknown>[]} The created row, then the warning row. */
+      const created = await callJson('create_documents', {
          documentName: 'Actor',
          data: [reference],
       });
+      const [clone] = created;
       await record(page, 'Actor', clone.uuid);
+      expect(created).toHaveLength(2);
+      expect(created[1]).toEqual({ warnings: [STATS_CREATE_WARNING] });
       expect(clone.uuid).not.toBe(source.uuid);
       expect(
          await page.evaluate((uuid) => fromUuid(uuid).then((live) => live.flags.wiretapE2e.pad.length), clone.uuid),

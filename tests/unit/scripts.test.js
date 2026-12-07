@@ -110,27 +110,49 @@ describe('validateScriptDefinition: accepted shipped scripts', () => {
       expect(shipped(script('writer', { mutates: true })).definition.mutates).toBe(true);
    });
 
-   it('accepts a name of exactly the core budget and refuses one character more', () => {
+   it('accepts a name of exactly the core guideline with no warning', () => {
       const limit = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
-      expect(shipped(script('a'.repeat(limit))).ok).toBe(true);
-      const refused = shipped(script('a'.repeat(limit + 1)));
-      expect(refused.ok).toBe(false);
-      expect(refused.reason).toContain('name');
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome at the guideline. */
+      const outcome = shipped(script('a'.repeat(limit)));
+      expect(outcome.ok).toBe(true);
+      expect(outcome.warnings).toEqual([]);
    });
 
-   it('accepts a description of exactly the hard maximum and refuses one character more', () => {
+   it('accepts a shipped name of 33 to 50 characters with one name-length warning', () => {
+      const guideline = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
+      const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
+      for (const length of [
+         guideline + 1,
+         max,
+      ]) {
+         /** @type {ReturnType<typeof validateScriptDefinition>} The outcome for a name of this length. */
+         const outcome = shipped(script('a'.repeat(length)));
+         expect(outcome.ok).toBe(true);
+         expect(outcome.definition.name).toBe('a'.repeat(length));
+         expect(outcome.warnings).toEqual([
+            `name is ${length} characters, over the ${guideline}-character guideline`,
+         ]);
+      }
+   });
+
+   it('refuses a shipped name over the plugin name maximum, naming that maximum', () => {
+      const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome one character past the maximum. */
+      const refused = shipped(script('a'.repeat(max + 1)));
+      expect(refused.ok).toBe(false);
+      expect(refused.reason).toContain(`1 to ${max} characters`);
+   });
+
+   it('accepts a shipped description over 240 characters with one warning', () => {
       const limit = getBudget('DESCRIPTION_MAX_CHARS').value;
       const small = { inputSchema: { type: 'object' } };
-      expect(shipped(script('d_tool', {
-         ...small,
-         description: 'd'.repeat(limit),
-      })).ok).toBe(true);
-      const refused = shipped(script('d_tool', {
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome one character past the guideline. */
+      const out = shipped(script('d_tool', {
          ...small,
          description: 'd'.repeat(limit + 1),
       }));
-      expect(refused.ok).toBe(false);
-      expect(refused.reason).toContain('description');
+      expect(out.ok).toBe(true);
+      expect(out.warnings).toEqual(['description is 241 characters, over the 240-character guideline']);
    });
 
    it('warns, without refusing, when a description is over the target', () => {
@@ -149,26 +171,24 @@ describe('validateScriptDefinition: accepted shipped scripts', () => {
       expect(outcome.warnings[0]).toContain(String(target));
    });
 
-   it('accepts a definition of exactly the definition budget and refuses one byte more', () => {
+   it('accepts a shipped definition one byte over the definition guideline with no validator warning', () => {
       const limit = getBudget('DEFINITION_MAX_BYTES').value;
       const fixed = Buffer.byteLength(JSON.stringify({
          name: 'fat_tool',
          description: 'Synthetic.',
          inputSchema: padded(0),
       }));
-      expect(shipped(script('fat_tool', {
-         description: 'Synthetic.',
-         inputSchema: padded(limit - fixed),
-      })).ok).toBe(true);
-      const refused = shipped(script('fat_tool', {
+      // The listed size is measured and warned about by the registries, not by the validator.
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome one byte past the guideline. */
+      const over = shipped(script('fat_tool', {
          description: 'Synthetic.',
          inputSchema: padded(limit - fixed + 1),
       }));
-      expect(refused.ok).toBe(false);
-      expect(refused.reason).toContain('definition');
+      expect(over.ok).toBe(true);
+      expect(over.warnings).toEqual([]);
    });
 
-   it('counts the definition in UTF-8 bytes, not characters', () => {
+   it('accepts a shipped definition over the guideline in UTF-8 bytes, which definitionBytes counts', () => {
       const limit = getBudget('DEFINITION_MAX_BYTES').value;
       const wide = {
          type: 'object',
@@ -180,9 +200,10 @@ describe('validateScriptDefinition: accepted shipped scripts', () => {
          },
       };
       // 3 bytes per character: under the limit in characters, over it in bytes.
+      expect(definitionBytes('wide_tool', 'Synthetic.', wide)).toBeGreaterThan(limit);
       const outcome = shipped(script('wide_tool', { inputSchema: wide }));
-      expect(outcome.ok).toBe(false);
-      expect(outcome.reason).toContain('definition');
+      expect(outcome.ok).toBe(true);
+      expect(outcome.warnings).toEqual([]);
    });
 });
 
@@ -211,26 +232,6 @@ describe('validateScriptDefinition: version', () => {
          'an empty string',
          '',
       ],
-      [
-         'two parts',
-         '1.0',
-      ],
-      [
-         'four parts',
-         '1.0.0.0',
-      ],
-      [
-         'a leading v',
-         'v1.0.0',
-      ],
-      [
-         'a space',
-         '1.0.0 beta',
-      ],
-      [
-         'a trailing newline',
-         '1.0.0\n',
-      ],
    ])('refuses %s', (_label, version) => {
       const input = script('versioned');
       if (version === undefined) {
@@ -243,13 +244,30 @@ describe('validateScriptDefinition: version', () => {
       expect(outcome.reason).toContain('version');
    });
 
-   it('accepts a version of exactly the budget and refuses one character more', () => {
+   it.each([
+      '1.0',
+      '1.0.0.0',
+      'v1.0.0',
+      '1.0.0 beta',
+      '1.0.0\n',
+   ])('accepts the shipped version %j with the semver warning', (version) => {
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome for that version. */
+      const outcome = shipped(script('versioned', { version }));
+      expect(outcome.ok).toBe(true);
+      expect(outcome.definition.version).toBe(version);
+      expect(outcome.warnings).toEqual(['version is not semver-like (MAJOR.MINOR.PATCH, for example 1.0.0)']);
+   });
+
+   it('accepts a shipped version one character over the budget with one warning', () => {
       const limit = getBudget('SCRIPT_VERSION_MAX_CHARS').value;
       const prefix = '1.0.0-';
-      expect(shipped(script('versioned', { version: prefix + 'a'.repeat(limit - prefix.length) })).ok).toBe(true);
-      const refused = shipped(script('versioned', { version: prefix + 'a'.repeat(limit - prefix.length + 1) }));
-      expect(refused.ok).toBe(false);
-      expect(refused.reason).toContain('version');
+      /** @type {string} A version of exactly the budget. */
+      const atLimit = prefix + 'a'.repeat(limit - prefix.length);
+      expect(shipped(script('versioned', { version: atLimit })).warnings).toEqual([]);
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome one character past the budget. */
+      const over = shipped(script('versioned', { version: prefix + 'a'.repeat(limit - prefix.length + 1) }));
+      expect(over.ok).toBe(true);
+      expect(over.warnings).toEqual(['version is 33 characters, over the 32-character best practice']);
    });
 });
 
@@ -363,13 +381,12 @@ describe('validateScriptDefinition: name', () => {
 });
 
 describe('validateScriptDefinition: result budget', () => {
-   it('accepts 1 and the per-call maximum and refuses everything else', () => {
+   it('accepts 1 and the per-call maximum and refuses a budget that is not a positive integer', () => {
       const max = getBudget('RESULT_HARD_CAP_MAX_BYTES').value;
       expect(shipped(script('budgeted', { result: { budgetBytes: 1 } })).ok).toBe(true);
       expect(shipped(script('budgeted', { result: { budgetBytes: max } })).ok).toBe(true);
       for (const budgetBytes of [
          0,
-         max + 1,
          1.5,
          '256',
          null,
@@ -379,6 +396,16 @@ describe('validateScriptDefinition: result budget', () => {
          expect(outcome.ok).toBe(false);
          expect(outcome.reason).toContain('budgetBytes');
       }
+   });
+
+   it('clamps a shipped result.budgetBytes of 20000 to 16000 with a warning', () => {
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome past the hard cap. */
+      const outcome = shipped(script('budgeted', { result: { budgetBytes: 20000 } }));
+      expect(outcome.ok).toBe(true);
+      expect(outcome.definition.result).toEqual({ budgetBytes: 16000 });
+      expect(outcome.warnings).toEqual([
+         'result.budgetBytes is 20000, over the 16000-byte result cap; the cap applies',
+      ]);
    });
 
    it.each([
@@ -534,6 +561,25 @@ describe('validateScriptDefinition: source', () => {
       expect(validateScriptDefinition(script('agent__' + 'a'.repeat(44)), 'agent').ok).toBe(false);
    });
 
+   it('accepts an agent definition past the best practices with the same warnings as a shipped one', () => {
+      /** @type {object} Overrides past the version, description and result budget best practices. */
+      const past = {
+         version: '1.0',
+         description: 'd'.repeat(241),
+         result: { budgetBytes: 20000 },
+      };
+      /** @type {ReturnType<typeof validateScriptDefinition>} The agent outcome. */
+      const outcome = validateScriptDefinition(script('agent__saved', past), 'agent');
+      expect(outcome.ok).toBe(true);
+      expect(outcome.definition.result).toEqual({ budgetBytes: 16000 });
+      expect(outcome.warnings).toEqual([
+         'version is not semver-like (MAJOR.MINOR.PATCH, for example 1.0.0)',
+         'description is 241 characters, over the 240-character guideline',
+         'result.budgetBytes is 20000, over the 16000-byte result cap; the cap applies',
+      ]);
+      expect(validateScriptDefinition(script('saved', past), 'shipped').warnings).toEqual(outcome.warnings);
+   });
+
    it('normalizes an agent definition like a shipped one, keeping only the known fields', () => {
       /** @type {ReturnType<typeof validateScriptDefinition>} The outcome for a definition with an unknown field. */
       const outcome = validateScriptDefinition(script('agent__saved', {
@@ -575,11 +621,13 @@ describe('validateScriptDefinition: plugin route', () => {
       );
    });
 
-   it('warns for a plugin description over 240 characters with the 240 line only; refuses it when shipped', () => {
+   it('warns for a description over 240 characters with the 240 line only, for a plugin and a shipped script', () => {
       expect(plugin('my-module__tool', { description: 'd'.repeat(300) }).warnings).toEqual([
          'description is 300 characters, over the 240-character guideline',
       ]);
-      expect(validateScriptDefinition(script('tool', { description: 'd'.repeat(300) }), 'shipped').ok).toBe(false);
+      expect(validateScriptDefinition(script('tool', { description: 'd'.repeat(300) }), 'shipped').warnings).toEqual([
+         'description is 300 characters, over the 240-character guideline',
+      ]);
    });
 
    it('keeps the 160-character target warning for both sources', () => {
@@ -588,16 +636,19 @@ describe('validateScriptDefinition: plugin route', () => {
       ]);
    });
 
-   it('clamps a plugin result budget over the hard cap to the cap with a warning; refuses it when shipped', () => {
+   it('clamps a result budget over the hard cap to the cap with a warning, for a plugin and a shipped script', () => {
       const outcome = plugin('my-module__tool', { result: { budgetBytes: 50000 } });
       expect(outcome.definition.result).toEqual({ budgetBytes: 16000 });
       expect(outcome.warnings).toEqual([
          'result.budgetBytes is 50000, over the 16000-byte result cap; the cap applies',
       ]);
-      expect(validateScriptDefinition(script('tool', { result: { budgetBytes: 50000 } }), 'shipped').ok).toBe(false);
+      /** @type {ReturnType<typeof validateScriptDefinition>} The shipped outcome for the same budget. */
+      const shippedOutcome = validateScriptDefinition(script('tool', { result: { budgetBytes: 50000 } }), 'shipped');
+      expect(shippedOutcome.definition.result).toEqual({ budgetBytes: 16000 });
+      expect(shippedOutcome.warnings).toEqual(outcome.warnings);
    });
 
-   it('warns once for a plugin version over 32 characters and not at 32; refuses it when shipped', () => {
+   it('warns once for a version over 32 characters and not at 32, for a plugin and a shipped script', () => {
       /** @type {string} A valid version of exactly 32 characters. */
       const atLimit = `1.0.0-${'a'.repeat(26)}`;
       /** @type {string} A valid version of 33 characters. */
@@ -610,14 +661,16 @@ describe('validateScriptDefinition: plugin route', () => {
       expect(outcome.warnings).toEqual([
          'version is 33 characters, over the 32-character best practice',
       ]);
-      expect(validateScriptDefinition(script('tool', { version: overLimit }), 'shipped').reason).toContain('version');
+      expect(validateScriptDefinition(script('tool', { version: overLimit }), 'shipped').warnings).toEqual([
+         'version is 33 characters, over the 32-character best practice',
+      ]);
    });
 
    it.each([
       '1.0',
       'v1.0.0',
       '2026.11.24.1',
-   ])('registers the plugin version %s with one warning; refuses it when shipped', (version) => {
+   ])('registers the version %s with one warning, for a plugin and a shipped script', (version) => {
       /** @type {ReturnType<typeof validateScriptDefinition>} The plugin outcome. */
       const outcome = plugin('my-module__tool', { version });
       expect(outcome.ok).toBe(true);
@@ -625,9 +678,9 @@ describe('validateScriptDefinition: plugin route', () => {
       expect(outcome.warnings).toEqual([
          'version is not semver-like (MAJOR.MINOR.PATCH, for example 1.0.0)',
       ]);
-      expect(validateScriptDefinition(script('tool', { version }), 'shipped').reason).toBe(
-         'version must be a semver-like string (for example 1.0.0) of at most 32 characters',
-      );
+      expect(validateScriptDefinition(script('tool', { version }), 'shipped').warnings).toEqual([
+         'version is not semver-like (MAJOR.MINOR.PATCH, for example 1.0.0)',
+      ]);
    });
 
    it('warns for the length and the form of a long plugin version that is not semver-like', () => {
@@ -679,7 +732,7 @@ describe('validateScriptDefinition: plugin route', () => {
       ])),
    };
 
-   it('warns once for more than four plugin handleArgs names and not at four; refuses them when shipped', () => {
+   it('warns once for more than four handleArgs names and not at four, for a plugin and a shipped script', () => {
       expect(plugin('my-module__tool', {
          inputSchema: fiveTexts,
          handleArgs: FIVE_NAMES.slice(0, 4),
@@ -697,7 +750,9 @@ describe('validateScriptDefinition: plugin route', () => {
       expect(validateScriptDefinition(script('tool', {
          inputSchema: fiveTexts,
          handleArgs: FIVE_NAMES,
-      }), 'shipped').reason).toBe('handleArgs must list 1 to 4 argument names');
+      }), 'shipped').warnings).toEqual([
+         'handleArgs lists 5 names, over the 4-name best practice',
+      ]);
    });
 
    it('refuses an empty, repeated or undeclared plugin handleArgs list whatever its length', () => {
@@ -719,7 +774,7 @@ describe('validateScriptDefinition: plugin route', () => {
       }
    });
 
-   it('does not refuse or warn for a plugin definition over 800 raw bytes; refuses it for a shipped script', () => {
+   it('does not refuse or warn in the validator for a definition over 800 raw bytes, plugin or shipped', () => {
       const inputSchema = {
          type: 'object',
          properties: Object.fromEntries(Array.from({ length: 20 }, (_, index) => [
@@ -731,7 +786,10 @@ describe('validateScriptDefinition: plugin route', () => {
          ])),
       };
       expect(plugin('my-module__tool', { inputSchema }).warnings).toEqual([]);
-      expect(validateScriptDefinition(script('tool', { inputSchema }), 'shipped').reason).toContain('definition is');
+      /** @type {ReturnType<typeof validateScriptDefinition>} The shipped outcome for the same schema. */
+      const shippedOutcome = validateScriptDefinition(script('tool', { inputSchema }), 'shipped');
+      expect(shippedOutcome.ok).toBe(true);
+      expect(shippedOutcome.warnings).toEqual([]);
    });
 
    it('names what to change when a plugin moduleId is not a module id', () => {
@@ -1052,7 +1110,7 @@ describe('validateScriptDefinition: requiresUserInteraction', () => {
       expect(outcome.reason).toBe('requiresUserInteraction may only be true');
    });
 
-   it('does not count the flag in the definition size', () => {
+   it('accepts a definition over the size guideline with or without the flag, with the same warnings', () => {
       const limit = getBudget('DEFINITION_MAX_BYTES').value;
       const fixed = Buffer.byteLength(JSON.stringify({
          name: 'fat_tool',
@@ -1081,9 +1139,10 @@ describe('validateScriptDefinition: requiresUserInteraction', () => {
          inputSchema: overSchema,
          requiresUserInteraction: true,
       }));
-      expect(overPlain.reason).toBe(`definition is ${limit + 1} bytes, at most ${limit} bytes`);
-      expect(overFlagged.ok).toBe(false);
-      expect(overFlagged.reason).toBe(overPlain.reason);
+      expect(overPlain.ok).toBe(true);
+      expect(overFlagged.ok).toBe(true);
+      expect(overFlagged.warnings).toEqual(overPlain.warnings);
+      expect(overFlagged.definition.requiresUserInteraction).toBe(true);
    });
 
    it('exports the meta key and the forced tool names', () => {

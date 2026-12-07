@@ -61,6 +61,11 @@ A console window opens and stays up while the sidecar runs — its log shows `li
 **Close that window (or press Ctrl-C) to stop the sidecar.** The Wiretap tab (GM-only) connects automatically
 once the sidecar is up; until then it shows a "Sidecar not running" panel.
 
+**GM only.** Only a GM user gets the Wiretap tab and its terminal, and a player's Configure Settings does not show the
+four per-client terminal settings (sidecar URL, terminal command, theme, font size). Limit: the sidecar trusts every
+process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not stopped; the
+check in the browser closes the normal route.
+
 ## MCP modes
 
 The sidecar hosts a Streamable-HTTP MCP endpoint (default `http://127.0.0.1:31417/mcp`, loopback only; override the
@@ -178,40 +183,40 @@ method `405`.
   `agent__<name>` is a script a GM client registers. A registered GM client pushes its complete script and skill lists
   with the Socket.IO event `bridge:registry`, whose payload is `{ apiVersion: 1, scripts: [...], skills: [...] }` (a
   plain array, or a payload without a `skills` array, is refused whole); each event replaces the endpoint's previous
-  lists. A script definition is
-  `{ name, version, description, inputSchema, result: { budgetBytes }, requires, mutates, gate?, handleArgs?,
-  strictNested?, requiresUserInteraction?, moduleId? }`,
-  documented field by field in `shared/scripts.js`: `version` is a non-empty string (semver-like and at most 32
-  characters for Wiretap's own tools), `requires` is `'api'` (any client endpoint) or `'dom'` (a DOM-capable endpoint),
-  `mutates` is required and never defaulted, and `requiresUserInteraction` may only be `true`. A tool with that flag,
-  and `delete_pack` whatever its definition says, is listed with `_meta: { "anthropic/requiresUserInteraction": true }`,
-  which the sidecar builds itself; a client cannot attach any other `_meta` to a tool. The sidecar judges every entry
-  with the validator the client uses. An entry without `moduleId` is one of Wiretap's own tools and is refused past any
-  per-tool guideline (a name of 1 to 32 characters without `__`, a description of at most 240 characters, a listed
-  definition of at most 800 bytes, the schema guidelines); an entry with `moduleId` is a plugin tool, which past a
-  guideline is accepted with a logged warning (see [Plugin tools](#plugin-tools-for-module-authors)). An entry that
-  breaks a rule it needs to work (a documented JSON Schema subset among them) is refused for both. Each refusal is
-  logged with its reason, and a changed list tells each session routed to that endpoint with one debounced
-  `notifications/tools/list_changed` (200 ms quiet, 1,000 ms at most). A call to such a tool runs the `callTool`
-  operation on the session's endpoint; each tool is listed with `readOnlyHint` set to the inverse of `mutates`. Every
-  shipped tool is one of these scripts: the Foundry client registers it from `src/bridge/scripts/` and the sidecar has
-  no handler of its own for it. The client sends its registry after every acknowledged identify and whenever a script
-  registers, so a reconnect restores the tool list. The client runs a call only after it has found the script by name,
-  judged the script's declared risk gate from its own world settings, and validated the arguments against the script's
-  own schema (`shared/schemaValidate.js`, the same JSON Schema subset the sidecar converts; every array of Wiretap's own
-  tools declares a `maxItems` of at most 1,000, except the list arguments of the read and write tools, which have no
-  item cap); a script that runs longer than 8 s fails with `SCRIPT_TIMEOUT`, which says the operation may still have
-  applied. A script may declare the shared optional argument `timeoutMs` in its schema (today only `execute_macro` does,
-  1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar waits 2 s longer): a call that sets it
-  runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's reply instead of its usual 10
-  s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond that fails at once with
-  `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in it, and one push for
-  everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at most 2
-  `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the latest is
-  applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on
-  the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack` and
-  `delete_pack` are listed with `readOnlyHint` false; `open_sheet` and `close_sheet` with true. A tool added during a
-  `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
+  lists. A script definition is `{ name, version, description, inputSchema, result: { budgetBytes }, requires, mutates,
+  gate?, handleArgs?, strictNested?, requiresUserInteraction?, moduleId? }`, documented field by field in
+  `shared/scripts.js`: `version` is a non-empty string (semver-like and at most 32 characters are best practices),
+  `requires` is `'api'` (any client endpoint) or `'dom'` (a DOM-capable endpoint, see [Bridge
+  routing](#bridge-routing-and-identify-protocol-v7)), `mutates` is required and never defaulted, and
+  `requiresUserInteraction` may only be `true`. A tool with that flag, and `delete_pack` whatever its definition says,
+  is listed with `_meta: { "anthropic/requiresUserInteraction": true }`, which the sidecar builds itself; a client
+  cannot attach any other `_meta` to a tool. The sidecar judges every entry with the validator the client uses. An entry
+  without `moduleId` is one of Wiretap's own tools and an entry with `moduleId` a plugin tool; past a per-tool guideline
+  (a name over 32 characters, a description over 160 characters, a listed definition over 800 bytes, the schema
+  guidelines) either is accepted with a logged warning (see [Plugin tools](#plugin-tools-for-module-authors)). An entry
+  that breaks a rule it needs to work (a name of 1 to 50 characters, without `__` for Wiretap's own tools; a documented
+  JSON Schema subset among them) is refused for both. Each refusal is logged with its reason, and a changed list tells
+  each session routed to that endpoint with one debounced `notifications/tools/list_changed` (200 ms quiet, 1,000 ms at
+  most). A call to such a tool runs the `callTool` operation on the session's endpoint; each tool is listed with
+  `readOnlyHint` set to the inverse of `mutates`. Every shipped tool is one of these scripts: the Foundry client
+  registers it from `src/bridge/scripts/` and the sidecar has no handler of its own for it. The client sends its
+  registry after every acknowledged identify and whenever a script registers, so a reconnect restores the tool list. The
+  client runs a call only after it has found the script by name, judged the script's declared risk gate from its own
+  world settings, and validated the arguments against the script's own schema (`shared/schemaValidate.js`, the same JSON
+  Schema subset the sidecar converts; every array of Wiretap's own tools declares a `maxItems` of at most 1,000, except
+  the list arguments of the read and write tools, which have no item cap); a script that runs longer than 8 s fails with
+  `SCRIPT_TIMEOUT`, which says the operation may still have applied. A script may declare the shared optional argument
+  `timeoutMs` in its schema (today only `execute_macro` does, 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647
+  ms and the sidecar waits 2 s longer): a call that sets it runs under that limit instead, and the sidecar waits
+  `timeoutMs` + 2 s for that call's reply instead of its usual 10 s. A client runs at most 8 scripts at once
+  (agent-saved scripts included); a call beyond that fails at once with `SCRIPT_BUSY`. The client sends one registry
+  push per task however many scripts register in it, and one push for everything registered during the
+  `wiretap.registerTools` hook at startup; the sidecar applies at most 2 `bridge:registry` pushes per second from one
+  socket: later pushes in the same second are coalesced, and the latest is applied when the second ends (an earlier
+  coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on the number of tools or on their total
+  size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack`, `delete_pack` and `reset_fog` are listed
+  with `readOnlyHint` false; `open_sheet`, `close_sheet`, `browse_files`, `find_files` and `view_scene` with true. A
+  tool added during a `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -308,11 +313,17 @@ method `405`.
   embedded field) is judged by the [write permissions](#write-permissions) (a `dryRun` preview is never asked or
   refused, and a replace preview reports `dropped`). `update_documents`, `delete_documents`, `replace_document` and
   `batch` take an optional `reason` of at most 500 characters, shown to whoever approves (the GM's approval window, or
-  the question in the MCP client for the headless agent). `keepId` is refused when the `_id` exists. Foundry validates
-  the input without writing (`DataModelValidationError.getAllFailures()`); a failure returns `VALIDATION_FAILED` with at
-  most 10 failures and their true count in 512 bytes, and nothing is written. `dryRun` validates and returns the
-  would-be result and calls no create, update or delete API. A write is not atomic across documents once Foundry starts
-  it; a hook that cancels part of a call reports `WRITE_NOT_APPLIED`.
+  the question in the MCP client for the headless agent). `keepId` is refused when the `_id` exists. `_stats` is
+  Foundry's bookkeeping and an agent cannot write it: `update_documents` and `batch` updates refuse a path or value
+  holding `_stats` at any depth with `STATS_READ_ONLY` (a `dryRun` too); `create_documents` (`data`, a handle included)
+  and `batch` creates drop it at any depth with the warning `_stats is read-only: it was dropped from the created data
+  and not written` (one trailing `{ warnings }` row after the rows of `create_documents`, a top-level `warnings` key on
+  `batch`), and `replace_document` drops it the same way, with `_stats is read-only: it was dropped from the replacement
+  and not written` in its row's `warnings`. A `fromUuids` copy and a backup restore build their data themselves and keep
+  it. Foundry validates the input without writing (`DataModelValidationError.getAllFailures()`); a failure returns
+  `VALIDATION_FAILED` with at most 10 failures and their true count in 512 bytes, and nothing is written. `dryRun`
+  validates and returns the would-be result and calls no create, update or delete API. A write is not atomic across
+  documents once Foundry starts it; a hook that cancels part of a call reports `WRITE_NOT_APPLIED`.
 - **Replacing, batching, `actAs`, idempotency and handle inputs.** An argument a tool does not declare (for example a
   misspelled `dryrun`) is refused with `ARGS_INVALID` instead of being ignored. `replace_document` takes `uuid` and
   `data` (one JSON object text, the shape of a full read) plus `dryRun`, `actAs` and `paths`. It follows Foundry's JSON
@@ -350,23 +361,23 @@ method `405`.
   `HANDLE_NOT_DOCUMENT`.
 - **Sheets, dice and macros.** `open_sheet` takes `uuid` and an optional `userId`. With `userId` it opens the document's
   sheet on that connected user's client, through the Foundry user query `wiretap.openSheet`; the receiving client
-  refuses a sender who is not a game master and opens the sheet only when its user has OBSERVER on the document
-  (`SHEET_DENIED` otherwise; Foundry itself would show a sheet at LIMITED). Without `userId` the sheet opens on the GM
-  client running the call. Nothing is broadcast to other users. `close_sheet` takes the same arguments and closes the
-  sheet the same way (query `wiretap.closeSheet`, same game-master check), reporting `closed: false` when none was open.
-  An offline user is `USER_OFFLINE`; a user's client that does not answer within 5 s is `SHEET_QUERY_FAILED`. With no
-  human connected (only an agent runner), no one sees a sheet: an agent reads the data or measurements instead. Both
-  results are at most 128 bytes. `roll` takes a dice `formula` (at most 256 characters, no `@` references) and returns
-  the total and each die within 512 bytes (`cut: true` when results are left out). `draw_table` takes a RollTable
-  `uuid`, draws with Foundry's own draw (drawn results are marked when the table has no replacement) and returns the
-  rows within 1,000 bytes; nothing left to draw is `TABLE_EMPTY`. Both take `toChat`, default false: only `toChat: true`
-  posts the roll or the draw to chat. `execute_macro` runs a Macro by `uuid` on the GM client and returns `{ type, value
-  }` (a Document as its uuid; an unserializable value as `unserializable: true`; a value too large for the wire as
-  `tooLarge: true` with its size in bytes, which shows the macro ran but not that it worked). `actorUuid` and
-  `tokenUuid` name the actor and token the macro acts on (a token must be on the scene that client views; a chat macro
-  speaks as them), and `timeoutMs` (1 to 2,147,481,647 ms, default 8 s; past 5 minutes the GM's browser writes one
-  warning line) sets how long it may run. A macro that does not compile ran nothing; one that throws may have partly
-  run; both are `MACRO_FAILED`. It needs the `allowMacroExecution` gate.
+  refuses a sender who is not a game master (`QUERY_DENIED`, the check of every Wiretap query) and opens the sheet only
+  when its user has OBSERVER on the document (`SHEET_DENIED` otherwise; Foundry itself would show a sheet at LIMITED).
+  Without `userId` the sheet opens on the GM client running the call. Nothing is broadcast to other users. `close_sheet`
+  takes the same arguments and closes the sheet the same way (query `wiretap.closeSheet`, same game-master check),
+  reporting `closed: false` when none was open. An offline user is `USER_OFFLINE`; a user's client that does not answer
+  within 5 s is `SHEET_QUERY_FAILED`. With no human connected (only an agent runner), no one sees a sheet: an agent
+  reads the data or measurements instead. Both results are at most 128 bytes. `roll` takes a dice `formula` (at most 256
+  characters, no `@` references) and returns the total and each die within 512 bytes (`cut: true` when results are left
+  out). `draw_table` takes a RollTable `uuid`, draws with Foundry's own draw (drawn results are marked when the table
+  has no replacement) and returns the rows within 1,000 bytes; nothing left to draw is `TABLE_EMPTY`. Both take
+  `toChat`, default false: only `toChat: true` posts the roll or the draw to chat. `execute_macro` runs a Macro by
+  `uuid` on the GM client and returns `{ type, value }` (a Document as its uuid; an unserializable value as
+  `unserializable: true`; a value too large for the wire as `tooLarge: true` with its size in bytes, which shows the
+  macro ran but not that it worked). `actorUuid` and `tokenUuid` name the actor and token the macro acts on (a token
+  must be on the scene that client views; a chat macro speaks as them), and `timeoutMs` (1 to 2,147,481,647 ms, default
+  8 s; past 5 minutes the GM's browser writes one warning line) sets how long it may run. A macro that does not compile
+  ran nothing; one that throws may have partly run; both are `MACRO_FAILED`. It needs the `allowMacroExecution` gate.
 - **Compendium packs.** `create_pack` takes `label` (1 to 128 characters, not blank), `type` (one of Foundry's pack
   document types: `ActiveEffect`, `Actor`, `Adventure`, `Cards`, `Item`, `JournalEntry`, `Macro`, `Playlist`,
   `RollTable`, `Scene`), an optional `name` (letters, digits, `-` and `_` of any length, not a reserved device name such
@@ -392,16 +403,47 @@ method `405`.
   Claude Code version that honours the entry (the official page names none). That prompt is shown by Claude Code, so
   another MCP client or a local process is not prompted; the `allowPackDeletion` gate stays Wiretap's own control (the
   residual risk).
+- **Files and scenes.** `browse_files` lists one folder of Foundry user data: `path` (the root when left out, at most
+  1,000 characters), `kind` (`image`, `audio`, `video` or `any`, the default; it filters files by Foundry's extension
+  lists and folders are always listed), `limit` and `cursor`. It returns `{ path, dirs, files, total, nextCursor? }`,
+  subfolders first, names relative to the folder, a page within 4,000 bytes; a cursor of another folder or one it did
+  not issue is `ARGS_INVALID`. `find_files` finds files by `name` under `path` and its subfolders: a case-insensitive
+  text the file name contains, or `/pattern/`, a case-insensitive regular expression of at most 100 characters, tested
+  in a background worker that is stopped when the walk's time runs out, so no pattern can freeze the GM's tab. It walks
+  breadth first and stops at 200 folders, at `limit` matches or after 5,000 ms (checked between folders, between files
+  and inside a pattern test), and returns `{ path, files, visited, cut? }`: full paths, usable directly as an image path
+  in a document, and `cut: true` when a cap stopped it, so the agent can narrow `path`. Both need the user permission
+  `FILES_BROWSE` (`FILES_DENIED` without it), a folder Foundry refuses is `PATH_NOT_FOUND`, and they read nothing but
+  the listings: no file content, no upload. `view_scene` draws one scene level as one PNG (longest side at most 1,280
+  px): `scene` and `level` (ids; by default the viewed scene and its initial level), `area` (`whole`, the default, or a
+  quarter `nw`, `ne`, `sw`, `se`) or `region` (`[x, y, w, h]` in scene coordinates, clipped to the canvas; an empty clip
+  is `REGION_INVALID`, and both together `ARGS_CONFLICT`), `overlays` (any of `walls`, `tokens`, `tiles`, `lights`;
+  walls and tokens by default) and `tiles` (`all`, the default, `ground` or `none`: which tile images are drawn). The
+  picture holds the level background, the tiles in Foundry's stacking order, the overlays (walls `w1`.. coloured by
+  kind, tokens `t1`.. with their names and hidden ones marked, tile outlines `i1`.., lights `l1`.. with their bright and
+  dim radius, a hidden light, which is off, greyed) and a coordinate lattice; only documents on that level, or on every
+  level, are drawn. The text part `{ scene, level, region, scale, overlays, legend }` is at most 4,000 bytes; `legend`
+  maps each shown number to its document id, and a legend cut to fit says how many it left out in `legendCut`. A number
+  counts the level's documents of one kind in the scene collection's order, which is creation order, so creating
+  documents never renumbers the existing ones and a delete renumbers the ones after it. A scene without a background is
+  `NO_BACKGROUND`, a moved or scaled background `BACKGROUND_TRANSFORMED` and an image that does not load
+  `BACKGROUND_UNREADABLE`; a tile image from another site that does not allow it is drawn as its outline. `view_scene`
+  requires the DOM, so it runs on an agent endpoint, else on a GM's tab (see [Bridge
+  routing](#bridge-routing-and-identify-protocol-v7)); it draws on a canvas off screen and does not change what the GM
+  sees. `reset_fog` takes `scene` (a world scene id) and an optional `reason` and resets that scene's fog of war for
+  every user: explored areas cannot be restored, so it is judged as a map delete by the [write
+  permissions](#write-permissions) (`mapDeletes`, Ask by default). It sends Foundry's own `resetFog` message, which has
+  no reply, and returns `{ uuid, reset: true }`; an unknown scene is `SCENE_NOT_FOUND`.
 - **Expiry.** A session expires after 30 minutes without a request that carries its id (an open event stream alone does
   not count); the idle sweep runs once per minute. There is no cap on sessions: past 32 open sessions each new one
   writes the sidecar log line `MCP session <id> opened: <n> sessions are open, more than the 32 recommended`. Ending a
   session releases the result handles it owns. One client may open several sessions over its life (measured).
-- **Request limits.** A request body over 1,048,576 bytes gets `413`; a request whose headers or body take longer than
-  10 s and 15 s gets `408`; a connection that sends no request for 30 s is closed (one with a request in flight, such as
-  an open event stream, is not); at most 128 connections are served at once (a connection closed for that limit writes a
-  throttled log line). An unknown session id is answered `404` before any body is read. A refused request is answered
-  with `Connection: close` once the rest of its body (up to 8 MiB) has been read and discarded, so the client sees the
-  status instead of a reset connection.
+- **Request limits.** A request body over 1,048,576 bytes, the most the sidecar reads into memory for one request, gets
+  `413`; a request whose headers or body take longer than 10 s and 15 s gets `408`; a connection that sends no request
+  for 30 s is closed (one with a request in flight, such as an open event stream, is not); at most 128 connections are
+  served at once (a connection closed for that limit writes a throttled log line). An unknown session id is answered
+  `404` before any body is read. A refused request is answered with `Connection: close` once the rest of its body (up to
+  8 MiB) has been read and discarded, so the client sees the status instead of a reset connection.
 
 ## Document backups
 
@@ -489,10 +531,10 @@ session whose tool list it changes.
 Every ack and every error text of the two tools is at most 256 bytes, and none holds the code or its hash.
 
 **Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom`
-script only on a DOM-capable `agent` endpoint), whatever the gates say, with `readOnlyHint` the inverse of `mutates`.
-On a call the sidecar validates the arguments against the saved schema, reads the enabled version from its store,
-checks the code against its hash and sends the code, hash and definition to the routed GM client with the
-`runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
+script on a DOM-capable `agent` endpoint, else on a human GM tab), whatever the gates say, with `readOnlyHint` the
+inverse of `mutates`. On a call the sidecar validates the arguments against the saved schema, reads the enabled
+version from its store, checks the code against its hash and sends the code, hash and definition to the routed GM
+client with the `runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
 the hash again and compiles the code, then runs it in the same runtime as every script: the script's own `gate`,
 argument validation again, the 8 s limit (or `timeoutMs` when the saved schema declares it), the limit of 8 scripts at
 once (shared with every other script) and the result's wire limit; the result passes the sidecar's result enforcer with
@@ -543,12 +585,11 @@ no ask rule both ran. `mcp__wiretap__*` asks before every Wiretap tool.
 
 **The store.** The scripts live only in the sidecar file `.wiretap/agent-scripts.json` in the module folder (mode 0o600
 when it is created; symbolic links and Windows junctions are refused for `.wiretap` and the file), rewritten whole on
-every save and disable. A script's code may be at most 8,000 bytes of UTF-8 (a character outside ASCII counts 2 to 4
-bytes), and a save that would make the file pass 1,000,000 bytes is refused (`AGENT_SCRIPTS_FULL`). Disabled versions
-stay in the file and count, so about 120 full-size versions fit; a disable is never refused for size. The store also
-refuses to write when its file changed on disk since it loaded (a file moved away, a hand edit, or another sidecar on
-the same module folder): every save and disable is then refused with `AGENT_SCRIPTS_WRITE_FAILED` until a restart
-reloads the file.
+every save and disable. Code over 8,000 bytes of UTF-8 (a character outside ASCII counts 2 to 4 bytes), and a save that
+makes the file pass 1,000,000 bytes, are saved with a warning in the save's answer and a sidecar log line; nothing is
+refused for size. Disabled versions stay in the file. The store also refuses to write when its file changed on disk
+since it loaded (a file moved away, a hand edit, or another sidecar on the same module folder): every save and disable
+is then refused with `AGENT_SCRIPTS_WRITE_FAILED` until a restart reloads the file.
 
 **When the store is full.** The GM stops the sidecar, moves `.wiretap/agent-scripts.json` to the recycle bin by hand and
 starts the sidecar again; the next start has an empty store, and every saved tool is gone. Wiretap never removes the
@@ -688,7 +729,7 @@ starts with `agent__` (a module whose id is `agent`) is refused: that prefix is 
   - Meaning: `true` or `false`: whether a call can change the world; listed as `readOnlyHint`, never defaulted
 - `requires`
   - Required: yes
-  - Meaning: `'api'` (any GM client) or `'dom'` (only a DOM-capable agent endpoint, see [Bridge
+  - Meaning: `'api'` (any GM client) or `'dom'` (a DOM-capable agent endpoint first, else a GM's tab, see [Bridge
     routing](#bridge-routing-and-identify-protocol-v7))
 - `result`
   - Required: no
@@ -716,25 +757,24 @@ against it before the call is sent, and the browser checks them again before you
 
 **What the handler gets.** `ctx` is frozen and holds `core` (Wiretap's document operations: `createDocuments`,
 `updateDocuments`, `deleteDocuments`, `replaceDocument`, `batchDocuments`, `documentTypes`, `readDocument`,
-`searchDocuments`, `describeSchema`),
-`shape` (`compact`, `project`, `paths`, `ack`: result shaping), `signal` (aborts when the call times out; stop
-long work on it), `log` (writes one line to Wiretap's log; never throws) and, for `requires: 'dom'` only, `dom`
-(`{ document }`). `ctx.core` runs the same code as Wiretap's own tools, so every risk gate and the write guard apply
-inside it: a plugin tool cannot write a User, a setting or macro code through `ctx.core` unless the GM opened that
-gate. A handler that runs longer than 8 s fails with `SCRIPT_TIMEOUT`; a thrown error reaches the agent as
-`OP_FAILED` with its message (at most 256 bytes). A result must serialize to JSON within 900,000 bytes.
+`searchDocuments`, `describeSchema`, `resetFog`, and the scene view `viewScene` and `viewNumbers`, below), `shape`
+(`compact`, `project`, `paths`, `ack`: result shaping), `signal` (aborts when the call times out; stop long work on it),
+`log` (writes one line to Wiretap's log; never throws) and, for `requires: 'dom'` only, `dom` (`{ document }`).
+`ctx.core` runs the same code as Wiretap's own tools, so every risk gate and the write guard apply inside it: a plugin
+tool cannot write a User, a setting or macro code through `ctx.core` unless the GM opened that gate. A handler that runs
+longer than 8 s fails with `SCRIPT_TIMEOUT`; a thrown error reaches the agent as `OP_FAILED` with its message (at most
+256 bytes). A result must serialize to JSON within 900,000 bytes.
 
 **Two gates.** Every call of a plugin tool needs `allowedPluginModules` to list its module. A tool that declares
 `gate` needs that gate open too. The sidecar judges both on the endpoint it picked before it sends the call, and the
 browser judges both again from its own world settings.
 
-**The three groups of checks.** Wiretap holds its own tools to the size guidelines below and refuses them past one: the
-browser refuses such a tool at registration, so it is not listed, and the test suite fails. A plugin tool past a
-guideline is accepted, and Wiretap writes one warning line to the browser console (`Wiretap | script registry warning
-for "<name>": <text>`) and to the sidecar log (`Wiretap sidecar | registry warning for tool "<name>": <text>`). A rule
-the tool needs to work refuses every tool.
+**The three groups of checks.** A tool past a size guideline below, a plugin tool or one of Wiretap's own, is accepted,
+and Wiretap writes one warning line to the browser console (`Wiretap | script registry warning for "<name>": <text>`)
+and to the sidecar log (`Wiretap sidecar | registry warning for tool "<name>": <text>`). A rule the tool needs to work
+refuses every tool.
 
-1. **Best practice (a plugin tool gets a warning).** `<n>` is the measured value:
+1. **Best practice (a warning for every tool).** `<n>` is the measured value:
    - `description is <n> characters, over the 240-character guideline`, or below that
      `description is <n> characters, over the 160-character target`: the description is paid for in the agent's
      context; shorten it.
@@ -754,7 +794,10 @@ the tool needs to work refuses every tool.
      `a length or item bound is <n>, over the 100000 guideline`;
      `an array schema declares no maxItems; the guideline is a maxItems of at most 1000`;
      `an array schema allows <n> items, over the 1000-item guideline`;
-     `a schema description is <n> characters, over the 240-character guideline`. Flatten, split or bound the schema.
+     `a schema description is <n> characters, over the 240-character guideline`;
+     `schema nests <n> levels deep, over the 32-level server guideline`;
+     `schema expands to <n> nodes, over the 60000-node server guideline` (a reused object counts every time it appears).
+     Flatten, split or bound the schema.
 2. **Needed to work (refused, `ok: false`).** The reasons an author can get, and what to change:
    - `moduleId must be your module's id from module.json: one or more of A-Z, a-z, 0-9, _ and - (no dots or spaces)`:
      pass the `id` of your `module.json`.
@@ -779,13 +822,30 @@ the tool needs to work refuses every tool.
      `pattern`, `format`, `default`, `const` or an unknown keyword), a bound that is not a non-negative integer, an
      enum that is not a non-empty list of strings, or a property name outside the pattern above. Rewrite that part of
      the schema.
-3. **Server protection (the same for every tool).** A schema nested deeper than 32 levels, or one whose walk expands
-   past 60,000 nodes (a reused object counts every time it appears), is refused. The browser sends its whole tool list
-   in one Socket.IO message the sidecar accepts up to 1,000,000 bytes; when the list would pass 900,000 bytes, plugin
-   tools are left out, largest first, each with the console line
-   `Wiretap | registry push left out plugin tool "<name>": ...`; Wiretap's own tools are never left out. The sidecar
-   applies at most 2 tool-list pushes per second from one browser, the handle store and the MCP request limits apply as
-   for every tool.
+3. **Server protection (the same for every tool).** A schema whose walk expands past 1,000,000 nodes, one that contains
+   itself, or one that nests objects and arrays past 256 values (127 object levels) is refused for that tool only, so it
+   cannot stop the browser or the sidecar. The browser sends its whole tool list in one Socket.IO message the sidecar
+   accepts up to 1,000,000 bytes; when the list would pass 900,000 bytes, plugin tools are left out, largest first, each
+   with the console line `Wiretap | registry push left out plugin tool "<name>": ...`; Wiretap's own tools are never
+   left out. The sidecar applies at most 2 tool-list pushes per second from one browser, the handle store and the MCP
+   request limits apply as for every tool.
+
+**Drawing on a scene view.** `ctx.core.viewScene(args, { draw })` draws the same picture as `view_scene` (its `args` are
+that tool's arguments) and calls your `draw(context2d, transform)` above the overlays and below the lattice: `context2d`
+is the view's 2D canvas context, `transform.toImage(x, y)` maps a scene point to image pixels, `transform.region` is the
+region shown and `transform.scale` the image pixels per scene pixel. `draw` may be async and may run more than once
+(each time smaller, to keep the image within its size bound), so draw from your arguments and the transform only. The
+call resolves to the view's text and PNG; return it as your tool's result. A tool that calls it must declare `requires:
+'dom'`. `ctx.core.viewNumbers(scene, level, kind)` returns the `{ label, id }` list a view numbers that kind (`walls`,
+`tokens`, `tiles` or `lights`) with, so your tool can accept the same numbers. The example plugin's `spell_area` draws a
+spell's area this way.
+
+**Browser-to-browser queries.** `api.registerQuery({ moduleId, name, handler })` registers a Foundry user query
+`wiretap.<moduleId>__<name>` in `CONFIG.queries` behind the GM check that every Wiretap query has: a sender who is not a
+GM, or a query with no sender, is answered `{ ok: false, code: 'QUERY_DENIED', message }` and your handler never runs.
+It returns `{ ok: true, name }` or `{ ok: false, reason }` and never throws: `moduleId` follows the tool rules (an
+active module), `name` uses the same characters without the prefix, a name already in `CONFIG.queries` is refused, and
+`handler(data, context)` must be a function. Register it on every client, because the receiving client judges a query.
 
 **Large results become handles.** A result over the tool's `result.budgetBytes` (at most 16,000 bytes) is not sent
 inline: the sidecar stores it and the agent gets `{handle, bytes, summary}`, which it reads in pieces with
@@ -806,20 +866,21 @@ size: register the tools your users need, and keep each one small.
 can register tools under any active module's id. `allowedPluginModules` controls what the agent sees; it is not a wall
 between modules. A module listed there runs arbitrary code with GM authority, like a macro.
 
-**Images from plugin tools.** A handler can send pictures beside its result: return
-`ctx.shape.images(result, [{ data, mimeType: 'image/png' }])`. Only PNG is accepted, as plain base64 (no `data:` prefix)
-of at most 1,000,000 characters per image; the result and its images together must fit 900,000 bytes, or the call fails
-with `IMAGE_LIMIT`. The sidecar passes each image to the agent as an image item beside the result text, and it logs a
-warning for more than one image in a result (best practice is one) or a side over 1,280 pixels. The result text still
-goes through the usual result budget.
+**Images from plugin tools.** A handler can send pictures beside its result: return `ctx.shape.images(result, [{ data,
+mimeType: 'image/png' }])`. Only PNG is accepted, as plain base64 (no `data:` prefix) (an image over 1,000,000
+characters draws a warning); the result and its images together must fit 900,000 bytes, or the call fails with
+`RESULT_TOO_LARGE`, and an image that is not PNG in plain base64 fails with `IMAGE_LIMIT`. The sidecar passes each image
+to the agent as an image item beside the result text, and it logs a warning for more than one image in a result (best
+practice is one) or a side over 1,280 pixels. The result text still goes through the usual result budget.
 
 **Example.** `examples/spell-text-plugin/` (not shipped with Wiretap) is a complete module: it registers
 `wiretap-example-spells__create_spell` (listed as `mcp__wiretap__wiretap-example-spells__create_spell`), which maps
 parsed spell text to Item data through one field table, previews the create with `dryRun` and then creates the Item; it
-registers `wiretap-example-spells__spell_card`, which returns a spell Item as a card image (an image result); and it
-registers its guide skill `skills/wiretap-example-spells/SKILL.md` as `wiretap-example-spells__spells` with
-`registerSkill`. To try it, copy the folder into Foundry's `Data/modules/` as `wiretap-example-spells`, enable it in the
-world and add `wiretap-example-spells` to `allowedPluginModules`.
+registers `wiretap-example-spells__spell_card`, which returns a spell Item as a card image (an image result); it
+registers `wiretap-example-spells__spell_area`, which draws a spell's area on the scene view; and it registers its guide
+skill `skills/wiretap-example-spells/SKILL.md` as `wiretap-example-spells__spells` with `registerSkill`. To try it, copy
+the folder into Foundry's `Data/modules/` as `wiretap-example-spells`, enable it in the world and add
+`wiretap-example-spells` to `allowedPluginModules`.
 
 ### Guide skills
 
@@ -972,16 +1033,16 @@ handle gets `HANDLE_NOT_FOUND: Handle not found: it may have expired (1800 s unr
 other failure, and any result the enforcer cannot read (no `content`, non-string text, unserializable content), becomes
 a fixed short error (`Tool failed.` or `Tool returned an invalid result.`) and the real cause is written to the sidecar
 log only, with control characters and line breaks replaced by spaces and the text cut to 512 bytes. A result is refused
-with `IMAGE_LIMIT` when it carries an image whose `mimeType` is not `image/png`, base64 data that is longer than
-1,000,000 characters or has any character outside the standard base64 alphabet (whitespace included), or a PNG whose
-size cannot be read. Any number of images of any size is accepted: past one image in a result, and past a 1280 px
-longest side, the sidecar log gets one warning line each (`Wiretap sidecar | <tool> result carries <n> images, past
-the 1-image best-practice count`, `Wiretap sidecar | <tool> result image is <w>x<h>, its longest side past the 1280 px
-best-practice size`, naming the first such image). The enforcer returns only what it measured: image items as exactly
-`type`, `data` and `mimeType`, text items as exactly `type` and `text`, and the result as `content` plus
-`structuredContent` when present. `_meta`, `annotations` and any unknown field, on an item or on the result, are
-dropped, and the sidecar log names them (`Wiretap sidecar | <tool> result fields dropped: <names>`). The 480,000 px
-default image area is applied when a capture tool takes the picture, not by the enforcer.
+with `IMAGE_LIMIT` when it carries an image whose `mimeType` is not `image/png`, base64 data that has any character
+outside the standard base64 alphabet (whitespace included), or a PNG whose size cannot be read. Any number of images of
+any size is accepted: past one image in a result, past 1,000,000 base64 characters and past a 1280 px longest side, the
+sidecar log gets one warning line each (`Wiretap sidecar | <tool> result carries <n> images, past the 1-image
+best-practice count`, `Wiretap sidecar | <tool> result image is <w>x<h>, its longest side past the 1280 px best-practice
+size`, naming the first such image). The enforcer returns only what it measured: image items as exactly `type`, `data`
+and `mimeType`, text items as exactly `type` and `text`, and the result as `content` plus `structuredContent` when
+present. `_meta`, `annotations` and any unknown field, on an item or on the result, are dropped, and the sidecar log
+names them (`Wiretap sidecar | <tool> result fields dropped: <names>`). The 480,000 px default image area is applied
+when a capture tool takes the picture, not by the enforcer.
 
 ## Origin validation
 
@@ -1013,13 +1074,14 @@ preferred and a human tab is the fallback. A call may pass `endpoint: 'agent' | 
 `invoke(op, params, { endpoint })` to restrict the choice to that kind with no fallback. With no eligible endpoint the
 call fails with `NO_ENDPOINT`.
 
-**Scripts that need the DOM.** A script registered with `requires: 'dom'` (opening sheets, measuring layout) is routed
-to the `agent` kind only, and only to an endpoint that identified with `dom: true`; it never falls back to a human tab.
-A session opened with `?endpoint=human` is routed to human tabs instead (a DOM-capable one). With no such endpoint the
-call fails with `NO_ENDPOINT` (at most 256 bytes) naming the missing kind, for example `No DOM-capable 'agent' GM
-endpoint is connected: enable an agent, or restrict this session to a human tab with ?endpoint=human.` A script with
-`requires: 'api'` follows the default order above. The endpoint that runs a call must declare the same `requires`
-and `mutates` for the script as the listing did, or the call fails with `TOOL_GONE` without being sent.
+**Scripts that need the DOM.** A script registered with `requires: 'dom'` (`view_scene`, a plugin tool that draws) runs
+only on an endpoint that identified with `dom: true`: a DOM-capable `agent` endpoint first, because a person's tab is
+where they work, else a DOM-capable human GM tab. A session opened with `?endpoint=agent` or `?endpoint=human` is routed
+to that kind alone. With no such endpoint the call fails with `NO_ENDPOINT` (at most 256 bytes) naming what is missing,
+for example `No DOM-capable GM endpoint is connected: enable an agent, or open a GM tab in Foundry with Wiretap
+enabled.` A script with `requires: 'api'` follows the default order above. The endpoint that runs a call must declare
+the same `requires` and `mutates` for the script as the listing did, or the call fails with `TOOL_GONE` without being
+sent.
 
 **Endpoint health.** Every endpoint is `healthy` or `unresponsive`; routing (the default order and the `endpoint`
 override alike) skips unresponsive endpoints, keeping the order above among the rest. When an invocation gets no ack
@@ -1150,9 +1212,9 @@ allow**, **Ask** or **Always deny**, and the default is **Ask**. A stored value 
 - Compendium changes, Compendium deletes: Documents inside a compendium pack
 
 `update_documents` and `replace_document` are changes, `delete_documents` is a delete, and a `batch` is judged by what
-its steps do. An update or replace that removes embedded documents is both a change and a delete. **Creating never
-asks**, and a `dryRun` never asks and is never refused by a permission (the restore of a backup prepares as a real run
-even for its dry run, so a restore preview meets Always deny but never asks).
+its steps do; `reset_fog` is a map delete. An update or replace that removes embedded documents is both a change and a
+delete. **Creating never asks**, and a `dryRun` never asks and is never refused by a permission (the restore of a backup
+prepares as a real run even for its dry run, so a restore preview meets Always deny but never asks).
 
 **The window.** When a write meets an Ask, a window opens on the GM client that runs the write. It lists each area and
 action with a count and sample names, and shows the agent's `reason` as plain text. The GM answers with one of three
@@ -1177,11 +1239,44 @@ seconds); the client then cancels the request, the window closes as a Deny and n
 (see [Headless agent](#headless-agent)) asks the MCP session that made the call, as a form question in the MCP client;
 a client that cannot show form questions is refused at once, with the settings to set to Always allow named.
 
+## Write log
+
+The sidecar writes one JSON line per call of a tool that changes the world, to `.wiretap/write-log.jsonl` in the module
+folder: every shipped, plugin and agent-saved tool whose definition says `mutates: true`, and the sidecar's own
+`restore_backup`, `delete_backup` and `save_script`. Refused, denied, timed-out and failed calls are logged too. A line
+holds `time`, `tool`, `endpoint` (`agent` or `human`, the kind of the client that ran the call; null for a sidecar tool
+or a call that ended in an error), `session` (the MCP session's connection key), `uuids` and `paths` (at most 20 of
+each, read from the tool's answer) with `uuidCount` and `pathCount`, `code` (`OK` or the error code) and `dryRun: true`
+for a dry run. It never holds a document value. A line that would take the file past 5,000,000 bytes first moves the
+full file to the recycle bin (never a permanent delete), and a new file starts. A failed log write is one sidecar log
+line and never fails the call.
+
+**What a line names.** The uuids and paths come from each tool's answer:
+
+- `create_documents`: the uuids (a dry run names none).
+- `update_documents`, `replace_document` and `batch`: the uuids and changed paths (a `batch` dry run names only its
+  updates and deletes). An answer cut to its size bound can lose `changed` and then names the uuids only.
+- `delete_documents`: the uuids (a dry run names them through its preview rows).
+- `reset_fog`: the scene's uuid. `restore_backup`: the uuids of its rows.
+- `draw_table`: a uuid only when a drawn result names a document; the table's own uuid is not in the answer.
+- `roll`, `execute_macro`, `create_pack`, `delete_pack`, `delete_backup` and `save_script`: the tool and code only.
+
+A plugin or agent-saved tool is named by its own answer the same way: every string under a `uuid` key, the first item of
+each row of a `rows` list and the strings of a `changed` list. A plugin tool that writes but declares `mutates: false`
+is not logged.
+
+**The window.** A GM opens the window "Wiretap write log" with the **Open the write log** button (Write log) in
+Wiretap's module settings, which only a GM sees. It shows the newest entries first, 50 at a time with a button for more:
+time, tool, endpoint, code, documents (each uuid a link that opens the document) and paths. The tool and document
+filters apply when Enter is pressed. The window reads the file through the sidecar (`bridge:writeLog`); with no sidecar
+connection it says so.
+
 ## Settings and risk gates
 
 Wiretap registers its settings in Foundry's module settings. The client-scope settings (sidecar URL, terminal command,
-theme, font size, endpoint kind) belong to each browser. The risk gates are world-scope, GM-only (`restricted`)
-settings, all off by default; each unlocks a class of dangerous operation for agents:
+theme, font size, endpoint kind) belong to each browser; a player's Configure Settings does not show the first four. The
+risk gates are world-scope, GM-only (`restricted`) settings, all off by default; each unlocks a class of dangerous
+operation for agents:
 
 - `allowMacroExecution`: Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro
   `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script

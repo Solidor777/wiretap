@@ -19,6 +19,7 @@ import {
 } from './skillFolder.ts';
 import { describeCause } from './logText.ts';
 import type { ServerMode } from './serverMode.ts';
+import { createWriteLog, type WriteLog, type WriteLogOptions } from './writeLog.ts';
 
 // Length in milliseconds of the window that bounds refused-origin log lines.
 const ORIGIN_REFUSAL_LOG_WINDOW_MS: number = 60_000;
@@ -45,10 +46,12 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
  * @param {number} mcpPort - The TCP port the MCP HTTP server listens on.
  * @param {ServerMode} [mode] - `'full'` (terminal + MCP, default) or `'mcp-only'` (MCP and the Foundry bridge only).
  * @param {{ backups?: BackupStoreOptions; skills?: SkillFolderOptions; agentScripts?: AgentScriptStoreOptions;
- *        agent?: AgentOptions }} [options] - The backup store and agent script store options passed to the MCP server,
- *        the skill folder options (its `root` is also the terminal's config root) and the agent options (given only
- *        with `--agent`); production passes no store or folder options, so all use the module root. Only the backup
- *        store and the skill folder recycle files through the `trash` package; the agent script store removes no file.
+ *        agent?: AgentOptions; writeLog?: WriteLogOptions }} [options] - The backup store and agent script store
+ *        options passed to the MCP server, the skill folder options (its `root` is also the terminal's config root),
+ *        the agent options (given only with `--agent`) and the write log options (one write log, which the MCP server
+ *        writes and the Foundry bridge reads); production passes no store, folder or log options, so all use the
+ *        module root. Only the backup store, the skill folder and the write log recycle files through the `trash`
+ *        package; the agent script store removes no file.
  * @returns {{ io: Server; bridge: ReturnType<typeof createFoundryBridge>; ready: Promise<void>; dispose: () => void }}
  *          The started server; the Foundry bridge (its `invoke` accepts the per-call `endpoint` option); a promise
  *          that resolves once both ports are bound (or rejects when either bind fails); and a dispose function that
@@ -64,6 +67,7 @@ export function createWiretapServer(
       skills?: SkillFolderOptions;
       agentScripts?: AgentScriptStoreOptions;
       agent?: AgentOptions;
+      writeLog?: WriteLogOptions;
    } = {},
 ): {
    io: Server;
@@ -121,8 +125,10 @@ export function createWiretapServer(
             configRoot: options.skills?.root,
          })
          : undefined;
+   // The write log of mutating calls: the MCP server appends to it and the bridge answers the GM window's reads.
+   const writeLog: WriteLog = createWriteLog(options.writeLog ?? {});
    // The Foundry bridge that routes MCP operations to an identified GM client.
-   const bridge: ReturnType<typeof createFoundryBridge> = createFoundryBridge();
+   const bridge: ReturnType<typeof createFoundryBridge> = createFoundryBridge({ writeLog });
    // The mirror keeping the skill folder equal to the bridge's listed skills, kept as it is while no endpoint is
    // reachable or the reachable one has not pushed its skills; absent in `mcp-only` mode or on port 0.
    let mirror: SkillMirror | undefined;
@@ -140,6 +146,7 @@ export function createWiretapServer(
    const mcp: ReturnType<typeof startMcpServer> = startMcpServer(bridge, mcpPort, {
       backups: options.backups,
       agentScripts: options.agentScripts,
+      writeLog,
    });
    // Resolves once both the Socket.IO and MCP ports are bound; rejects with the first bind failure.
    const ready: Promise<void> = Promise.all([socketReady, mcp.ready]).then(() => undefined);

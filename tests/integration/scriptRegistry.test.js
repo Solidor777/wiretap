@@ -253,11 +253,11 @@ describe('scripts registered over the bridge', () => {
          ]);
       });
 
-      it('refuses a plugin-sized name on the shipped route', async () => {
+      it('refuses a name over the plugin name maximum on the shipped route', async () => {
          harness = createHarness();
          await harness.start();
          const gm = await harness.connectGm();
-         expect(await gm.register([entry('x'.repeat(40))])).toEqual({
+         expect(await gm.register([entry('x'.repeat(51))])).toEqual({
             ok: true,
             accepted: 0,
             refused: 1,
@@ -321,7 +321,7 @@ describe('scripts registered over the bridge', () => {
          return gm.register([entry('measure_tool', { requires: 'dom' })]);
       }
 
-      it('answers a dom script with only a human tab with a short error naming the agent kind', async () => {
+      it('runs a dom script on the human tab when no agent endpoint is connected', async () => {
          harness = createHarness();
          await harness.start();
          const human = await harness.connectGm({ kind: 'human' });
@@ -331,30 +331,56 @@ describe('scripts registered over the bridge', () => {
             name: 'measure_tool',
             arguments: { text: 'x' },
          });
-         expect(result.isError).toBe(true);
-         expect(textOf(result)).toContain('NO_ENDPOINT');
-         expect(textOf(result)).toContain("'agent'");
-         expect(Buffer.byteLength(textOf(result))).toBeLessThanOrEqual(256);
-         expect(human.invokes).toEqual([]);
+         expect(result.isError).toBeUndefined();
+         expect(human.invokes).toHaveLength(1);
       });
 
-      it('answers a dom script whose only agent endpoint is not DOM-capable with the same error', async () => {
+      it('runs a dom script on a DOM-capable human tab when the only agent endpoint is not DOM-capable', async () => {
          harness = createHarness();
          await harness.start();
          const agent = await harness.connectGm({
             kind: 'agent',
             dom: false,
          });
+         const human = await harness.connectGm({ kind: 'human' });
          await registerDom(agent);
+         await registerDom(human);
+         const { client } = await harness.connectClient();
+         const result = await client.callTool({
+            name: 'measure_tool',
+            arguments: { text: 'x' },
+         });
+         expect(result.isError).toBeUndefined();
+         expect(human.invokes).toHaveLength(1);
+         expect(agent.invokes).toEqual([]);
+      });
+
+      it('answers a dom script with a short error naming both kinds when no endpoint is DOM-capable', async () => {
+         harness = createHarness();
+         await harness.start();
+         const agent = await harness.connectGm({
+            kind: 'agent',
+            dom: false,
+         });
+         const human = await harness.connectGm({
+            kind: 'human',
+            dom: false,
+         });
+         await registerDom(agent);
+         await registerDom(human);
          const { client } = await harness.connectClient();
          const result = await client.callTool({
             name: 'measure_tool',
             arguments: { text: 'x' },
          });
          expect(result.isError).toBe(true);
-         expect(textOf(result)).toContain('NO_ENDPOINT');
+         expect(textOf(result)).toBe(
+            'NO_ENDPOINT: No DOM-capable GM endpoint is connected: enable an agent, or open a GM tab in Foundry with '
+               + 'Wiretap enabled.',
+         );
          expect(Buffer.byteLength(textOf(result))).toBeLessThanOrEqual(256);
          expect(agent.invokes).toEqual([]);
+         expect(human.invokes).toEqual([]);
       });
 
       it('runs a dom script on the human tab when the session is restricted to humans', async () => {

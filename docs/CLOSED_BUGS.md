@@ -1,5 +1,50 @@
 # Closed bugs
 
+## view_scene crashed numbering two placeables of one kind on a level
+
+- **Was:** `viewNumbersOf` (`src/bridge/view/numbers.js`) sorted by `_stats.createdTime`; Foundry v14 walls, tokens,
+  tiles and lights have no `_stats` (read: `common/documents/{wall,token,tile,ambient-light}.mjs`), so a level with two
+  of one kind failed with `OP_FAILED: Cannot read properties of undefined (reading 'createdTime')`
+  (`tests/e2e/viewScene.spec.js:108`).
+- **Fix:** numbers follow the scene collection's order, which is creation order (`embedded-collection.mjs` `_set`
+  appends). Unit test in `tests/unit/viewNumbers.test.js`.
+
+## replace_document returned no read-back values beside the `_stats` warning
+
+- **Was:** `updateRow` (`src/bridge/scripts/writeAck.js`) filled the `changed` list to the 256-byte row bound without
+  counting `warnings` or the read-back values, so a replace of a full read with `paths` was cut and lost `values`
+  (`tests/e2e/writeTools.spec.js:656`).
+- **Fix:** the row counts its trailing members and a replace row fits its read-back values first. Unit test in
+  `tests/unit/writeScripts.test.js`.
+
+## create_documents refused a full export by `_stats` before the ownership gate
+
+- **Was:** create data holding `_stats` was refused with `STATS_READ_ONLY`, so a read document could not be created
+  back and the ownership refusal was never reached (`tests/e2e/writeTools.spec.js:1523`).
+- **Fix (owner decision, 2026-12-07):** `create_documents` and batch creates drop `_stats` with the warning
+  `_stats is read-only: it was dropped from the created data and not written`; the guard then judges the rest. Tests in
+  `tests/unit/statsGuard.test.js`.
+
+## The write log e2e check read no uuid from the window text
+
+- **Was:** `tests/e2e/writeLog.spec.js:118` matched a word-bounded uuid regex over the window's `textContent`, which
+  joins table cells with no separator, so it found none. The window itself showed the uuid link.
+- **Fix:** the test reads the first `.wiretap-write-log__link`.
+
+## A script's create params could mark its data as a Wiretap copy and write `_stats`
+
+- **Was:** `createChecked` in `src/bridge/scripts/writes.js` treated create data as the agent's only when
+  `requestData` was undefined, because the `fromUuids` copy of `create_documents` passes `requestData`.
+  `ctx.core.createDocuments(params)` passes a script's params through (`bindCore` only adds the approval), so a
+  plugin or agent-saved script that set `requestData` skipped both the `_stats` drop and the guard's `_stats`
+  refusal, and its `_stats` reached Foundry (found by reading).
+- **Shown:** the unit test "drops _stats from a script's ctx.core.createDocuments call that sets requestData, with the
+  warning" (`tests/unit/statsGuard.test.js`) failed before the fix: `expected [ '_stats' ] to deeply equal []`.
+- **Fix:** `copyDataFromUuids` (`writeCopy.js`) records each data list it returns in a module-private `WeakSet`,
+  and `createChecked` passes `agentData: !isBuiltCopy(data)`, so only the list a copy built keeps its `_stats`.
+  Batch creates already pass `agentData: true` after the entry spread, and the backup restore calls `prepareCreate`
+  itself, so neither changed.
+
 ## `SuperviseServer.test.js` "stop() kills the spawned server" fails now and then
 
 - **Was:** 1 of 2 full `npm test` runs on 2026-12-05 (after `56744d7`): `TypeError: Cannot read properties of null

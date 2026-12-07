@@ -26,6 +26,7 @@ try {
 /** @type {ReturnType<typeof createWiretapServer>} The started sidecar; `ready` settles once both ports are bound. */
 const server = createWiretapServer(port, mcpPort, mode, {
    agentScripts: { root: scratchRoot('agent-scripts-full-sidecar') },
+   writeLog: { root: scratchRoot('write-log-full-sidecar') },
 });
 /** @type {() => void} Tears down the PTY and both servers. */
 const { dispose } = server;

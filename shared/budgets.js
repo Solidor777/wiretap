@@ -68,19 +68,21 @@ function table(entries) {
  * @type {Readonly<Record<string, Readonly<Budget>>>}
  */
 export const BUDGETS = table([
-   // Core and shipped tool name length. Names are always in the client's context.
-   budget('CORE_TOOL_NAME_MAX_CHARS', 32, 'chars', BUDGET_SEVERITY.HARD),
+   // Guideline for core and shipped tool name length; names are always in the client's context, so a longer shipped
+   // name (up to `PLUGIN_TOOL_NAME_MAX_CHARS`) is accepted with a warning.
+   budget('CORE_TOOL_NAME_MAX_CHARS', 32, 'chars', BUDGET_SEVERITY.WARN),
    // Plugin and agent-saved tool name length. Claude Code lists each tool as `mcp__wiretap__<name>` (a 14-character
    // prefix) and the Anthropic API refuses tool names over 64 characters, so a longer name could not be called.
    budget('PLUGIN_TOOL_NAME_MAX_CHARS', 50, 'chars', BUDGET_SEVERITY.HARD),
-   // Script `version` string length (a semver-like string).
-   budget('SCRIPT_VERSION_MAX_CHARS', 32, 'chars', BUDGET_SEVERITY.HARD),
-   // Serialized `{name, description, inputSchema}` of one tool.
-   budget('DEFINITION_MAX_BYTES', 800, 'bytes', BUDGET_SEVERITY.HARD),
+   // Best-practice script `version` string length (a semver-like string); a longer version is accepted with a warning.
+   budget('SCRIPT_VERSION_MAX_CHARS', 32, 'chars', BUDGET_SEVERITY.WARN),
+   // Guideline for the serialized `{name, description, inputSchema}` of one listed tool; a larger one is listed with a
+   // warning.
+   budget('DEFINITION_MAX_BYTES', 800, 'bytes', BUDGET_SEVERITY.WARN),
    // Description length above which a warning is reported; descriptions are paid for on every load.
    budget('DESCRIPTION_TARGET_CHARS', 160, 'chars', BUDGET_SEVERITY.WARN),
-   // Description length above which the definition is refused.
-   budget('DESCRIPTION_MAX_CHARS', 240, 'chars', BUDGET_SEVERITY.HARD),
+   // Description length above which the guideline warning replaces the target warning.
+   budget('DESCRIPTION_MAX_CHARS', 240, 'chars', BUDGET_SEVERITY.WARN),
    // Server `instructions` text sent to the client at session start; it names the tool families.
    budget('INSTRUCTIONS_MAX_CHARS', 600, 'chars', BUDGET_SEVERITY.HARD),
    // Best-practice number of MCP sessions open at once; every initialize opens a session, and the sidecar logs one
@@ -138,8 +140,8 @@ export const BUDGETS = table([
    budget('IMAGE_MAX_SIDE_PIXELS', 1280, 'pixels', BUDGET_SEVERITY.WARN),
    // Best-practice number of images in one result; a result with more passes and the sidecar logs one warning line.
    budget('IMAGE_MAX_PER_RESULT', 1, 'count', BUDGET_SEVERITY.WARN),
-   // Base64 characters of one returned image; a larger payload is refused whatever its header claims.
-   budget('IMAGE_DATA_MAX_BYTES', 1000000, 'chars', BUDGET_SEVERITY.HARD),
+   // Guideline for the base64 characters of one returned image; exceeding it is reported, not refused.
+   budget('IMAGE_DATA_MAX_BYTES', 1000000, 'chars', BUDGET_SEVERITY.WARN),
    // One stored result, in UTF-8 bytes; a larger value is refused instead of stored.
    budget('HANDLE_ENTRY_MAX_BYTES', 8000000, 'bytes', BUDGET_SEVERITY.HARD),
    // Stored results held at once; the least recently used is evicted beyond it.
@@ -156,9 +158,9 @@ export const BUDGETS = table([
    budget('PATH_BYTES_MAX', 512, 'bytes', BUDGET_SEVERITY.HARD),
    // Segments in one path.
    budget('PATH_SEGMENTS_MAX', 16, 'count', BUDGET_SEVERITY.HARD),
-   // Largest `maxItems` a script argument schema may declare; every array schema must declare one, so an argument
-   // array is bounded by the schema.
-   budget('SCHEMA_ARRAY_ITEMS_MAX', 1000, 'count', BUDGET_SEVERITY.HARD),
+   // Guideline for the `maxItems` of a script argument array schema: an array schema without one, or with a larger
+   // one, is accepted with a warning.
+   budget('SCHEMA_ARRAY_ITEMS_MAX', 1000, 'count', BUDGET_SEVERITY.WARN),
    // Most `bridge:registry` pushes the sidecar applies per second from one socket; later pushes in the same second are
    // coalesced and the latest payload is applied when the second ends.
    budget('REGISTRY_PUSHES_PER_SECOND_MAX', 2, 'count', BUDGET_SEVERITY.HARD),
@@ -199,4 +201,24 @@ export function getBudget(name) {
       throw new Error(`Unknown budget: ${name}`);
    }
    return BUDGETS[name];
+}
+
+/**
+ * @typedef {object} LimitPass
+ * @property {string} budget - The budget name of the kept limit.
+ * @property {number} value - The measured value that passed the limit.
+ * @property {number} limit - The bound the value passed.
+ */
+
+/**
+ * Build the warning line a refusal at a kept limit writes to the log of the process that refuses:
+ * `<prefix> | <budget>: <value> past the <limit> limit; <refused>`. The line carries numbers and fixed text only, so
+ * `refused` must name no caller text.
+ * @param {string} prefix - `Wiretap` in the GM client, `Wiretap sidecar` in the sidecar.
+ * @param {LimitPass} pass - The limit, the measured value and the bound.
+ * @param {string} refused - What was refused, with no caller text.
+ * @returns {string} The warning line.
+ */
+export function limitWarning(prefix, pass, refused) {
+   return `${prefix} | ${pass.budget}: ${pass.value} past the ${pass.limit} limit; ${refused}`;
 }

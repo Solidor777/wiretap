@@ -123,15 +123,26 @@ function documentRow(entry, level) {
 }
 
 /**
- * Build the acknowledgement row of one updated document at a level: as many paths as fit one row, the rest counted
- * in `more`; at the coarsest level only `changedCount`.
- * @param {{ uuid: string, changed: string[], dryRun?: boolean, dropped?: number }} entry - The updated document.
+ * Build the acknowledgement row of one updated document at a level: as many paths as fit one row beside the members
+ * that follow them, the rest counted in `more`; at the coarsest level only `changedCount`.
+ * @param {{ uuid: string, changed: string[], dryRun?: boolean, dropped?: number, warnings?: string[] }} entry - The
+ * updated document.
  * @param {number} level - The detail level; 0 is the most detailed.
- * @returns {Record<string, unknown>} The uuid and the paths at the level, with `dryRun` and `dropped` when set.
+ * @param {Record<string, unknown>} [extra] - Members added after the others, such as read-back values; the path list
+ * leaves room for them.
+ * @returns {Record<string, unknown>} The uuid and the paths at the level, with `dryRun`, `dropped` and `warnings`
+ * when set, then `extra`.
  */
-function updateRow(entry, level) {
+function updateRow(entry, level, extra = {}) {
    /** @type {number} The most bytes one row may take. */
    const rowMax = getBudget('ACK_MAX_BYTES').value;
+   /** @type {Record<string, unknown>} The members that follow the paths, counted while the paths are listed. */
+   const tail = {
+      ...(entry.dryRun === true ? { dryRun: true } : {}),
+      ...(typeof entry.dropped === 'number' ? { dropped: entry.dropped } : {}),
+      ...(entry.warnings === undefined ? {} : { warnings: entry.warnings }),
+      ...extra,
+   };
    /** @type {Record<string, unknown>} The acknowledgement row built from the document. */
    const row = { uuid: entry.uuid };
    if (level >= PATH_CAPS.length) {
@@ -144,7 +155,8 @@ function updateRow(entry, level) {
          listed.push(truncateUtf8(path, PATH_CAPS[level]));
          if (jsonBytes({
             ...row,
-            more: entry.changed.length
+            more: entry.changed.length,
+            ...tail,
          }) > rowMax) {
             listed.pop();
             break;
@@ -154,13 +166,24 @@ function updateRow(entry, level) {
          row.more = entry.changed.length - listed.length;
       }
    }
-   if (entry.dryRun === true) {
-      row.dryRun = true;
-   }
-   if (typeof entry.dropped === 'number') {
-      row.dropped = entry.dropped;
-   }
-   return row;
+   return {
+      ...row,
+      ...tail,
+   };
+}
+
+/**
+ * Build the members a read-back adds to a row.
+ * @param {{ values: Record<string, unknown>, missing: string[], partial?: true }} readback - The slices of one
+ * document.
+ * @returns {Record<string, unknown>} `values`, with `missing` and `partial` when they apply.
+ */
+function readbackMembers(readback) {
+   return {
+      values: readback.values,
+      ...(readback.missing.length > 0 ? { missing: readback.missing } : {}),
+      ...(readback.partial === true ? { partial: true } : {}),
+   };
 }
 
 /**
@@ -187,20 +210,37 @@ export function ackUpdates(updates) {
 
 /**
  * Build the acknowledgement of a replaced document: one `{ uuid, changed }` row, with the changed top-level fields
- * listed as far as the row bound allows and the rest counted in `more`.
- * @param {{ uuid: string, changed: string[], dryRun?: boolean }} replaced - The replaced document.
+ * listed as far as the row bound allows and the rest counted in `more`, and the replace's `warnings` when it has any.
+ * With a read-back, the field list gives way to the values the caller asked for: the row lists only the fields that
+ * fit beside them, and is marked `cut` (as `attachReadback` marks it) only when the values do not fit at any level.
+ * @param {{ uuid: string, changed: string[], dryRun?: boolean, dropped?: number, warnings?: string[] }} replaced - The
+ * replaced document.
+ * @param {{ values: Record<string, unknown>, missing: string[], partial?: true } | null} [readback] - The slices of
+ * the replaced document, when `paths` was given.
  * @returns {Record<string, unknown>[]} A list holding the one row, within the ack budgets.
  */
-export function ackReplaced(replaced) {
-   return ackUpdates([replaced]);
+export function ackReplaced(replaced, readback = null) {
+   if (readback === null) {
+      return ackUpdates([replaced]);
+   }
+   /** @type {Record<string, unknown>[]} The row with its values, at the most detailed level where they fit. */
+   const rows = fit([replaced], PATH_CAPS.length + 1, (entry, level) =>
+      updateRow(entry, level, readbackMembers(readback)),
+   );
+   if (rows[0].values !== undefined) {
+      return rows;
+   }
+   return attachReadback(ackUpdates([replaced]), [readback]);
 }
 
 /**
  * Build the acknowledgement of a batch: the created, updated and deleted rows, all shaped together so the whole
  * result stays within `ACK_BATCH_MAX_BYTES`. At the last resort the rows keep only their uuids and `omitted` counts
  * the rows left out.
- * @param {{ created: object[], updated: object[], deleted: object[], dryRun?: true }} result - The rows by kind.
- * @returns {Record<string, unknown>} `{ created, updated, deleted }` (and `dryRun`, `omitted` when they apply).
+ * @param {{ created: object[], updated: object[], deleted: object[], dryRun?: true, warnings?: string[] }} result -
+ * The rows by kind, and what the batch left out of the data given.
+ * @returns {Record<string, unknown>} `{ created, updated, deleted }` (and `dryRun`, `omitted`, `warnings` when they
+ * apply).
  */
 export function ackBatch(result) {
    /** @type {Array<{ kind: 'created' | 'updated' | 'deleted' }>} Every row with its kind, in result order. */
@@ -228,6 +268,7 @@ export function ackBatch(result) {
       created: [],
       updated: [],
       deleted: [],
+      ...(result.warnings === undefined ? {} : { warnings: result.warnings }),
    };
    for (const [index, row] of rows.entries()) {
       if (row.omitted !== undefined) {
@@ -264,9 +305,7 @@ export function attachReadback(rows, readbacks) {
       /** @type {Record<string, unknown>} The row with its values. */
       const full = {
          ...result[index],
-         values: readback.values,
-         ...(readback.missing.length > 0 ? { missing: readback.missing } : {}),
-         ...(readback.partial === true ? { partial: true } : {}),
+         ...readbackMembers(readback),
       };
       /** @type {Record<string, unknown>} The row marked cut. */
       const cut = {

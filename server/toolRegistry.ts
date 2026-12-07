@@ -15,16 +15,15 @@ import {
    SCHEMA_DEPTH_MAX,
    SCHEMA_ENUM_MAX,
    SCHEMA_ENUM_VALUE_MAX_CHARS,
-   SCHEMA_EXPANDED_NODES_MAX,
-   SCHEMA_GUIDELINES,
    SCHEMA_NODES_MAX,
-   SCHEMA_PLUGIN_DEPTH_MAX,
    SCHEMA_PROPERTIES_MAX,
+   SCHEMA_TOO_DEEP_REASON,
    UNCAPPED_LIST_TOOLS,
    COMMON_KEYWORDS,
    TYPE_KEYWORDS,
-   guidelineWarning,
    isWellFormedDescription,
+   schemaProcessProblem,
+   schemaWarnings,
 } from '../shared/schemaValidate.js';
 import type { RequiredGate } from './endpoints.ts';
 import { cleanForLog } from './logText.ts';
@@ -39,10 +38,10 @@ export type RegistryRequires = 'api' | 'dom';
  */
 export interface RegistryTool {
    /**
-    * The MCP tool name: a shipped name of at most 32 characters of lowercase letters, digits, `_` and `-` starting with
-    * a letter and holding no `__`, a plugin name `<moduleId>__<tool>` of at most 50 characters of letters of either
-    * case, digits, `_` and `-`, or an agent-saved name `agent__<name>` of at most 50 characters of the shipped
-    * alphabet.
+    * The MCP tool name: a shipped name of at most 50 characters (over 32 is listed with a warning) of lowercase
+    * letters, digits, `_` and `-` starting with a letter and holding no `__`, a plugin name `<moduleId>__<tool>` of at
+    * most 50 characters of letters of either case, digits, `_` and `-`, or an agent-saved name `agent__<name>` of at
+    * most 50 characters of the shipped alphabet.
     */
    name: string;
    /** The script's version string. */
@@ -97,11 +96,12 @@ export type RegistryOutcome =
      };
 
 /**
- * Who wrote a schema: Wiretap itself, or a plugin module; a plugin schema over a guideline warns instead of refusing.
+ * Who wrote a schema or a definition: Wiretap itself, or a plugin module. Both are judged by the same size and
+ * complexity rules; the source decides the validator's plugin rules and the module gate.
  */
 export type SchemaSource = 'shipped' | 'plugin';
 
-/** The outcome of converting a JSON Schema; `warnings` is always empty for a shipped schema. */
+/** The outcome of converting a JSON Schema: the shape and the guideline warnings, or the reason it is refused. */
 export type ShapeOutcome =
    | { ok: true; shape: ZodRawShape; strict: boolean; warnings: string[] }
    | { ok: false; reason: string };
@@ -109,9 +109,12 @@ export type ShapeOutcome =
 /** The outcome of sanitizing one entry. */
 type ToolOutcome = { ok: true; tool: RegistryTool; warnings: string[] } | { ok: false; reason: string };
 
-/** The outcome of sanitizing an agent-saved definition: the listable tool and the normalized definition. */
+/**
+ * The outcome of sanitizing an agent-saved definition: the listable tool, the normalized definition and the warnings
+ * (the validator's, then the schema's, then the listed size's).
+ */
 export type AgentToolOutcome =
-   | { ok: true; tool: RegistryTool; definition: ScriptDefinition }
+   | { ok: true; tool: RegistryTool; definition: ScriptDefinition; warnings: string[] }
    | { ok: false; reason: string };
 
 /** A definition the shared validator accepted, with its warnings. */
@@ -127,18 +130,19 @@ type ListRoute = { source: SchemaSource } | { source: 'agent'; sha256: string };
 interface ConvertState {
    /** Schema nodes converted so far, the root included. */
    nodes: number;
+   /** The deepest object or array level converted so far. */
+   deepest: number;
    /** Whether every object below the root refuses an undeclared key, without saying so in the listed schema. */
    strictNested: boolean;
-   /** Who wrote the schema; decides whether a guideline refuses or warns. */
-   source: SchemaSource;
    /** Whether the schema's tool is in `UNCAPPED_LIST_TOOLS`, so the item guideline does not apply to its arrays. */
    uncappedLists: boolean;
-   /** The largest measured value of each guideline a plugin schema passed. */
+   /** The largest measured value of each guideline the schema passed. */
    measured: Map<string, number>;
 }
 
-// Longest tool label written to a log line, in UTF-8 bytes.
-const LOG_LABEL_BYTES: number = 48;
+// Longest tool label written to a log line, in UTF-8 bytes: the longest name any source may register, so a valid name
+// is never cut.
+const LOG_LABEL_BYTES: number = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
 
 // Longest refusal reason written to a log line, in UTF-8 bytes.
 const LOG_REASON_BYTES: number = 200;
@@ -166,28 +170,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Hold a schema to one complexity guideline: a shipped schema over it is refused, and a plugin schema over it records
- * the measured value, keeping the largest, for one warning after the walk. Mirrors `holdGuideline` of
- * `shared/schemaValidate.js`.
+ * Hold a schema to one complexity guideline: a schema over it records the measured value, keeping the largest, for one
+ * warning after the walk. Mirrors `holdGuideline` of `shared/schemaValidate.js`.
  * @param {ConvertState} state - The conversion state.
  * @param {string} guideline - A name from `SCHEMA_GUIDELINES`.
  * @param {number} measured - The measured value.
  * @param {number} limit - The guideline's largest allowed value.
- * @param {string} refusal - The reason a shipped schema is refused with.
  * @returns {void}
  */
-function holdGuideline(
-   state: ConvertState,
-   guideline: string,
-   measured: number,
-   limit: number,
-   refusal: string,
-): void {
+function holdGuideline(state: ConvertState, guideline: string, measured: number, limit: number): void {
    if (measured <= limit) {
       return;
-   }
-   if (state.source !== 'plugin') {
-      throw new SchemaRefusal(refusal);
    }
    state.measured.set(guideline, Math.max(measured, state.measured.get(guideline) ?? measured));
 }
@@ -197,16 +190,9 @@ function holdGuideline(
  * @param {Record<string, unknown>} node - The schema node.
  * @param {string} keyword - `minLength`, `maxLength`, `minItems` or `maxItems`.
  * @param {ConvertState} state - The conversion state.
- * @param {string} [overGuideline] - The reason a shipped bound over the guideline is refused with; by default it names
- * the guideline's limit.
  * @returns {number | undefined} The bound, or undefined when the node does not declare it.
  */
-function readBound(
-   node: Record<string, unknown>,
-   keyword: string,
-   state: ConvertState,
-   overGuideline: string = `${keyword} must be at most ${SCHEMA_BOUND_MAX}`,
-): number | undefined {
+function readBound(node: Record<string, unknown>, keyword: string, state: ConvertState): number | undefined {
    // The declared bound.
    const value: unknown = ownValue(node, keyword);
    if (value === undefined) {
@@ -215,7 +201,7 @@ function readBound(
    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
       throw new SchemaRefusal(`${keyword} must be a non-negative integer`);
    }
-   holdGuideline(state, 'bound', value, SCHEMA_BOUND_MAX, overGuideline);
+   holdGuideline(state, 'bound', value, SCHEMA_BOUND_MAX);
    return value;
 }
 
@@ -228,13 +214,7 @@ function readBound(
  */
 function convertNode(node: unknown, depth: number, state: ConvertState): ZodType {
    state.nodes += 1;
-   if (state.nodes > SCHEMA_EXPANDED_NODES_MAX) {
-      // Checked before anything else of the node, so a reused object costs at most this many node visits.
-      throw new SchemaRefusal(
-         `schema expands to more than ${SCHEMA_EXPANDED_NODES_MAX} nodes, more than one registry message can carry`,
-      );
-   }
-   holdGuideline(state, 'nodes', state.nodes, SCHEMA_NODES_MAX, `schema has more than ${SCHEMA_NODES_MAX} nodes`);
+   holdGuideline(state, 'nodes', state.nodes, SCHEMA_NODES_MAX);
    if (!isRecord(node)) {
       throw new SchemaRefusal('a schema node is not an object');
    }
@@ -244,17 +224,8 @@ function convertNode(node: unknown, depth: number, state: ConvertState): ZodType
       throw new SchemaRefusal('type must be one of string, number, integer, boolean, array or object');
    }
    if (type === 'object' || type === 'array') {
-      // Checked before descending, so the recursion never nests more than one level past the ceiling.
-      if (depth > SCHEMA_PLUGIN_DEPTH_MAX) {
-         throw new SchemaRefusal(`schema nests objects and arrays deeper than ${SCHEMA_PLUGIN_DEPTH_MAX} levels`);
-      }
-      holdGuideline(
-         state,
-         'depth',
-         depth,
-         SCHEMA_DEPTH_MAX,
-         `schema nests objects and arrays deeper than ${SCHEMA_DEPTH_MAX} levels`,
-      );
+      state.deepest = Math.max(state.deepest, depth);
+      holdGuideline(state, 'depth', depth, SCHEMA_DEPTH_MAX);
    }
    // The keywords this type allows.
    const allowed: readonly string[] = [
@@ -288,15 +259,12 @@ function convertNode(node: unknown, depth: number, state: ConvertState): ZodType
          if (!Array.isArray(values) || values.length === 0 || !values.every((value) => typeof value === 'string')) {
             throw new SchemaRefusal('enum must be a non-empty list of strings');
          }
-         // The reason a shipped enum over a guideline is refused with.
-         const enumReason: string = `enum must hold 1 to ${SCHEMA_ENUM_MAX} short strings`;
-         holdGuideline(state, 'enumValues', values.length, SCHEMA_ENUM_MAX, enumReason);
+         holdGuideline(state, 'enumValues', values.length, SCHEMA_ENUM_MAX);
          holdGuideline(
             state,
             'enumValueChars',
             (values as string[]).reduce((longest, value) => Math.max(longest, value.length), 0),
             SCHEMA_ENUM_VALUE_MAX_CHARS,
-            enumReason,
          );
          result = z.enum(values as [string, ...string[]]);
          break;
@@ -335,21 +303,15 @@ function convertNode(node: unknown, depth: number, state: ConvertState): ZodType
          if (minItems !== undefined) {
             list = list.min(minItems);
          }
-         // The item cap guideline, which binds every shipped array outside `UNCAPPED_LIST_TOOLS`.
-         const itemsCap: number = getBudget('SCHEMA_ARRAY_ITEMS_MAX').value;
-         // The reason a shipped array over the item guideline is refused with.
-         const capReason: string = `an array schema needs a maxItems of 0 to ${itemsCap}`;
-         // The declared item cap; a plugin array, or an array of a tool in `UNCAPPED_LIST_TOOLS`, may leave it out and
-         // is then listed and parsed without one. A shipped maxItems over the bound guideline is also over the tighter
-         // item cap, so it is refused with the cap text.
-         const maxItems: number | undefined = readBound(node, 'maxItems', state, capReason);
+         // The declared item cap; an array may leave it out and is then listed and parsed without one.
+         const maxItems: number | undefined = readBound(node, 'maxItems', state);
          // The arrays of a tool in `UNCAPPED_LIST_TOOLS` are not held to the item guideline.
          if (!state.uncappedLists) {
             if (maxItems === undefined) {
                // A missing cap counts as one array over the guideline; its warning carries no measured value.
-               holdGuideline(state, 'maxItemsMissing', 1, 0, capReason);
+               holdGuideline(state, 'maxItemsMissing', 1, 0);
             } else {
-               holdGuideline(state, 'maxItems', maxItems, itemsCap, capReason);
+               holdGuideline(state, 'maxItems', maxItems, getBudget('SCHEMA_ARRAY_ITEMS_MAX').value);
             }
          }
          if (maxItems !== undefined) {
@@ -381,13 +343,7 @@ function convertNode(node: unknown, depth: number, state: ConvertState): ZodType
       if (!isWellFormedDescription(description)) {
          throw new SchemaRefusal('description must be a non-empty single-line string');
       }
-      holdGuideline(
-         state,
-         'descriptionChars',
-         description.length,
-         getBudget('DESCRIPTION_MAX_CHARS').value,
-         'description must be a short single-line string',
-      );
+      holdGuideline(state, 'descriptionChars', description.length, getBudget('DESCRIPTION_MAX_CHARS').value);
    }
    return result;
 }
@@ -413,13 +369,7 @@ function convertObjectShape(node: Record<string, unknown>, depth: number, state:
    const names: string[] = Object.keys(properties);
    // The property names, for constant-time lookups that keep the conversion linear in the schema.
    const declared: Set<string> = new Set(names);
-   holdGuideline(
-      state,
-      'properties',
-      names.length,
-      SCHEMA_PROPERTIES_MAX,
-      `an object schema has more than ${SCHEMA_PROPERTIES_MAX} properties`,
-   );
+   holdGuideline(state, 'properties', names.length, SCHEMA_PROPERTIES_MAX);
    const requiredList: unknown = ownValue(node, 'required') ?? [];
    if (!Array.isArray(requiredList) || !requiredList.every((name) => typeof name === 'string')) {
       throw new SchemaRefusal('required must be an array of property names');
@@ -466,17 +416,21 @@ export function argumentSchema(converted: { shape: ZodRawShape; strict: boolean 
  * `maximum`), `boolean`, `array` (with `items`, `minItems`, `maxItems`) or nested `object`, each with an optional
  * `description`; `required`; and `additionalProperties: false`. Every other keyword (references, combinators,
  * patterns, formats, defaults, constants) refuses the schema for every source: a pattern is attacker-supplied
- * regular-expression work and a combinator or reference cannot be bounded. Server protection, for every source: nesting
- * deeper than `SCHEMA_PLUGIN_DEPTH_MAX` levels is refused, so the recursive conversion cannot overflow the stack, and a
- * schema whose walk expands past `SCHEMA_EXPANDED_NODES_MAX` nodes (a reused object counted every time it appears) is
- * refused, so a schema that reuses one object at several levels costs bounded work. Name lookups use sets, so the
- * conversion is linear in the schema.
- * Plugin switch: the complexity guidelines of `shared/schemaValidate.js` (`SCHEMA_GUIDELINES`) refuse a `shipped`
- * schema and only warn for a `plugin` one, with the same rules and texts as `compileSchema` there; a plugin array
- * without `maxItems` has no `.max()`. The item guideline does not apply to the tools in `UNCAPPED_LIST_TOOLS`.
+ * regular-expression work and a combinator or reference cannot be bounded. Server protection, for every source:
+ * `schemaProcessProblem` of `shared/schemaValidate.js` walks the schema first and refuses one that expands past
+ * `SCHEMA_PROCESS_NODES_MAX` nodes (a reused object counted every time it appears), contains itself, or nests objects
+ * and arrays past `SCHEMA_PROCESS_DEPTH_MAX` values deep (`SCHEMA_TOO_DEEP_REASON`, which also refuses a conversion
+ * that exhausts the call stack), so no later recursive step (the SDK's listing, zod parsing) sees a schema deep enough
+ * to exhaust the stack; each refusal concerns this schema only. Name lookups use sets, so the conversion is linear in
+ * the schema.
+ * Every size and complexity rule warns, whoever wrote the schema, with the same rules and texts as `compileSchema`
+ * (`schemaWarnings`): the guidelines of `SCHEMA_GUIDELINES`, then nesting past `SCHEMA_PLUGIN_DEPTH_MAX` levels and
+ * more than `SCHEMA_EXPANDED_NODES_MAX` expanded nodes. An array without `maxItems` has no `.max()`. The item
+ * guideline does not apply to the tools in `UNCAPPED_LIST_TOOLS`.
  * @param {unknown} schema - The untrusted JSON Schema.
  * @param {boolean} [strictNested] - Whether every object below the root refuses an undeclared key.
- * @param {SchemaSource} [source] - Who wrote the schema; `shipped` by default.
+ * @param {SchemaSource} [source] - Who wrote the schema; every source is converted and warned alike, so it is not
+ * read. It keeps `tool` the fourth argument.
  * @param {string} [tool] - The name of the tool the schema belongs to; a name in `UNCAPPED_LIST_TOOLS` lifts the item
  * guideline.
  * @returns {ShapeOutcome} The shape and the guideline warnings, or the short reason the schema is refused.
@@ -491,11 +445,16 @@ export function jsonSchemaToZodShape(
       if (!isRecord(schema) || ownValue(schema, 'type') !== 'object') {
          throw new SchemaRefusal('the schema root must be an object schema');
       }
+      // Why the schema cannot be processed, checked before the conversion reads it.
+      const unprocessable: string | null = schemaProcessProblem(schema);
+      if (unprocessable !== null) {
+         throw new SchemaRefusal(unprocessable);
+      }
       // Run the whole-node checks once on the root, then take its property shape.
       const state: ConvertState = {
          nodes: 0,
+         deepest: 0,
          strictNested,
-         source,
          uncappedLists: tool !== undefined && UNCAPPED_LIST_TOOLS.includes(tool),
          measured: new Map(),
       };
@@ -504,9 +463,7 @@ export function jsonSchemaToZodShape(
          ok: true,
          shape: (root as z.ZodObject).shape,
          strict: ownValue(schema, 'additionalProperties') === false,
-         warnings: SCHEMA_GUIDELINES.filter((guideline) => state.measured.has(guideline)).map((guideline) => {
-            return guidelineWarning(guideline, state.measured.get(guideline) as number);
-         }),
+         warnings: schemaWarnings(state),
       };
    } catch (cause) {
       if (cause instanceof SchemaRefusal) {
@@ -515,16 +472,23 @@ export function jsonSchemaToZodShape(
             reason: cause.message,
          };
       }
+      // A conversion too deep for the stack throws a RangeError, which concerns this schema only.
+      if (cause instanceof RangeError) {
+         return {
+            ok: false,
+            reason: SCHEMA_TOO_DEEP_REASON,
+         };
+      }
       throw cause;
    }
 }
 
 /**
  * Turn a validated definition into the tool the sessions list: refuse `requires: 'none'`, convert the argument schema,
- * hold the listed definition to `DEFINITION_MAX_BYTES` and build the gate list and the change signatures. A plugin
- * definition's schema guidelines and listed size warn; a shipped or agent definition's refuse. An agent tool carries
- * only its declared gate, is never listed with the user-interaction entry, and its signature is its name, version and
- * code hash, which change whenever its saved entry does.
+ * measure the listed definition against `DEFINITION_MAX_BYTES` and build the gate list and the change signatures. The
+ * schema guidelines and the listed size warn for every route. An agent tool carries only its declared gate, is never
+ * listed with the user-interaction entry, and its signature is its name, version and code hash, which change whenever
+ * its saved entry does.
  * @param {ValidatedScript} validated - The shared validator's accepted outcome.
  * @param {ListRoute} route - The route the definition is listed through.
  * @returns {ToolOutcome} The tool and its warnings (the validator's, then the schema's, then the listed size's), or the
@@ -552,7 +516,7 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
          reason: 'requires none scripts run on the sidecar; a client cannot register them',
       };
    }
-   // Who wrote the schema: only a plugin schema's guidelines warn; an agent schema is held to the shipped rules.
+   // Who wrote the schema: a plugin module, or Wiretap and its agents.
    const schemaSource: SchemaSource = route.source === 'plugin' ? 'plugin' : 'shipped';
    const converted: ShapeOutcome = jsonSchemaToZodShape(inputSchema, strictNested === true, schemaSource, name);
    if (!converted.ok) {
@@ -571,12 +535,6 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
       ...converted.warnings,
    ];
    if (listed > maxDefinition) {
-      if (schemaSource !== 'plugin') {
-         return {
-            ok: false,
-            reason: `listed definition is ${listed} bytes, at most ${maxDefinition} bytes`,
-         };
-      }
       warnings.push(`listed definition is ${listed} bytes, over the ${maxDefinition}-byte guideline`);
    }
    // The gates a call must pass: a plugin tool's module first, then the gate the script declared.
@@ -643,10 +601,10 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
 
 /**
  * Validate one registry entry with the shared script validator, then list it with `listTool`. An entry with an own
- * `moduleId` that is not undefined takes the plugin route: the per-tool guidelines (description, result budget, schema
- * complexity, listed size) warn instead of refusing, and the tool is gated by its module before its declared gate.
- * Every other entry takes the shipped route, where each guideline refuses. Reads own properties only; nothing of the
- * received object is kept.
+ * `moduleId` that is not undefined takes the plugin route: the plugin name rules, and the tool is gated by its module
+ * before its declared gate. Every other entry takes the shipped route. On both, the per-tool guidelines (version,
+ * description, result budget, schema complexity, listed size) warn and never refuse. Reads own properties only; nothing
+ * of the received object is kept.
  * @param {unknown} entry - The untrusted entry.
  * @param {Set<string>} seen - The names accepted so far in this payload.
  * @returns {ToolOutcome} The tool and its warnings (the validator's, then the schema's, then the listed size's), or the
@@ -677,11 +635,12 @@ function sanitizeTool(entry: unknown, seen: Set<string>): ToolOutcome {
 
 /**
  * Turn an agent-saved definition into a listable tool: the shared validator's agent rules, then `listTool` on the
- * agent route, where the schema and the listed size are held to the shipped rules. The validator's warnings are not
- * returned. Reads own properties only; nothing of the received object is kept.
+ * agent route, where the schema and the listed size warn as on the other routes. Reads own properties only; nothing of
+ * the received object is kept.
  * @param {unknown} definition - The untrusted saved definition.
  * @param {string} sha256 - The SHA-256 of the saved code, 64 lowercase hex digits; part of the tool's signature.
- * @returns {AgentToolOutcome} The tool and the validator's normalized definition, or the reason it is refused.
+ * @returns {AgentToolOutcome} The tool, the validator's normalized definition and the warnings, or the reason it is
+ *          refused.
  */
 export function sanitizeAgentDefinition(definition: unknown, sha256: string): AgentToolOutcome {
    // The shared validator's verdict on the definition.
@@ -701,6 +660,7 @@ export function sanitizeAgentDefinition(definition: unknown, sha256: string): Ag
       ok: true,
       tool: outcome.tool,
       definition: validated.definition,
+      warnings: outcome.warnings,
    };
 }
 

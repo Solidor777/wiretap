@@ -3,7 +3,8 @@
  * Every operation follows one order, so nothing is written unless the whole call is acceptable:
  *
  * 1. The arguments are checked and every target is resolved.
- * 2. `guardWrite` judges the whole call (password rule, Wiretap setting rule, write permissions, category gates).
+ * 2. `guardWrite` judges the whole call (the `_stats` rule for agent data, password rule, Wiretap setting rule, write
+ * permissions, category gates).
  * A change or delete whose permission is `ask` is not refused by the guard: the planner collects it as a need and
  * `approveWrite` puts it to the GM before any write, then plans again and refuses when the targets changed.
  * 3. The input is validated by Foundry without writing (`DataModelValidationError.getAllFailures()`, see
@@ -29,12 +30,19 @@ import { cleanForLog } from '$shared/logText.js';
 import { exportDocument, resolveDocument } from '~/bridge/scripts/canonical.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { createId } from '~/bridge/scripts/writeArgs.js';
+import { isBuiltCopy } from '~/bridge/scripts/writeCopy.js';
 import { applyIdempotency, withKeyLock } from '~/bridge/scripts/writeIdempotency.js';
 import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { FLAGS_KEY } from '$shared/writeKeys.js';
-import { cleanChanges } from '~/bridge/scripts/writeFields.js';
+import { cleanChanges, dropStats } from '~/bridge/scripts/writeFields.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
+
+/**
+ * The warning a create or batch result carries when `_stats` was dropped from the data an agent gave.
+ * @type {string}
+ */
+export const STATS_CREATE_WARNING = '_stats is read-only: it was dropped from the created data and not written';
 
 /**
  * Longest created or deleted name echoed in a row, in UTF-8 bytes; longer text is cut and control characters removed.
@@ -92,6 +100,8 @@ const FAILURE_TEXT_MAX_BYTES = 160;
  * `data` when `data` was built from it (a copy's `{ fromUuids }`), so a source edited between two calls is no conflict.
  * @property {import('~/bridge/scripts/sizeNotes.js').SizeNotes} [sizeNotes] - The call's best-practice size notes;
  * the `idempotencyKey` lookup adds the size of the collection it reads.
+ * @property {string[]} [warnings] - Receives what the create left out of the data given (`STATS_CREATE_WARNING`),
+ * once per call, so a script can report it beside the rows.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state;
  * creating never asks, but a cancelled call creates nothing.
  */
@@ -419,6 +429,8 @@ export function rowOf(document, dryRun) {
  * @property {CreatedRow[] | null} replay - The rows of the documents an earlier call with the same idempotency key
  * created; when set nothing is to be written.
  * @property {object[]} replayDocuments - The live documents behind `replay`, in the same order.
+ * @property {string[]} warnings - What the create left out of the data given (`STATS_CREATE_WARNING`), for the
+ * result; empty when nothing was left out.
  */
 
 /**
@@ -436,9 +448,12 @@ export function rowOf(document, dryRun) {
  * @param {string} [params.prefix] - The path prefix of reported failures, for example `creates[1]`.
  * @param {import('~/bridge/scripts/sizeNotes.js').SizeNotes} [params.sizeNotes] - The call's best-practice size
  * notes, given to the idempotency lookup.
+ * @param {boolean} [params.agentData] - Whether an agent gave the data: the `_stats` of each document and of every
+ * document embedded in it is then dropped, and a `_stats` key anywhere else is refused; false for data Wiretap builds
+ * itself (a copy by uuid, a backup restore), which keeps its `_stats`.
  * @returns {Promise<CreatePlan>} The plan to run.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or
- * `IDEMPOTENCY_CONFLICT`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `STATS_READ_ONLY`, `GATE_DENIED`, `VALIDATION_FAILED`,
+ * `ACT_AS_DENIED` or `IDEMPOTENCY_CONFLICT`.
  */
 export async function prepareCreate({
    documentName,
@@ -451,6 +466,7 @@ export async function prepareCreate({
    actAsUser = null,
    prefix = '',
    sizeNotes,
+   agentData = false,
 }) {
    checkObjects(data, 'documents');
    for (const item of data) {
@@ -458,10 +474,21 @@ export async function prepareCreate({
    }
    /** @type {Awaited<ReturnType<typeof resolveCreateTarget>>} Where the documents land. */
    const target = await resolveCreateTarget(documentName, parentUuid, pack);
+   /** @type {boolean} Whether `_stats` was dropped from the agent's data, which Foundry keeps as its bookkeeping. */
+   let statsDropped = false;
+   if (agentData) {
+      data = data.map((item) => foundry.utils.deepClone(item));
+      for (const item of data) {
+         statsDropped = dropStats(CONFIG[documentName].documentClass, item) || statsDropped;
+      }
+   }
+   /** @type {string[]} What the create left out of the data given, for the result. */
+   const warnings = statsDropped ? [STATS_CREATE_WARNING] : [];
    guardWrite({
       documentName,
       action: 'create',
       values: data,
+      agentData,
       ...(documentName === 'Setting' ? { settingTargets: data.map((item) => settingKeyOf(item.key)) } : {}),
    });
    /** @type {Record<string, unknown>[]} The data with the idempotency record added. */
@@ -511,6 +538,7 @@ export async function prepareCreate({
             keepId,
             replay: idempotent.replay.map((document) => rowOf(document, false)),
             replayDocuments: idempotent.replay,
+            warnings,
          };
       }
       records = idempotent.records;
@@ -584,6 +612,7 @@ export async function prepareCreate({
       keepId: keptIds,
       replay: null,
       replayDocuments: [],
+      warnings,
    };
 }
 
@@ -687,6 +716,7 @@ async function createChecked({
    actAs,
    requestData,
    sizeNotes,
+   warnings,
    approval,
 }) {
    /** @type {CreatePlan} The checked plan. */
@@ -700,7 +730,11 @@ async function createChecked({
       requestData,
       actAsUser: resolveActAs(actAs),
       sizeNotes,
+      // Only a copy by uuid is data Wiretap built from the source documents; `requestData` marks nothing, since a
+      // script's params can carry it.
+      agentData: !isBuiltCopy(data),
    });
+   warnings?.push(...plan.warnings);
    if (plan.replay !== null) {
       return plan.replay.map((row, index) => {
          /** @type {ReturnType<typeof exportDocument>} The export of the existing document, when asked for. */
@@ -831,7 +865,7 @@ async function planUpdate(entry) {
    /** @type {ReturnType<typeof groupWrites>} The patches grouped by the document they address. */
    const grouped = groupWrites(entry.patches, Object.values(children));
    if (!grouped.ok) {
-      throw new ScriptError(grouped.error.code, grouped.error.message);
+      throw new ScriptError(grouped.error.code, grouped.error.message, { limit: grouped.error.limit });
    }
    /** @type {EmbeddedPlan[]} The embedded plans. */
    const embedded = [];
@@ -877,7 +911,7 @@ async function planUpdate(entry) {
  * @param {boolean} dryRun - Whether the update is only previewed, which the write permissions never judge.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs approval.
  * @returns {void}
- * @throws {ScriptError} `GATE_DENIED`.
+ * @throws {ScriptError} `STATS_READ_ONLY` or `GATE_DENIED`.
  */
 function guardUpdate(plan, dryRun, needs) {
    /** @type {string} The class of the document. */
@@ -903,6 +937,7 @@ function guardUpdate(plan, dryRun, needs) {
       needs,
       targets,
       dryRun,
+      agentData: true,
       // Each patch is judged as the dotted-key object it writes (a delete writes null), so a password, ownership or
       // flag-scope segment in the path counts, and a `flags` path with a value that is not an object is caught.
       values: plan.patches.map((patch) => ({ [patch.path]: patch.op === 'delete' ? null : patch.value })),
@@ -1010,8 +1045,8 @@ async function applyUpdate(plan, approval) {
  * @param {import('~/bridge/approvals/needs.js').NeedList} [options.needs] - Receives what needs approval;
  * required for a call that is not a preview.
  * @returns {Promise<UpdatePlan[]>} The plans, in the order given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `GATE_DENIED`, `VALIDATION_FAILED` or
- * `ACT_AS_DENIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `STATS_READ_ONLY`, `GATE_DENIED`,
+ * `VALIDATION_FAILED` or `ACT_AS_DENIED`.
  */
 export async function prepareUpdates(updates, { actAsUser = null, prefix = '', dryRun = false, needs } = {}) {
    checkObjects(updates, 'updates');

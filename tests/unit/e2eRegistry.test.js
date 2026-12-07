@@ -787,21 +787,37 @@ describe('safety of the record, the sweep and the world guard', () => {
       await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
    });
 
-   it('tears down a prefixed Assistant user', async () => {
+   it('tears down a recorded prefixed Assistant user', async () => {
       globalThis.game.user = { id: idOf(9) };
       addDocument('User', 1, {
-         isGM: true,
-         role: 3,
-      });
-      addDocument('User', 2, {
          isGM: true,
          role: 3,
       });
       writeRaw(pendingOf([entryOf('User', 1)]));
       await teardownRecorded(page, { file });
       expect(deleted).toEqual([`User.${idOf(1)}`]);
-      // An unrecorded prefixed Assistant is swept like any other prefixed world document.
-      expect(await sweepUnrecorded(page)).toEqual([`User ${E2E_PREFIX}doc 2`]);
+      expect(documents.size).toBe(0);
+   });
+
+   it('reports an unrecorded prefixed Assistant user and deletes nothing', async () => {
+      globalThis.game.user = { id: idOf(9) };
+      addDocument('User', 2, {
+         isGM: true,
+         role: 3,
+      });
+      // An Assistant holds game-master powers, so the sweep reports it like a Gamemaster and leaves it in place.
+      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: User/);
+      expect(deleted).toEqual([]);
+      expect(documents.size).toBe(1);
+   });
+
+   it('still sweeps an unrecorded prefixed Player user', async () => {
+      globalThis.game.user = { id: idOf(9) };
+      addDocument('User', 3, {
+         isGM: false,
+         role: 1,
+      });
+      expect(await sweepUnrecorded(page)).toEqual([`User ${E2E_PREFIX}doc 3`]);
       expect(documents.size).toBe(0);
    });
 

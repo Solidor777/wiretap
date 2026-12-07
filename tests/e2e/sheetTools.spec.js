@@ -328,7 +328,8 @@ test.describe('wiretap sheet tools', () => {
    test('the GM client refuses either query a player sends', async ({ page }) => {
       expect(await playerQuery('wiretap.openSheet')).toMatchObject({
          ok: false,
-         code: 'SHEET_DENIED',
+         code: 'QUERY_DENIED',
+         message: 'Only a GM may send this request.',
       });
       expect(await sheetRendered(page, fixture.uuid)).toBe(false);
 
@@ -338,7 +339,8 @@ test.describe('wiretap sheet tools', () => {
 
       expect(await playerQuery('wiretap.closeSheet')).toMatchObject({
          ok: false,
-         code: 'SHEET_DENIED',
+         code: 'QUERY_DENIED',
+         message: 'Only a GM may send this request.',
       });
       expect(await sheetRendered(page, fixture.uuid)).toBe(true);
    });

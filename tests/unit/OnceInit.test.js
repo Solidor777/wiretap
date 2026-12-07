@@ -22,9 +22,13 @@ describe('onceInit settings registration', () => {
    /** @type {Map<string, object>} Registered setting configs keyed by setting key. */
    let registered;
 
+   /** @type {Map<string, object>} Registered settings menu configs keyed by menu key. */
+   let menus;
+
    beforeEach(() => {
       vi.mocked(reidentifyBridge).mockClear();
       registered = new Map();
+      menus = new Map();
       globalThis.__WIRETAP_PROBE__ = false;
       globalThis.CONFIG = {
          ui: {},
@@ -44,9 +48,17 @@ describe('onceInit settings registration', () => {
                registered.set(key, config);
             },
             get: (module, key) => registered.get(key).default,
-            registerMenu: vi.fn(),
+            registerMenu: vi.fn((module, key, config) => {
+               menus.set(key, config);
+            }),
          },
       };
+   });
+
+   it('does not add the sidebar tab at init', () => {
+      onceInit();
+      expect(CONFIG.ui.wiretap).toBeUndefined();
+      expect(foundry.applications.sidebar.Sidebar.TABS.wiretap).toBeUndefined();
    });
 
    it('registers serverUrl with the IPv4 loopback default the sidecar binds', () => {
@@ -97,6 +109,11 @@ describe('onceInit settings registration', () => {
          label: 'WIRETAP.SkillReview.Menu.Label',
          restricted: true,
       }));
+   });
+
+   it('registers the write log menu', () => {
+      onceInit();
+      expect(menus.has('writeLog')).toBe(true);
    });
 
    it('registers the terminal scrollback setting at init', () => {

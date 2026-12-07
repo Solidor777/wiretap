@@ -321,35 +321,44 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
       }
    });
 
-   it('lists a dom script only while a DOM-capable agent endpoint is connected', async () => {
-      /** @type {Connected} The session of the test. */
-      const { client } = await harness.connectClient();
-      await client.callTool({
-         name: 'save_script',
-         arguments: {
-            ...SAVE,
-            name: 'on_dom',
-            requires: 'dom',
-         },
+   it('lists a dom script while a DOM-capable human tab is connected, and not once no endpoint can run DOM scripts',
+      async () => {
+         /** @type {Connected} The session of the test. */
+         const { client } = await harness.connectClient();
+         await client.callTool({
+            name: 'save_script',
+            arguments: {
+               ...SAVE,
+               name: 'on_dom',
+               requires: 'dom',
+            },
+         });
+         await client.callTool({
+            name: 'save_script',
+            arguments: {
+               ...SAVE,
+               name: 'on_api',
+            },
+         });
+         await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__on_api');
+         expect(await harness.toolNames(client)).toContain('agent__on_dom');
+         /**
+          * @type {Awaited<ReturnType<ReturnType<typeof createHarness>['connectGm']>>} A human tab that cannot run
+          * DOM scripts.
+          */
+         const plain = await harness.connectGm({
+            dom: false,
+            answer,
+         });
+         await plain.register([]);
+         await plain.pushGates({
+            ...closedGateState(),
+            allowAgentScripts: true,
+         });
+         gm.socket.disconnect();
+         await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).not.toContain('agent__on_dom');
+         expect(await harness.toolNames(client)).toContain('agent__on_api');
       });
-      await client.callTool({
-         name: 'save_script',
-         arguments: {
-            ...SAVE,
-            name: 'on_api',
-         },
-      });
-      await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__on_api');
-      expect(await harness.toolNames(client)).not.toContain('agent__on_dom');
-      /** @type {Awaited<ReturnType<ReturnType<typeof createHarness>['connectGm']>>} The DOM-capable agent endpoint. */
-      const agent = await harness.connectGm({
-         kind: 'agent',
-         dom: true,
-         answer,
-      });
-      await agent.register([script('probe_tool')]);
-      await expect.poll(() => harness.toolNames(client), { timeout: 1000 }).toContain('agent__on_dom');
-   });
 
    it('replaces the old version with a new one in every session', async () => {
       /** @type {Connected} The session of the test. */

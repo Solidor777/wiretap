@@ -111,8 +111,8 @@ export function createHarness() {
        * @param {object[]} [options.tools] - Extra test-local tools.
        * @param {object} [options.bridge] - A bridge replacing the sidecar's.
        * @param {'full' | 'mcp-only'} [options.mode] - The sidecar's mode.
-       * @param {object} [options.serverOptions] - The sidecar's backup, skill folder and agent script store options;
-       * its agent script store gets a new scratch root unless they name one.
+       * @param {object} [options.serverOptions] - The sidecar's backup, skill folder, agent script store and write log
+       * options; its agent script store and its write log each get a new scratch root unless they name one.
        * @param {object} [options.agentScripts] - The agent script store options of the MCP server under test
        * (default: a new scratch root).
        * @param {object} [options.backups] - The backup store options of the MCP server under test (default: the
@@ -133,6 +133,7 @@ export function createHarness() {
          agentScriptsRoot = agentScripts.root;
          server = createWiretapServer(0, sidecarMcpPort, mode, {
             agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+            writeLog: { root: scratchRoot('write-log-sidecar') },
             ...serverOptions,
          });
          await server.ready;

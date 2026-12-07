@@ -57,16 +57,18 @@ describe('the wiretap sheet user queries', () => {
    });
 
    it('refuses a sender who is not a GM and renders nothing', async () => {
-      expect(await handleOpenSheetQuery({ uuid: 'Actor.MOCKACTOR0000001' }, { user: { isGM: false } })).toEqual({
+      registerSheetQueries();
+      expect(await CONFIG.queries[OPEN_SHEET_QUERY]({ uuid }, { user: { isGM: false } })).toEqual({
          ok: false,
-         code: 'SHEET_DENIED',
-         message: expect.stringContaining('GM'),
+         code: 'QUERY_DENIED',
+         message: 'Only a GM may send this request.',
       });
       expect(sheet.render).not.toHaveBeenCalled();
    });
 
    it('refuses a query with no sender', async () => {
-      expect((await handleOpenSheetQuery({ uuid }, {})).code).toBe('SHEET_DENIED');
+      registerSheetQueries();
+      expect((await CONFIG.queries[OPEN_SHEET_QUERY]({ uuid }, {})).code).toBe('QUERY_DENIED');
       expect(sheet.render).not.toHaveBeenCalled();
    });
 
@@ -126,10 +128,11 @@ describe('the wiretap sheet user queries', () => {
 
    it('close: refuses a sender who is not a GM and closes nothing', async () => {
       sheet.rendered = true;
-      expect(await handleCloseSheetQuery({ uuid }, { user: { isGM: false } })).toEqual({
+      registerSheetQueries();
+      expect(await CONFIG.queries[CLOSE_SHEET_QUERY]({ uuid }, { user: { isGM: false } })).toEqual({
          ok: false,
-         code: 'SHEET_DENIED',
-         message: expect.stringContaining('GM'),
+         code: 'QUERY_DENIED',
+         message: 'Only a GM may send this request.',
       });
       expect(sheet.close).not.toHaveBeenCalled();
    });
@@ -172,11 +175,19 @@ describe('the wiretap sheet user queries', () => {
       });
    });
 
-   it('registers both queries', () => {
+   it('registers both queries behind the GM check, which passes a GM sender to the handlers', async () => {
       registerSheetQueries();
       expect(OPEN_SHEET_QUERY).toBe('wiretap.openSheet');
       expect(CLOSE_SHEET_QUERY).toBe('wiretap.closeSheet');
-      expect(CONFIG.queries['wiretap.openSheet']).toBe(handleOpenSheetQuery);
-      expect(CONFIG.queries['wiretap.closeSheet']).toBe(handleCloseSheetQuery);
+      expect(CONFIG.queries['wiretap.openSheet']).not.toBe(handleOpenSheetQuery);
+      expect(CONFIG.queries['wiretap.closeSheet']).not.toBe(handleCloseSheetQuery);
+      expect(await CONFIG.queries['wiretap.openSheet']({ uuid }, { user: gm })).toEqual({
+         ok: true,
+         appId: 'MockSheet-Actor-MOCKACTOR0000001',
+      });
+      expect(await CONFIG.queries['wiretap.closeSheet']({ uuid }, { user: gm })).toEqual({
+         ok: true,
+         closed: true,
+      });
    });
 });

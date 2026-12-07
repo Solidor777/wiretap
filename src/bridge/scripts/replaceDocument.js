@@ -6,14 +6,15 @@
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { BEST_PRACTICE, SizeNotes, totalBytes } from '~/bridge/scripts/sizeNotes.js';
 import { checkReadbackPaths, parseJson, shapeRefusal } from '~/bridge/scripts/writeArgs.js';
-import { ackReplaced, attachReadback } from '~/bridge/scripts/writeAck.js';
+import { ackReplaced } from '~/bridge/scripts/writeAck.js';
 
 /**
  * Replace the document and acknowledge it.
  * @param {Record<string, unknown>} args - The validated arguments.
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context.
  * @returns {Promise<Record<string, unknown>>} The row `{ uuid, changed }` (`dryRun: true` on a dry run, `more` when
- * the list of fields was cut), with `values` and `missing` when `paths` was given.
+ * the list of fields was cut, `dropped` when embedded documents were removed, `warnings` when `_stats` was dropped
+ * from the data), with `values` and `missing` when `paths` was given.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `VALIDATION_FAILED`,
  * `ACT_AS_DENIED`, `WRITE_NOT_APPLIED` or a `PATH_*` code.
  */
@@ -39,22 +40,21 @@ export async function replaceDocumentHandler(args, ctx) {
       actAs: args.actAs,
       reason: args.reason,
    });
-   /** @type {Record<string, unknown>[]} The one acknowledgement row. */
-   const rows = ackReplaced(replaced);
    if (replaced.exported === undefined) {
-      return rows[0];
+      return ackReplaced(replaced)[0];
    }
    /** @type {ReturnType<typeof ctx.shape.paths>} The slices of the replaced document. */
    const sliced = ctx.shape.paths(replaced.exported, args.paths);
    if (!sliced.ok) {
-      throw shapeRefusal(sliced.error);
+      throw shapeRefusal(sliced);
    }
-   return attachReadback(rows, [
+   return ackReplaced(
+      replaced,
       replaced.partial === true
          ? {
             ...sliced,
             partial: true,
          }
          : sliced,
-   ])[0];
+   )[0];
 }

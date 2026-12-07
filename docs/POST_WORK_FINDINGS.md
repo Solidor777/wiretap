@@ -319,3 +319,9 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   handlers (for example `taskkill /F` on the node process alone), the headless Chrome it launched stays logged in as
   the agent user. A normal exit, Ctrl+C and the e2e tree kill end it. Inferred from the code; Unverified. Status:
   Needs review if an orphaned agent Chrome is seen.
+
+- Title: Bridge-ready wait missed under load in the M23 red run. Summary: in the 2026-12-06 phase-1 e2e red run (five specs
+  together, 12.2 min for about 100 s of tests, other agents working at the same time), `fileTools.spec.js` "measures a
+  walk" missed its 1,000 ms wait for the page's bridge to be ready (`tests/e2e/fileTools.spec.js:48`). Two quiet re-runs
+  passed that wait. Inferred cause: machine load (the owner waives the 1,000 ms rule for loaded runs). Status: Needs
+  review if it repeats in a quiet run.
