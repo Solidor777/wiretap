@@ -531,7 +531,7 @@ session whose tool list it changes.
 Every ack and every error text of the two tools is at most 256 bytes, and none holds the code or its hash.
 
 **Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom`
-script only on a DOM-capable `agent` endpoint), whatever the gates say, with `readOnlyHint` the inverse of `mutates`.
+script on a DOM-capable `agent` endpoint, else on a human GM tab), whatever the gates say, with `readOnlyHint` the inverse of `mutates`.
 On a call the sidecar validates the arguments against the saved schema, reads the enabled version from its store,
 checks the code against its hash and sends the code, hash and definition to the routed GM client with the
 `runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
