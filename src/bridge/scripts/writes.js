@@ -30,6 +30,7 @@ import { cleanForLog } from '$shared/logText.js';
 import { exportDocument, resolveDocument } from '~/bridge/scripts/canonical.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { createId } from '~/bridge/scripts/writeArgs.js';
+import { isBuiltCopy } from '~/bridge/scripts/writeCopy.js';
 import { applyIdempotency, withKeyLock } from '~/bridge/scripts/writeIdempotency.js';
 import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { FLAGS_KEY } from '$shared/writeKeys.js';
@@ -729,8 +730,9 @@ async function createChecked({
       requestData,
       actAsUser: resolveActAs(actAs),
       sizeNotes,
-      // A copy by uuid carries `requestData`; its data is built by Wiretap from the source documents.
-      agentData: requestData === undefined,
+      // Only a copy by uuid is data Wiretap built from the source documents; `requestData` marks nothing, since a
+      // script's params can carry it.
+      agentData: !isBuiltCopy(data),
    });
    warnings?.push(...plan.warnings);
    if (plan.replay !== null) {

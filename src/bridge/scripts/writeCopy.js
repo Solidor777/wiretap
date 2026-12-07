@@ -78,6 +78,14 @@ import { stripWiretapFlags } from '~/bridge/scripts/writeReplace.js';
 const CLASS_ECHO_MAX_BYTES = 48;
 
 /**
+ * The data lists `copyDataFromUuids` built. Only this module adds to it and nothing a script passes can, so
+ * `createDocuments` tells a copy (data Wiretap built, which keeps its `_stats`) from data a caller gave by the list
+ * itself rather than by a param a script could set.
+ * @type {WeakSet<Record<string, unknown>[]>}
+ */
+const builtCopies = new WeakSet();
+
+/**
  * The options of every `toCompendium` call of a copy; `keepId` is added per call.
  * @type {Readonly<Record<string, boolean>>}
  */
@@ -204,5 +212,17 @@ export async function copyDataFromUuids({ documentName, fromUuids, keepId = fals
    for (const [index, uuid] of fromUuids.entries()) {
       sources.push(await resolveSource(uuid, index, documentName));
    }
-   return sources.map((source) => copyOf(source, keepId));
+   /** @type {Record<string, unknown>[]} The create data, one copy per source. */
+   const copies = sources.map((source) => copyOf(source, keepId));
+   builtCopies.add(copies);
+   return copies;
+}
+
+/**
+ * Tell whether a create data list is one `copyDataFromUuids` built.
+ * @param {unknown} data - The create data list.
+ * @returns {boolean} True only for the very list a copy returned.
+ */
+export function isBuiltCopy(data) {
+   return Array.isArray(data) && builtCopies.has(data);
 }
