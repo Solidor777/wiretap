@@ -131,6 +131,16 @@ test.describe('wiretap file tools', () => {
       expect(decodeURIComponent(files[0])).toBe(`${FILE_FIXTURE_FOLDER}/tokens/Wiretap E2E Goblin Art.png`);
    });
 
+   test('find_files finds the goblin art by /pattern/ through the pattern worker', async () => {
+      /** @type {{ files: string[] }} The walk's result. */
+      const { files } = await callJson('find_files', {
+         path: FILE_FIXTURE_FOLDER,
+         name: '/^wiretap e2e goblin art\\.png$/',
+      });
+      expect(files).toHaveLength(1);
+      expect(decodeURIComponent(files[0])).toBe(`${FILE_FIXTURE_FOLDER}/tokens/Wiretap E2E Goblin Art.png`);
+   });
+
    test('returns a path that loads as an image', async ({ page }) => {
       /** @type {{ files: string[] }} The walk's result. */
       const { files } = await callJson('find_files', {
