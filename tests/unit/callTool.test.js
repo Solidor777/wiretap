@@ -848,3 +848,46 @@ describe('callTool: image results', () => {
       });
    });
 });
+
+/**
+ * The pattern of the one warning line a refusal at a kept limit writes:
+ * `<prefix> | <budget name>: <measured value> past the <limit> limit; <what was refused>`, with the prefix
+ * `Wiretap` in the GM client and `Wiretap sidecar` in the sidecar. The text after the semicolon is free but must
+ * echo no caller text.
+ * @param {string} prefix - `Wiretap` in the GM client, `Wiretap sidecar` in the sidecar.
+ * @param {string} budget - The budget name of the limit.
+ * @param {number} value - The measured value that passed the limit.
+ * @param {number} limit - The bound the value passed.
+ * @returns {RegExp} The pattern of the whole line.
+ */
+function limitWarning(prefix, budget, value, limit) {
+   return new RegExp(`^${prefix} \\| ${budget}: ${value} past the ${limit} limit; \\S.*$`);
+}
+
+describe('callTool: the concurrency warning', () => {
+   it('warns with SCRIPT_CONCURRENCY_MAX, the calls and the cap when it refuses with SCRIPT_BUSY', async () => {
+      /** @type {number} The most executions the client runs at once. */
+      const cap = getBudget('SCRIPT_CONCURRENCY_MAX').value;
+      /** @type {string[]} The registry's log lines. */
+      const lines = [];
+      /** @type {ReturnType<typeof createScriptRegistry>} A registry whose log the test reads. */
+      const logged = createScriptRegistry({ log: (line) => lines.push(line) });
+      logged.register(script('hold'), vi.fn());
+      lines.length = 0;
+      /** @type {(params: unknown) => Promise<unknown>} A handler whose every slot is taken. */
+      const full = createCallTool({
+         registry: logged,
+         slots: { running: cap },
+      });
+      /** @type {Error} The refusal. */
+      const error = await full({
+         name: 'hold',
+         arguments: { text: 'MOCK_caller_text' },
+      }).catch((caught) => caught);
+      expect(error.code).toBe(SCRIPT_BUSY);
+      expect(error.message).toBe('The client is running too many scripts; retry shortly.');
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(limitWarning('Wiretap', 'SCRIPT_CONCURRENCY_MAX', cap + 1, cap));
+      expect(lines[0]).not.toContain('MOCK_caller_text');
+   });
+});

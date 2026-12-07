@@ -906,3 +906,91 @@ describe('get_document: the partial notice', () => {
       })).partial).toBeUndefined();
    });
 });
+
+/**
+ * The pattern of the one warning line a refusal at a kept limit writes:
+ * `<prefix> | <budget name>: <measured value> past the <limit> limit; <what was refused>`, with the prefix
+ * `Wiretap` in the GM client and `Wiretap sidecar` in the sidecar. The text after the semicolon is free but must
+ * echo no caller text.
+ * @param {string} prefix - `Wiretap` in the GM client, `Wiretap sidecar` in the sidecar.
+ * @param {string} budget - The budget name of the limit.
+ * @param {number} value - The measured value that passed the limit.
+ * @param {number} limit - The bound the value passed.
+ * @returns {RegExp} The pattern of the whole line.
+ */
+function limitWarning(prefix, budget, value, limit) {
+   return new RegExp(`^${prefix} \\| ${budget}: ${value} past the ${limit} limit; \\S.*$`);
+}
+
+/** @type {string} A 17-segment path, one past `PATH_SEGMENTS_MAX`; its segment text must not reach the log. */
+const SEGMENTS_PATH = [
+   'system',
+   ...Array(16).fill('MOCKSEG'),
+].join('.');
+
+/** @type {string} A path of 607 UTF-8 bytes in 307 characters, past `PATH_BYTES_MAX` but within every `maxLength`. */
+const BYTES_PATH = `system.${'é'.repeat(300)}`;
+
+describe('get_document: the path limit warnings', () => {
+   it.each([
+      [
+         'fields',
+         'PATH_SEGMENTS_MAX',
+         SEGMENTS_PATH,
+         17,
+         'A path may have at most 16 segments.',
+      ],
+      [
+         'fields',
+         'PATH_BYTES_MAX',
+         BYTES_PATH,
+         607,
+         'A path may be at most 512 bytes.',
+      ],
+      [
+         'paths',
+         'PATH_SEGMENTS_MAX',
+         SEGMENTS_PATH,
+         17,
+         'A path may have at most 16 segments.',
+      ],
+      [
+         'paths',
+         'PATH_BYTES_MAX',
+         BYTES_PATH,
+         607,
+         'A path may be at most 512 bytes.',
+      ],
+   ])('warns when %s refuses a path past %s, naming the measured value and the limit', async (
+      argument,
+      budget,
+      path,
+      value,
+      message,
+   ) => {
+      worldWithActor();
+      /** @type {string[]} The registry's log lines. */
+      const lines = [];
+      const registry = createScriptRegistry({ log: (line) => lines.push(line) });
+      registerShippedScripts(registry);
+      lines.length = 0;
+      await expect(
+         createCallTool({ registry })({
+            name: 'get_document',
+            arguments: {
+               uuid: 'Actor.MOCKACTOR0000001',
+               [argument]: [path],
+            },
+         }),
+      ).rejects.toMatchObject({
+         code: 'PATH_LIMIT',
+         message,
+      });
+      /** @type {string[]} The lines that name the budget. */
+      const warnings = lines.filter((line) => line.includes(budget));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(limitWarning('Wiretap', budget, value, getBudget(budget).value));
+      expect(warnings[0]).not.toContain('MOCKSEG');
+      expect(warnings[0]).not.toContain('é');
+   });
+});

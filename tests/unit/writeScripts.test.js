@@ -849,3 +849,130 @@ describe('replace_document read-back beside the _stats warning', () => {
       expect(bytes(row)).toBeLessThanOrEqual(getBudget('ACK_MAX_BYTES').value);
    });
 });
+
+/**
+ * The pattern of the one warning line a refusal at a kept limit writes:
+ * `<prefix> | <budget name>: <measured value> past the <limit> limit; <what was refused>`, with the prefix
+ * `Wiretap` in the GM client and `Wiretap sidecar` in the sidecar. The text after the semicolon is free but must
+ * echo no caller text.
+ * @param {string} prefix - `Wiretap` in the GM client, `Wiretap sidecar` in the sidecar.
+ * @param {string} budget - The budget name of the limit.
+ * @param {number} value - The measured value that passed the limit.
+ * @param {number} limit - The bound the value passed.
+ * @returns {RegExp} The pattern of the whole line.
+ */
+function limitWarning(prefix, budget, value, limit) {
+   return new RegExp(`^${prefix} \\| ${budget}: ${value} past the ${limit} limit; \\S.*$`);
+}
+
+/** @type {string} A 17-segment path, one past `PATH_SEGMENTS_MAX`; its segment text must not reach the log. */
+const SEGMENTS_PATH = [
+   'system',
+   ...Array(16).fill('MOCKSEG'),
+].join('.');
+
+/** @type {string} A path of 607 UTF-8 bytes in 307 characters, past `PATH_BYTES_MAX` but within every `maxLength`. */
+const BYTES_PATH = `system.${'é'.repeat(300)}`;
+
+describe('the path limit warnings of update_documents and describe_schema', () => {
+   /** @type {string[]} The registry's log lines. */
+   let lines;
+
+   beforeEach(() => {
+      lines = [];
+      registry = createScriptRegistry({ log: (line) => lines.push(line) });
+      registerShippedScripts(registry);
+      callTool = createCallTool({ registry });
+      lines.length = 0;
+   });
+
+   /**
+    * Assert the one warning a path refusal wrote, and that it echoes no caller text.
+    * @param {string} budget - The budget name of the limit.
+    * @param {number} value - The measured value.
+    * @returns {void}
+    */
+   function expectWarning(budget, value) {
+      /** @type {string[]} The lines that name the budget. */
+      const warnings = lines.filter((line) => line.includes(budget));
+      expect(warnings).toHaveLength(1);
+      expect(warnings[0]).toMatch(limitWarning('Wiretap', budget, value, getBudget(budget).value));
+      expect(warnings[0]).not.toContain('MOCKSEG');
+      expect(warnings[0]).not.toContain('é');
+   }
+
+   /** @type {Array<[string, string, number, string]>} Each limit: budget, path, measured value, refusal text. */
+   const LIMITS = [
+      [
+         'PATH_SEGMENTS_MAX',
+         SEGMENTS_PATH,
+         17,
+         'A path may have at most 16 segments.',
+      ],
+      [
+         'PATH_BYTES_MAX',
+         BYTES_PATH,
+         607,
+         'A path may be at most 512 bytes.',
+      ],
+   ];
+
+   it.each(LIMITS)('update_documents warns with %s when a patch path is refused', async (
+      budget,
+      path,
+      value,
+      message,
+   ) => {
+      const error = await failure('update_documents', {
+         updates: [
+            {
+               uuid: actor.uuid,
+               path,
+               value: '1',
+            },
+         ],
+      });
+      expect(error).toMatchObject({
+         code: 'PATH_LIMIT',
+         message,
+      });
+      expect(actor.update).not.toHaveBeenCalled();
+      expectWarning(budget, value);
+   });
+
+   it.each(LIMITS)('update_documents warns with %s when a read-back path is refused', async (
+      budget,
+      path,
+      value,
+      message,
+   ) => {
+      const error = await failure('update_documents', {
+         updates: [
+            {
+               uuid: actor.uuid,
+               path: 'system.hp',
+               value: '5',
+            },
+         ],
+         paths: [path],
+      });
+      expect(error).toMatchObject({
+         code: 'PATH_LIMIT',
+         message,
+      });
+      expect(actor.update).not.toHaveBeenCalled();
+      expectWarning(budget, value);
+   });
+
+   it.each(LIMITS)('describe_schema warns with %s when the path is refused', async (budget, path, value) => {
+      const error = await failure('describe_schema', {
+         documentName: 'Actor',
+         path,
+      });
+      expect(error).toMatchObject({
+         code: 'PATH_LIMIT',
+         message: 'The path is too long.',
+      });
+      expectWarning(budget, value);
+   });
+});
