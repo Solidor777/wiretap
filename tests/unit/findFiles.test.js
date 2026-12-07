@@ -75,8 +75,8 @@ function answeringMatcher(body) {
 }
 
 /**
- * @type {{ now: () => number, createPatternMatcher: import('vitest').Mock }} The injected clock, which stays at 0 unless
- * a test moves it, and the pattern matcher factory, which records each matcher it makes.
+ * @type {{ now: () => number, createPatternMatcher: import('vitest').Mock }} The injected clock, which stays at 0
+ * unless a test moves it, and the pattern matcher factory, which records each matcher it makes.
  */
 let deps;
 

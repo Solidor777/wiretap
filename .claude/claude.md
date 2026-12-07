@@ -161,8 +161,8 @@ entry says which files its skill covers.
   - Owns: `server/backups.ts`, `server/backupTools.ts`, `shared/backup.js`, `shared/bridgeSettings.js`,
     `src/bridge/backup/**`, `src/bridge/pieces.js`, `src/bridge/bridgeSettings.js`, `src/settings/bridgeSettings.js`,
     their tests
-  - Scope: The backup file store (the only `trash` importer), `backup_documents`, `list_backups`, `restore_backup`,
-    `delete_backup`, the piece transport, the client export and restore, the Backup folder setting
+  - Scope: The backup file store (one of the three `trash` importers), `backup_documents`, `list_backups`,
+    `restore_backup`, `delete_backup`, the piece transport, the client export and restore, the Backup folder setting
 - `wiretap:wiretap-write-log`
   - Owns: `server/writeLog.ts`, `src/bridge/writeLogRequest.js`, `src/apps/WriteLogApp.js`,
     `src/components/WriteLog.svelte`, `src/settings/writeLogMenu.js`, their tests
