@@ -472,6 +472,8 @@ function withWriteLog(
  * @param {AskFor} askFor - Builds the approval ask of the call's own MCP request, sent with each call.
  * @param {WriteLog | undefined} writeLog - The write log; a call of a tool whose definition says `mutates: true`
  *        writes one line to it when it ends, `OK` with the ack or the code of the error that ended it.
+ * @param {(line: string) => void} log - The sidecar log, which receives the warning of a call whose handle arguments
+ *        pass the handle store size.
  * @returns {ToolHandler<Record<string, unknown>>} The enforcing handler; a BridgeError becomes an error result. The
  *          request's abort signal is passed on so a cancelled request cancels the call at the client.
  */
@@ -483,6 +485,7 @@ function makeRegistryToolHandler(
    connection: string,
    askFor: AskFor,
    writeLog: WriteLog | undefined,
+   log: (line: string) => void,
 ): ToolHandler<Record<string, unknown>> {
    return async (args: Record<string, unknown>, extra: ToolExtra): Promise<CallToolResult> => {
       /**
@@ -515,6 +518,7 @@ function makeRegistryToolHandler(
             enforcer.ownerKey,
             args,
             tool.handleArgs,
+            log,
          );
          if (!resolved.ok) {
             record(resolved.error.code);
@@ -1086,6 +1090,7 @@ export function startMcpServer(
                      session.connection,
                      session.askFor,
                      writeLog,
+                     log,
                   ),
             ),
          });

@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { getBudget } from '../shared/budgets.js';
+import { getBudget, limitWarning } from '../shared/budgets.js';
 import { resolvePaths } from '../shared/docPath.js';
 import { createLogThrottle } from './logThrottle.ts';
 
@@ -20,6 +20,9 @@ const EVICTION_LOG_WINDOW_MS: number = 60_000;
 
 // Most eviction lines written per window.
 const EVICTION_LOG_LIMIT: number = 10;
+
+// The prefix of every sidecar warning line the store writes.
+const LOG_PREFIX: string = 'Wiretap sidecar';
 
 /**
  * A short, bounded failure. Store codes are HANDLE_NOT_FOUND, HANDLE_TOO_LARGE, HANDLE_NOT_JSON, HANDLE_BAD_RANGE and
@@ -99,7 +102,10 @@ export interface HandleStoreOptions {
    maxEntryBytes?: number;
    /** Most handles held at once (default: the `HANDLE_MAX_COUNT` budget). */
    maxCount?: number;
-   /** Receives the throttled eviction lines and their summary lines (default: `console.log`). */
+   /**
+    * Receives the refusal warnings, one per refused put or path read, and the throttled eviction lines with their
+    * summary lines (default: `console.log`).
+    */
    log?: (line: string) => void;
 }
 
@@ -318,8 +324,10 @@ export function boundedStringify(value: unknown, maxUnits: number): BoundedText 
  * size plus a fixed overhead; the oldest-used handles are evicted when the accounted capacity or the handle count is
  * exceeded, and a handle unread for the idle limit expires. A handle is readable only by the owner key that stored it.
  * The store has no timers; expired entries are released on the next `put` or `slice`. A put that evicts handles
- * writes one log line naming the bound and the count, at most `EVICTION_LOG_LIMIT` per window on the store's clock,
- * and the not-found answer names the idle, count and byte bounds.
+ * writes one log line per bound that evicted, naming the budget, the measured value, the bound and the count, at most
+ * `EVICTION_LOG_LIMIT` per window on the store's clock. A put refused at the entry or store size and a path read
+ * refused at a path limit each write one warning line (`limitWarning` of `shared/budgets.js`), unthrottled. The
+ * not-found answer names the idle, count and byte bounds.
  * @param {HandleStoreOptions} [options] - Clock, capacity, entry limit, count limit, idle limit and log overrides.
  * @returns {HandleStore} An empty store.
  */
@@ -369,22 +377,28 @@ export function createHandleStore(options: HandleStoreOptions = {}): HandleStore
    }
 
    /**
-    * Write the log line of a put that evicted handles, one clause per bound that evicted any.
+    * Write the throttled log lines of a put that evicted handles, one line per bound that evicted any, each naming the
+    * bound's budget, the measured value when the eviction began and the bound.
     * @param {number} byCount - Handles evicted because the store held `maxCount` handles.
+    * @param {number} countHeld - The handles held with the new one when the first count eviction began.
     * @param {number} byBytes - Handles evicted because the new value did not fit in `maxTotalBytes`.
+    * @param {number} bytesHeld - The stored accounted bytes plus the new entry's when the first byte eviction began.
     * @returns {void}
     */
-   function logEvictions(byCount: number, byBytes: number): void {
-      // One clause per bound that evicted a handle.
-      const clauses: string[] = [];
+   function logEvictions(byCount: number, countHeld: number, byBytes: number, bytesHeld: number): void {
       if (byCount > 0) {
-         clauses.push(`${evictedHandles(byCount)} at the ${maxCount}-handle bound`);
+         log(limitWarning(LOG_PREFIX, {
+            budget: 'HANDLE_MAX_COUNT',
+            value: countHeld,
+            limit: maxCount,
+         }, `evicted ${evictedHandles(byCount)}`));
       }
       if (byBytes > 0) {
-         clauses.push(`${evictedHandles(byBytes)} at the ${maxTotalBytes}-byte bound`);
-      }
-      if (clauses.length > 0) {
-         log(`Wiretap sidecar | handle store evicted ${clauses.join(' and ')}`);
+         log(limitWarning(LOG_PREFIX, {
+            budget: 'HANDLE_STORE_MAX_BYTES',
+            value: bytesHeld,
+            limit: maxTotalBytes,
+         }, `evicted ${evictedHandles(byBytes)}`));
       }
    }
 
@@ -435,6 +449,11 @@ export function createHandleStore(options: HandleStoreOptions = {}): HandleStore
          // The UTF-8 size of the value.
          const bytes: number = Buffer.byteLength(text, 'utf8');
          if (bytes > maxEntryBytes) {
+            sink(limitWarning(LOG_PREFIX, {
+               budget: 'HANDLE_ENTRY_MAX_BYTES',
+               value: bytes,
+               limit: maxEntryBytes,
+            }, 'refused a result for the handle store'));
             return fail(
                'HANDLE_TOO_LARGE',
                `Result of ${bytes} bytes exceeds the ${maxEntryBytes} byte handle limit.`,
@@ -443,6 +462,11 @@ export function createHandleStore(options: HandleStoreOptions = {}): HandleStore
          // The accounted size: V8 may hold the text as two bytes per unit, so the larger of the two sizes counts.
          const accounted: number = Math.max(bytes, 2 * text.length) + HANDLE_ENTRY_OVERHEAD_BYTES;
          if (accounted > maxTotalBytes) {
+            sink(limitWarning(LOG_PREFIX, {
+               budget: 'HANDLE_STORE_MAX_BYTES',
+               value: accounted,
+               limit: maxTotalBytes,
+            }, 'refused a result for the handle store'));
             return fail(
                'HANDLE_TOO_LARGE',
                `Result of ${bytes} bytes exceeds the ${maxTotalBytes} byte handle store.`,
@@ -452,6 +476,9 @@ export function createHandleStore(options: HandleStoreOptions = {}): HandleStore
          // Handles evicted by this put at the count bound and at the byte bound.
          let byCount: number = 0;
          let byBytes: number = 0;
+         // The measured values of each bound when its first eviction began.
+         let countHeld: number = 0;
+         let bytesHeld: number = 0;
          while (entries.size > 0 && (entries.size >= maxCount || totalBytes + accounted > maxTotalBytes)) {
             // The least recently used handle.
             const oldest: IteratorResult<string> = entries.keys().next();
@@ -459,13 +486,19 @@ export function createHandleStore(options: HandleStoreOptions = {}): HandleStore
                break;
             }
             if (entries.size >= maxCount) {
+               if (byCount === 0) {
+                  countHeld = entries.size + 1;
+               }
                byCount += 1;
             } else {
+               if (byBytes === 0) {
+                  bytesHeld = totalBytes + accounted;
+               }
                byBytes += 1;
             }
             drop(oldest.value);
          }
-         logEvictions(byCount, byBytes);
+         logEvictions(byCount, countHeld, byBytes, bytesHeld);
          // The new opaque id.
          const handle: string = randomBytes(HANDLE_ID_BYTES).toString('base64url');
          entries.set(handle, {
@@ -519,10 +552,12 @@ export function createHandleStore(options: HandleStoreOptions = {}): HandleStore
             // The path lookups over the parsed document.
             const resolved: ReturnType<typeof resolvePaths> = resolvePaths(parsed, sliceOptions.paths);
             if (!resolved.ok) {
-               return {
-                  ok: false,
-                  error: resolved.error,
-               };
+               // A refusal at a path limit names the limit it passed; the line carries no path text.
+               if (resolved.error.limit !== undefined) {
+                  sink(limitWarning(LOG_PREFIX, resolved.error.limit, 'refused a read_handle path'));
+               }
+               // The agent sees the code and message only.
+               return fail(resolved.error.code, resolved.error.message);
             }
             // The paths result written only as far as one window can reach; one unit is at least one UTF-8 byte.
             const bounded: BoundedText = boundedStringify(
