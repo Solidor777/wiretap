@@ -16,7 +16,7 @@
  * depth (the document and every embedded document), so a full read round-trips, and when the data given held any the
  * result carries the warning `STATS_DROPPED_WARNING` in `warnings`. Each embedded document that stays (matched by
  * `_id`) is then written with the live document's `_stats`, so the replace keeps its `compendiumSource`,
- * `duplicateSource` and `createdTime` (the scene view numbers documents by `createdTime`); a new embedded document
+ * `duplicateSource` and `createdTime`; a new embedded document
  * gets none and Foundry stamps it. Restore mode keeps the embedded `_stats` of the backup.
  * 4. `document.update(data, { diff: false, recursive: false })`.
  *
