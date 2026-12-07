@@ -202,3 +202,23 @@ export function getBudget(name) {
    }
    return BUDGETS[name];
 }
+
+/**
+ * @typedef {object} LimitPass
+ * @property {string} budget - The budget name of the kept limit.
+ * @property {number} value - The measured value that passed the limit.
+ * @property {number} limit - The bound the value passed.
+ */
+
+/**
+ * Build the warning line a refusal at a kept limit writes to the log of the process that refuses:
+ * `<prefix> | <budget>: <value> past the <limit> limit; <refused>`. The line carries numbers and fixed text only, so
+ * `refused` must name no caller text.
+ * @param {string} prefix - `Wiretap` in the GM client, `Wiretap sidecar` in the sidecar.
+ * @param {LimitPass} pass - The limit, the measured value and the bound.
+ * @param {string} refused - What was refused, with no caller text.
+ * @returns {string} The warning line.
+ */
+export function limitWarning(prefix, pass, refused) {
+   return `${prefix} | ${pass.budget}: ${pass.value} past the ${pass.limit} limit; ${refused}`;
+}

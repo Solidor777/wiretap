@@ -25,13 +25,18 @@ import { ImageResult } from '~/bridge/scripts/imageResult.js';
  */
 
 /**
- * @typedef {{ ok: true, value: Record<string, unknown>, missing: string[] } | { ok: false, error: string }}
- * ProjectOutcome
+ * @typedef {object} ShapeRefusal
+ * @property {false} ok - The call is refused.
+ * @property {string} error - `<code>: <message>`.
+ * @property {import('$shared/budgets.js').LimitPass} [limit] - The kept limit a refused path passed, on `PATH_LIMIT`.
  */
 
 /**
- * @typedef {{ ok: true, values: Record<string, unknown>, missing: string[] } | { ok: false, error: string }}
- * PathsOutcome
+ * @typedef {{ ok: true, value: Record<string, unknown>, missing: string[] } | ShapeRefusal} ProjectOutcome
+ */
+
+/**
+ * @typedef {{ ok: true, values: Record<string, unknown>, missing: string[] } | ShapeRefusal} PathsOutcome
  */
 
 /**
@@ -559,13 +564,22 @@ function compact(doc, options = {}) {
 }
 
 /**
- * Turn a path-grammar refusal into the error text of a shape result. `shared/docPath.js` bounds its messages to
- * `PATH_ERROR_MAX_BYTES` (256) and the code adds under 30 bytes.
- * @param {{ code: string, message: string }} error - The refusal from `shared/docPath.js`.
- * @returns {string} `<code>: <message>`.
+ * Turn a path-grammar refusal into a shape refusal: the error text `<code>: <message>` and, for `PATH_LIMIT`, the
+ * limit the path passed. `shared/docPath.js` bounds its messages to `PATH_ERROR_MAX_BYTES` (256) and the code adds
+ * under 30 bytes.
+ * @param {import('$shared/docPath.js').PathError} error - The refusal from `shared/docPath.js`.
+ * @returns {ShapeRefusal} The failed outcome `ctx.shape.project` and `ctx.shape.paths` return.
  */
-function pathErrorText(error) {
-   return `${error.code}: ${error.message}`;
+function pathRefusal(error) {
+   /** @type {ShapeRefusal} The refusal text, with the passed limit when there is one. */
+   const refusal = {
+      ok: false,
+      error: `${error.code}: ${error.message}`,
+   };
+   if (error.limit !== undefined) {
+      refusal.limit = error.limit;
+   }
+   return refusal;
 }
 
 /**
@@ -602,10 +616,7 @@ function project(doc, fields) {
          /** @type {ReturnType<typeof parsePath>} The parse of the field. */
          const parsed = parsePath(field);
          if (!parsed.ok) {
-            return {
-               ok: false,
-               error: pathErrorText(parsed.error),
-            };
+            return pathRefusal(parsed.error);
          }
          if (parsed.segments.some((segment) => segment.type === 'wildcard')) {
             return {
@@ -674,10 +685,7 @@ function paths(doc, list) {
       /** @type {ReturnType<typeof resolvePaths>} The shared resolver's verdict. */
       const result = resolvePaths(doc, list);
       if (!result.ok) {
-         return {
-            ok: false,
-            error: pathErrorText(result.error),
-         };
+         return pathRefusal(result.error);
       }
       return {
          ok: true,

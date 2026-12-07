@@ -153,10 +153,11 @@ function blankExample(documentName, subtype, schema, log) {
  * Build a coded error.
  * @param {string} code - The error code.
  * @param {string} message - The message, cut to the error limit.
+ * @param {import('$shared/budgets.js').LimitPass} [limit] - The kept limit a `PATH_LIMIT` refusal passed.
  * @returns {ScriptError} The error.
  */
-function fail(code, message) {
-   return new ScriptError(code, truncateUtf8(message, MESSAGE_MAX_BYTES));
+function fail(code, message, limit) {
+   return new ScriptError(code, truncateUtf8(message, MESSAGE_MAX_BYTES), { limit });
 }
 
 /**
@@ -298,8 +299,25 @@ function describePath(request, path, log) {
    const { documentName, subtype, schema } = request;
    /** @type {string[]} The path segments. */
    const segments = path.split('.');
-   if (utf8Bytes(path) > getBudget('PATH_BYTES_MAX').value || segments.length > getBudget('PATH_SEGMENTS_MAX').value) {
-      throw fail('PATH_LIMIT', 'The path is too long.');
+   /** @type {number} The path's size in UTF-8 bytes. */
+   const bytes = utf8Bytes(path);
+   /** @type {number} The largest accepted path size in UTF-8 bytes. */
+   const bytesMax = getBudget('PATH_BYTES_MAX').value;
+   if (bytes > bytesMax) {
+      throw fail('PATH_LIMIT', 'The path is too long.', {
+         budget: 'PATH_BYTES_MAX',
+         value: bytes,
+         limit: bytesMax,
+      });
+   }
+   /** @type {number} The largest accepted segment count. */
+   const segmentsMax = getBudget('PATH_SEGMENTS_MAX').value;
+   if (segments.length > segmentsMax) {
+      throw fail('PATH_LIMIT', 'The path is too long.', {
+         budget: 'PATH_SEGMENTS_MAX',
+         value: segments.length,
+         limit: segmentsMax,
+      });
    }
    if (segments.some((segment) => segment === '')) {
       throw fail('PATH_INVALID', 'A path has no empty segments.');

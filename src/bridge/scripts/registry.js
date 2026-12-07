@@ -54,6 +54,8 @@ export class ScriptError extends Error {
     * @param {{ path: string, message: string }[]} [details.failures] - The failures to ack; the bridge keeps the
     * first 10 and bounds each text.
     * @param {number} [details.failureCount] - The true number of failures when `failures` holds fewer.
+    * @param {import('$shared/budgets.js').LimitPass} [details.limit] - The kept limit a refusal passed; `callTool`
+    * writes its warning line, and it is never acked.
     */
    constructor(code, message, details = {}) {
       super(message);
@@ -65,6 +67,10 @@ export class ScriptError extends Error {
          this.failures = details.failures;
          /** @type {number | undefined} The true failure total. */
          this.failureCount = details.failureCount ?? details.failures.length;
+      }
+      if (details.limit !== undefined) {
+         /** @type {import('$shared/budgets.js').LimitPass | undefined} The kept limit the refusal passed. */
+         this.limit = details.limit;
       }
    }
 }

@@ -116,7 +116,7 @@ function readBack(rows, created, paths, ctx) {
          /** @type {ReturnType<typeof ctx.shape.paths>} The slices of the created document. */
          const sliced = ctx.shape.paths(document.exported, paths);
          if (!sliced.ok) {
-            throw shapeRefusal(sliced.error);
+            throw shapeRefusal(sliced);
          }
          return document.partial === true
             ? {
