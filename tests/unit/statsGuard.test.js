@@ -328,7 +328,8 @@ describe('_stats in agent create data', () => {
       }
    });
 
-   it('drops _stats from a script\'s ctx.core.createDocuments call that sets requestData, with the warning', async () => {
+   it('drops _stats from a script\'s ctx.core.createDocuments call that sets requestData, with the warning',
+      async () => {
       /** @type {ReturnType<typeof bindCore>} The core table a script of one call receives as `ctx.core`. */
       const core = bindCore({
          uncovered: () => [],
