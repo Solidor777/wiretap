@@ -33,7 +33,7 @@
  * `RESULT_HARD_CAP_MAX_BYTES` is clamped to it with a warning.
  *
  * `requires`: where the script can run. `'api'`: any client endpoint. `'dom'`: only an endpoint that renders and
- * measures (`dom: true`), the agent endpoint by default. `'none'`: the sidecar itself; a client cannot register it.
+ * measures (`dom: true`): an agent endpoint first, else a human GM tab. `'none'`: the sidecar itself; a client cannot register it.
  * Required, never defaulted.
  *
  * `mutates`: whether the script changes the world. Required, never defaulted: a definition without a boolean is
