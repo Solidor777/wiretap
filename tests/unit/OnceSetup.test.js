@@ -22,7 +22,21 @@ describe('onceSetup sidebar tab', () => {
             Sidebar: { TABS: {} },
          },
       };
-      globalThis.game = { i18n: globalThis.game.i18n };
+      globalThis.game = {
+         i18n: globalThis.game.i18n,
+         // Foundry has registered every setting by the setup hook.
+         settings: {
+            settings: new Map(PER_CLIENT_KEYS.map((key) => [
+               `wiretap.${key}`,
+               {
+                  namespace: 'wiretap',
+                  key,
+                  scope: 'client',
+                  config: true,
+               },
+            ])),
+         },
+      };
    });
 
    it('adds the Wiretap tab for a GM user', () => {

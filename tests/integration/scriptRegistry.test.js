@@ -253,11 +253,11 @@ describe('scripts registered over the bridge', () => {
          ]);
       });
 
-      it('refuses a plugin-sized name on the shipped route', async () => {
+      it('refuses a name over the plugin name maximum on the shipped route', async () => {
          harness = createHarness();
          await harness.start();
          const gm = await harness.connectGm();
-         expect(await gm.register([entry('x'.repeat(40))])).toEqual({
+         expect(await gm.register([entry('x'.repeat(51))])).toEqual({
             ok: true,
             accepted: 0,
             refused: 1,
