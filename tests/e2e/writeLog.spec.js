@@ -19,9 +19,6 @@ const POLL_MS = 1000;
 /** @type {string} The `createdBy` value of every document this spec records. */
 const CREATED_BY = 'writeLog.spec';
 
-/** @type {RegExp} A document uuid of the world: a document name and a 16-character id. */
-const WORLD_UUID = /\b[A-Z][A-Za-z]+\.[A-Za-z0-9]{16}\b/;
-
 /** @type {import('node:child_process').ChildProcess | undefined} The e2e sidecar of this spec file. */
 let sidecar;
 test.beforeAll(async () => {
@@ -114,8 +111,8 @@ test.describe('wiretap write log window', () => {
          const window = page.locator(`#${windowId}`);
          await expect(window.getByText(uuid, { exact: true }).first()).toBeVisible({ timeout: POLL_MS });
          await expect(window.getByText('create_documents').first()).toBeVisible({ timeout: POLL_MS });
-         // Newest first: the first uuid the window shows is the one this test just wrote.
-         expect((await window.textContent()).match(WORLD_UUID)?.[0]).toBe(uuid);
+         // Newest first: the first uuid link the window shows is the one this test just wrote.
+         expect((await window.locator('.wiretap-write-log__link').first().textContent()).trim()).toBe(uuid);
 
          await window.getByText(uuid, { exact: true }).first().click();
          await expect
