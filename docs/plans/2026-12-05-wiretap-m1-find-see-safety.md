@@ -354,11 +354,11 @@ in core; add-ons draw a layer on top). This task writes the failing tests for th
   - `examples/spell-text-plugin/areaTool.js`: `spellAreaTool` `{ definition, handler }`, listed as
     `wiretap-example-spells__spell_area`, `requires: 'dom'`, `mutates: false`; its handler calls
     `ctx.core.viewScene({ scene, region }, { draw })` and returns that result.
-- Rules the tests pin: numbers per scene, level and kind in creation order (`_stats.createdTime`, then id); walls,
-  tiles and lights are on a level when their `levels` set is empty or holds the level id; a token is on a level when its
-  `level` is the level id, or is null and the level is the scene's initial level; a tile is overhead when its
-  `elevation` is at least the level's `elevation.top`; `tiles` argument `all` (default), `ground`, `none`; default
-  overlays `['walls', 'tokens']`.
+- Rules the tests pin: numbers per scene, level and kind in creation order, the scene collection's order (v14 placeables
+  carry no `_stats`); walls, tiles and lights are on a level when their `levels` set is empty or holds the level id; a
+  token is on a level when its `level` is the level id, or is null and the level is the scene's initial level; a tile is
+  overhead when its `elevation` is at least the level's `elevation.top`; `tiles` argument `all` (default), `ground`,
+  `none`; default overlays `['walls', 'tokens']`.
 
 - [ ] **Step 1: Write `tests/unit/viewPlan.test.js`**
 
@@ -1853,3 +1853,8 @@ listed here.
   per-client settings are hidden from players (T16/I17); the HTTP body cap stays, its 413 text names memory
   protection (T17/I18); CORE_TOOL_NAME_MAX_CHARS warns (T18/I19); the image-size guideline that cannot show beside an
   accepted image is accepted as is.
+
+- Owner 2026-12-07: `create_documents` (data, including a handle) and `batch` creates drop `_stats` with the warning
+  "_stats is read-only: it was dropped from the created data and not written" (a trailing `{ warnings }` row on
+  `create_documents`, a top-level `warnings` key on `batch`) instead of refusing `STATS_READ_ONLY`; update paths
+  still refuse it. View numbers follow the scene collection's order, not `_stats.createdTime`.

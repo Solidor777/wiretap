@@ -223,10 +223,11 @@ Anti-goals:
 
 Answered from the code or the conversation, or the session's call (marked "call"):
 
-- **View numbers (call).** Numbers are assigned per scene, level and kind in creation order (`_stats.createdTime`,
-  then id), so creating documents never renumbers existing ones; a delete renumbers the ones after it. Every tool that
-  accepts a number also accepts the id. `ctx.core.viewNumbers(scene, level, kind)` returns the same mapping to
-  add-ons, so wiretap-lumen and wiretap-markup number their rows the same way.
+- **View numbers (call).** Numbers are assigned per scene, level and kind in creation order, which is the scene
+  collection's order (Foundry v14 walls, tokens, tiles and lights carry no `_stats`), so creating documents never
+  renumbers existing ones; a delete renumbers the ones after it. Every tool that accepts a number also accepts the id.
+  `ctx.core.viewNumbers(scene, level, kind)` returns the same mapping to add-ons, so wiretap-lumen and wiretap-markup
+  number their rows the same way.
 - **Which calls are logged.** The sidecar logs calls to tools whose definition says `mutates: true` (every shipped,
   plugin and agent-saved definition carries it; `shared/scripts.js`), plus the sidecar's own mutating tools (backups
   restore and delete, `save_script`). A plugin tool that writes but declares `mutates: false` is not logged; the
