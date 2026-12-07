@@ -14,6 +14,9 @@ const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; re
 /** @type {string} The warning a replace carries when it drops `_stats` from the agent's data. */
 const STATS_DROPPED_WARNING = '_stats is read-only: it was dropped from the replacement and not written';
 
+/** @type {string} The warning a create or batch result carries when it drops `_stats` from the agent's data. */
+const STATS_CREATE_WARNING = '_stats is read-only: it was dropped from the created data and not written';
+
 /** @type {string} The id of the compendium pack that holds copy sources. */
 const SOURCE_PACK_ID = 'world.mocksources';
 
@@ -92,6 +95,26 @@ async function expectStatsRefused(call, label) {
 }
 
 /**
+ * List the keys of a data object that write `_stats`: the key itself and any dotted key into it.
+ * @param {Record<string, unknown>} data - The data of one document.
+ * @returns {string[]} The keys whose first dotted segment is `_stats`.
+ */
+function statsKeys(data) {
+   return Object.keys(data).filter((key) => key.split('.')[0] === '_stats');
+}
+
+/**
+ * Build the callTool handler over a registry that holds the shipped scripts.
+ * @returns {(params: unknown) => Promise<any>} The handler.
+ */
+function shippedCallTool() {
+   /** @type {ReturnType<typeof createScriptRegistry>} A registry holding the shipped scripts. */
+   const registry = createScriptRegistry({ log: () => {} });
+   registerShippedScripts(registry);
+   return createCallTool({ registry });
+}
+
+/**
  * Build one patch of an update entry.
  * @param {string} path - The dotted document path the patch sets.
  * @param {unknown} value - The value set at that path.
@@ -105,8 +128,8 @@ function patch(path, value) {
 }
 
 describe('_stats in agent create data', () => {
-   it('refuses create data with a top-level _stats, on a dry run too and before any gate', async () => {
-      for (const [label, data, dryRun] of [
+   it('drops a top-level _stats from create data and creates the document without it', async () => {
+      for (const [label, data] of [
          [
             'object',
             {
@@ -114,7 +137,6 @@ describe('_stats in agent create data', () => {
                type: 'npc',
                _stats: { createdTime: 5 },
             },
-            false,
          ],
          [
             'dotted key',
@@ -123,37 +145,43 @@ describe('_stats in agent create data', () => {
                type: 'npc',
                '_stats.compendiumSource': 'Compendium.world.other.Actor.MOCKOLD000000001',
             },
-            false,
-         ],
-         [
-            'dry run',
-            {
-               name: 'MOCK_new',
-               type: 'npc',
-               _stats: { createdTime: 5 },
-            },
-            true,
-         ],
-         [
-            'ownership with its gate closed',
-            {
-               name: 'MOCK_new',
-               type: 'npc',
-               ownership: { default: 3 },
-               _stats: { createdTime: 5 },
-            },
-            false,
          ],
       ]) {
-         await expectStatsRefused(() => createDocuments({
+         world.classes.Actor.createDocuments.mockClear();
+         const rows = await createDocuments({
             documentName: 'Actor',
             data: [data],
-            dryRun,
-         }), label);
+         });
+         expect(rows, label).toHaveLength(1);
+         expect(world.classes.Actor.createDocuments, label).toHaveBeenCalledTimes(1);
+         /** @type {Record<string, unknown>[]} The create data sent to Foundry. */
+         const [sent] = world.classes.Actor.createDocuments.mock.calls[0];
+         expect(sent[0].name, label).toBe('MOCK_new');
+         expect(statsKeys(sent[0]), `${label}: _stats reaches Foundry`).toEqual([]);
       }
    });
 
-   it('refuses _stats inside embedded create data, at any depth', async () => {
+   it('drops a top-level _stats on a dry run too, writing nothing', async () => {
+      const rows = await createDocuments({
+         documentName: 'Actor',
+         data: [{
+            name: 'MOCK_new',
+            type: 'npc',
+            _stats: { createdTime: 5 },
+         }],
+         dryRun: true,
+      });
+      expect(rows).toEqual([
+         expect.objectContaining({
+            uuid: null,
+            name: 'MOCK_new',
+            dryRun: true,
+         }),
+      ]);
+      expect(world.calls).toEqual([]);
+   });
+
+   it('drops _stats from every embedded document in create data, at any depth', async () => {
       for (const [label, data] of [
          [
             'an embedded item',
@@ -194,21 +222,27 @@ describe('_stats in agent create data', () => {
                }],
             },
          ],
-         [
-            'a system value',
-            {
-               name: 'MOCK_new',
-               type: 'npc',
-               system: { notes: { _stats: 1 } },
-            },
-         ],
       ]) {
-         await expectStatsRefused(() => createDocuments({
+         world.classes.Actor.createDocuments.mockClear();
+         await createDocuments({
             documentName: 'Actor',
             data: [data],
-         }), label);
+         });
+         expect(world.classes.Actor.createDocuments, label).toHaveBeenCalledTimes(1);
+         /** @type {Record<string, unknown>[]} The create data sent to Foundry. */
+         const [sent] = world.classes.Actor.createDocuments.mock.calls[0];
+         /** @type {Record<string, unknown>} The embedded item as sent. */
+         const item = sent[0].items[0];
+         expect(item.name, label).toBe('MOCK_item');
+         expect(statsKeys(item), `${label}: embedded _stats reaches Foundry`).toEqual([]);
+         for (const effect of item.effects ?? []) {
+            expect(statsKeys(effect), `${label}: _stats of an effect reaches Foundry`).toEqual([]);
+         }
       }
-      await expectStatsRefused(() => createDocuments({
+   });
+
+   it('drops _stats from an embedded create under parentUuid', async () => {
+      await createDocuments({
          documentName: 'Item',
          parentUuid: actor.uuid,
          data: [{
@@ -216,7 +250,101 @@ describe('_stats in agent create data', () => {
             type: 'weapon',
             _stats: { createdTime: 5 },
          }],
-      }), 'an embedded create under parentUuid');
+      });
+      expect(actor.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
+      /** @type {Record<string, unknown>[]} The create data sent to Foundry. */
+      const [, sent] = actor.createEmbeddedDocuments.mock.calls[0];
+      expect(sent[0].name).toBe('MOCK_item');
+      expect(statsKeys(sent[0]), 'embedded _stats reaches Foundry').toEqual([]);
+   });
+
+   it('still refuses a _stats key inside a system value, which is not a document\'s _stats', async () => {
+      await expectStatsRefused(() => createDocuments({
+         documentName: 'Actor',
+         data: [{
+            name: 'MOCK_new',
+            type: 'npc',
+            system: { notes: { _stats: 1 } },
+         }],
+      }), 'a system value');
+   });
+
+   it('still runs the ownership gate on the data left once _stats is dropped', async () => {
+      /** @type {Error & { code?: string }} The refusal. */
+      const error = await failure(() => createDocuments({
+         documentName: 'Actor',
+         data: [{
+            name: 'MOCK_new',
+            type: 'npc',
+            ownership: { default: 3 },
+            _stats: { createdTime: 5 },
+         }],
+      }));
+      expect(error.code).toBe('GATE_DENIED');
+      expect(error.message).toContain('allowOwnershipWrites');
+      expect(world.calls).toEqual([]);
+   });
+
+   it('returns the _stats warning once in the create_documents tool result, on a real run and a dry run', async () => {
+      /** @type {(params: unknown) => Promise<unknown>} The callTool handler over the shipped scripts. */
+      const callTool = shippedCallTool();
+      /** @type {string[]} Two data texts that both hold `_stats`, at the top level and in an embedded item. */
+      const data = [
+         JSON.stringify({
+            name: 'MOCK_first',
+            type: 'npc',
+            _stats: { createdTime: 5 },
+         }),
+         JSON.stringify({
+            name: 'MOCK_second',
+            type: 'npc',
+            items: [{
+               name: 'MOCK_item',
+               type: 'weapon',
+               _stats: { createdTime: 5 },
+            }],
+         }),
+      ];
+      for (const dryRun of [
+         false,
+         true,
+      ]) {
+         /** @type {Record<string, unknown>[]} The tool result: one row per document, then the warning row. */
+         const rows = await callTool({
+            name: 'create_documents',
+            arguments: {
+               documentName: 'Actor',
+               data,
+               dryRun,
+            },
+         });
+         expect(rows, `dryRun ${dryRun}`).toHaveLength(3);
+         expect(rows.slice(0, 2).map((row) => row.name), `dryRun ${dryRun}`).toEqual([
+            'MOCK_first',
+            'MOCK_second',
+         ]);
+         expect(rows[2], `the result warns once, dryRun ${dryRun}`).toEqual({ warnings: [STATS_CREATE_WARNING] });
+      }
+   });
+
+   it('carries no _stats warning on a create whose data holds no _stats', async () => {
+      /** @type {(params: unknown) => Promise<unknown>} The callTool handler over the shipped scripts. */
+      const callTool = shippedCallTool();
+      /** @type {Record<string, unknown>[]} The tool result. */
+      const rows = await callTool({
+         name: 'create_documents',
+         arguments: {
+            documentName: 'Actor',
+            data: [
+               JSON.stringify({
+                  name: 'MOCK_plain',
+                  type: 'npc',
+               }),
+            ],
+         },
+      });
+      expect(rows).toHaveLength(1);
+      expect(Object.hasOwn(rows[0], 'warnings'), 'a create with no _stats carries no warnings').toBe(false);
    });
 });
 
@@ -444,37 +572,103 @@ describe('_stats in replace data', () => {
 });
 
 describe('_stats in batch data', () => {
-   it('refuses _stats in batch creates and updates, on a dry run too', async () => {
+   it('drops _stats from batch creates, on a dry run too', async () => {
       for (const dryRun of [
          false,
          true,
       ]) {
-         await expectStatsRefused(() => batchDocuments({
+         foundry.documents.modifyBatch.mockClear();
+         const result = await batchDocuments({
             creates: [{
                documentName: 'Actor',
-               data: [{
-                  name: 'MOCK_new',
-                  type: 'npc',
-                  _stats: { createdTime: 5 },
-               }],
-            }],
-            dryRun,
-         }), `a batch create, dryRun ${dryRun}`);
-         await expectStatsRefused(() => batchDocuments({
-            creates: [{
-               documentName: 'Actor',
-               data: [{
-                  name: 'MOCK_new',
-                  type: 'npc',
-                  items: [{
-                     name: 'MOCK_item',
-                     type: 'weapon',
+               data: [
+                  {
+                     name: 'MOCK_new',
+                     type: 'npc',
                      _stats: { createdTime: 5 },
-                  }],
-               }],
+                  },
+                  {
+                     name: 'MOCK_other',
+                     type: 'npc',
+                     items: [{
+                        name: 'MOCK_item',
+                        type: 'weapon',
+                        _stats: { createdTime: 5 },
+                     }],
+                  },
+               ],
             }],
             dryRun,
-         }), `a batch create with embedded _stats, dryRun ${dryRun}`);
+         });
+         expect(result.created, `dryRun ${dryRun}`).toHaveLength(2);
+         if (dryRun) {
+            expect(foundry.documents.modifyBatch, 'a dry run sends nothing').not.toHaveBeenCalled();
+            continue;
+         }
+         expect(foundry.documents.modifyBatch).toHaveBeenCalledTimes(1);
+         /** @type {Array<{ action: string, data?: Record<string, unknown>[] }>} The operations sent to Foundry. */
+         const [operations] = foundry.documents.modifyBatch.mock.calls[0];
+         /** @type {Record<string, unknown>[]} The create data sent. */
+         const sent = operations.find((operation) => operation.action === 'create').data;
+         expect(statsKeys(sent[0]), 'top-level _stats reaches Foundry').toEqual([]);
+         expect(statsKeys(sent[1].items[0]), 'embedded _stats reaches Foundry').toEqual([]);
+      }
+   });
+
+   it('returns the _stats warning once in the batch tool result, on a real run and a dry run', async () => {
+      /** @type {(params: unknown) => Promise<Record<string, unknown>>} The callTool handler over the scripts. */
+      const callTool = shippedCallTool();
+      for (const dryRun of [
+         false,
+         true,
+      ]) {
+         const result = await callTool({
+            name: 'batch',
+            arguments: {
+               creates: [
+                  {
+                     documentName: 'Actor',
+                     data: JSON.stringify({
+                        name: 'MOCK_first',
+                        type: 'npc',
+                        _stats: { createdTime: 5 },
+                     }),
+                  },
+                  {
+                     documentName: 'Actor',
+                     data: JSON.stringify({
+                        name: 'MOCK_second',
+                        type: 'npc',
+                        _stats: { createdTime: 5 },
+                     }),
+                  },
+               ],
+               dryRun,
+            },
+         });
+         expect(result.created, `dryRun ${dryRun}`).toHaveLength(2);
+         expect(result.warnings, `the batch result warns once, dryRun ${dryRun}`).toEqual([STATS_CREATE_WARNING]);
+      }
+      const plain = await callTool({
+         name: 'batch',
+         arguments: {
+            creates: [{
+               documentName: 'Actor',
+               data: JSON.stringify({
+                  name: 'MOCK_plain',
+                  type: 'npc',
+               }),
+            }],
+         },
+      });
+      expect(Object.hasOwn(plain, 'warnings'), 'a batch with no _stats carries no warnings').toBe(false);
+   });
+
+   it('still refuses _stats in batch updates, on a dry run too', async () => {
+      for (const dryRun of [
+         false,
+         true,
+      ]) {
          await expectStatsRefused(() => batchDocuments({
             updates: [{
                uuid: actor.uuid,
