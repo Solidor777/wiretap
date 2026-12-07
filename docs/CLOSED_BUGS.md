@@ -1,5 +1,14 @@
 # Closed bugs
 
+## Other e2e specs drew a scene canvas they do not use
+
+- **Was:** `tests/e2e/resetFog.spec.js`, `tests/e2e/viewScenes.js` (used by `viewScene.spec.js`) and
+  `tests/e2e/writeTools.spec.js` created scenes without `active: false`, so Foundry activated the first one and the GM
+  page drew its canvas, the same cause as the write approval wait misses.
+- **Shown:** under 10x Chrome CPU throttling, the resetFog "Approve this request resets the fog" test missed its
+  1,000 ms click wait, and six tests drew a canvas; with the change, 29 of 29 passed with no canvas drawn.
+- **Fix:** those scenes are created inactive; `macroTools.spec.js` already was and views its scene on purpose.
+
 ## The write approval e2e missed its 1,000 ms waits on scene tests in a full run
 
 - **Was:** `tests/e2e/writeApproval.spec.js` failed 2 of 8 in one full run (`debug/dumps/m23-e2e-3.json`): line 293
