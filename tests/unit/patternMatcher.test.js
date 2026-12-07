@@ -88,6 +88,21 @@ describe('createPatternMatcher', () => {
       expect(terminations()).toBe(1);
    });
 
+   it('a test started after close resolves null at once', async () => {
+      /** @type {ReturnType<typeof createPatternMatcher>} The matcher over a silent worker, closed before the test. */
+      const matcher = createPatternMatcher('goblin', { Worker: SilentWorker });
+      matcher.close();
+      /** @type {boolean[] | null | undefined} The test's answer, once it settles. */
+      let answer;
+      matcher.test(['goblin.png'], 1000).then((value) => {
+         answer = value;
+      });
+      // Only the promise queue runs; no timer is advanced.
+      await vi.advanceTimersByTimeAsync(0);
+      expect(answer).toBeNull();
+      expect(terminations()).toBe(1);
+   });
+
    it('close is idempotent', async () => {
       /** @type {ReturnType<typeof createPatternMatcher>} The matcher over a silent worker. */
       const matcher = createPatternMatcher('goblin', { Worker: SilentWorker });

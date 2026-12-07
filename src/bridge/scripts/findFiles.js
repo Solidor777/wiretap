@@ -30,7 +30,7 @@ import { utf8Bytes } from '$shared/utf8.js';
  * `/pattern/` is tested off it, one folder's names at a time, by a pattern matcher that is closed on every exit.
  * @param {{ path?: string, name: string, kind?: string, limit?: number }} args - The validated arguments.
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context; an abort of `ctx.signal` closes the
- * pattern matcher, which ends a running pattern test.
+ * pattern matcher, which ends a running pattern test, and ends the walk after a running folder listing.
  * @param {{ now: () => number, createPatternMatcher?: typeof createPatternMatcher }} [deps] - The clock the time cap
  * reads, in milliseconds, and the pattern matcher factory.
  * @returns {Promise<FindResult>} The matches, within `SEARCH_PAGE_MAX_BYTES`.
@@ -77,6 +77,11 @@ export async function findFilesHandler(args, ctx, deps = {
          /** @type {{ path: string, dirs: string[], files: string[] }} The next folder's listing. */
          const listing = await browseFolder(queue.shift(), args.kind ?? 'any');
          result.visited += 1;
+         // An abort during the listing ends the walk before any pattern test or further listing.
+         if (ctx.signal?.aborted) {
+            result.cut = true;
+            break;
+         }
          /** @type {string[]} The names the folder's files are tested by. */
          const names = listing.files.map(fileName);
          /** @type {boolean[] | null} Whether each name matches; `null` when the pattern test did not finish. */
