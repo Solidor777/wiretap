@@ -126,9 +126,10 @@ passes the sidecar enforcer: over budget → `{handle, bytes, summary}`.
 **Where scripts run:**
 
 - `api`: any client endpoint (agent or human GM tab). Raw socket (B) only for source reads (D1), if built (D27).
-- `dom`: the agent endpoint by default; a human tab only with an explicit `endpoint` override (D25, DECIDED).
-  No shipped script requires `dom` (D37). Unit tests cannot measure layout: happy-dom (READ
-  `vitest.config.mjs`) performs no layout, so sizes are mocked in unit tests and real only in e2e.
+- `dom`: a DOM-capable agent endpoint first, else a DOM-capable human GM tab (D25, DECIDED); a session restricted to one
+  endpoint kind (`?endpoint=`) uses that kind alone. `view_scene` requires `dom` (D39). Unit tests cannot measure
+  layout: happy-dom (READ `vitest.config.mjs`) performs no layout, so sizes are mocked in unit tests and real only in
+  e2e.
 - `none`: the sidecar (handle slices).
 
 **Discovery:** standard `tools/list`, deferred by Claude Code; plugin and agent-saved scripts arrive via
@@ -172,38 +173,39 @@ through `foundry.utils.AsyncFunction` (the mechanism of script macros, READ `cli
 
 ### 2.6 Final budgets (D20)
 
-Bytes are the enforced unit (deterministic, no API call). Tokens ≈ bytes / 2 (§2.1). In this document and in `shared/budgets.js`, 1 KB means 1000 bytes (5.8 KB = 5,817 B). **Principle:** everything
-Wiretap constructs (definitions, compact views, acks, errors, layout trees) has a hard budget that fails CI; results
-the agent explicitly asks for (`paths`, `fields`, `mode:"full"`, `read_handle`) are bounded only by the hard cap,
-which the enforcer applies at runtime (over cap → handle). 
+Bytes are the enforced unit (deterministic, no API call). Tokens ≈ bytes / 2 (§2.1). In this document and in
+`shared/budgets.js`, 1 KB means 1000 bytes (5.8 KB = 5,817 B). **Principle:** everything Wiretap constructs (compact
+views, acks, errors, layout trees) has a hard budget that fails CI, and tool definitions have warning sizes (D17);
+results the agent explicitly asks for (`paths`, `fields`, `mode:"full"`, `read_handle`) are bounded only by the hard
+cap, which the enforcer applies at runtime (over cap → handle).
 
 | Budget | Value | Kind | Rationale |
 |---|---|---|---|
-| Core/shipped tool name | ≤ 32 chars, no `__` | CI hard | Names are always in context (≈13 tokens each at ≈25 chars, MEASURED (coord.)) |
+| Core/shipped tool name | ≤ 32 chars, no `__` | Warning past 32 (registration and CI report); refused past 50 and with `__` | Names are always in context (≈13 tokens each at ≈25 chars, MEASURED (coord.)) |
 | Plugin and agent-saved tool name | ≤ 50 chars | Registration refusal (needed to work) | `<moduleId>__<tool>` and `agent__<name>`: Claude Code lists each tool as `mcp__wiretap__<name>` (14 chars) and the Anthropic API refuses tool names over 64 chars (owner decision) |
-| Definition `{name, description, inputSchema}` | ≤ 800 B | CI hard; registration warning for plugins | Largest drafted core tool 787 B ≈ 380 tokens when loaded |
-| Description | ≤ 160 chars target, ≤ 240 hard | CI warning above 160, hard above 240; registration warning for plugins | Paid on every load; ToolSearch keyword matching needs some text (INFERRED); skills carry detail (§2.7). Claude Code truncates at 2,048 (READ docs) |
+| Definition `{name, description, inputSchema}` | ≤ 800 B | Warning for every tool (registration and CI report) | Largest drafted core tool 787 B ≈ 380 tokens when loaded |
+| Description | ≤ 160 chars target, ≤ 240 guideline | Warning above 160, another above 240, for every tool | Paid on every load; ToolSearch keyword matching needs some text (INFERRED); skills carry detail (§2.7). Claude Code truncates at 2,048 (READ docs) |
 | Ack (write) | ≤ 256 B per document | CI hard | +172 measured at 84 B |
 | Compact default view | ≤ 2 KB per document; embedded tuples capped at 40 plus a total count | CI hard (synthetic fixtures) and e2e hard | 1,484 B measured with 31 tuples (≈43 B each); the cap makes the bound data-independent. Measured on titan: max 1,574 B |
 | Projection / `paths` result | Hard cap only; ≤ 1 KB per 10 fields is the fixture target | CI warning on fixtures | Size is the agent's request; hero `system` = 5.8 KB is a legitimate request. Titan 10-field projections 199–1,224 B (E9; the 1,224 B one holds a long text leaf), consistent with warning-only |
 | Search page | ≤ 4 KB, default limit 20, a warning line past 100 | CI hard | Rows `[uuid, name, type]` |
 | Error | ≤ 512 B, first 10 failures + count | CI hard | — |
 | Text result hard cap | **8 KB default**, per-call `maxBytes` up to 16 KB; over cap → `{handle, bytes, summary}` | Runtime enforcer; CI hard on the behaviour | 18 KB was +8,954 tokens; 8 KB ≈ 4k tokens fits hero `system` (5.8 KB) and the median item (2.1 KB); 16 KB stays below the measured Claude Code inline lower bound (21.7 KB). Titan full actor exports are 5,738–12,492 B (E9): 3 of the 4 measured exceed 8 KB, so a full actor read returns a handle unless `maxBytes` is raised; titan items (634–1,697 B) fit |
-| Image | Tool-result images (add-on tools, M22): PNG only, within the data size limit; a warning line past 1280 px longest side and past one image per result, never a refusal. The 480,000 px default area (D28) belonged to `screenshot`, which is not built (D37), and is not enforced | Runtime enforcer | +972 measured at 800×600; larger sizes not measured |
+| Image | Tool-result images (`view_scene` and add-on tools): PNG only, plain base64; a warning line past 1,000,000 base64 characters, past 1280 px longest side and past one image per result, never a refusal; the result with its images must fit the 900,000 B result bound. The 480,000 px default area (D28) belonged to `screenshot`, which is not built (D37), and is not enforced | Runtime enforcer | +972 measured at 800×600; larger sizes not measured |
 | Live recalibration | `tests/measure/measureContext.mjs`, manual, ≤ 6 `claude -p` runs | Report only | Tokenizers and Claude Code behaviour change between versions |
 
 The number of tools and their total definition size are not capped, for Wiretap's own tools or for plugins (owner
 decision): each listed name costs ≈13 tokens per session in Claude Code, and a client that does not defer tools pays
-every full definition on every request. The per-tool rows above (name, definition, description) are CI checks for
-Wiretap's own tools and registration warnings for plugin tools, except the name length, which every tool needs.
+every full definition on every request. The per-tool rows above (name, definition, description) are warnings for every
+tool, Wiretap's own included; only a name over 50 characters is refused, because no client could call it.
 
 **Counting rule.** Every byte budget counts the raw UTF-8 bytes of the text a tool returns, not the JSON-escaped bytes
 of the MCP wire message: quotes, backslashes and control characters in a result are escaped on the wire, so the wire
 form of a result at the cap can be larger than the cap. Runtime bounds that protect the sidecar rather than the client
 context: one stored result ≤ 8,000,000 B (`HANDLE_ENTRY_MAX_BYTES`), ≤ 1,024 stored results (`HANDLE_MAX_COUNT`), each
-entry accounted as the larger of its UTF-8 size and twice its character count plus 256 B inside the 64 MB total, one
-image ≤ 1,000,000 base64 characters (`IMAGE_DATA_MAX_BYTES`) and `image/png` only. The 480,000 px image area is a
-capture-time default, not enforced by the result enforcer.
+entry accounted as the larger of its UTF-8 size and twice its character count plus 256 B inside the 64 MB total, and
+`image/png` images only (`IMAGE_DATA_MAX_BYTES`, 1,000,000 base64 characters, is a warning). The 480,000 px image area
+is a capture-time default, not enforced by the result enforcer.
 
 ### 2.7 Skills as the discovery layer (D18)
 
@@ -297,6 +299,10 @@ Budgets are the result cap in serialized bytes. "Replaces" counts the calls a ge
 | `read_handle(handle, paths? , offset?, length?)` | Slice a stored result (§2.8 grammar) | none | hard cap | — | — |
 | `read_skill(name?, file?)` | List the guide skills the GM allows (Wiretap's and add-on modules'), or read one's `SKILL.md` or another of its files | none | hard cap | — | a manual skill install |
 | `save_script(...)` / `disable_script(name)` | §2.5, only if D21 builds it | none | 256 B | `allowAgentScripts` for `save_script` and running; none for `disable_script` | — |
+| `browse_files(path?, kind?, limit?, cursor?)` | List one folder of Foundry user data: subfolder names, then file names, relative to the folder; `kind` (`image`, `audio`, `video`, `any`) filters files; paged by a cursor | api | 4 KB page | — (needs Foundry's `FILES_BROWSE`) | guessed file paths |
+| `find_files(name, path?, kind?, limit?)` | Find files by name (a case-insensitive text, or a `/pattern/` of at most 100 characters tested in a worker) under a folder and its subfolders, breadth first, within 200 folders and 5,000 ms; full paths, `visited`, `cut` | api | 4 KB | — (needs `FILES_BROWSE`) | one browse per folder |
+| `view_scene(scene?, level?, area? \| region?, overlays?, tiles?)` | One PNG of a scene level with numbered walls, tokens, tiles and lights and a coordinate lattice; a legend maps numbers to ids (D39) | dom | 4 KB text plus one PNG | — | coordinate reads of every wall and token |
+| `reset_fog(scene, reason?)` | Reset a scene's fog of war for every user; asked as a map delete, since explored areas cannot be restored | api | 256 B ack | `mapDeletes` write permission (D36) | — |
 
 The other generic core tools (M4/M5: `list_document_types`, `search_documents`, `describe_schema`,
 `replace_document`, `batch`, `draw_table`, `execute_macro`) are
@@ -323,7 +329,7 @@ entries of the same registry with the budgets of §2.6.
 | D14 | Canonical document representation = the `toCompendium` export format (as used by `exportToJSON`), with `keepId: true` for reads | DECIDED |
 | D15 | `describe_schema` = "schema by example" (blank export per type/subtype) first; DataModel field-walker for constraints second, scoped by path (§2.8 grammar). **E8-driven design (M4):** without `path` it returns the blank export (titan Actor 4.85 KB, Items ≤ 648 B) plus a one-level outline of the schema; full constraints only with `path`, because the walker output for an Actor is 19.9 KB (above the 16 KB maximum cap) and Adventure 26.5 KB. For the 7 classes whose blank construction fails (ActorDelta, Drawing, Folder, Setting, TableResult, Tile, Wall) the example is built with the minimal required fields (parent, `type`, `key`) or omitted with the walker output only (approach INFERRED; M4 tests it) | DECIDED |
 | D16 | `create_actor` is removed when `create_documents` lands; no alias (no-backwards-compatibility rule) | DECIDED |
-| D17 | Context minimisation is a top-priority, cross-cutting requirement; every milestone has a context-budget criterion | DECIDED |
+| D17 | Context minimisation is a top-priority, cross-cutting requirement; every milestone has a context-budget criterion. Wiretap's size and complexity rules are warnings for every tool (shipped, plugin and agent-saved), never refusals: definition, description, name and version lengths, the schema guidelines, schema depth and expanded-node counts, result and image sizes, and the agent script store sizes. Kept limits protect the connection and the sidecar and refuse: the Socket.IO message (1,000,000 B, the engine.io default `maxHttpBufferSize`; a larger message closes the GM's connection), the 900,000 B result and registry push bounds that keep a message under it, the 1,048,576 B MCP request body cap (sidecar memory), the schema processing ceiling (1,000,000 expanded nodes, 256 nested values) and tool names of at most 50 characters (Claude Code lists `mcp__wiretap__<name>` and the Anthropic API accepts at most 64) | DECIDED |
 | D18 | Pre-written scripts, adopted as described in §2.3 (one registry with the core tools; each script its own deferred MCP tool; combined with result shaping); skills may reference tools as the discovery layer (§2.7) | DECIDED |
 | D19 | Dispatcher mode (`list_scripts` / `describe_script` / `run_script`) for clients that do not defer tools | DEFERRED |
 | D20 | Budgets of §2.6 enforced in bytes; constructed outputs CI-hard, requested outputs bounded by the runtime hard cap | DECIDED |
@@ -331,7 +337,7 @@ entries of the same registry with the budgets of §2.6.
 | D22 | Ad-hoc agent code `run_js` is not built. Rationale: arbitrary GM-authority code per call defeats the gate hard rule (§4.6); its code travels in every call's arguments (the opposite of the context goal); `execute_macro` (gated) and D21 cover reuse | DECIDED |
 | D23 | Saved-result handles: sidecar store per MCP session, LRU-bounded (64 MB total, 30 min idle). In memory only and lost on sidecar restart (D32) | DECIDED |
 | D24 | Default read view = compact; the canonical D14 export with `mode:"full"` or by `paths`, all under the hard cap | DECIDED |
-| D25 | DOM scripts route to the agent endpoint by default; a human GM tab only by explicit `endpoint` override | DECIDED |
+| D25 | DOM scripts (`requires: 'dom'`) route to a DOM-capable agent endpoint first, else to a DOM-capable human GM tab; a session restricted to one endpoint kind (`?endpoint=`) routes to that kind alone. Drawing on an offscreen canvas does not change what the person at the tab sees | DECIDED |
 | D26 | Path-scoped reads and writes (§2.8): `paths` parameter on `get_document`, same grammar in `update_documents`, `read_handle`, `describe_schema`; no new tools; `edit` merged into `update_documents` | DECIDED |
 | D27 | The raw-socket executor (M11) is not built; it is logged in `docs/TODO.md`. It could only serve source reads and valid system-field updates when no client is live, and the sidecar cannot tell valid from invalid values without the system's DataModels, which exist only in a client (§4.3); the agent runner (M9) provides a client (idle cost in `docs/experiments/2026-10-m0-results.md`, E3) | DROPPED |
 | D28 | Screenshot default expressed as pixel area (≤ 480,000 px, the 800×600 area, aspect kept) instead of an 800×600 box ( in §2.6) | DECIDED |
@@ -343,8 +349,11 @@ entries of the same registry with the budgets of §2.6.
 | D34 | Wiretap code removes a file only by moving it to the recycle bin through the `trash` npm package; no permanent-delete API appears in product code or tests | DECIDED |
 | D35 | M15a fills gaps only: `fromUuids` on `create_documents`, a content `version` with `ifChanged` on `get_document`, no composite tools (`build_actor`, `copy_document`, `add_embedded`, `export_to_handle`, `import_from_handle`; their jobs are documented recipes over the generic tools), no `diff_since`. Design: [`plans/2026-11-21-wiretap-m15a-design.md`](plans/2026-11-21-wiretap-m15a-design.md) | DECIDED |
 | D36 | Changing and deleting documents is judged by six three-way write permissions, not boolean gates: world, maps and compendiums, each for changes and for deletes (GM-only world settings, default Ask, choices Always allow, Ask, Always deny; a stored value that is none of the three reads as Ask). An Ask opens a window on the GM client that runs the write, with "Approve this request", "Approve for this turn" and "Deny", the agent's optional `reason` (at most 500 characters, plain text, never stored or logged) and a summary of what is touched. "Approve for this turn" lasts 5 minutes, covers every area and action the window lists, and applies only to that MCP session's connection. Creating never asks; a `dryRun` never asks and is never refused by a permission. The window waits 120 s and then denies; a closed window, a cancelled call and a dropped socket also deny. Targets are planned again after the answer, and the write is refused when they changed. Add-on tools can return PNG images beside their result, so a plugin can show the agent a picture; the sidecar accepts any number and logs a warning above one. There are no gates for deletes, replaces or compendium writes, and `create_pack` needs no gate (M22) | DECIDED |
-| D37 | The DOM scripts (M15b: `element_size`, `sheet_layout`, `inspect_sheet`, `screenshot`) are not built; logged in `docs/TODO.md`. They measure how a sheet is drawn, which is sheet-building work for system and module authors, who have browser dev tools and their own e2e; Wiretap is system agnostic and its goal is content work. The `dom` routing (D25) stays in the code with no script using it | DROPPED |
+| D37 | The DOM scripts (M15b: `element_size`, `sheet_layout`, `inspect_sheet`, `screenshot`) are not built; logged in `docs/TODO.md`. They measure how a sheet is drawn, which is sheet-building work for system and module authors, who have browser dev tools and their own e2e; Wiretap is system agnostic and its goal is content work. The `dom` routing (D25) stays; `view_scene` (D39) uses it | DROPPED |
 | D38 | External access (M10) is not built; logged in `docs/TODO.md`. Remote use is Claude Code remote control of a session on the same machine (M9), so the sidecar stays loopback only (D6) | DROPPED |
+| D39 | The scene view is in core: one renderer (`src/bridge/view/`) draws one scene level as one PNG (longest side at most 1,280 px) with the background, the tiles, numbered walls (`w1`..), tokens (`t1`..), tiles (`i1`..) and lights (`l1`..) and a coordinate lattice in scene coordinates. `view_scene` is its tool (`requires: 'dom'`, D25); add-ons reuse it through `ctx.core.viewScene(args, { draw })`, whose `draw(context2d, transform)` adds a layer above the overlays and below the lattice, and `ctx.core.viewNumbers(scene, level, kind)`, which returns the same numbering. A number counts a level's documents of one kind in the scene collection's order, which is creation order (Foundry v14 placeables carry no `_stats`), so a create never renumbers existing documents and a delete renumbers the ones after it; the legend maps each shown number to the document id. The view's text part is at most 4,000 B; a legend past it is cut and counted (`legendCut`). The markup add-on's `map_view` moves onto this renderer in M25 | DECIDED |
+| D40 | Write log: the sidecar writes one JSON line per call of a tool whose definition says `mutates: true` (shipped, plugin and agent-saved) and of `restore_backup`, `delete_backup` and `save_script`, to `<module root>/.wiretap/write-log.jsonl`: time, tool, endpoint kind, MCP session key, at most 20 uuids and 20 changed paths read from the ack with their counts, the result code (refused, denied, timed-out and failed calls too) and `dryRun`; never a document value. A line that would take the file past 5,000,000 B first moves the file to the recycle bin with `trash` (D34) and a new file starts. The GM reads it in the Wiretap write log window, opened from a GM-only button in the module settings, through the bridge request `bridge:writeLog` (newest first, filters by tool and by document, pages of at most 200). A plugin tool that writes but declares `mutates: false` is not logged | DECIDED |
+| D41 | The Wiretap sidebar tab and its terminal exist only for GM users; a player's Configure Settings hides the four per-client terminal settings. Limit: the sidecar trusts every process on the same machine (D6), so a hand-made connection from that machine is not stopped; the browser check closes the normal route | DECIDED |
 
 ## 4. Architecture
 
@@ -443,6 +452,9 @@ A mismatched `protocolVersion` is refused, not translated (no-backwards-compatib
   `{ answer: 'once' | 'turn' | 'deny', cause? }`. It is accepted only from a registered agent endpoint, for a call the
   sidecar sent to that socket and has not answered, whose connection key matches; otherwise it is acked `deny` with
   cause `cancelled`.
+- `bridge:writeLog` (GM client → sidecar, with an ack) carries `{ tool?, uuid?, limit?, cursor? }` and is acked `{ ok:
+  true, page: { entries, nextCursor? } }` or `{ ok: false, code }` (`NOT_GM` from a socket that is not a registered
+  endpoint, `ARGS_INVALID`, `OP_FAILED`); it reads the write log (D40).
 - The protocol version is 7 (`PROTOCOL_VERSION`).
 - `bridge:invoke` gains `actAs?`, `dryRun?`, `requestId`, and `code` + `sha256` for agent-saved scripts (if D21).
 
@@ -566,8 +578,8 @@ Test tiers:
 - **Live e2e:** Playwright against Foundry on `:30000`, only where real Foundry behaviour is the subject; documents
   recorded and torn down per §4.8.
 
-**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M12. M11 is dropped
-(D27); M17 is dropped (D29); M15b is dropped (D37); M10 is dropped (D38); M19 is dropped (D32).
+**Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M23 → M24 → M25 → M26 → M12. M11 is
+dropped (D27); M17 is dropped (D29); M15b is dropped (D37); M10 is dropped (D38); M19 is dropped (D32).
 
 ### M5 — Core write tools
 
@@ -724,10 +736,10 @@ modules' tools the agent sees. Design:
   in all (§2.6). A short name that already starts with `<moduleId>__` is refused, a shipped name may not hold `__`, and
   a name already registered is refused.
 - Three check groups. Per-tool best practices (§2.6 definition size, description length, result budget, version form
-  and length, `handleArgs` count, the schema complexity guidelines) refuse a shipped tool and only warn for a plugin
-  tool. Rules a tool needs to work refuse both, with a reason that says what to change. Server protections (the
-  1,000,000-byte Socket.IO message, the registry push rate, schema depth 32 and 60,000 expanded schema nodes, the
-  handle store, the MCP body limit) are unchanged.
+  and length, `handleArgs` count, the schema complexity guidelines, schema depth 32 and 60,000 expanded schema nodes)
+  warn for every tool, shipped and plugin alike (D17). Rules a tool needs to work refuse both, with a reason that says
+  what to change. Server protections (the 1,000,000-byte Socket.IO message, the registry push rate, the schema
+  processing ceiling of 1,000,000 expanded nodes and 256 nested values, the handle store, the MCP body limit) refuse.
 - No cap on the number of tools or on their total definition size, for shipped and plugin tools.
 - The `allowedPluginModules` gate: a plugin tool is listed only while its module is allowed; the sidecar checks the
   module gate and the tool's declared gate on the picked endpoint before sending, and the client checks both again. A
@@ -744,9 +756,9 @@ modules' tools the agent sees. Design:
 **Out:** Node-side plugin handlers (D9: none are planned); an unregister call; a Wiretap tool that serves a plugin's
 guide text (M20, `read_skill`); an MCP resource for it; proof of which module is calling. **Tests:**
 
-- Unit: the plugin route of the shared validator (each best practice warns for a plugin and refuses for a shipped tool;
-  each needed-to-work rule refuses both); the name builder; `apiVersion`; collision; the active-module check; the gate;
-  many tools accepted on both sides.
+- Unit: the plugin route of the shared validator (each best practice warns for every tool; each needed-to-work rule
+  refuses both); the name builder; `apiVersion`; collision; the active-module check; the gate; many tools accepted on
+  both sides.
 - Integration: a fake client registers a plugin tool mid-session → `tools/list_changed` → the tool is callable; an
   oversized plugin result becomes a handle; a tool of a module not in `allowedPluginModules` is not listed and a call
   is `GATE_DENIED`; a settings change updates the listing.
@@ -758,12 +770,12 @@ guide text (M20, `read_skill`); an MCP resource for it; proof of which module is
 **Deliverables:** the README plugin-author guide (the API, the hook timing, naming, the three check groups with each
 warning and refusal explained, descriptions that stand alone, an optional guide skill that names the tools, the context
 cost of many tools, the module-identity limit); the example spell-text → Item plugin under `examples/` (not shipped):
-the LLM parses, the handler maps deterministically and calls `dryRun` first, its descriptions work without a guide,
-and it ships a small guide skill. **Acceptance:** the fixture plugin works end to end; a disabled module's tools
-disappear after reload. **Context budget:** shipped tools keep every §2.6 per-tool CI check; plugin tools get the same
-checks as warnings. **Risks:** load-order assumptions → the hook fires at `ready`, after every module's code has run
-(e2e asserts it); many plugin tools cost context → the guide states the cost; any module can claim any id → the guide
-says the gate is not a wall between modules.
+the LLM parses, the handler maps deterministically and calls `dryRun` first, its descriptions work without a guide, and
+it ships a small guide skill. **Acceptance:** the fixture plugin works end to end; a disabled module's tools disappear
+after reload. **Context budget:** shipped and plugin tools get the §2.6 per-tool checks as warnings (D17). **Risks:**
+load-order assumptions → the hook fires at `ready`, after every module's code has run (e2e asserts it); many plugin
+tools cost context → the guide states the cost; any module can claim any id → the guide says the gate is not a wall
+between modules.
 
 ### M16 — Agent-saved scripts (only if D21 builds them)
 
@@ -774,7 +786,7 @@ marked b):**
 - `save_script` (b: gated, `_meta["anthropic/requiresUserInteraction"]: true`) and `disable_script` (ungated); tool
   names `agent__<name>`.
 - `server/agentScripts.ts`: overwrite-only JSON store (0o600, symlink refusal like `mcpConfigFile.ts`), versions,
-  `enabled` flag, 8 KB per-script code cap, total-size cap.
+  `enabled` flag, an 8,000 B code guideline and a 1,000,000 B file guideline, each a warning (D17).
 - Client execution: (b) gate check, `sha256` verification, `AsyncFunction` with `ctx`.
 - README: the permission model, including the residual risks of §2.5 and example `ask` rules.
 
@@ -963,6 +975,47 @@ tool definition (`read_skill`, within §2.6). **Risks:** a delivered skill is a 
 the host → the held-skill rule and the README's stated limits; agent edits inside the skill folder load live until the
 next sync → a stated README limit, with a folder watcher as an optional later feature (`docs/TODO.md`).
 
+### M23 — Find, see and safety
+
+**Goal:** an agent finds files in Foundry user data by name, sees any scene level with its walls, tokens, tiles and
+lights drawn and numbered, and resets a scene's fog of war with the GM's approval; the GM reads every agent write in a
+Foundry window; only GMs see the Wiretap tab; agents cannot write `_stats`; Wiretap's size and complexity rules are
+warnings. Design:
+[`specs/2026-12-05-wiretap-find-see-safety-design.md`](specs/2026-12-05-wiretap-find-see-safety-design.md); plan:
+[`plans/2026-12-05-wiretap-m1-find-see-safety.md`](plans/2026-12-05-wiretap-m1-find-see-safety.md). **In:**
+
+- `browse_files` and `find_files` over Foundry user data (names only; no upload, no preview, no other file source).
+- `view_scene` and the core scene renderer with `ctx.core.viewScene` and `ctx.core.viewNumbers` (D39); `requires: 'dom'`
+  tools fall back to a human GM tab (D25).
+- `reset_fog`, asked under the `mapDeletes` write permission (D36).
+- The write log and its GM window (D40).
+- One GM check on every `wiretap.*` user query (`CONFIG.queries`), Wiretap's own and those an add-on registers with
+  `api.registerQuery`; a sender who is not a GM gets `QUERY_DENIED`.
+- The GM-only tab and terminal (D41).
+- `_stats` is Foundry's bookkeeping and agents cannot write it: an update path or value holding `_stats` is refused with
+  `STATS_READ_ONLY`; `create_documents`, `batch` creates and `replace_document` drop it from agent data with a warning.
+  Copies by uuid and backup restores build their own data and keep it.
+- Size and complexity rules become warnings for every tool, with the kept limits of D17.
+
+**Caps:** a `find_files` walk browses at most 200 folders and stops after 5,000 ms (below the 8,000 ms script limit),
+between folders, between files and inside a `/pattern/` test; the folder cap stays at 200 because a 200-folder walk on
+the e2e machine ends inside the time cap (measured in `docs/PROGRESS.md`). A `/pattern/` is at most 100 characters. The
+write log is recycled at 5,000,000 B. A view's text part is at most 4,000 B. **Context budget:** the four new
+definitions are reported by the M13 budget test (a warning past 800 B); file pages and the view text at most 4,000 B;
+one PNG per view.
+
+### M24 — Build scenes and query
+
+Planned.
+
+### M25 — Multi-level markup
+
+Planned. The add-on wiretap-markup moves `map_view` onto the core renderer (D39) and removes its own copy.
+
+### M26 — Lighting add-on wiretap-lumen
+
+Planned.
+
 ### M12 — Live e2e matrix and documentation
 
 **Goal:** end-to-end coverage for human-tab, agent and (if any) raw endpoints. Close the related `docs/TODO.md` entries
@@ -1028,7 +1081,7 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
 ## 9. Open questions
 
 - **Agent-saved script store growth.** No file or entry deletion is allowed, so `.wiretap/agent-scripts.json` only grows
-  with versions; a total-size cap refuses new saves instead of pruning. Clearing it is a manual user action outside
-  Wiretap.
+  with versions; past the 1,000,000 B file guideline a save is written with a warning, and nothing prunes it. Clearing
+  it is a manual user action outside Wiretap.
 - **Scripts as code execution.** Agent-saved scripts are arbitrary GM-authority code; the residual risk of §2.5 option
   (b) is stated there and is not removed by it.
