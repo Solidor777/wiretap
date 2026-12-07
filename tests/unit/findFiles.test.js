@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { findFilesHandler } from '~/bridge/scripts/findFiles.js';
 import { findFilesDefinition } from '~/bridge/scripts/fileDefinitions.js';
-import { FIND_FOLDERS_MAX } from '~/bridge/scripts/files.js';
+import { FIND_FOLDERS_MAX, FIND_TIME_MAX_MS } from '~/bridge/scripts/files.js';
 
 /** @type {object} The call context; the file handlers use none of it. */
 const ctx = {};
@@ -50,11 +50,47 @@ afterEach(() => {
    globalThis.CONST = savedConst;
 });
 
-/** @type {{ now: () => number }} The injected clock; it stays at 0 unless a test moves it. */
+/**
+ * A pattern matcher made by the injected `createPatternMatcher`.
+ * @typedef {object} FakeMatcher
+ * @property {import('vitest').Mock} test - Resolves whether each name matches, or `null` when it did not finish.
+ * @property {import('vitest').Mock} close - Records each time the handler stops the matcher.
+ */
+
+/** @type {FakeMatcher[]} Every matcher the injected factory made in the running test. */
+let matchers;
+
+/**
+ * Make a matcher that answers on the main thread with the case-insensitive pattern, as the worker does.
+ * @param {string} body - The text between the slashes of a `/pattern/` name.
+ * @returns {FakeMatcher} A matcher whose test answers every name and never fails to finish.
+ */
+function answeringMatcher(body) {
+   /** @type {RegExp} The compiled pattern. */
+   const pattern = new RegExp(body, 'i');
+   return {
+      test: vi.fn(async (names) => names.map((name) => pattern.test(name))),
+      close: vi.fn(),
+   };
+}
+
+/**
+ * @type {{ now: () => number, createPatternMatcher: import('vitest').Mock }} The injected clock, which stays at 0 unless
+ * a test moves it, and the pattern matcher factory, which records each matcher it makes.
+ */
 let deps;
 
 beforeEach(() => {
-   deps = { now: () => 0 };
+   matchers = [];
+   deps = {
+      now: () => 0,
+      createPatternMatcher: vi.fn((body) => {
+         /** @type {FakeMatcher} The new matcher. */
+         const matcher = answeringMatcher(body);
+         matchers.push(matcher);
+         return matcher;
+      }),
+   };
 });
 
 /**
@@ -133,6 +169,156 @@ describe('find_files', () => {
          name: '/^GOBLIN-\\d/',
       }, ctx, deps);
       expect(result.files).toEqual(['art/tokens/deep/goblin-2.png']);
+   });
+
+   it('tests a /pattern/ through one pattern matcher made from its body and closes it on return', async () => {
+      useTree(goblinTree);
+      /** @type {object} The walk's result. */
+      const result = await findFilesHandler({
+         path: 'art',
+         name: '/^GOBLIN-\\d/',
+      }, ctx, deps);
+      expect(result.files).toEqual(['art/tokens/deep/goblin-2.png']);
+      expect(deps.createPatternMatcher).toHaveBeenCalledTimes(1);
+      expect(deps.createPatternMatcher.mock.calls[0][0]).toBe('^GOBLIN-\\d');
+      expect(matchers[0].test).toHaveBeenCalled();
+      expect(matchers[0].close).toHaveBeenCalled();
+   });
+
+   it('keeps the contains test of a plain name on the main thread, with no pattern matcher', async () => {
+      useTree(goblinTree);
+      /** @type {object} The walk's result. */
+      const result = await findFilesHandler({
+         path: 'art',
+         name: 'goblin',
+      }, ctx, deps);
+      expect(result.files).toHaveLength(4);
+      expect(deps.createPatternMatcher).not.toHaveBeenCalled();
+   });
+
+   it('stops a pattern test that does not finish at 5,000 ms since the start, returning the matches so far',
+      async () => {
+         useTree(goblinTree);
+         /** @type {number} The clock's reading; each pattern test moves it on by 1,200 ms. */
+         let clock = 0;
+         deps.now = () => clock;
+         /** @type {number[]} The time limit each pattern test was given. */
+         const limits = [];
+         deps.createPatternMatcher.mockImplementation((body) => {
+            /** @type {FakeMatcher} A matcher that answers the first folder and does not finish the second. */
+            const matcher = answeringMatcher(body);
+            /** @type {Function} The answering test. */
+            const answer = matcher.test.getMockImplementation();
+            matcher.test.mockImplementation(async (names, timeoutMs) => {
+               limits.push(timeoutMs);
+               clock += 1200;
+               return limits.length === 1 ? answer(names, timeoutMs) : null;
+            });
+            matchers.push(matcher);
+            return matcher;
+         });
+         /** @type {object} The walk's result. */
+         const result = await findFilesHandler({
+            path: 'art',
+            name: '/goblin/',
+         }, ctx, deps);
+         expect(FIND_TIME_MAX_MS).toBe(5000);
+         // The second pattern test does not finish, so the walk stops before every goblin is found.
+         expect(result.cut).toBe(true);
+         expect(result.files.length).toBeLessThan(4);
+         expect(matchers[0].close).toHaveBeenCalled();
+         // Each test is given what is left of the 5,000 ms since the start.
+         limits.forEach((limit, index) => {
+            expect(limit).toBe(FIND_TIME_MAX_MS - 1200 * index);
+         });
+      });
+
+   it('returns the matches found before a pattern test that does not finish', async () => {
+      useTree({
+         'art': {
+            dirs: ['more'],
+            files: ['goblin-0.png'],
+         },
+         'art/more': { files: ['goblin-1.png'] },
+      });
+      deps.createPatternMatcher.mockImplementation((body) => {
+         /** @type {FakeMatcher} A matcher that answers once and then does not finish. */
+         const matcher = answeringMatcher(body);
+         /** @type {Function} The answering test. */
+         const answer = matcher.test.getMockImplementation();
+         matcher.test.mockImplementationOnce(answer).mockImplementation(async () => null);
+         matchers.push(matcher);
+         return matcher;
+      });
+      /** @type {object} The walk's result. */
+      const result = await findFilesHandler({
+         path: 'art',
+         name: '/goblin/',
+      }, ctx, deps);
+      expect(result.files).toEqual(['art/goblin-0.png']);
+      expect(result.cut).toBe(true);
+      expect(matchers[0].close).toHaveBeenCalled();
+   });
+
+   it('closes the pattern matcher when a folder is refused', async () => {
+      useTree(goblinTree);
+      await expect(findFilesHandler({
+         path: 'no-such-folder',
+         name: '/goblin/',
+      }, ctx, deps)).rejects.toMatchObject({ code: 'PATH_NOT_FOUND' });
+      expect(deps.createPatternMatcher).toHaveBeenCalledTimes(1);
+      expect(matchers[0].close).toHaveBeenCalled();
+   });
+
+   it('closes the pattern matcher when the call is aborted', async () => {
+      useTree(goblinTree);
+      /** @type {AbortController} The call's abort control. */
+      const controller = new AbortController();
+      deps.createPatternMatcher.mockImplementation(() => {
+         /** @type {FakeMatcher} A matcher whose test never settles. */
+         const matcher = {
+            test: vi.fn(() => new Promise(() => {})),
+            close: vi.fn(),
+         };
+         matchers.push(matcher);
+         return matcher;
+      });
+      /** @type {Promise<unknown>} The running call; how it settles after the abort is not pinned. */
+      const running = findFilesHandler({
+         path: 'art',
+         name: '/goblin/',
+      }, { signal: controller.signal }, deps);
+      running.catch(() => undefined);
+      await vi.waitFor(() => {
+         expect(matchers[0]?.test).toHaveBeenCalled();
+      });
+      controller.abort();
+      await vi.waitFor(() => {
+         expect(matchers[0].close).toHaveBeenCalled();
+      });
+   });
+
+   it('checks the time limit after each file, not only between folders', async () => {
+      useTree({
+         'art': {
+            files: [
+               'goblin-0.png',
+               'goblin-1.png',
+               'goblin-2.png',
+            ],
+         },
+      });
+      /** @type {number} How many times the clock was read. */
+      let reads = 0;
+      // The first reading is the start; every later reading is past the limit.
+      deps.now = () => (reads++ === 0 ? 0 : FIND_TIME_MAX_MS + 1000);
+      /** @type {object} The walk's result. */
+      const result = await findFilesHandler({
+         path: 'art',
+         name: 'goblin',
+      }, ctx, deps);
+      expect(result.cut).toBe(true);
+      expect(result.files.length).toBeLessThan(3);
    });
 
    it('refuses a pattern body over 100 characters and an invalid pattern with ARGS_INVALID', async () => {
