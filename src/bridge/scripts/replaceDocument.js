@@ -46,7 +46,7 @@ export async function replaceDocumentHandler(args, ctx) {
    /** @type {ReturnType<typeof ctx.shape.paths>} The slices of the replaced document. */
    const sliced = ctx.shape.paths(replaced.exported, args.paths);
    if (!sliced.ok) {
-      throw shapeRefusal(sliced.error);
+      throw shapeRefusal(sliced);
    }
    return ackReplaced(
       replaced,

@@ -7,15 +7,19 @@
 import { ScriptError } from '~/bridge/scripts/registry.js';
 
 /**
- * Turn a shape refusal, `<code>: <message>`, into a script error that acks that code.
- * @param {string} text - The refusal text of `ctx.shape`.
+ * Turn a shape refusal, `<code>: <message>`, into a script error that acks that code and carries the kept limit the
+ * refused path passed, if any, for `callTool`'s warning line.
+ * @param {{ error: string, limit?: import('$shared/budgets.js').LimitPass }} refusal - The failed outcome of
+ * `ctx.shape.project` or `ctx.shape.paths`.
  * @returns {ScriptError} The error; `PATH_INVALID` when the text carries no code.
  */
-export function shapeRefusal(text) {
+export function shapeRefusal(refusal) {
+   /** @type {string} The refusal text. */
+   const text = refusal.error;
    /** @type {number} Where the code ends. */
    const split = text.indexOf(': ');
    if (split > 0) {
-      return new ScriptError(text.slice(0, split), text.slice(split + 2));
+      return new ScriptError(text.slice(0, split), text.slice(split + 2), { limit: refusal.limit });
    }
    return new ScriptError('PATH_INVALID', text);
 }
@@ -86,6 +90,6 @@ export function checkReadbackPaths(ctx, paths) {
    /** @type {ReturnType<typeof ctx.shape.paths>} The grammar's verdict on an empty document. */
    const checked = ctx.shape.paths({}, paths);
    if (!checked.ok) {
-      throw shapeRefusal(checked.error);
+      throw shapeRefusal(checked);
    }
 }

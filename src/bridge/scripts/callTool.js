@@ -1,5 +1,5 @@
 import { GATE_DENIED, OP_FAILED, TOOL_GONE } from '$shared/protocol.js';
-import { getBudget } from '$shared/budgets.js';
+import { getBudget, limitWarning } from '$shared/budgets.js';
 import { cleanForLog } from '$shared/logText.js';
 import { truncateUtf8, utf8Bytes } from '$shared/utf8.js';
 import { approvalService } from '~/bridge/approvals/approvalService.js';
@@ -275,12 +275,34 @@ export function createCallTool({
       if (!checked.ok) {
          throw new ScriptError('ARGS_INVALID', checked.error);
       }
-      if (slots.running >= getBudget('SCRIPT_CONCURRENCY_MAX').value) {
+      /** @type {number} The most handlers this client runs at once. */
+      const concurrencyMax = getBudget('SCRIPT_CONCURRENCY_MAX').value;
+      if (slots.running >= concurrencyMax) {
+         registry.log(
+            limitWarning(
+               'Wiretap',
+               {
+                  budget: 'SCRIPT_CONCURRENCY_MAX',
+                  value: slots.running + 1,
+                  limit: concurrencyMax,
+               },
+               `refused a "${definition.name}" call with ${SCRIPT_BUSY}`,
+            ),
+         );
          throw new ScriptError(SCRIPT_BUSY, 'The client is running too many scripts; retry shortly.');
       }
       slots.running += 1;
       try {
          return await run(registered, checked.value, invocation);
+      } catch (error) {
+         // A refusal at a kept limit (a path past `PATH_BYTES_MAX` or `PATH_SEGMENTS_MAX`) reaches the agent through
+         // here, so its warning line is written once, here, for every script and every route into the limit.
+         if (error instanceof ScriptError && error.limit !== undefined) {
+            registry.log(
+               limitWarning('Wiretap', error.limit, `refused a "${definition.name}" call with ${error.code}`),
+            );
+         }
+         throw error;
       } finally {
          slots.running -= 1;
       }

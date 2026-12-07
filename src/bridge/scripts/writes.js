@@ -865,7 +865,7 @@ async function planUpdate(entry) {
    /** @type {ReturnType<typeof groupWrites>} The patches grouped by the document they address. */
    const grouped = groupWrites(entry.patches, Object.values(children));
    if (!grouped.ok) {
-      throw new ScriptError(grouped.error.code, grouped.error.message);
+      throw new ScriptError(grouped.error.code, grouped.error.message, { limit: grouped.error.limit });
    }
    /** @type {EmbeddedPlan[]} The embedded plans. */
    const embedded = [];
