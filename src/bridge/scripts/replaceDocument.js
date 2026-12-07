@@ -6,7 +6,7 @@
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { BEST_PRACTICE, SizeNotes, totalBytes } from '~/bridge/scripts/sizeNotes.js';
 import { checkReadbackPaths, parseJson, shapeRefusal } from '~/bridge/scripts/writeArgs.js';
-import { ackReplaced, attachReadback } from '~/bridge/scripts/writeAck.js';
+import { ackReplaced } from '~/bridge/scripts/writeAck.js';
 
 /**
  * Replace the document and acknowledge it.
@@ -40,22 +40,21 @@ export async function replaceDocumentHandler(args, ctx) {
       actAs: args.actAs,
       reason: args.reason,
    });
-   /** @type {Record<string, unknown>[]} The one acknowledgement row. */
-   const rows = ackReplaced(replaced);
    if (replaced.exported === undefined) {
-      return rows[0];
+      return ackReplaced(replaced)[0];
    }
    /** @type {ReturnType<typeof ctx.shape.paths>} The slices of the replaced document. */
    const sliced = ctx.shape.paths(replaced.exported, args.paths);
    if (!sliced.ok) {
       throw shapeRefusal(sliced.error);
    }
-   return attachReadback(rows, [
+   return ackReplaced(
+      replaced,
       replaced.partial === true
          ? {
             ...sliced,
             partial: true,
          }
          : sliced,
-   ])[0];
+   )[0];
 }

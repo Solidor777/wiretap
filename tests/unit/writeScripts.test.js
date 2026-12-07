@@ -817,3 +817,35 @@ describe('delete_documents', () => {
       expect(bytes(rows)).toBeLessThanOrEqual(getBudget('ACK_BATCH_MAX_BYTES').value);
    });
 });
+
+describe('replace_document read-back beside the _stats warning', () => {
+   it('returns the read-back values of a full read sent back with its _stats, within the row bound', async () => {
+      /** @type {string} The new name of the actor. */
+      const renamed = 'Wiretap E2E Replaced 1796607222532';
+      /** @type {Record<string, unknown>} A full read with every Actor field, `_stats` included, renamed. */
+      const data = {
+         ...actor.toObject(),
+         name: renamed,
+         img: 'icons/svg/mystery-man.svg',
+         system: {},
+         prototypeToken: {},
+         effects: [],
+         flags: {},
+         _stats: { createdTime: 1 },
+      };
+      delete data.ownership;
+      for (const item of data.items ?? []) {
+         delete item.ownership;
+      }
+      /** @type {Record<string, unknown>} The acknowledgement row. */
+      const row = await call('replace_document', {
+         uuid: actor.uuid,
+         data: JSON.stringify(data),
+         paths: ['name'],
+      });
+      expect(row.warnings).toHaveLength(1);
+      expect(row.changed).toContain('name');
+      expect(row.values).toEqual({ name: renamed });
+      expect(bytes(row)).toBeLessThanOrEqual(getBudget('ACK_MAX_BYTES').value);
+   });
+});
