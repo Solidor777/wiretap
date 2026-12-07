@@ -1,10 +1,18 @@
 /**
  * The shipped `find_files` script: finds files by name under a folder of Foundry user data, walking its subfolders
- * breadth first within a folder cap, a match cap and a time cap, and returns full paths. The definition is in
+ * breadth first within a folder cap, a match cap and a time cap, and returns full paths. A `/pattern/` name runs in a
+ * worker (`patternMatcher.js`) so a slow pattern cannot block the GM tab. The definition is in
  * `fileDefinitions.js`.
  */
 
-import { FIND_FOLDERS_MAX, FIND_TIME_MAX_MS, browseFolder, nameMatcher } from '~/bridge/scripts/files.js';
+import {
+   FIND_FOLDERS_MAX,
+   FIND_TIME_MAX_MS,
+   browseFolder,
+   fileName,
+   patternBody,
+} from '~/bridge/scripts/files.js';
+import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { getBudget } from '$shared/budgets.js';
 import { utf8Bytes } from '$shared/utf8.js';
 
@@ -18,16 +26,24 @@ import { utf8Bytes } from '$shared/utf8.js';
  */
 
 /**
- * Walk a folder and its subfolders for files whose name matches.
+ * Walk a folder and its subfolders for files whose name matches. A plain name is tested on the main thread; a
+ * `/pattern/` is tested off it, one folder's names at a time, by a pattern matcher that is closed on every exit.
  * @param {{ path?: string, name: string, kind?: string, limit?: number }} args - The validated arguments.
- * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context (unused).
- * @param {{ now: () => number }} [deps] - The clock the time cap reads, in milliseconds.
+ * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context; an abort of `ctx.signal` closes the
+ * pattern matcher, which ends a running pattern test.
+ * @param {{ now: () => number, createPatternMatcher?: typeof createPatternMatcher }} [deps] - The clock the time cap
+ * reads, in milliseconds, and the pattern matcher factory.
  * @returns {Promise<FindResult>} The matches, within `SEARCH_PAGE_MAX_BYTES`.
  * @throws {import('~/bridge/scripts/registry.js').ScriptError} `ARGS_INVALID`, `FILES_DENIED` or `PATH_NOT_FOUND`.
  */
-export async function findFilesHandler(args, ctx, deps = { now: () => performance.now() }) {
-   /** @type {(filePath: string) => boolean} The name test; a bad pattern is refused before any folder is browsed. */
-   const matches = nameMatcher(args.name);
+export async function findFilesHandler(args, ctx, deps = {
+   now: () => performance.now(),
+   createPatternMatcher,
+}) {
+   /** @type {string | undefined} The pattern body; a bad pattern is refused before any folder is browsed. */
+   const body = patternBody(args.name);
+   /** @type {string} The text a plain name's matches contain, lower case. */
+   const needle = args.name.toLowerCase();
    /** @type {string} The start folder; the root when left out. */
    const path = args.path ?? '';
    /** @type {number} The most matches returned. */
@@ -42,25 +58,54 @@ export async function findFilesHandler(args, ctx, deps = { now: () => performanc
       files: [],
       visited: 0,
    };
-   walk: while (queue.length > 0) {
-      if (result.visited >= FIND_FOLDERS_MAX || (result.visited > 0 && deps.now() - start > FIND_TIME_MAX_MS)) {
-         result.cut = true;
-         break;
-      }
-      /** @type {{ path: string, dirs: string[], files: string[] }} The next folder's listing. */
-      const listing = await browseFolder(queue.shift(), args.kind ?? 'any');
-      result.visited += 1;
-      for (const filePath of listing.files) {
-         if (!matches(filePath)) {
-            continue;
-         }
-         if (result.files.length >= limit) {
+   /** @type {import('~/bridge/scripts/patternMatcher.js').PatternMatcher | undefined} The matcher of a pattern. */
+   const matcher = body === undefined ? undefined : deps.createPatternMatcher(body);
+   /**
+    * Close the matcher when the call is aborted, which settles a running pattern test with `null`.
+    * @returns {void}
+    */
+   function onAbort() {
+      matcher?.close();
+   }
+   ctx.signal?.addEventListener('abort', onAbort);
+   try {
+      walk: while (queue.length > 0) {
+         if (result.visited >= FIND_FOLDERS_MAX || (result.visited > 0 && deps.now() - start > FIND_TIME_MAX_MS)) {
             result.cut = true;
-            break walk;
+            break;
          }
-         result.files.push(filePath);
+         /** @type {{ path: string, dirs: string[], files: string[] }} The next folder's listing. */
+         const listing = await browseFolder(queue.shift(), args.kind ?? 'any');
+         result.visited += 1;
+         /** @type {string[]} The names the folder's files are tested by. */
+         const names = listing.files.map(fileName);
+         /** @type {boolean[] | null} Whether each name matches; `null` when the pattern test did not finish. */
+         const matched = matcher === undefined || names.length === 0
+            ? names.map((name) => name.toLowerCase().includes(needle))
+            : await matcher.test(names, FIND_TIME_MAX_MS - (deps.now() - start));
+         if (matched === null) {
+            result.cut = true;
+            break;
+         }
+         for (let index = 0; index < listing.files.length; index++) {
+            if (deps.now() - start > FIND_TIME_MAX_MS) {
+               result.cut = true;
+               break walk;
+            }
+            if (!matched[index]) {
+               continue;
+            }
+            if (result.files.length >= limit) {
+               result.cut = true;
+               break walk;
+            }
+            result.files.push(listing.files[index]);
+         }
+         queue.push(...listing.dirs);
       }
-      queue.push(...listing.dirs);
+   } finally {
+      ctx.signal?.removeEventListener('abort', onAbort);
+      matcher?.close();
    }
    /** @type {number} The result byte bound. */
    const maxBytes = getBudget('SEARCH_PAGE_MAX_BYTES').value;

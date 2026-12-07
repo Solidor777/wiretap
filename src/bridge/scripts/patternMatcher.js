@@ -1,0 +1,96 @@
+/**
+ * The worker that tests `find_files` names against a `/pattern/`. A pattern can take exponential time on some
+ * names (catastrophic backtracking), so it runs in a dedicated worker off the GM tab's main thread, which the call
+ * stops with `terminate` when the test does not finish in time. The worker's code is a function in this file, loaded
+ * from a `data:` URL, so it ships inside `dist/index.js` with no extra file and no dynamic import.
+ */
+
+/**
+ * A matcher over one dedicated worker.
+ * @typedef {object} PatternMatcher
+ * @property {(names: string[], timeoutMs: number) => Promise<boolean[] | null>} test - Whether each name matches,
+ * in order, or `null` when the worker did not answer within `timeoutMs` (the worker is then terminated) or the
+ * matcher was closed while the test ran.
+ * @property {() => void} close - Terminates the worker; calling it again does nothing.
+ */
+
+/**
+ * The worker's code: it compiles the case-insensitive pattern once and answers each list of names with a list of
+ * results. It runs in the worker scope, so it must not reference anything outside its own body.
+ * @returns {void}
+ */
+function patternWorker() {
+   /** @type {RegExp | undefined} The compiled pattern, made from the first message. */
+   let pattern;
+   globalThis.onmessage = (event) => {
+      pattern ??= new RegExp(event.data.body, 'i');
+      globalThis.postMessage(event.data.names.map((name) => pattern.test(name)));
+   };
+}
+
+/**
+ * The `data:` URL the workers load: the worker function, called at once.
+ * @type {string}
+ */
+const WORKER_URL = `data:text/javascript;charset=utf-8,${encodeURIComponent(`(${patternWorker.toString()})();`)}`;
+
+/**
+ * Make a matcher for one pattern body. The body is compiled already on the main thread, so it is a valid pattern.
+ * @param {string} body - The text between the slashes of a `/pattern/` name.
+ * @param {{ Worker: typeof Worker }} [deps] - The worker constructor; the browser's by default.
+ * @returns {PatternMatcher} The matcher; its caller closes it when the walk ends.
+ */
+export function createPatternMatcher(body, deps = { Worker: globalThis.Worker }) {
+   /** @type {Worker} The worker that runs the pattern. */
+   const worker = new deps.Worker(WORKER_URL);
+   /** @type {boolean} Whether the worker is terminated. */
+   let closed = false;
+   /** @type {((answer: boolean[] | null) => void) | undefined} Settles the running test. */
+   let settle;
+   /** @type {ReturnType<typeof setTimeout> | undefined} The running test's time limit. */
+   let timer;
+
+   /**
+    * Settle the running test, if any, and clear its time limit.
+    * @param {boolean[] | null} answer - The worker's answer, or `null` when it did not finish.
+    * @returns {void}
+    */
+   function finish(answer) {
+      clearTimeout(timer);
+      /** @type {((answer: boolean[] | null) => void) | undefined} The running test's settle function. */
+      const done = settle;
+      settle = undefined;
+      done?.(answer);
+   }
+
+   /**
+    * Terminate the worker once and settle a running test with `null`.
+    * @returns {void}
+    */
+   function close() {
+      if (closed) {
+         return;
+      }
+      closed = true;
+      worker.terminate();
+      finish(null);
+   }
+
+   worker.onmessage = (event) => {
+      finish(event.data);
+   };
+
+   return {
+      test(names, timeoutMs) {
+         return new Promise((resolve) => {
+            settle = resolve;
+            timer = setTimeout(close, timeoutMs);
+            worker.postMessage({
+               body,
+               names,
+            });
+         });
+      },
+      close,
+   };
+}
