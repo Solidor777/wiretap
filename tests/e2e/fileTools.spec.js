@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -10,10 +12,32 @@ import { FILE_FIXTURE_FOLDER, installFileFixture } from './fileFixture.js';
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
 
+/** @type {string} The test folder of the pattern test, as a path relative to the user-data root. */
+const PATTERN_FOLDER = 'wiretap-e2e-pattern';
+
+/**
+ * @type {string} A name of 35 `a` characters: `/(a+)+b/` backtracks over it for far longer than the call's time
+ * limit, so only a matcher that can be stopped returns.
+ */
+const SLOW_NAME = 'a'.repeat(35);
+
+/**
+ * Write the pattern test's file into its own folder beside the file fixture, creating the folder when it is missing.
+ * Like the file fixture, it overwrites and never deletes.
+ * @param {string} fixtureDir - The file fixture folder on disk.
+ * @returns {void}
+ */
+function installPatternFile(fixtureDir) {
+   /** @type {string} The test folder on disk. */
+   const dir = path.join(path.dirname(fixtureDir), PATTERN_FOLDER);
+   fs.mkdirSync(dir, { recursive: true });
+   fs.writeFileSync(path.join(dir, SLOW_NAME), 'Wiretap E2E pattern fixture.\n', 'utf8');
+}
+
 /** @type {import('node:child_process').ChildProcess | undefined} The e2e sidecar of this spec file. */
 let sidecar;
 test.beforeAll(async () => {
-   installFileFixture();
+   installPatternFile(installFileFixture());
    sidecar = await startGateSidecar();
 });
 test.afterAll(async () => {
@@ -127,6 +151,30 @@ test.describe('wiretap file tools', () => {
       }, files[0]);
       expect(loaded.status).toBe(200);
       expect(loaded.type.startsWith('image/'), loaded.type).toBe(true);
+   });
+
+   test('find_files stops a slow /pattern/ with cut true while the page stays responsive', async ({ page }) => {
+      /** @type {boolean} Whether the call has settled. */
+      let settled = false;
+      /** @type {Promise<any>} The running call. */
+      const call = callJson('find_files', {
+         path: PATTERN_FOLDER,
+         name: '/(a+)+b/',
+      }).finally(() => {
+         settled = true;
+      });
+      /** @type {number} How many times the page answered while the call ran. */
+      let answers = 0;
+      while (!settled) {
+         // A page whose main thread is busy with the pattern cannot run this check within the wait.
+         await page.waitForFunction(() => true, undefined, { timeout: POLL_MS });
+         answers += 1;
+      }
+      /** @type {{ files: string[], cut?: boolean }} The walk's result. */
+      const result = await call;
+      expect(answers).toBeGreaterThan(0);
+      expect(result.cut).toBe(true);
+      expect(result.files).toEqual([]);
    });
 
    test('measures a walk from the user-data root', async ({}, info) => {
