@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, vi } from 'vitest';
+import { getBudget } from '../../shared/budgets.js';
 import {
    boundedStringify,
    createHandleStore,
@@ -192,7 +193,7 @@ describe('put', () => {
       expect(lines).toEqual([]);
       putOk(store, OWNER_A, 'y');
       expect(lines).toEqual([
-         'Wiretap sidecar | handle store evicted 1 least recently used handle at the 2-handle bound',
+         'Wiretap sidecar | HANDLE_MAX_COUNT: 3 past the 2 limit; evicted 1 least recently used handle',
       ]);
    });
 
@@ -209,7 +210,7 @@ describe('put', () => {
          putOk(store, OWNER_A, 'y');
       }
       /** @type {string} The line each evicting put reports. */
-      const evicted = 'Wiretap sidecar | handle store evicted 1 least recently used handle at the 2-handle bound';
+      const evicted = 'Wiretap sidecar | HANDLE_MAX_COUNT: 3 past the 2 limit; evicted 1 least recently used handle';
       expect(lines).toEqual(Array(10).fill(evicted));
       advance(60_000);
       putOk(store, OWNER_A, 'z');
@@ -232,7 +233,8 @@ describe('put', () => {
       putOk(store, OWNER_A, text);
       putOk(store, OWNER_A, 'b'.repeat(80));
       expect(lines).toEqual([
-         `Wiretap sidecar | handle store evicted 2 least recently used handles at the ${2 * cost(text)}-byte bound`,
+         `Wiretap sidecar | HANDLE_STORE_MAX_BYTES: ${2 * cost(text) + cost('b'.repeat(80))} past the `
+            + `${2 * cost(text)} limit; evicted 2 least recently used handles`,
       ]);
    });
 
@@ -1053,5 +1055,100 @@ describe('read: a whole entry under a hard byte bound', () => {
       const put = store.put(OWNER_A, 'MOCK_text');
       store.releaseOwner(OWNER_A);
       expect(store.read(OWNER_A, put.handle, 1000).error.code).toBe('HANDLE_NOT_FOUND');
+   });
+});
+
+/**
+ * The pattern of the one warning line a refusal at a kept limit writes:
+ * `<prefix> | <budget name>: <measured value> past the <limit> limit; <what was refused>`, with the prefix
+ * `Wiretap` in the GM client and `Wiretap sidecar` in the sidecar. The text after the semicolon is free but must
+ * echo no caller text.
+ * @param {string} prefix - `Wiretap` in the GM client, `Wiretap sidecar` in the sidecar.
+ * @param {string} budget - The budget name of the limit.
+ * @param {number} value - The measured value that passed the limit.
+ * @param {number} limit - The bound the value passed.
+ * @returns {RegExp} The pattern of the whole line.
+ */
+function limitWarning(prefix, budget, value, limit) {
+   return new RegExp(`^${prefix} \\| ${budget}: ${value} past the ${limit} limit; \\S.*$`);
+}
+
+/** @type {string} A 17-segment path, one past `PATH_SEGMENTS_MAX`; its segment text must not reach the log. */
+const SEGMENTS_PATH = [
+   'system',
+   ...Array(16).fill('MOCKSEG'),
+].join('.');
+
+/** @type {string} A path of 607 UTF-8 bytes in 307 characters, past `PATH_BYTES_MAX` but within every `maxLength`. */
+const BYTES_PATH = `system.${'é'.repeat(300)}`;
+
+describe('warnings at the kept limits', () => {
+   it('warns with HANDLE_ENTRY_MAX_BYTES, the size and the limit when it refuses a value too large to store', () => {
+      /** @type {string[]} The store's log lines. */
+      const lines = [];
+      const { store } = makeStore({ log: (line) => lines.push(line) });
+      expect(store.put(OWNER_A, 'a'.repeat(8_000_001))).toEqual({
+         ok: false,
+         error: {
+            code: 'HANDLE_TOO_LARGE',
+            message: 'Result of 8000001 bytes exceeds the 8000000 byte handle limit.',
+         },
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(limitWarning('Wiretap sidecar', 'HANDLE_ENTRY_MAX_BYTES', 8_000_001, 8_000_000));
+   });
+
+   it('warns with HANDLE_STORE_MAX_BYTES, the accounted size and the capacity when a value outgrows the store', () => {
+      /** @type {string[]} The store's log lines. */
+      const lines = [];
+      const { store } = makeStore({
+         maxTotalBytes: 1000,
+         log: (line) => lines.push(line),
+      });
+      expect(store.put(OWNER_A, 'b'.repeat(400))).toEqual({
+         ok: false,
+         error: {
+            code: 'HANDLE_TOO_LARGE',
+            message: 'Result of 400 bytes exceeds the 1000 byte handle store.',
+         },
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(limitWarning('Wiretap sidecar', 'HANDLE_STORE_MAX_BYTES', cost('b'.repeat(400)), 1000));
+   });
+
+   it.each([
+      [
+         'PATH_SEGMENTS_MAX',
+         SEGMENTS_PATH,
+         17,
+         'A path may have at most 16 segments.',
+      ],
+      [
+         'PATH_BYTES_MAX',
+         BYTES_PATH,
+         607,
+         'A path may be at most 512 bytes.',
+      ],
+   ])('warns with %s, the measured value and the limit when read_handle refuses a path', (
+      budget,
+      text,
+      value,
+      message,
+   ) => {
+      /** @type {string[]} The store's log lines. */
+      const lines = [];
+      const { store } = makeStore({ log: (line) => lines.push(line) });
+      const handle = putOk(store, OWNER_A, '{"name":"MOCK_doc"}');
+      expect(store.slice(OWNER_A, handle, { paths: [text] })).toEqual({
+         ok: false,
+         error: {
+            code: 'PATH_LIMIT',
+            message,
+         },
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(limitWarning('Wiretap sidecar', budget, value, getBudget(budget).value));
+      expect(lines[0]).not.toContain('MOCKSEG');
+      expect(lines[0]).not.toContain('é');
    });
 });
