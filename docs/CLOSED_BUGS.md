@@ -1,5 +1,19 @@
 # Closed bugs
 
+## A script's create params could mark its data as a Wiretap copy and write `_stats`
+
+- **Was:** `createChecked` in `src/bridge/scripts/writes.js` treated create data as the agent's only when
+  `requestData` was undefined, because the `fromUuids` copy of `create_documents` passes `requestData`.
+  `ctx.core.createDocuments(params)` passes a script's params through (`bindCore` only adds the approval), so a
+  plugin or agent-saved script that set `requestData` skipped both the `_stats` drop and the guard's `_stats`
+  refusal, and its `_stats` reached Foundry (found by reading).
+- **Shown:** the unit test "drops _stats from a script's ctx.core.createDocuments call that sets requestData, with the
+  warning" (`tests/unit/statsGuard.test.js`) failed before the fix: `expected [ '_stats' ] to deeply equal []`.
+- **Fix:** `copyDataFromUuids` (`writeCopy.js`) records each data list it returns in a module-private `WeakSet`,
+  and `createChecked` passes `agentData: !isBuiltCopy(data)`, so only the list a copy built keeps its `_stats`.
+  Batch creates already pass `agentData: true` after the entry spread, and the backup restore calls `prepareCreate`
+  itself, so neither changed.
+
 ## `SuperviseServer.test.js` "stop() kills the spawned server" fails now and then
 
 - **Was:** 1 of 2 full `npm test` runs on 2026-12-05 (after `56744d7`): `TypeError: Cannot read properties of null
