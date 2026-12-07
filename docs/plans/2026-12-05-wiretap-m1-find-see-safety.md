@@ -1685,6 +1685,70 @@ skill-maintenance procedure) and each skill named below before editing it.
 
 ---
 
+
+## Second gate (owner answers 2026-12-06: "1. B. 2. hide them. 3. Keep. 4. Do it.")
+
+Tests first (T15 to T18, each shown failing), then the work (I16 to I19), then I14 and I15 as written.
+
+### T15: find_files pattern worker tests
+
+Results the tests pin (find_files, the owner's choice B):
+- A `/regex/` name is matched off the GM tab's main thread, in a worker created by
+  `createPatternMatcher(body: string, deps?: { Worker }): { test(names: string[], timeoutMs: number):
+  Promise<boolean[] | null>, close(): void }` in `src/bridge/scripts/patternMatcher.js`. `test` resolves `null` when
+  the worker has not answered within `timeoutMs`; the worker is then terminated and `close` is idempotent.
+- `findFilesHandler(args, ctx, deps = { now, createPatternMatcher })`: a pattern whose test does not finish stops at
+  `FIND_TIME_MAX_MS` (5,000 ms) since the start, and the call returns the matches found so far with `cut: true`; the
+  matcher is closed on every path (return, refusal, abort). A plain (non-`/regex/`) name keeps the contains test on the
+  main thread.
+- The time limit is checked after each file, not only between folders.
+- e2e (`tests/e2e/fileTools.spec.js`): with a file whose name is 35 `a` characters in a test folder, `find_files`
+  with `/(a+)+b/` returns `cut: true`, and while the call runs the page answers a `page.evaluate` within 1,000 ms.
+  The test folder and file are created and recycled by the test as the existing file-tool fixtures are.
+Files: `tests/unit/findFiles.test.js`, `tests/unit/patternMatcher.test.js` (new), `tests/e2e/fileTools.spec.js`.
+
+### T16: Hidden player settings tests
+
+Results: on a player's client the four per-client Wiretap settings (`serverUrl`, `terminalCommand`, `terminalTheme`,
+`terminalFontSize`) are not shown in Configure Settings (no Wiretap section for a player); a GM still sees all four;
+every setting is still registered on every client. Unit test on the hook that decides it, and the player and GM cases
+in `tests/e2e/gmOnlyTab.spec.js` (Configure Settings opened, the Wiretap section absent for the player, present for
+the GM).
+Files: `tests/unit/OnceSetup.test.js`, `tests/e2e/gmOnlyTab.spec.js`.
+
+### T17: Request body cap text tests
+
+Results: the 1,048,576-byte HTTP body cap (`MCP_BODY_MAX_BYTES`) still refuses with 413; its text is exactly
+`Request body is over <limit> bytes, the most the Wiretap sidecar reads into memory for one request.` with `<limit>`
+the server's configured body limit; it no longer names Socket.IO.
+Files: `tests/integration/mcpHardening.test.js`.
+
+### T18: Core tool name length warning tests
+
+Results: `CORE_TOOL_NAME_MAX_CHARS` (32) has severity `WARN`. A shipped tool name of 33 to 50 characters registers
+on the client and lists on the sidecar, with one warning on each side worded as the other name-length guideline
+warnings are; a name over `PLUGIN_TOOL_NAME_MAX_CHARS` (50) is still refused for every source.
+Files: `tests/unit/budgets.test.js`, `tests/unit/scripts.test.js`, `tests/unit/toolRegistry.test.js`,
+`tests/unit/contextBudget.test.js`.
+
+### I16: find_files pattern worker
+
+Build `src/bridge/scripts/patternMatcher.js` and change `files.js` / `findFiles.js` so T15 passes. The worker's code
+ships inside `dist/index.js` (no extra file in `dist/`, so `npm run check:release` passes; no dynamic import).
+Files: `src/bridge/scripts/{patternMatcher,files,findFiles}.js`, `vite.config.mjs` only if the inline worker needs it.
+
+### I17: Hide player settings
+
+Make T16 pass. Files: `src/hooks/{OnceSetup,OnceInit}.js`.
+
+### I18: Request body cap text
+
+Make T17 pass. Files: `server/mcp.ts`.
+
+### I19: Core tool name length warns
+
+Make T18 pass. Files: `shared/{budgets,scripts}.js`, `server/toolRegistry.ts`, `src/bridge/scripts/registry.js`.
+
 ## Lanes
 
 Phase 1 (T1 to T14) runs first; every phase-1 task must land and pass its group review before any phase-2 task starts.
@@ -1784,3 +1848,8 @@ listed here.
     Name length rules (32 shipped, 50 plugin) stay refusals: Claude Code's 64-character tool name limit makes them
     needed to work.
 12. 3: `FilePicker.browse` is at `client/applications/apps/file-picker.mjs:372` in 14.365 (spec: 373).
+
+- 2026-12-06 second gate: find_files keeps /regex/ and runs it in a worker stopped at the time limit (T15/I16); the four
+  per-client settings are hidden from players (T16/I17); the HTTP body cap stays, its 413 text names memory
+  protection (T17/I18); CORE_TOOL_NAME_MAX_CHARS warns (T18/I19); the image-size guideline that cannot show beside an
+  accepted image is accepted as is.
