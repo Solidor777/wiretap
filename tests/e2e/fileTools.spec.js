@@ -16,10 +16,11 @@ const POLL_MS = 1000;
 const PATTERN_FOLDER = 'wiretap-e2e-pattern';
 
 /**
- * @type {string} A name of 35 `a` characters: `/(a+)+b/` backtracks over it for far longer than the call's time
- * limit, so only a matcher that can be stopped returns.
+ * @type {string} A name of 35 `a` characters and a `.txt` extension, so Foundry's folder listing returns it:
+ * `/(a+)+b/` backtracks over it for far longer than the call's time limit, so only a matcher that can be stopped
+ * returns.
  */
-const SLOW_NAME = 'a'.repeat(35);
+const SLOW_NAME = `${'a'.repeat(35)}.txt`;
 
 /**
  * Write the pattern test's file into its own folder beside the file fixture, creating the folder when it is missing.
@@ -164,6 +165,18 @@ test.describe('wiretap file tools', () => {
    });
 
    test('find_files stops a slow /pattern/ with cut true while the page stays responsive', async ({ page }) => {
+      // Record the folders this page browses, so the test can show that this page is the one that ran the call.
+      await page.evaluate(() => {
+         /** @type {typeof foundry.applications.apps.FilePicker} The FilePicker class the file tools browse with. */
+         const picker = foundry.applications.apps.FilePicker.implementation;
+         /** @type {Function} Foundry's browse, which the recorder calls through to. */
+         const browse = picker.browse.bind(picker);
+         globalThis.wiretapE2eBrowsed = [];
+         picker.browse = (source, target, options) => {
+            globalThis.wiretapE2eBrowsed.push(target);
+            return browse(source, target, options);
+         };
+      });
       /** @type {boolean} Whether the call has settled. */
       let settled = false;
       /** @type {Promise<any>} The running call. */
@@ -176,13 +189,15 @@ test.describe('wiretap file tools', () => {
       /** @type {number} How many times the page answered while the call ran. */
       let answers = 0;
       while (!settled) {
-         // A page whose main thread is busy with the pattern cannot run this check within the wait.
+         // The GM page runs the call; while its main thread is busy with the pattern it cannot run this check within
+         // the wait.
          await page.waitForFunction(() => true, undefined, { timeout: POLL_MS });
          answers += 1;
       }
       /** @type {{ files: string[], cut?: boolean }} The walk's result. */
       const result = await call;
       expect(answers).toBeGreaterThan(0);
+      expect(await page.evaluate(() => globalThis.wiretapE2eBrowsed)).toEqual([PATTERN_FOLDER]);
       expect(result.cut).toBe(true);
       expect(result.files).toEqual([]);
    });
