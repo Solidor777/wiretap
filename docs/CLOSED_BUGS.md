@@ -1,5 +1,20 @@
 # Closed bugs
 
+## The write approval e2e missed its 1,000 ms waits on scene tests in a full run
+
+- **Was:** `tests/e2e/writeApproval.spec.js` failed 2 of 8 in one full run (`debug/dumps/m23-e2e-3.json`): line 293
+  (`.wiretap-approval__count` not found) and line 414 (the Approve click not done) within 1,000 ms. Both tests created
+  scenes with no `active` key in a world with no active scene, so Foundry activated the first one
+  (`Scene._preCreateOperation`, read: `client/documents/scene.mjs`) and the GM page drew its canvas while the window
+  was open; the render loop then held the page's main thread.
+- **Shown:** with a Long Tasks observer in the spec, only those two tests ended with a drawn canvas and long tasks
+  inside the window's open time. Under 10x CPU throttling (Chrome DevTools `Emulation.setCPUThrottlingRate`) exactly
+  those two failed with the same symptoms while the four actor tests passed; unthrottled they passed with draw tasks of
+  up to 247 ms, so the full-run miss needs a slower machine.
+- **Cause:** the test data, not Wiretap: creating a scene activates it when none is active, as in Foundry's own UI.
+- **Fix:** the two tests create their scenes with `active: false`. Under the same 10x throttling both passed in two
+  runs with no canvas drawn; the failing order and a full run (123 passed) pass.
+
 ## view_scene crashed numbering two placeables of one kind on a level
 
 - **Was:** `viewNumbersOf` (`src/bridge/view/numbers.js`) sorted by `_stats.createdTime`; Foundry v14 walls, tokens,
