@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { registerShippedScripts } from '~/bridge/scripts/index.js';
+import { bindCore } from '~/bridge/scripts/core.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { prepareReplace, replaceDocument, runReplace } from '~/bridge/scripts/writeReplace.js';
@@ -325,6 +326,32 @@ describe('_stats in agent create data', () => {
          ]);
          expect(rows[2], `the result warns once, dryRun ${dryRun}`).toEqual({ warnings: [STATS_CREATE_WARNING] });
       }
+   });
+
+   it('drops _stats from a script\'s ctx.core.createDocuments call that sets requestData, with the warning', async () => {
+      /** @type {ReturnType<typeof bindCore>} The core table a script of one call receives as `ctx.core`. */
+      const core = bindCore({
+         uncovered: () => [],
+         ask: async () => undefined,
+         stopIfCancelled: () => undefined,
+      });
+      /** @type {string[]} The warnings the create reports. */
+      const warnings = [];
+      await core.createDocuments({
+         documentName: 'Actor',
+         data: [{
+            name: 'MOCK_new',
+            type: 'npc',
+            _stats: { createdTime: 5 },
+         }],
+         requestData: { fromUuids: [actor.uuid] },
+         warnings,
+      });
+      expect(world.classes.Actor.createDocuments).toHaveBeenCalledTimes(1);
+      /** @type {Record<string, unknown>[]} The create data sent to Foundry. */
+      const [sent] = world.classes.Actor.createDocuments.mock.calls[0];
+      expect(statsKeys(sent[0]), 'a script\'s requestData lets _stats reach Foundry').toEqual([]);
+      expect(warnings).toEqual([STATS_CREATE_WARNING]);
    });
 
    it('carries no _stats warning on a create whose data holds no _stats', async () => {
