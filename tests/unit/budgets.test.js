@@ -12,7 +12,7 @@ const EXPECTED = [
       'CORE_TOOL_NAME_MAX_CHARS',
       32,
       'chars',
-      'hard',
+      'warn',
    ],
    [
       'PLUGIN_TOOL_NAME_MAX_CHARS',

@@ -296,10 +296,11 @@ describe('context budgets of the real MCP server', () => {
          ]);
       });
 
-      it('fails a name over the core name maximum', async () => {
+      it('reports a name over the core name guideline as a warning line and passes', async () => {
          const name = 'n'.repeat(33);
          const report = await reportWith([makeTool(name, 'Short.')], { [name]: trivialFixture(name) });
-         expect(report.failures).toEqual([
+         expect(report.failures).toEqual([]);
+         expect(report.warnings).toEqual([
             `tool "${name}": name is 33 chars, at most 32 chars (CORE_TOOL_NAME_MAX_CHARS)`,
          ]);
       });
