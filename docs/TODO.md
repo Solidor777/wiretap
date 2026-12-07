@@ -145,7 +145,7 @@ Every item stays system agnostic; game-system support goes in separate add-on mo
 Wiretap is done.
 
 - [ ] Range comparisons and a sort path in `search_documents` filters, over any document path (system agnostic), within
-      the 800 B definition limit.
+      the 800 B definition guideline (past it the listing warns).
 - [ ] A condition toggle script through Foundry core `Actor#toggleStatusEffect` (`client/documents/actor.mjs:547`).
       Item use is not in Foundry core, so it belongs in a system add-on, not Wiretap.
 - [ ] Low priority: a player roll-request chat card, chat spoken as a token with whispers that fail on an ambiguous
@@ -170,10 +170,10 @@ Wiretap is done.
 - [ ] `replace_document` supports primary document classes only; replacing an embedded document goes through
       `update_documents` paths. Decide whether embedded replace is wanted.
 - [ ] `batch` has no `pack` or `keepId` on creates and cannot refer to a document an earlier operation creates; the flat
-      schema is forced by the 800 B definition and depth 4 limits.
+      schema keeps it within the 800 B definition and depth 4 guidelines (past them the listing warns).
 - [ ] `batch` entries are strict through the unlisted `strictNested` flag, but `required` on entries, an `op` enum and
       `maxLength` bounds are not in the schema: they would list at 915 B plus about 70 B against the 800 B definition
-      limit (MEASURED). The handler checks them. Decide whether to raise `DEFINITION_MAX_BYTES`.
+      guideline (MEASURED), which now warns instead of refusing. The handler checks them. Decide whether to add them.
 - [ ] `batch` cannot re-check compendium pack operations after a failure (the ghost and phantom repair reads the world
       database only).
 - [ ] The idempotency record stamp (`u`, `d`) keeps mistakes out; two GM clients creating with one key at once are not
