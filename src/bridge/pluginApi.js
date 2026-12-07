@@ -86,7 +86,7 @@ const OPTIONAL_FIELDS = Object.freeze([
  * Longest tool label written to a log line, in UTF-8 bytes; the same bound the registry's log lines use.
  * @type {number}
  */
-const LOG_LABEL_BYTES = 48;
+const LOG_LABEL_BYTES = 50;
 
 /**
  * Longest module id echoed in the inactive-module reason, in UTF-8 bytes. The short-name reasons echo the whole id:
