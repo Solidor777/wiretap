@@ -23,9 +23,9 @@ The agent receives the text result and the image together. The rules:
 - PNG only: `mimeType` is `image/png`, and `data` is plain base64 text (no `data:` prefix).
 - Send one image. Wiretap warns about a result with more than one.
 - Keep the longest side at 1,280 pixels or less. Wiretap warns about a larger image. `spell_card` is 512 by 256.
-- Each image's `data` is at most 1,000,000 characters, and the whole result with its images must stay under 900,000
-  bytes when serialized, below the 1,000,000-byte Socket.IO message bound. A result over that fails with
-  `IMAGE_LIMIT` before it is sent.
+- An image's `data` over 1,000,000 characters logs a warning. The whole result with its images must stay under 900,000
+  bytes when serialized, below the 1,000,000-byte Socket.IO message bound; a result over that fails with
+  `RESULT_TOO_LARGE` before it is sent.
 
 ## Drawing on the scene view
 
