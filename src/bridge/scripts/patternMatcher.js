@@ -10,7 +10,7 @@
  * @typedef {object} PatternMatcher
  * @property {(names: string[], timeoutMs: number) => Promise<boolean[] | null>} test - Whether each name matches,
  * in order, or `null` when the worker did not answer within `timeoutMs` (the worker is then terminated) or the
- * matcher was closed while the test ran.
+ * matcher was closed before or while the test ran.
  * @property {() => void} close - Terminates the worker; calling it again does nothing.
  */
 
@@ -82,6 +82,10 @@ export function createPatternMatcher(body, deps = { Worker: globalThis.Worker })
 
    return {
       test(names, timeoutMs) {
+         // A closed matcher has no worker to answer and no close left to settle a test, so it answers at once.
+         if (closed) {
+            return Promise.resolve(null);
+         }
          return new Promise((resolve) => {
             settle = resolve;
             timer = setTimeout(close, timeoutMs);

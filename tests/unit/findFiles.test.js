@@ -298,6 +298,37 @@ describe('find_files', () => {
       });
    });
 
+   it('ends the walk with no further listing or pattern test when the call is aborted during a listing',
+      async () => {
+         useTree(goblinTree);
+         /** @type {AbortController} The call's abort control. */
+         const controller = new AbortController();
+         /** @type {Function} The tree's browse answer. */
+         const answer = browse.getMockImplementation();
+         /** @type {(() => void) | undefined} Lets the first listing finish. */
+         let release;
+         browse.mockImplementationOnce(async (...args) => {
+            await new Promise((resolve) => {
+               release = resolve;
+            });
+            return answer(...args);
+         });
+         /** @type {Promise<unknown>} The running call. */
+         const running = findFilesHandler({
+            path: 'art',
+            name: '/goblin/',
+         }, { signal: controller.signal }, deps);
+         await vi.waitFor(() => {
+            expect(release).toBeDefined();
+         });
+         controller.abort();
+         release();
+         await running;
+         expect(browse).toHaveBeenCalledTimes(1);
+         expect(matchers[0].test).not.toHaveBeenCalled();
+         expect(matchers[0].close).toHaveBeenCalled();
+      });
+
    it('checks the time limit after each file, not only between folders', async () => {
       useTree({
          'art': {
