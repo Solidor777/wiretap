@@ -1320,8 +1320,8 @@ export function startMcpServer(
             res,
             413,
             -32600,
-            `The request body is over ${bodyMaxBytes} bytes; a call travels to the GM in one Socket.IO message of ` +
-               'at most 1000000 bytes.',
+            `Request body is over ${bodyMaxBytes} bytes, the most the Wiretap sidecar reads into memory for one ` +
+               'request.',
          );
          return;
       }
