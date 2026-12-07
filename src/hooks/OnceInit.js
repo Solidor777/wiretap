@@ -21,6 +21,9 @@ import {
  * @returns {void}
  */
 export default function onceInit() {
+   // The four client-scope terminal settings below register on every client with `config: true`; `onceSetup` hides
+   // them from Configure Settings for a player, since `game.user` is still null here.
+
    // The sidecar URL is per-client (each GM's machine runs its own sidecar), so the setting is client-scoped.
    game.settings.register('wiretap', 'serverUrl', {
       name: 'WIRETAP.Settings.ServerUrl.Name',
