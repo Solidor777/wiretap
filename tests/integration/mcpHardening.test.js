@@ -125,14 +125,25 @@ describe('MCP HTTP hardening and session robustness', () => {
          expect(result.answer.startsWith('HTTP/1.1 413')).toBe(true);
       });
 
-      it('answers a body over 1,048,576 bytes with 413 naming the connection limit', async () => {
+      it('answers a body over 1,048,576 bytes with 413 naming the sidecar memory limit', async () => {
          await harness.start();
          const res = await raw(harness.mcp().port(), { body: { filler: 'x'.repeat(1_048_576) } });
          expect(res.status).toBe(413);
          expect(JSON.parse(res.text).error.message).toBe(
-            'The request body is over 1048576 bytes; a call travels to the GM in one Socket.IO message of at most ' +
-               '1000000 bytes.',
+            'Request body is over 1048576 bytes, the most the Wiretap sidecar reads into memory for one request.',
          );
+      });
+
+      it('names the configured body limit in the 413 text and not the Socket.IO message bound', async () => {
+         await harness.start({ limits: { bodyMaxBytes: 1000 } });
+         const res = await raw(harness.mcp().port(), { body: { filler: 'x'.repeat(2000) } });
+         expect(res.status).toBe(413);
+         /** @type {string} The JSON-RPC error message of the refusal. */
+         const message = JSON.parse(res.text).error.message;
+         expect(message).toBe(
+            'Request body is over 1000 bytes, the most the Wiretap sidecar reads into memory for one request.',
+         );
+         expect(message).not.toContain('Socket.IO');
       });
 
       it('accepts a body just under the limit', async () => {
