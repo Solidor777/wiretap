@@ -8,8 +8,9 @@
  *
  * Fields:
  *
- * `name`: the MCP tool name. Shipped scripts: 1 to 32 characters (`CORE_TOOL_NAME_MAX_CHARS`) of `a-z`, `0-9`, `_`
- * and `-`, starting with a letter, and never holding `__`, which marks plugin and agent names. Plugin scripts:
+ * `name`: the MCP tool name. Shipped scripts: 1 to 50 characters (`PLUGIN_TOOL_NAME_MAX_CHARS`) of `a-z`, `0-9`,
+ * `_` and `-`, starting with a letter, and never holding `__`, which marks plugin and agent names; a shipped name
+ * over 32 characters (`CORE_TOOL_NAME_MAX_CHARS`, a guideline) is accepted with a warning. Plugin scripts:
  * `<moduleId>__<tool>`, where `<tool>` uses `A-Z`, `a-z`, `0-9`, `_` and `-` (the alphabet of a module id), at most
  * 50 characters in all (`PLUGIN_TOOL_NAME_MAX_CHARS`), which also bounds the module id: Claude Code lists each tool as
  * `mcp__wiretap__<name>` and the Anthropic API refuses tool names over 64 characters. Agent-saved scripts:
@@ -256,8 +257,8 @@ function refuse(reason) {
  * @returns {string | null} The reason the name is refused, or null when it is acceptable.
  */
 function nameProblem(name, source, moduleId) {
-   /** @type {number} The longest name this source may have. */
-   const max = getBudget(source === 'shipped' ? 'CORE_TOOL_NAME_MAX_CHARS' : 'PLUGIN_TOOL_NAME_MAX_CHARS').value;
+   /** @type {number} The longest name any source may have. */
+   const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
    if (source === 'plugin') {
       /** @type {string} The prefix a plugin name starts with. */
       const pluginPrefix = `${moduleId}${NAME_SEPARATOR}`;
@@ -471,6 +472,11 @@ export function validateScriptDefinition(input, source) {
       }
       /** @type {string[]} Non-fatal findings: the best practices the definition passes. */
       const warnings = [];
+      /** @type {number} The shipped name length past which a warning is logged. */
+      const nameGuideline = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
+      if (source === 'shipped' && name.length > nameGuideline) {
+         warnings.push(`name is ${name.length} characters, over the ${nameGuideline}-character guideline`);
+      }
       if (version.length > versionMax) {
          warnings.push(`version is ${version.length} characters, over the ${versionMax}-character best practice`);
       }

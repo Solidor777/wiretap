@@ -68,8 +68,9 @@ function table(entries) {
  * @type {Readonly<Record<string, Readonly<Budget>>>}
  */
 export const BUDGETS = table([
-   // Core and shipped tool name length. Names are always in the client's context.
-   budget('CORE_TOOL_NAME_MAX_CHARS', 32, 'chars', BUDGET_SEVERITY.HARD),
+   // Guideline for core and shipped tool name length; names are always in the client's context, so a longer shipped
+   // name (up to `PLUGIN_TOOL_NAME_MAX_CHARS`) is accepted with a warning.
+   budget('CORE_TOOL_NAME_MAX_CHARS', 32, 'chars', BUDGET_SEVERITY.WARN),
    // Plugin and agent-saved tool name length. Claude Code lists each tool as `mcp__wiretap__<name>` (a 14-character
    // prefix) and the Anthropic API refuses tool names over 64 characters, so a longer name could not be called.
    budget('PLUGIN_TOOL_NAME_MAX_CHARS', 50, 'chars', BUDGET_SEVERITY.HARD),
