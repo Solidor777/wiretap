@@ -110,12 +110,37 @@ describe('validateScriptDefinition: accepted shipped scripts', () => {
       expect(shipped(script('writer', { mutates: true })).definition.mutates).toBe(true);
    });
 
-   it('accepts a name of exactly the core budget and refuses one character more', () => {
+   it('accepts a name of exactly the core guideline with no warning', () => {
       const limit = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
-      expect(shipped(script('a'.repeat(limit))).ok).toBe(true);
-      const refused = shipped(script('a'.repeat(limit + 1)));
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome at the guideline. */
+      const outcome = shipped(script('a'.repeat(limit)));
+      expect(outcome.ok).toBe(true);
+      expect(outcome.warnings).toEqual([]);
+   });
+
+   it('accepts a shipped name of 33 to 50 characters with one name-length warning', () => {
+      const guideline = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
+      const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
+      for (const length of [
+         guideline + 1,
+         max,
+      ]) {
+         /** @type {ReturnType<typeof validateScriptDefinition>} The outcome for a name of this length. */
+         const outcome = shipped(script('a'.repeat(length)));
+         expect(outcome.ok).toBe(true);
+         expect(outcome.definition.name).toBe('a'.repeat(length));
+         expect(outcome.warnings).toEqual([
+            `name is ${length} characters, over the ${guideline}-character guideline`,
+         ]);
+      }
+   });
+
+   it('refuses a shipped name over the plugin name maximum, naming that maximum', () => {
+      const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
+      /** @type {ReturnType<typeof validateScriptDefinition>} The outcome one character past the maximum. */
+      const refused = shipped(script('a'.repeat(max + 1)));
       expect(refused.ok).toBe(false);
-      expect(refused.reason).toContain('name');
+      expect(refused.reason).toContain(`1 to ${max} characters`);
    });
 
    it('accepts a shipped description over 240 characters with one warning', () => {

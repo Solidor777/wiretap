@@ -138,14 +138,39 @@ describe('sanitizeRegistry: accepted tools', () => {
       });
    });
 
-   it('accepts a name of exactly the core name budget and refuses one character more', () => {
+   it('lists a name of exactly the core name guideline with no log line', () => {
       const limit = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
-      expect(run([entry({ name: 'a'.repeat(limit) })]).outcome.tools).toHaveLength(1);
-      const { outcome, lines } = run([entry({ name: 'a'.repeat(limit + 1) })]);
+      const { outcome, lines } = run([entry({ name: 'a'.repeat(limit) })]);
+      expect(outcome.tools).toHaveLength(1);
+      expect(lines).toEqual([]);
+   });
+
+   it('lists a shipped name of 33 to 50 characters and logs one name-length warning', () => {
+      const guideline = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
+      const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
+      for (const length of [
+         guideline + 1,
+         max,
+      ]) {
+         /** @type {string} A shipped name of this length. */
+         const name = 'a'.repeat(length);
+         const { outcome, lines } = run([entry({ name })]);
+         expect(outcome.tools.map((tool) => tool.name)).toEqual([name]);
+         expect(outcome.refused).toBe(0);
+         expect(lines).toEqual([
+            `Wiretap sidecar | registry warning for tool "${name}": name is ${length} characters, over the ` +
+               `${guideline}-character guideline`,
+         ]);
+      }
+   });
+
+   it('refuses a shipped name over the plugin name maximum', () => {
+      const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
+      const { outcome, lines } = run([entry({ name: 'a'.repeat(max + 1) })]);
       expect(outcome.tools).toEqual([]);
       expect(outcome.refused).toBe(1);
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain('name');
+      expect(lines[0]).toContain(`1 to ${max} characters`);
    });
 
    it('accepts a shipped description one character over the hard maximum and logs the guideline warning', () => {
@@ -564,7 +589,7 @@ describe('sanitizeRegistry: refused tools', () => {
    it('judges an entry whose moduleId is undefined by the shipped rules', () => {
       const { outcome, lines } = run([
          entry({
-            name: 'x'.repeat(40),
+            name: 'x'.repeat(51),
             moduleId: undefined,
          }),
          entry({ moduleId: undefined }),
@@ -572,7 +597,7 @@ describe('sanitizeRegistry: refused tools', () => {
       expect(outcome.tools.map((tool) => tool.gates)).toEqual([[]]);
       expect(outcome.refused).toBe(1);
       expect(lines).toHaveLength(1);
-      expect(lines[0]).toContain('1 to 32 characters');
+      expect(lines[0]).toContain('1 to 50 characters');
    });
 
    it('refuses a "__" name without a moduleId instead of listing it as a shipped tool', () => {
