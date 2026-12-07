@@ -205,8 +205,10 @@ export function ackReplaced(replaced) {
  * Build the acknowledgement of a batch: the created, updated and deleted rows, all shaped together so the whole
  * result stays within `ACK_BATCH_MAX_BYTES`. At the last resort the rows keep only their uuids and `omitted` counts
  * the rows left out.
- * @param {{ created: object[], updated: object[], deleted: object[], dryRun?: true }} result - The rows by kind.
- * @returns {Record<string, unknown>} `{ created, updated, deleted }` (and `dryRun`, `omitted` when they apply).
+ * @param {{ created: object[], updated: object[], deleted: object[], dryRun?: true, warnings?: string[] }} result -
+ * The rows by kind, and what the batch left out of the data given.
+ * @returns {Record<string, unknown>} `{ created, updated, deleted }` (and `dryRun`, `omitted`, `warnings` when they
+ * apply).
  */
 export function ackBatch(result) {
    /** @type {Array<{ kind: 'created' | 'updated' | 'deleted' }>} Every row with its kind, in result order. */
@@ -234,6 +236,7 @@ export function ackBatch(result) {
       created: [],
       updated: [],
       deleted: [],
+      ...(result.warnings === undefined ? {} : { warnings: result.warnings }),
    };
    for (const [index, row] of rows.entries()) {
       if (row.omitted !== undefined) {

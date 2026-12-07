@@ -16,7 +16,8 @@ import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
  * @param {Record<string, unknown>} args - The validated arguments.
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context.
  * @returns {Promise<Record<string, unknown>[]>} One row `{ uuid, name, type }` per document (`dryRun: true` and a null
- * uuid on a dry run), with `values` and `missing` when `paths` was given.
+ * uuid on a dry run), with `values` and `missing` when `paths` was given; then one row `{ warnings }` when the
+ * create dropped `_stats` from the data given.
  * @throws {ScriptError} `ARGS_INVALID` (also for both or neither of `data` and `fromUuids`), `DOC_NOT_FOUND`,
  * `DOC_EXCLUDED`, `GATE_DENIED`, `VALIDATION_FAILED`, `WRITE_NOT_APPLIED` or a `PATH_*` code.
  */
@@ -62,6 +63,8 @@ async function create(args, ctx, notes) {
          })
          : parseDataObjects(args.data);
    checkReadbackPaths(ctx, args.paths);
+   /** @type {string[]} What the create left out of the data given, reported once after the document rows. */
+   const warnings = [];
    /** @type {Awaited<ReturnType<typeof ctx.core.createDocuments>>} The created documents. */
    const created = await ctx.core.createDocuments({
       documentName: args.documentName,
@@ -74,15 +77,36 @@ async function create(args, ctx, notes) {
       idempotencyKey: args.idempotencyKey,
       actAs: args.actAs,
       sizeNotes: notes,
+      warnings,
       // A copy's idempotency hash reads the uuids, not the copied bodies: a source edited between a call and its
       // retry would otherwise turn the retry into a conflict.
       ...(args.fromUuids === undefined ? {} : { requestData: { fromUuids: args.fromUuids } }),
    });
    /** @type {Record<string, unknown>[]} The acknowledgement rows. */
    const rows = ackDocuments(created);
-   if (args.paths === undefined || args.dryRun === true) {
-      return rows;
-   }
+   /** @type {Record<string, unknown>[]} The rows with the read-back values, when `paths` was given on a real run. */
+   const acknowledged =
+      args.paths === undefined || args.dryRun === true ? rows : readBack(rows, created, args.paths, ctx);
+   // One trailing row carries the warnings, like the `{ omitted }` row of `ackDocuments`, so row i stays data i.
+   return warnings.length > 0
+      ? [
+         ...acknowledged,
+         { warnings },
+      ]
+      : acknowledged;
+}
+
+/**
+ * Add the read-back values of the given paths to the acknowledgement rows of the created documents.
+ * @param {Record<string, unknown>[]} rows - The rows from `ackDocuments`.
+ * @param {Awaited<ReturnType<import('~/bridge/scripts/ctx.js').ScriptContext['core']['createDocuments']>>} created -
+ * The created documents, each with its canonical export.
+ * @param {string[]} paths - The paths to read back.
+ * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context.
+ * @returns {Record<string, unknown>[]} The rows with values added where they fit.
+ * @throws {ScriptError} A `PATH_*` code when a path cannot be read.
+ */
+function readBack(rows, created, paths, ctx) {
    return attachReadback(
       rows,
       created.map((document) => {
@@ -90,7 +114,7 @@ async function create(args, ctx, notes) {
             return null;
          }
          /** @type {ReturnType<typeof ctx.shape.paths>} The slices of the created document. */
-         const sliced = ctx.shape.paths(document.exported, args.paths);
+         const sliced = ctx.shape.paths(document.exported, paths);
          if (!sliced.ok) {
             throw shapeRefusal(sliced.error);
          }

@@ -21,8 +21,14 @@
  */
 
 import { cleanForLog } from '$shared/logText.js';
-import { FLAG_SCOPE, FLAGS_KEY } from '$shared/writeKeys.js';
+import { FLAG_SCOPE, FLAGS_KEY, keyNames } from '$shared/writeKeys.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
+
+/**
+ * The field of Foundry's bookkeeping of a document, which data an agent gives may not write.
+ * @type {string}
+ */
+export const STATS_KEY = '_stats';
 
 /**
  * Deepest schema or change nesting the walks follow; past it they fail closed.
@@ -457,4 +463,27 @@ function walkField(field, live, replacement, visit, depth, type) {
          }
       }
    }
+}
+
+/**
+ * Remove `_stats` from a document's data and from every embedded document in it, at any depth, in place. A key counts
+ * by its first segment read through `keyNames`, so a dotted key into `_stats` is removed too. A `_stats` key inside a
+ * field value that is not a document (a system value) stays.
+ * @param {{ schema: { fields: object }, documentName?: string }} documentClass - The document class of the root data.
+ * @param {Record<string, unknown>} root - The data tree, a copy the caller owns.
+ * @returns {boolean} True when any `_stats` was removed.
+ * @throws {ScriptError} `ARGS_INVALID` when the data nests embedded documents past the depth the walk follows.
+ */
+export function dropStats(documentClass, root) {
+   /** @type {boolean} Whether a `_stats` key was removed. */
+   let removed = false;
+   walkEmbedded(documentClass, root, undefined, (model, data) => {
+      for (const key of Object.keys(data)) {
+         if (keyNames(key)[0] === STATS_KEY) {
+            delete data[key];
+            removed = true;
+         }
+      }
+   });
+   return removed;
 }

@@ -33,9 +33,15 @@ import { createId } from '~/bridge/scripts/writeArgs.js';
 import { applyIdempotency, withKeyLock } from '~/bridge/scripts/writeIdempotency.js';
 import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { FLAGS_KEY } from '$shared/writeKeys.js';
-import { cleanChanges } from '~/bridge/scripts/writeFields.js';
+import { cleanChanges, dropStats } from '~/bridge/scripts/writeFields.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
+
+/**
+ * The warning a create or batch result carries when `_stats` was dropped from the data an agent gave.
+ * @type {string}
+ */
+export const STATS_CREATE_WARNING = '_stats is read-only: it was dropped from the created data and not written';
 
 /**
  * Longest created or deleted name echoed in a row, in UTF-8 bytes; longer text is cut and control characters removed.
@@ -93,6 +99,8 @@ const FAILURE_TEXT_MAX_BYTES = 160;
  * `data` when `data` was built from it (a copy's `{ fromUuids }`), so a source edited between two calls is no conflict.
  * @property {import('~/bridge/scripts/sizeNotes.js').SizeNotes} [sizeNotes] - The call's best-practice size notes;
  * the `idempotencyKey` lookup adds the size of the collection it reads.
+ * @property {string[]} [warnings] - Receives what the create left out of the data given (`STATS_CREATE_WARNING`),
+ * once per call, so a script can report it beside the rows.
  * @property {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state;
  * creating never asks, but a cancelled call creates nothing.
  */
@@ -420,6 +428,8 @@ export function rowOf(document, dryRun) {
  * @property {CreatedRow[] | null} replay - The rows of the documents an earlier call with the same idempotency key
  * created; when set nothing is to be written.
  * @property {object[]} replayDocuments - The live documents behind `replay`, in the same order.
+ * @property {string[]} warnings - What the create left out of the data given (`STATS_CREATE_WARNING`), for the
+ * result; empty when nothing was left out.
  */
 
 /**
@@ -437,8 +447,9 @@ export function rowOf(document, dryRun) {
  * @param {string} [params.prefix] - The path prefix of reported failures, for example `creates[1]`.
  * @param {import('~/bridge/scripts/sizeNotes.js').SizeNotes} [params.sizeNotes] - The call's best-practice size
  * notes, given to the idempotency lookup.
- * @param {boolean} [params.agentData] - Whether an agent gave the data, which may then not hold `_stats`; false for
- * data Wiretap builds itself (a copy by uuid, a backup restore).
+ * @param {boolean} [params.agentData] - Whether an agent gave the data: the `_stats` of each document and of every
+ * document embedded in it is then dropped, and a `_stats` key anywhere else is refused; false for data Wiretap builds
+ * itself (a copy by uuid, a backup restore), which keeps its `_stats`.
  * @returns {Promise<CreatePlan>} The plan to run.
  * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `STATS_READ_ONLY`, `GATE_DENIED`, `VALIDATION_FAILED`,
  * `ACT_AS_DENIED` or `IDEMPOTENCY_CONFLICT`.
@@ -462,6 +473,16 @@ export async function prepareCreate({
    }
    /** @type {Awaited<ReturnType<typeof resolveCreateTarget>>} Where the documents land. */
    const target = await resolveCreateTarget(documentName, parentUuid, pack);
+   /** @type {boolean} Whether `_stats` was dropped from the agent's data, which Foundry keeps as its bookkeeping. */
+   let statsDropped = false;
+   if (agentData) {
+      data = data.map((item) => foundry.utils.deepClone(item));
+      for (const item of data) {
+         statsDropped = dropStats(CONFIG[documentName].documentClass, item) || statsDropped;
+      }
+   }
+   /** @type {string[]} What the create left out of the data given, for the result. */
+   const warnings = statsDropped ? [STATS_CREATE_WARNING] : [];
    guardWrite({
       documentName,
       action: 'create',
@@ -516,6 +537,7 @@ export async function prepareCreate({
             keepId,
             replay: idempotent.replay.map((document) => rowOf(document, false)),
             replayDocuments: idempotent.replay,
+            warnings,
          };
       }
       records = idempotent.records;
@@ -589,6 +611,7 @@ export async function prepareCreate({
       keepId: keptIds,
       replay: null,
       replayDocuments: [],
+      warnings,
    };
 }
 
@@ -692,6 +715,7 @@ async function createChecked({
    actAs,
    requestData,
    sizeNotes,
+   warnings,
    approval,
 }) {
    /** @type {CreatePlan} The checked plan. */
@@ -708,6 +732,7 @@ async function createChecked({
       // A copy by uuid carries `requestData`; its data is built by Wiretap from the source documents.
       agentData: requestData === undefined,
    });
+   warnings?.push(...plan.warnings);
    if (plan.replay !== null) {
       return plan.replay.map((row, index) => {
          /** @type {ReturnType<typeof exportDocument>} The export of the existing document, when asked for. */
