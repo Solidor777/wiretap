@@ -98,9 +98,9 @@ describe('script registry: refusals', () => {
    /** @type {Array<[string, unknown, RegExp]>} Label, definition and the expected reason. */
    const INVALID = [
       [
-         'a name over 32 characters',
-         script('a'.repeat(33)),
-         /name/,
+         'a name over 50 characters',
+         script('a'.repeat(51)),
+         /1 to 50 characters/,
       ],
       [
          'a reserved name',
