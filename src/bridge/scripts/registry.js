@@ -76,10 +76,11 @@ export class ScriptError extends Error {
 export const REGISTRY_WARNING_PREFIX = 'Wiretap | script registry warning for ';
 
 /**
- * Longest script label written to a log line, in UTF-8 bytes.
+ * Longest script label written to a log line, in UTF-8 bytes: the longest name any source may register, so a valid
+ * name is never cut.
  * @type {number}
  */
-const LOG_LABEL_BYTES = 48;
+const LOG_LABEL_BYTES = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
 
 /**
  * Longest refusal reason written to a log line, in UTF-8 bytes.

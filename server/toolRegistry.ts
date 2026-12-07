@@ -38,10 +38,10 @@ export type RegistryRequires = 'api' | 'dom';
  */
 export interface RegistryTool {
    /**
-    * The MCP tool name: a shipped name of at most 32 characters of lowercase letters, digits, `_` and `-` starting with
-    * a letter and holding no `__`, a plugin name `<moduleId>__<tool>` of at most 50 characters of letters of either
-    * case, digits, `_` and `-`, or an agent-saved name `agent__<name>` of at most 50 characters of the shipped
-    * alphabet.
+    * The MCP tool name: a shipped name of at most 50 characters (over 32 is listed with a warning) of lowercase
+    * letters, digits, `_` and `-` starting with a letter and holding no `__`, a plugin name `<moduleId>__<tool>` of at
+    * most 50 characters of letters of either case, digits, `_` and `-`, or an agent-saved name `agent__<name>` of at
+    * most 50 characters of the shipped alphabet.
     */
    name: string;
    /** The script's version string. */
@@ -140,8 +140,9 @@ interface ConvertState {
    measured: Map<string, number>;
 }
 
-// Longest tool label written to a log line, in UTF-8 bytes.
-const LOG_LABEL_BYTES: number = 48;
+// Longest tool label written to a log line, in UTF-8 bytes: the longest name any source may register, so a valid name
+// is never cut.
+const LOG_LABEL_BYTES: number = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
 
 // Longest refusal reason written to a log line, in UTF-8 bytes.
 const LOG_REASON_BYTES: number = 200;
