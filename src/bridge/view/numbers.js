@@ -1,7 +1,10 @@
 /**
  * The numbers a scene view labels documents with (`w1`, `t1`, `i1`, `l1`) and the rule that puts a document on
  * a level. A document's number is its position among the level's documents of its kind in creation order, so a
- * document created later never renumbers the earlier ones.
+ * document created later never renumbers the earlier ones. Creation order is the scene collection's order: Foundry
+ * appends a created embedded document to the end of its collection and source array
+ * (`common/abstract/embedded-collection.mjs`, `_set`). Walls, tokens, tiles and lights have no `_stats` field, so
+ * no creation time is available to sort by.
  */
 
 /** @type {Readonly<Record<string, string>>} The label prefix of each numbered kind. */
@@ -33,21 +36,13 @@ export function onLevel(document, kind, level, scene) {
 }
 
 /**
- * Number documents of one kind: ascending creation time, then ascending id for equal times.
- * @param {Iterable<{ id: string, _stats: { createdTime: number } }>} documents - The documents to number.
+ * Number documents of one kind in the order given, which is the scene collection's creation order.
+ * @param {Iterable<{ id: string }>} documents - The documents to number, in collection order.
  * @param {string} kind - `walls`, `tokens`, `tiles` or `lights`; it picks the label prefix.
  * @returns {{ label: string, id: string }[]} The labels and document ids, in number order.
  */
 export function viewNumbersOf(documents, kind) {
    return [...documents]
-      .sort((first, second) => {
-         /** @type {number} The creation time difference. */
-         const byTime = first._stats.createdTime - second._stats.createdTime;
-         if (byTime !== 0) {
-            return byTime;
-         }
-         return first.id < second.id ? -1 : Number(first.id > second.id);
-      })
       .map((document, index) => ({
          label: `${NUMBER_PREFIXES[kind]}${index + 1}`,
          id: document.id,
