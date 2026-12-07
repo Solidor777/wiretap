@@ -51,8 +51,8 @@ import { cleanForLog } from '$shared/logText.js';
 import { exportDocument } from '~/bridge/scripts/canonical.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
-import { FLAG_SCOPE, keyNames } from '$shared/writeKeys.js';
-import { isPlainObject, walkEmbedded } from '~/bridge/scripts/writeFields.js';
+import { FLAG_SCOPE } from '$shared/writeKeys.js';
+import { STATS_KEY, dropStats, isPlainObject, walkEmbedded } from '~/bridge/scripts/writeFields.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import {
@@ -119,38 +119,10 @@ const RESTORED_FIELDS = Object.freeze([
 const DEFAULT_OWNERSHIP = Object.freeze({ default: 0 });
 
 /**
- * The field of Foundry's bookkeeping of a document, which an agent's replacement data may not write.
- * @type {string}
- */
-const STATS_KEY = '_stats';
-
-/**
  * The warning a replace result carries when `_stats` was dropped from the data given.
  * @type {string}
  */
 export const STATS_DROPPED_WARNING = '_stats is read-only: it was dropped from the replacement and not written';
-
-/**
- * Remove `_stats` from a document's data and from every embedded document in it, at any depth, in place. A key counts
- * by its first segment read through `keyNames`, so a dotted key into `_stats` is removed too.
- * @param {Function} documentClass - The document class of the root data.
- * @param {Record<string, unknown>} root - The data tree, a copy the caller owns.
- * @returns {boolean} True when any `_stats` was removed.
- * @throws {ScriptError} `ARGS_INVALID` when the data nests embedded documents past the depth the walk follows.
- */
-function dropStats(documentClass, root) {
-   /** @type {boolean} Whether a `_stats` key was removed. */
-   let removed = false;
-   walkEmbedded(documentClass, root, undefined, (model, data) => {
-      for (const key of Object.keys(data)) {
-         if (keyNames(key)[0] === STATS_KEY) {
-            delete data[key];
-            removed = true;
-         }
-      }
-   });
-   return removed;
-}
 
 /**
  * Remove the `wiretap` scope from every `flags` object of a data tree, in place, so a full read can be sent back.
