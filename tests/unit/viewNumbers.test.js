@@ -3,16 +3,14 @@ import { NUMBER_PREFIXES, onLevel, viewNumbersOf } from '../../src/bridge/view/n
 import { viewNumbers } from '../../src/bridge/view/viewCore.js';
 
 /**
- * Build a document stub with an id and a creation time.
+ * Build a document stub with an id and no `_stats`, as Foundry's walls, tokens, tiles and lights have none.
  * @param {string} id - The document id.
- * @param {number} createdTime - The `_stats.createdTime` value.
  * @param {object} [fields] - More fields of the document.
  * @returns {object} The document stub.
  */
-function doc(id, createdTime, fields = {}) {
+function doc(id, fields = {}) {
    return {
       id,
-      _stats: { createdTime },
       ...fields,
    };
 }
@@ -48,25 +46,20 @@ const level2 = { id: 'LEVEL00000000002' };
 const scene = { initialLevel: level1 };
 
 describe('viewNumbersOf', () => {
-   it('numbers in creation order, then by id, with the kind prefix', () => {
-      /** @type {object[]} Walls given out of order; a and b share a creation time. */
+   it('numbers documents that carry no _stats, as Foundry walls, tokens, tiles and lights do', () => {
+      /** @type {object[]} Two walls shaped like Foundry's, which have no `_stats` field, in collection order. */
       const walls = [
-         doc('c', 3),
-         doc('b', 1),
-         doc('a', 1),
+         doc('b'),
+         doc('a'),
       ];
       expect(viewNumbersOf(walls, 'walls')).toEqual([
          {
             label: 'w1',
-            id: 'a',
-         },
-         {
-            label: 'w2',
             id: 'b',
          },
          {
-            label: 'w3',
-            id: 'c',
+            label: 'w2',
+            id: 'a',
          },
       ]);
    });
@@ -74,15 +67,15 @@ describe('viewNumbersOf', () => {
    it('keeps numbers when a document is created later', () => {
       /** @type {object[]} Two walls. */
       const before = [
-         doc('b', 2),
-         doc('a', 1),
+         doc('b'),
+         doc('a'),
       ];
       /** @type {{ label: string, id: string }[]} The numbers before the new wall. */
       const first = viewNumbersOf(before, 'walls');
       /** @type {{ label: string, id: string }[]} The numbers after a wall created later. */
       const second = viewNumbersOf([
          ...before,
-         doc('0', 5),
+         doc('0'),
       ], 'walls');
       expect(second.slice(0, 2)).toEqual(first);
       expect(second[2]).toEqual({
@@ -100,8 +93,8 @@ describe('viewNumbersOf', () => {
       });
       /** @type {object[]} Two documents of any kind. */
       const documents = [
-         doc('a', 1),
-         doc('b', 2),
+         doc('a'),
+         doc('b'),
       ];
       expect(viewNumbersOf(documents, 'tokens').map((entry) => entry.label)).toEqual([
          't1',
@@ -126,9 +119,9 @@ describe('onLevel', () => {
          'lights',
       ]) {
          /** @type {object} A document on every level. */
-         const everyLevel = doc('a', 1, { levels: new Set() });
+         const everyLevel = doc('a', { levels: new Set() });
          /** @type {object} A document on the second level only. */
-         const upper = doc('b', 1, { levels: new Set([level2.id]) });
+         const upper = doc('b', { levels: new Set([level2.id]) });
          expect(onLevel(everyLevel, kind, level1, scene), kind).toBe(true);
          expect(onLevel(everyLevel, kind, level2, scene), kind).toBe(true);
          expect(onLevel(upper, kind, level1, scene), kind).toBe(false);
@@ -138,9 +131,9 @@ describe('onLevel', () => {
 
    it('puts a token on its level, and a token with no level on the initial level only', () => {
       /** @type {object} A token on the second level. */
-      const upper = doc('a', 1, { level: level2.id });
+      const upper = doc('a', { level: level2.id });
       /** @type {object} A token with no level. */
-      const none = doc('b', 1, { level: null });
+      const none = doc('b', { level: null });
       expect(onLevel(upper, 'tokens', level2, scene)).toBe(true);
       expect(onLevel(upper, 'tokens', level1, scene)).toBe(false);
       expect(onLevel(none, 'tokens', level1, scene)).toBe(true);
@@ -163,9 +156,9 @@ describe('viewNumbers', () => {
             level2,
          ]),
          walls: collection([
-            doc('WALL000000000003', 3, { levels: new Set([level1.id]) }),
-            doc('WALL000000000002', 2, { levels: new Set([level2.id]) }),
-            doc('WALL000000000001', 1, { levels: new Set() }),
+            doc('WALL000000000001', { levels: new Set() }),
+            doc('WALL000000000002', { levels: new Set([level2.id]) }),
+            doc('WALL000000000003', { levels: new Set([level1.id]) }),
          ]),
          tokens: collection([]),
          tiles: collection([]),
