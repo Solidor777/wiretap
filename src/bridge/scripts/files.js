@@ -1,6 +1,6 @@
 /**
  * User-data folder reading shared by `browse_files` and `find_files`: the kind-to-extension map, one Foundry browse
- * of a folder, file-name matching and the `browse_files` cursor.
+ * of a folder, file names and `/pattern/` bodies for matching, and the `browse_files` cursor.
  */
 
 import { hashText } from '~/bridge/scripts/contentHash.js';
@@ -17,14 +17,14 @@ export { FILE_KINDS };
 export const FIND_FOLDERS_MAX = 200;
 
 /**
- * The walk time, in milliseconds, after which `find_files` stops between folders. It stays below the 8,000 ms script
- * limit so the walk returns what it found instead of timing out.
+ * The walk time, in milliseconds, after which `find_files` stops: between folders, between files and inside a
+ * `/pattern/` test. It stays below the 8,000 ms script limit so the walk returns what it found instead of timing out.
  * @type {number}
  */
 export const FIND_TIME_MAX_MS = 5000;
 
 /**
- * The longest `/pattern/` body, in characters; a short pattern bounds the work one name test can cost.
+ * The longest `/pattern/` body, in characters. The time a pattern test takes is bounded by the walk time, not by this.
  * @type {number}
  */
 export const FIND_PATTERN_MAX_CHARS = 100;
@@ -119,31 +119,36 @@ function decodeSegment(segment) {
 }
 
 /**
- * Build the test a `find_files` name applies to each file path.
+ * The file name a `find_files` name is tested against.
+ * @param {string} filePath - A full path as Foundry returns it.
+ * @returns {string} The decoded last segment of the path.
+ */
+export function fileName(filePath) {
+   return decodeSegment(lastSegment(filePath));
+}
+
+/**
+ * Read the pattern body of a `find_files` name, checking that it compiles.
  * @param {string} name - A case-insensitive text to contain, or `/body/` for a case-insensitive regular expression.
- * @returns {(filePath: string) => boolean} Whether the decoded last segment of a path matches.
+ * @returns {string | undefined} The body between the slashes, or undefined for a text to contain.
  * @throws {ScriptError} `ARGS_INVALID` for a pattern body over `FIND_PATTERN_MAX_CHARS` characters or one that does not
  * compile.
  */
-export function nameMatcher(name) {
-   if (name.length >= 2 && name.startsWith('/') && name.endsWith('/')) {
-      /** @type {string} The pattern body. */
-      const body = name.slice(1, -1);
-      if (body.length > FIND_PATTERN_MAX_CHARS) {
-         throw new ScriptError('ARGS_INVALID', `name: a /pattern/ is at most ${FIND_PATTERN_MAX_CHARS} characters`);
-      }
-      /** @type {RegExp} The compiled pattern. */
-      let pattern;
-      try {
-         pattern = new RegExp(body, 'i');
-      } catch {
-         throw new ScriptError('ARGS_INVALID', 'name: the /pattern/ is not a valid regular expression');
-      }
-      return (filePath) => pattern.test(decodeSegment(lastSegment(filePath)));
+export function patternBody(name) {
+   if (name.length < 2 || !name.startsWith('/') || !name.endsWith('/')) {
+      return undefined;
    }
-   /** @type {string} The text to contain, lower case. */
-   const needle = name.toLowerCase();
-   return (filePath) => decodeSegment(lastSegment(filePath)).toLowerCase().includes(needle);
+   /** @type {string} The pattern body. */
+   const body = name.slice(1, -1);
+   if (body.length > FIND_PATTERN_MAX_CHARS) {
+      throw new ScriptError('ARGS_INVALID', `name: a /pattern/ is at most ${FIND_PATTERN_MAX_CHARS} characters`);
+   }
+   try {
+      new RegExp(body, 'i');
+   } catch {
+      throw new ScriptError('ARGS_INVALID', 'name: the /pattern/ is not a valid regular expression');
+   }
+   return body;
 }
 
 /**
