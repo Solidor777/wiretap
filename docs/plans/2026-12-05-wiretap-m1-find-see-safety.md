@@ -95,6 +95,7 @@ plan numbers the four M23 to M26 because M1 to M4 are taken by finished mileston
 
 ## Model/Effort directives
 
+- Loop owner: the mainline session (Opus 5.5), not `sdd-dispatcher`.
 - Phase-1 test tasks (T1 to T14): `wiretap:wiretap-coder`.
 - Phase-2 client tasks (I1, I2, I4, I6, I7, I8, I9, I13; `src/**/*.js`, `.svelte`, `examples/`):
   `wiretap:foundry-module-dev`.
@@ -353,11 +354,11 @@ in core; add-ons draw a layer on top). This task writes the failing tests for th
   - `examples/spell-text-plugin/areaTool.js`: `spellAreaTool` `{ definition, handler }`, listed as
     `wiretap-example-spells__spell_area`, `requires: 'dom'`, `mutates: false`; its handler calls
     `ctx.core.viewScene({ scene, region }, { draw })` and returns that result.
-- Rules the tests pin: numbers per scene, level and kind in creation order (`_stats.createdTime`, then id); walls,
-  tiles and lights are on a level when their `levels` set is empty or holds the level id; a token is on a level when its
-  `level` is the level id, or is null and the level is the scene's initial level; a tile is overhead when its
-  `elevation` is at least the level's `elevation.top`; `tiles` argument `all` (default), `ground`, `none`; default
-  overlays `['walls', 'tokens']`.
+- Rules the tests pin: numbers per scene, level and kind in creation order, the scene collection's order (v14 placeables
+  carry no `_stats`); walls, tiles and lights are on a level when their `levels` set is empty or holds the level id; a
+  token is on a level when its `level` is the level id, or is null and the level is the scene's initial level; a tile is
+  overhead when its `elevation` is at least the level's `elevation.top`; `tiles` argument `all` (default), `ground`,
+  `none`; default overlays `['walls', 'tokens']`.
 
 - [ ] **Step 1: Write `tests/unit/viewPlan.test.js`**
 
@@ -691,7 +692,7 @@ settings: newest first, filter by tool and by document, each uuid a link that op
 task writes its failing tests. Load skills `wiretap:wiretap-client`, `web-ui:svelte-5`, `foundry-vtt:foundry-svelte`.
 
 **Files:**
-- Create: `tests/unit/writeLogRequest.test.js`, `tests/unit/WriteLog.test.js`, `tests/unit/WriteLogApp.test.js`,
+- Create: `tests/unit/writeLogRequest.test.js`, `tests/unit/WriteLogView.test.js`, `tests/unit/WriteLogApp.test.js`,
   `tests/unit/writeLogMenu.test.js`, `tests/e2e/writeLog.spec.js`
 - Modify: `tests/unit/OnceInit.test.js` (one new test)
 
@@ -721,7 +722,7 @@ it('rejects with NOT_CONNECTED when no socket is connected', async () => {
    await expect(readWriteLog({})).rejects.toMatchObject({ code: 'NOT_CONNECTED' });
 });
 it('rejects with the code of a refusal ack', async () => { /* ack { ok: false, code: 'NOT_GM' } */ });
-// WriteLog.test.js
+// WriteLogView.test.js
 it('lists the entries in the order read returns them, with time, tool, code and paths', async () => {});
 it('renders each uuid as a link that calls openUuid', async () => {});
 it('reads again with { tool, uuid } when a filter is applied', async () => {});
@@ -748,7 +749,7 @@ test('the write log window lists a write and its uuid opens the document', async
 
 - [ ] **Step 3: Run and see them fail**
 
-Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLog.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
+Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLogView.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
 Expected: the four new files FAIL with "Failed to resolve import"; in `OnceInit.test.js` only the new test fails.
 Run: `npx playwright test tests/e2e/writeLog.spec.js --list` — Expected: one test listed.
 
@@ -1392,7 +1393,7 @@ Load skills `wiretap:wiretap-client`, `web-ui:svelte-5`, `foundry-vtt:foundry-sv
 - Modify: `src/bridge/foundryBridge.js` (call `setWriteLogSocket(socket)` inside the existing `connection.onSocket`
   callback beside `setApprovalSocket(socket)`), `src/hooks/OnceInit.js` (call `registerWriteLogMenu()` beside
   `registerSkillReviewMenu()`), `lang/en.json` (the `WIRETAP.WriteLog` keys)
-- Turns green: `tests/unit/writeLogRequest.test.js`, `WriteLog.test.js`, `WriteLogApp.test.js`,
+- Turns green: `tests/unit/writeLogRequest.test.js`, `WriteLogView.test.js`, `WriteLogApp.test.js`,
   `writeLogMenu.test.js`, the menu test of `OnceInit.test.js`
 - Waits on: I5 (`BRIDGE_WRITE_LOG` in `shared/protocol.js`)
 
@@ -1405,13 +1406,13 @@ Load skills `wiretap:wiretap-client`, `web-ui:svelte-5`, `foundry-vtt:foundry-sv
 
 - [ ] **Step 1: Build the four files and the three edits.** The component reads the first page on mount (limit 50),
   shows rows in the order received with columns time, tool, endpoint, code, documents (uuid buttons styled as links;
-  "+<n>" when `uuidCount` is larger) and changed paths; a tool filter and a document filter (text inputs, applied on
-  Enter or a button) start a new read; "Load more" appears while a `nextCursor` exists; `NOT_CONNECTED` shows
+  "+<n>" when `uuidCount` is larger) and changed paths; a tool filter and a document filter (text inputs, applied when
+  Enter is pressed in either one) start a new read; "Load more" appears while a `nextCursor` exists; `NOT_CONNECTED` shows
   `WIRETAP.WriteLog.NotConnected`; an empty page shows `WIRETAP.WriteLog.Empty`. Uuids and paths are shown as text,
   never as HTML.
 - [ ] **Step 2: Verify**
 
-Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLog.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
+Run: `npx vitest run tests/unit/writeLogRequest.test.js tests/unit/WriteLogView.test.js tests/unit/WriteLogApp.test.js tests/unit/writeLogMenu.test.js tests/unit/OnceInit.test.js`
 Expected: PASS except `OnceInit.test.js`'s `'does not add the sidebar tab at init'`, which I8 turns green.
 Run: `npx eslint src/bridge/writeLogRequest.js src/apps/WriteLogApp.js src/components/WriteLog.svelte src/settings/writeLogMenu.js src/bridge/foundryBridge.js src/hooks/OnceInit.js` and `npm run stylelint` — Expected: clean.
 
@@ -1482,14 +1483,18 @@ and backup restores, which build their data inside Wiretap, are not affected. Lo
 - Modify: `src/bridge/scripts/writeGuard.js` (`guardWrite` near line 431 and the `WriteIntent` typedef),
   `src/bridge/scripts/writes.js` (`prepareCreate` near 443 gains `agentData = false`; `createDocuments` near 662
   passes it; `prepareUpdates` near 1016 passes `agentData: true`), `src/bridge/scripts/writeBatch.js` (its `prepareCreate`
-  and `prepareUpdates` calls near 276 and 287 pass `agentData: true`)
+  and `prepareUpdates` calls near 276 and 287 pass `agentData: true`), `src/bridge/scripts/writeReplace.js` (agent
+  replacement data drops `_stats` at every depth, embedded documents included, near line 222; a restore keeps its
+  current handling)
 - Turns green: `tests/unit/statsGuard.test.js` and the tests T9 changed
 
 **Interfaces:**
 - Produces: as in T9's Interfaces block. The `_stats` check runs first in `guardWrite`, before the operator rule, and
   reads key segments canonically through `keyNames` of `shared/writeKeys.js` (so a prefixed spelling of `_stats` is
-  caught too). The replace path keeps dropping `replacement._stats` (near line 222); a restore keeps its current
-  handling.
+  caught too). The replace path drops `_stats` from agent replacement data at every depth (top level and every embedded
+  document), so a full `get_document` export round-trips and nothing reaches `_stats`; a restore keeps its current
+  handling. When it drops any `_stats`, the replace result carries, in a `warnings`
+  array, the warning `_stats is read-only: it was dropped from the replacement and not written` (owner: "Drop it with a warning").
 
 - [ ] **Step 1: Add the check and pass the flag from each caller.**
 - [ ] **Step 2: Verify**
@@ -1509,12 +1514,22 @@ that tool only, so a deep schema cannot stop the sidecar. Load skills `wiretap:w
 - Modify: `shared/scripts.js` (`validateScriptDefinition`, lines 370 to 545), `shared/schemaValidate.js` (guideline
   refusal near 336; depth and node refusals near 648 to 672), `shared/budgets.js` (severities),
   `src/bridge/scripts/registry.js` (`register`, lines 163 to 235), `server/toolRegistry.ts` (guideline refusal near
-  189, depth and node refusals near 231 to 249, `listTool` near 533 to 600, the agent validation near 688)
+  189, depth and node refusals near 231 to 249, `listTool` near 533 to 600, the agent validation near 688),
+  `server/agentScriptTools.ts` (`save_script` description and `budgetBytes` bounds near 295 and 304),
+  `server/agentScripts.ts` (the 8,000-byte code cap and the 1,000,000-byte store file cap)
 - Turns green: the tests T10 changed
 
 **Interfaces:**
 - Produces: as in T10's Interfaces block. The stack-exhaustion refusal catches only a `RangeError` thrown by the walk,
-  per tool, on both sides.
+  per tool, on both sides. A walk past `SCHEMA_PROCESS_NODES_MAX` (1,000,000 expanded nodes, `shared/schemaValidate.js`)
+  stops and refuses that tool only, reason
+  `the schema could not be processed: it expands to more than 1000000 nodes, more than this process can walk`
+  (owner: protect the sidecar); 60,000 stays a warning. `save_script` and the agent script store warn, never refuse,
+  for a description over 240 characters, `budgetBytes` over 16,000 (clamped to 16,000), code over 8,000 bytes and a
+  store file over 1,000,000 bytes; the warnings are returned in the `save_script` result and logged (the 256-byte
+  save-result bound counts the ack fields only; `warnings` is added beyond it). On both sides the ceiling walk runs
+  before any step that serializes the schema (the listed-size measure), so a schema whose shared parts expand past the
+  ceiling is refused before a huge string is built.
 
 - [ ] **Step 1: Turn each best-practice refusal into its warning for every source, change the five severities, and add
   the walk refusal.**
@@ -1670,6 +1685,70 @@ skill-maintenance procedure) and each skill named below before editing it.
 
 ---
 
+
+## Second gate (owner answers 2026-12-06: "1. B. 2. hide them. 3. Keep. 4. Do it.")
+
+Tests first (T15 to T18, each shown failing), then the work (I16 to I19), then I14 and I15 as written.
+
+### T15: find_files pattern worker tests
+
+Results the tests pin (find_files, the owner's choice B):
+- A `/regex/` name is matched off the GM tab's main thread, in a worker created by
+  `createPatternMatcher(body: string, deps?: { Worker }): { test(names: string[], timeoutMs: number):
+  Promise<boolean[] | null>, close(): void }` in `src/bridge/scripts/patternMatcher.js`. `test` resolves `null` when
+  the worker has not answered within `timeoutMs`; the worker is then terminated and `close` is idempotent.
+- `findFilesHandler(args, ctx, deps = { now, createPatternMatcher })`: a pattern whose test does not finish stops at
+  `FIND_TIME_MAX_MS` (5,000 ms) since the start, and the call returns the matches found so far with `cut: true`; the
+  matcher is closed on every path (return, refusal, abort). A plain (non-`/regex/`) name keeps the contains test on the
+  main thread.
+- The time limit is checked after each file, not only between folders.
+- e2e (`tests/e2e/fileTools.spec.js`): with a file whose name is 35 `a` characters in a test folder, `find_files`
+  with `/(a+)+b/` returns `cut: true`, and while the call runs the page answers a `page.evaluate` within 1,000 ms.
+  The test folder and file are created and recycled by the test as the existing file-tool fixtures are.
+Files: `tests/unit/findFiles.test.js`, `tests/unit/patternMatcher.test.js` (new), `tests/e2e/fileTools.spec.js`.
+
+### T16: Hidden player settings tests
+
+Results: on a player's client the four per-client Wiretap settings (`serverUrl`, `terminalCommand`, `terminalTheme`,
+`terminalFontSize`) are not shown in Configure Settings (no Wiretap section for a player); a GM still sees all four;
+every setting is still registered on every client. Unit test on the hook that decides it, and the player and GM cases
+in `tests/e2e/gmOnlyTab.spec.js` (Configure Settings opened, the Wiretap section absent for the player, present for
+the GM).
+Files: `tests/unit/OnceSetup.test.js`, `tests/e2e/gmOnlyTab.spec.js`.
+
+### T17: Request body cap text tests
+
+Results: the 1,048,576-byte HTTP body cap (`MCP_BODY_MAX_BYTES`) still refuses with 413; its text is exactly
+`Request body is over <limit> bytes, the most the Wiretap sidecar reads into memory for one request.` with `<limit>`
+the server's configured body limit; it no longer names Socket.IO.
+Files: `tests/integration/mcpHardening.test.js`.
+
+### T18: Core tool name length warning tests
+
+Results: `CORE_TOOL_NAME_MAX_CHARS` (32) has severity `WARN`. A shipped tool name of 33 to 50 characters registers
+on the client and lists on the sidecar, with one warning on each side worded as the other name-length guideline
+warnings are; a name over `PLUGIN_TOOL_NAME_MAX_CHARS` (50) is still refused for every source.
+Files: `tests/unit/budgets.test.js`, `tests/unit/scripts.test.js`, `tests/unit/toolRegistry.test.js`,
+`tests/unit/contextBudget.test.js`.
+
+### I16: find_files pattern worker
+
+Build `src/bridge/scripts/patternMatcher.js` and change `files.js` / `findFiles.js` so T15 passes. The worker's code
+ships inside `dist/index.js` (no extra file in `dist/`, so `npm run check:release` passes; no dynamic import).
+Files: `src/bridge/scripts/{patternMatcher,files,findFiles}.js`, `vite.config.mjs` only if the inline worker needs it.
+
+### I17: Hide player settings
+
+Make T16 pass. Files: `src/hooks/{OnceSetup,OnceInit}.js`.
+
+### I18: Request body cap text
+
+Make T17 pass. Files: `server/mcp.ts`.
+
+### I19: Core tool name length warns
+
+Make T18 pass. Files: `shared/{budgets,scripts}.js`, `server/toolRegistry.ts`, `src/bridge/scripts/registry.js`.
+
 ## Lanes
 
 Phase 1 (T1 to T14) runs first; every phase-1 task must land and pass its group review before any phase-2 task starts.
@@ -1683,7 +1762,7 @@ phase-1 task.
 | T3 route tests | `tests/unit/endpoints.test.js`, `tests/integration/scriptRegistry.test.js` | none | none | R3 routing and write log | phase end | yes |
 | T4 fog tests | `tests/unit/resetFog.test.js`, `tests/e2e/resetFog.spec.js` | none | none | R4 fog | phase end | yes |
 | T5 write log sidecar tests | `tests/unit/{writeLog,noPermanentDelete,e2eSidecarStore}.test.js`, `tests/integration/writeLog.test.js`, every `createWiretapServer` start site (`tests/integration/*.test.js` named in T5, `tests/integration/mcpHarness.js`, `tests/unit/contextBudgetHarness.js`, `tests/unit/mcp.test.js`, `tests/e2e/{agentSidecar,fullSidecar,gateSidecar}.mjs`) | none | none | R3 | phase end | yes |
-| T6 write log window tests | `tests/unit/{writeLogRequest,WriteLog,WriteLogApp,writeLogMenu,OnceInit}.test.js`, `tests/e2e/writeLog.spec.js` | none | none | R3 | phase end | no |
+| T6 write log window tests | `tests/unit/{writeLogRequest,WriteLogView,WriteLogApp,writeLogMenu,OnceInit}.test.js`, `tests/e2e/writeLog.spec.js` | none | none | R3 | phase end | no |
 | T7 query guard tests | `tests/unit/{queryGuard,sheetQuery,pluginApi}.test.js` | none | none | R5 GM boundary | phase end | yes |
 | T8 GM-only tab tests | `tests/unit/{OnceSetup,OnceInit}.test.js`, `tests/e2e/gmOnlyTab.spec.js` | none | T6 | R5 | phase end | yes |
 | T9 _stats tests | `tests/unit/statsGuard.test.js` and the agent-data `_stats` tests its search finds | none | none | R6 stats | phase end | yes |
@@ -1698,9 +1777,9 @@ phase-1 task.
 | I4 reset_fog | `src/bridge/scripts/{fog,fogDefinitions,resetFog}.js` | none | phase 1 | R4 | on landing | yes |
 | I5 write log sidecar | `server/{writeLog,mcp,foundryBridge,server}.ts`, `shared/protocol.js` | none | I3 | R3 | on landing | yes |
 | I6 write log window | `src/bridge/{writeLogRequest,foundryBridge}.js`, `src/apps/WriteLogApp.js`, `src/components/WriteLog.svelte`, `src/settings/writeLogMenu.js`, `src/hooks/OnceInit.js`, `lang/en.json` | none | I5 | R3 | on landing | no |
-| I7 query guard | `src/bridge/{queryGuard,sheetQuery,pluginApi}.js` | none | phase 1 | R5 | on landing | yes |
+| I7 query guard | `src/bridge/{queryGuard,sheetQuery,pluginApi}.js` | none | I2 | R5 | on landing | yes |
 | I8 GM-only tab | `src/hooks/{OnceSetup,OnceInit}.js`, `src/index.js` | none | I6 | R5 | on landing | yes |
-| I9 _stats | `src/bridge/scripts/{writeGuard,writes,writeBatch}.js` | none | phase 1 | R6 | on landing | yes |
+| I9 _stats | `src/bridge/scripts/{writeGuard,writes,writeBatch,writeReplace}.js` | none | phase 1 | R6 | on landing | yes |
 | I10 definition warnings | `shared/{scripts,schemaValidate,budgets}.js`, `src/bridge/scripts/registry.js`, `server/toolRegistry.ts` | none | phase 1 | R7 | on landing | yes |
 | I11 result warnings | `src/bridge/scripts/callTool.js`, `server/{resultBudget,mcp}.ts` | none | I5, I13 | R7 | on landing | yes |
 | I12 sweep | `tests/e2e/registryCore.js` | none | phase 1 | R8 | on landing | no |
@@ -1725,6 +1804,19 @@ phase-1 task.
 ---
 
 ## Spec deltas
+
+- Owner 2026-12-06: replace drops `_stats` at every depth with a warning in its result; a schema too large for the
+  process to walk (over 1,000,000 expanded nodes) is refused for that tool ("protect the sidecar"); the `save_script`
+  and agent script store size limits become warnings.
+
+- `replace_document` drops `_stats` from agent replacement data at every depth, embedded documents included (the
+  owner's rule is that agents cannot write `_stats`; a full export carries `_stats` on embedded documents too, so a
+  refusal would break the read-edit-replace round trip). Test: T9's `'drops _stats at every depth from replace data
+  without writing it'`.
+- I7 waits on I2: `tests/unit/pluginApi.test.js` imports `scriptFixtures.js`, which imports `viewDefinitions.js`.
+
+- The write log window's component test is `tests/unit/WriteLogView.test.js`: Windows file names ignore case, so
+  `WriteLog.test.js` and the sidecar's `writeLog.test.js` would be one file.
 
 Where the spec and the code disagree, the plan follows the code; where the spec leaves a choice, the plan's choice is
 listed here.
@@ -1756,3 +1848,13 @@ listed here.
     Name length rules (32 shipped, 50 plugin) stay refusals: Claude Code's 64-character tool name limit makes them
     needed to work.
 12. 3: `FilePicker.browse` is at `client/applications/apps/file-picker.mjs:372` in 14.365 (spec: 373).
+
+- 2026-12-06 second gate: find_files keeps /regex/ and runs it in a worker stopped at the time limit (T15/I16); the four
+  per-client settings are hidden from players (T16/I17); the HTTP body cap stays, its 413 text names memory
+  protection (T17/I18); CORE_TOOL_NAME_MAX_CHARS warns (T18/I19); the image-size guideline that cannot show beside an
+  accepted image is accepted as is.
+
+- Owner 2026-12-07: `create_documents` (data, including a handle) and `batch` creates drop `_stats` with the warning
+  "_stats is read-only: it was dropped from the created data and not written" (a trailing `{ warnings }` row on
+  `create_documents`, a top-level `warnings` key on `batch`) instead of refusing `STATS_READ_ONLY`; update paths
+  still refuse it. View numbers follow the scene collection's order, not `_stats.createdTime`.

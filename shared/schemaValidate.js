@@ -10,19 +10,22 @@
  * with an optional non-empty single-line `description`; bounds are non-negative integers, an enum is a non-empty list
  * of strings, and property names match `[A-Za-z_][A-Za-z0-9_]{0,63}` and are not `Object.prototype` members.
  *
- * Server protection, for every source: object and array nesting deeper than `SCHEMA_PLUGIN_DEPTH_MAX` (32) levels is
- * refused, so a hostile schema cannot overflow the stack of either side; and a schema whose walk expands past
- * `SCHEMA_EXPANDED_NODES_MAX` (60,000) nodes is refused, each reused object counted every time it appears, so a
- * schema built in code that reuses one object at several levels costs bounded work. The name lookups use sets, so the
+ * Server protection, for every source: `schemaProcessProblem` walks the schema before anything else reads it, and
+ * refuses a schema that expands past `SCHEMA_PROCESS_NODES_MAX` (1,000,000) nodes, each reused object counted every
+ * time it appears, a schema that contains itself, and a schema that nests objects and arrays past
+ * `SCHEMA_PROCESS_DEPTH_MAX` (256) values deep, too deep for the recursive steps that process it later. Each refusal
+ * concerns that one schema only, so a hostile schema cannot stop either side. The name lookups use sets, so the
  * compile takes time linear in the schema.
  *
- * Plugin switch: the complexity guidelines (`SCHEMA_GUIDELINES`: nesting of 4 levels, the root being level 1; 64
- * schema nodes; 32 properties per object; 32 enum values of at most 64 characters; string and item-count bounds of at
- * most 100,000; every array declaring a `maxItems` of at most `SCHEMA_ARRAY_ITEMS_MAX`; node descriptions of at most
- * `DESCRIPTION_MAX_CHARS`) refuse a `shipped` schema and only warn for a `plugin` schema: one `guidelineWarning` line
- * per guideline passed, carrying the largest measured value, in `SCHEMA_GUIDELINES` order. A plugin array without
- * `maxItems` has no item cap. The item guideline does not apply to the tools in `UNCAPPED_LIST_TOOLS`, whose arrays
- * declare no `maxItems` and have no item cap. The sidecar imports these limits and helpers from here.
+ * Every size and complexity rule warns and never refuses, whoever wrote the schema: the guidelines
+ * (`SCHEMA_GUIDELINES`: nesting of 4 levels, the root being level 1; 64 schema nodes; 32 properties per object; 32
+ * enum values of at most 64 characters; string and item-count bounds of at most 100,000; every array declaring a
+ * `maxItems` of at most `SCHEMA_ARRAY_ITEMS_MAX`; node descriptions of at most `DESCRIPTION_MAX_CHARS`) add one
+ * `guidelineWarning` line per guideline passed, carrying the largest measured value, in `SCHEMA_GUIDELINES` order;
+ * then the two server guidelines add one line each: nesting past `SCHEMA_PLUGIN_DEPTH_MAX` (32) levels and more than
+ * `SCHEMA_EXPANDED_NODES_MAX` (60,000) expanded nodes. An array without `maxItems` has no item cap. The item
+ * guideline does not apply to the tools in `UNCAPPED_LIST_TOOLS`, whose arrays declare no `maxItems`. The sidecar
+ * imports these limits and helpers from here.
  *
  * Semantics follow zod's object handling: an undeclared property is dropped from the validated copy when the object
  * does not declare `additionalProperties: false` (never an error), and is an error when it does (zod's `strict`). A
@@ -54,15 +57,13 @@ import { truncateUtf8 } from './utf8.js';
 
 /**
  * @typedef {{ ok: true, validate: ArgumentValidator, listed: Record<string, unknown>, warnings: string[] }} Compiled
- * A compiled schema: its validator, listed form and guideline warnings (always empty for a shipped schema).
+ * A compiled schema: its validator, listed form and guideline warnings.
  */
 
 /**
  * @typedef {Compiled | { ok: false, reason: string }} CompileOutcome
  * The result of compiling a schema: the compiled schema, or the short reason the schema is refused.
  */
-
-/** @typedef {'shipped' | 'plugin'} SchemaSource Who wrote the schema: Wiretap itself, or a plugin module. */
 
 /**
  * The most values one validation visits (the root, every property and every array element each count one); a larger
@@ -80,56 +81,90 @@ export const VALIDATION_ERROR_MAX_BYTES = 256;
 
 /**
  * Guideline for the deepest object and array nesting of a schema; the root object is level 1 and scalar leaves are not
- * counted. Deeper refuses a shipped schema and warns for a plugin one.
+ * counted. Deeper warns.
  * @type {number}
  */
 export const SCHEMA_DEPTH_MAX = 4;
 
 /**
- * Server protection: the deepest object and array nesting of any schema, plugin ones included; deeper is refused for
- * every source. It bounds the recursion of the compile and the conversion, so neither can overflow the stack.
+ * Server guideline for the deepest object and array nesting of any schema; deeper warns. Each level costs a stack frame
+ * of the compile and the conversion, and a schema too deep for the stack is refused by the processing checks.
  * @type {number}
  */
 export const SCHEMA_PLUGIN_DEPTH_MAX = 32;
 
 /**
- * Server protection: the most schema nodes the walk expands, for every source. A schema built in code can reuse one
- * object at several levels, and the walk visits it each time it appears, so the count is of expanded nodes, and the
- * walk stops as soon as it passes this limit. No schema of more nodes fits in one registry message: the client's
- * registry push is bounded to 900,000 bytes of JSON and every node serializes to at least 15 bytes (the shortest,
- * `{"type":"string"}`, is 17), and 900,000 / 15 = 60,000.
+ * Server guideline for the most schema nodes the compile expands; more warns. A schema built in code can reuse one
+ * object at several levels, and the walk visits it each time it appears, so the count is of expanded nodes. No schema
+ * of more nodes fits in one registry message: the client's registry push is bounded to 900,000 bytes of JSON and every
+ * node serializes to at least 15 bytes (the shortest, `{"type":"string"}`, is 17), and 900,000 / 15 = 60,000.
  * @type {number}
  */
 export const SCHEMA_EXPANDED_NODES_MAX = 60_000;
 
 /**
- * Guideline for the most schema nodes in one schema; more refuses a shipped schema and warns for a plugin one.
+ * Server protection: the most objects and arrays `schemaProcessProblem` expands in one schema, a reused one counted
+ * every time it appears; the walk stops as soon as it passes this limit and the schema is refused, so a schema that
+ * reuses one object at many levels (2^33 expanded nodes from 33 objects) cannot hold either process.
+ * @type {number}
+ */
+export const SCHEMA_PROCESS_NODES_MAX = 1_000_000;
+
+/**
+ * Server protection: the deepest nesting of objects and arrays, the root being 1, that `schemaProcessProblem` accepts;
+ * a deeper schema is refused before any recursive step reads it. Each object schema level costs two values (the schema
+ * and its `properties` map), so this allows 127 object levels. Measured on Node 26 with zod 4: the SDK's listing of
+ * the converted schema (`toJsonSchemaCompat`) exhausts the call stack from about 800 object levels in a fresh process,
+ * and the depth at which it does so falls as the caller's stack grows, so the ceiling sits well below it.
+ * @type {number}
+ */
+export const SCHEMA_PROCESS_DEPTH_MAX = 256;
+
+/**
+ * The refusal of a schema nested past `SCHEMA_PROCESS_DEPTH_MAX`, or whose walk exhausts the call stack.
+ * @type {string}
+ */
+export const SCHEMA_TOO_DEEP_REASON = 'the schema could not be processed: it nests deeper than this process can walk';
+
+/**
+ * The refusal of a schema that expands past `SCHEMA_PROCESS_NODES_MAX` nodes.
+ * @type {string}
+ */
+export const SCHEMA_TOO_LARGE_REASON = 'the schema could not be processed: it expands to more than '
+   + `${SCHEMA_PROCESS_NODES_MAX} nodes, more than this process can walk`;
+
+/**
+ * The refusal of a schema that contains itself, which no JSON text can hold.
+ * @type {string}
+ */
+export const SCHEMA_CYCLE_REASON = 'inputSchema cannot be serialized: it contains itself';
+
+/**
+ * Guideline for the most schema nodes in one schema; more warns.
  * @type {number}
  */
 export const SCHEMA_NODES_MAX = 64;
 
 /**
- * Guideline for the most properties of one object schema; more refuses a shipped schema and warns for a plugin one.
+ * Guideline for the most properties of one object schema; more warns.
  * @type {number}
  */
 export const SCHEMA_PROPERTIES_MAX = 32;
 
 /**
- * Guideline for the most values of one string enum; more refuses a shipped schema and warns for a plugin one.
+ * Guideline for the most values of one string enum; more warns.
  * @type {number}
  */
 export const SCHEMA_ENUM_MAX = 32;
 
 /**
- * Guideline for the longest value of a string enum, in characters; longer refuses a shipped schema and warns for a
- * plugin one.
+ * Guideline for the longest value of a string enum, in characters; longer warns.
  * @type {number}
  */
 export const SCHEMA_ENUM_VALUE_MAX_CHARS = 64;
 
 /**
- * Guideline for the largest `minLength`, `maxLength`, `minItems` or `maxItems` a schema declares; larger refuses a
- * shipped schema and warns for a plugin one.
+ * Guideline for the largest `minLength`, `maxLength`, `minItems` or `maxItems` a schema declares; larger warns.
  * @type {number}
  */
 export const SCHEMA_BOUND_MAX = 100_000;
@@ -258,7 +293,7 @@ const GUIDELINE_TEXTS = Object.freeze({
 });
 
 /**
- * Build the warning line of one guideline a plugin schema passed.
+ * Build the warning line of one guideline a schema passed.
  * @param {string} guideline - A name from `SCHEMA_GUIDELINES`.
  * @param {number} measured - The largest value measured for it (ignored by `maxItemsMissing`).
  * @returns {string} The warning text.
@@ -270,11 +305,11 @@ export function guidelineWarning(guideline, measured) {
 /**
  * @typedef {object} CompileState
  * @property {number} nodes - Schema nodes compiled so far, the root included.
+ * @property {number} deepest - The deepest object or array level compiled so far.
  * @property {boolean} strictNested - Whether every object below the root refuses an undeclared key.
- * @property {SchemaSource} source - Who wrote the schema; decides whether a guideline refuses or warns.
  * @property {boolean} uncappedLists - Whether the schema's tool is in `UNCAPPED_LIST_TOOLS`, so the item guideline does
  * not apply to its arrays.
- * @property {Map<string, number>} measured - The largest measured value of each guideline a plugin schema passed.
+ * @property {Map<string, number>} measured - The largest measured value of each guideline the schema passed.
  */
 
 /**
@@ -319,22 +354,17 @@ export function isWellFormedDescription(value) {
 }
 
 /**
- * Hold a schema to one complexity guideline: a shipped schema over it is refused, and a plugin schema over it records
- * the measured value, keeping the largest, for one warning after the walk.
+ * Hold a schema to one complexity guideline: a schema over it records the measured value, keeping the largest, for one
+ * warning after the walk.
  * @param {CompileState} state - The compile state.
  * @param {string} guideline - A name from `SCHEMA_GUIDELINES`.
  * @param {number} measured - The measured value.
  * @param {number} limit - The guideline's largest allowed value.
- * @param {string} refusal - The reason a shipped schema is refused with.
  * @returns {void}
- * @throws {SchemaRefusal} When a shipped schema passes the guideline.
  */
-function holdGuideline(state, guideline, measured, limit, refusal) {
+function holdGuideline(state, guideline, measured, limit) {
    if (measured <= limit) {
       return;
-   }
-   if (state.source !== 'plugin') {
-      throw new SchemaRefusal(refusal);
    }
    state.measured.set(guideline, Math.max(measured, state.measured.get(guideline) ?? measured));
 }
@@ -344,12 +374,10 @@ function holdGuideline(state, guideline, measured, limit, refusal) {
  * @param {Record<string, unknown>} node - The schema node.
  * @param {string} keyword - `minLength`, `maxLength`, `minItems` or `maxItems`.
  * @param {CompileState} state - The compile state.
- * @param {string} [overGuideline] - The reason a shipped bound over the guideline is refused with; by default it names
- * the guideline's limit.
  * @returns {number | undefined} The bound, or undefined when the node does not declare it.
- * @throws {SchemaRefusal} When the bound is not a non-negative integer, or a shipped one passes the guideline.
+ * @throws {SchemaRefusal} When the bound is not a non-negative integer.
  */
-function readBound(node, keyword, state, overGuideline = `${keyword} must be at most ${SCHEMA_BOUND_MAX}`) {
+function readBound(node, keyword, state) {
    /** @type {unknown} The declared bound. */
    const value = ownValue(node, keyword);
    if (value === undefined) {
@@ -358,7 +386,7 @@ function readBound(node, keyword, state, overGuideline = `${keyword} must be at 
    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
       throw new SchemaRefusal(`${keyword} must be a non-negative integer`);
    }
-   holdGuideline(state, 'bound', value, SCHEMA_BOUND_MAX, overGuideline);
+   holdGuideline(state, 'bound', value, SCHEMA_BOUND_MAX);
    return value;
 }
 
@@ -396,7 +424,7 @@ function visit(state, path) {
 /**
  * Compile a string node.
  * @param {Record<string, unknown>} node - The JSON Schema node to compile.
- * @param {CompileState} state - The source, node count and guideline measurements of this compile.
+ * @param {CompileState} state - The node count and guideline measurements of this compile.
  * @returns {CompiledNode} The compiled node.
  * @throws {SchemaRefusal} When the node uses a construct outside the supported subset.
  */
@@ -411,15 +439,12 @@ function compileString(node, state) {
       if (!Array.isArray(values) || values.length === 0 || !values.every((value) => typeof value === 'string')) {
          throw new SchemaRefusal('enum must be a non-empty list of strings');
       }
-      /** @type {string} The reason a shipped enum over a guideline is refused with. */
-      const enumReason = `enum must hold 1 to ${SCHEMA_ENUM_MAX} short strings`;
-      holdGuideline(state, 'enumValues', values.length, SCHEMA_ENUM_MAX, enumReason);
+      holdGuideline(state, 'enumValues', values.length, SCHEMA_ENUM_MAX);
       holdGuideline(
          state,
          'enumValueChars',
          values.reduce((longest, value) => Math.max(longest, value.length), 0),
          SCHEMA_ENUM_VALUE_MAX_CHARS,
-         enumReason,
       );
       // The length bounds do not apply to an enum: the sidecar's zod enum ignores them, and so does this validator.
       /** @type {Set<string>} The allowed values. */
@@ -496,20 +521,15 @@ function compileArray(node, depth, counter) {
    const element = compileNode(ownValue(node, 'items'), depth + 1, counter);
    /** @type {number | undefined} The declared minimum item count. */
    const minItems = readBound(node, 'minItems', counter);
-   /** @type {number} The item cap guideline, which binds every shipped array outside `UNCAPPED_LIST_TOOLS`. */
-   const itemsCap = getBudget('SCHEMA_ARRAY_ITEMS_MAX').value;
-   /** @type {string} The reason a shipped array over the item guideline is refused with. */
-   const capReason = `an array schema needs a maxItems of 0 to ${itemsCap}`;
-   // A shipped maxItems over the bound guideline is also over the tighter item cap, so it is refused with the cap text.
-   /** @type {number | undefined} The declared maximum item count; a plugin array may leave it out. */
-   const maxItems = readBound(node, 'maxItems', counter, capReason);
+   /** @type {number | undefined} The declared maximum item count; an array may leave it out and has no cap then. */
+   const maxItems = readBound(node, 'maxItems', counter);
    // The arrays of a tool in `UNCAPPED_LIST_TOOLS` have no item cap, so they are not held to the item guideline.
    if (!counter.uncappedLists) {
       if (maxItems === undefined) {
          // A missing cap counts as one array over the guideline; its warning carries no measured value.
-         holdGuideline(counter, 'maxItemsMissing', 1, 0, capReason);
+         holdGuideline(counter, 'maxItemsMissing', 1, 0);
       } else {
-         holdGuideline(counter, 'maxItems', maxItems, itemsCap, capReason);
+         holdGuideline(counter, 'maxItems', maxItems, getBudget('SCHEMA_ARRAY_ITEMS_MAX').value);
       }
    }
    return (value, path, state) => {
@@ -569,13 +589,7 @@ function compileObject(node, depth, counter) {
    const names = Object.keys(properties);
    /** @type {Set<string>} The property names, for constant-time lookups that keep the work linear in the schema. */
    const declared = new Set(names);
-   holdGuideline(
-      counter,
-      'properties',
-      names.length,
-      SCHEMA_PROPERTIES_MAX,
-      `an object schema has more than ${SCHEMA_PROPERTIES_MAX} properties`,
-   );
+   holdGuideline(counter, 'properties', names.length, SCHEMA_PROPERTIES_MAX);
    /** @type {unknown} The declared required list. */
    const requiredList = ownValue(node, 'required') ?? [];
    if (!Array.isArray(requiredList) || !requiredList.every((name) => typeof name === 'string')) {
@@ -645,19 +659,7 @@ function compileObject(node, depth, counter) {
  */
 function compileNode(node, depth, counter) {
    counter.nodes += 1;
-   if (counter.nodes > SCHEMA_EXPANDED_NODES_MAX) {
-      // Checked before anything else of the node, so a reused object costs at most this many node visits.
-      throw new SchemaRefusal(
-         `schema expands to more than ${SCHEMA_EXPANDED_NODES_MAX} nodes, more than one registry message can carry`,
-      );
-   }
-   holdGuideline(
-      counter,
-      'nodes',
-      counter.nodes,
-      SCHEMA_NODES_MAX,
-      `schema has more than ${SCHEMA_NODES_MAX} nodes`,
-   );
+   holdGuideline(counter, 'nodes', counter.nodes, SCHEMA_NODES_MAX);
    if (!isRecord(node)) {
       throw new SchemaRefusal('a schema node is not an object');
    }
@@ -667,17 +669,8 @@ function compileNode(node, depth, counter) {
       throw new SchemaRefusal('type must be one of string, number, integer, boolean, array or object');
    }
    if (type === 'object' || type === 'array') {
-      // Checked before descending, so the recursion never nests more than one level past the ceiling.
-      if (depth > SCHEMA_PLUGIN_DEPTH_MAX) {
-         throw new SchemaRefusal(`schema nests objects and arrays deeper than ${SCHEMA_PLUGIN_DEPTH_MAX} levels`);
-      }
-      holdGuideline(
-         counter,
-         'depth',
-         depth,
-         SCHEMA_DEPTH_MAX,
-         `schema nests objects and arrays deeper than ${SCHEMA_DEPTH_MAX} levels`,
-      );
+      counter.deepest = Math.max(counter.deepest, depth);
+      holdGuideline(counter, 'depth', depth, SCHEMA_DEPTH_MAX);
    }
    /** @type {string[]} The keywords this type allows. */
    const allowed = [
@@ -717,13 +710,7 @@ function compileNode(node, depth, counter) {
       if (!isWellFormedDescription(description)) {
          throw new SchemaRefusal('description must be a non-empty single-line string');
       }
-      holdGuideline(
-         counter,
-         'descriptionChars',
-         description.length,
-         getBudget('DESCRIPTION_MAX_CHARS').value,
-         'description must be a short single-line string',
-      );
+      holdGuideline(counter, 'descriptionChars', description.length, getBudget('DESCRIPTION_MAX_CHARS').value);
    }
    return compiled;
 }
@@ -806,16 +793,97 @@ function listedNode(node) {
 }
 
 /**
+ * Find what stops a schema from being processed, before anything else reads it: a walk of every object and array value
+ * it holds, a reused one counted every time it appears. Nothing serializes or compiles the schema first, so a schema
+ * that expands to billions of nodes from a few shared objects costs at most `SCHEMA_PROCESS_NODES_MAX` visits, and a
+ * schema nested past `SCHEMA_PROCESS_DEPTH_MAX` stops the walk at that depth.
+ * @param {unknown} schema - The untrusted schema.
+ * @returns {string | null} `SCHEMA_TOO_LARGE_REASON`, `SCHEMA_CYCLE_REASON` or `SCHEMA_TOO_DEEP_REASON` (nested past
+ * the depth ceiling, or the walk exhausted the call stack), or null when the schema can be processed.
+ * @throws {Error} When reading the schema throws anything other than the stack's `RangeError` (a throwing getter).
+ */
+export function schemaProcessProblem(schema) {
+   /** @type {{ count: number }} The objects and arrays visited so far. */
+   const visited = { count: 0 };
+   try {
+      return processProblem(schema, visited, new Set());
+   } catch (cause) {
+      if (cause instanceof RangeError) {
+         return SCHEMA_TOO_DEEP_REASON;
+      }
+      throw cause;
+   }
+}
+
+/**
+ * Walk one value of a schema for `schemaProcessProblem`; recursive, at most `SCHEMA_PROCESS_DEPTH_MAX` calls deep.
+ * @param {unknown} value - The value to walk.
+ * @param {{ count: number }} visited - The objects and arrays visited so far.
+ * @param {Set<object>} ancestors - The objects and arrays on the path from the root to this value.
+ * @returns {string | null} The reason the schema cannot be processed, or null.
+ */
+function processProblem(value, visited, ancestors) {
+   if (typeof value !== 'object' || value === null) {
+      return null;
+   }
+   if (ancestors.has(value)) {
+      return SCHEMA_CYCLE_REASON;
+   }
+   // The ancestors are exactly the objects and arrays above this value, so this value sits one level below them.
+   if (ancestors.size >= SCHEMA_PROCESS_DEPTH_MAX) {
+      return SCHEMA_TOO_DEEP_REASON;
+   }
+   visited.count += 1;
+   if (visited.count > SCHEMA_PROCESS_NODES_MAX) {
+      return SCHEMA_TOO_LARGE_REASON;
+   }
+   ancestors.add(value);
+   for (const member of Object.values(value)) {
+      /** @type {string | null} The member's problem, if it has one. */
+      const found = processProblem(member, visited, ancestors);
+      if (found !== null) {
+         return found;
+      }
+   }
+   ancestors.delete(value);
+   return null;
+}
+
+/**
+ * Build the warnings of a compiled schema: one line per guideline passed, in `SCHEMA_GUIDELINES` order, then the depth
+ * and expanded-node server guidelines. The sidecar's conversion builds its warnings here too, so both sides word them
+ * alike.
+ * @param {{ measured: Map<string, number>, nodes: number, deepest: number }} state - The largest measured value of each
+ * guideline passed, the expanded node count and the deepest object or array level.
+ * @returns {string[]} The warning lines.
+ */
+export function schemaWarnings(state) {
+   /** @type {string[]} The guideline lines. */
+   const warnings = SCHEMA_GUIDELINES.filter((guideline) => state.measured.has(guideline)).map((guideline) => {
+      return guidelineWarning(guideline, state.measured.get(guideline));
+   });
+   if (state.deepest > SCHEMA_PLUGIN_DEPTH_MAX) {
+      warnings.push(
+         `schema nests ${state.deepest} levels deep, over the ${SCHEMA_PLUGIN_DEPTH_MAX}-level server guideline`,
+      );
+   }
+   if (state.nodes > SCHEMA_EXPANDED_NODES_MAX) {
+      warnings.push(
+         `schema expands to ${state.nodes} nodes, over the ${SCHEMA_EXPANDED_NODES_MAX}-node server guideline`,
+      );
+   }
+   return warnings;
+}
+
+/**
  * Compile a tool argument schema to a validator. The schema is judged by the same rules as the sidecar's conversion, so
  * a schema that compiles here converts there. `listed` is the schema as the sidecar lists it (what the agent's context
- * pays for): the client checks the size of that form, not of the raw schema, so it refuses what the sidecar refuses.
+ * pays for): the client measures the size of that form, not of the raw schema, so it warns as the sidecar warns.
  * `tests/unit/schemaValidate.test.js` asserts `listed` equals the sidecar's listing for the parity fixtures.
  * @param {unknown} schema - The JSON Schema of the arguments.
- * @param {{ strictNested?: boolean, source?: SchemaSource, tool?: string }} [options] - `strictNested`: every object
+ * @param {{ strictNested?: boolean, tool?: string }} [options] - `strictNested`: every object
  * below the root refuses an undeclared key, though the listed form does not say so (it would take definition budget).
- * `source` (default `shipped`): a `plugin` schema over a complexity guideline compiles with a warning instead of being
- * refused. `tool`: the name of the tool the schema belongs to; a name in `UNCAPPED_LIST_TOOLS` lifts the item
- * guideline.
+ * `tool`: the name of the tool the schema belongs to; a name in `UNCAPPED_LIST_TOOLS` lifts the item guideline.
  * @returns {CompileOutcome} The validator, listed form and warnings, or the short reason the schema is refused. Never
  * throws.
  */
@@ -824,11 +892,16 @@ export function compileSchema(schema, options = {}) {
       if (!isRecord(schema) || ownValue(schema, 'type') !== 'object') {
          throw new SchemaRefusal('the schema root must be an object schema');
       }
+      /** @type {string | null} Why the schema cannot be processed, checked before the compile reads it. */
+      const unprocessable = schemaProcessProblem(schema);
+      if (unprocessable !== null) {
+         throw new SchemaRefusal(unprocessable);
+      }
       /** @type {CompileState} The state of this compile. */
       const state = {
          nodes: 0,
+         deepest: 0,
          strictNested: options.strictNested === true,
-         source: options.source === 'plugin' ? 'plugin' : 'shipped',
          uncappedLists: typeof options.tool === 'string' && UNCAPPED_LIST_TOOLS.includes(options.tool),
          measured: new Map(),
       };
@@ -836,9 +909,7 @@ export function compileSchema(schema, options = {}) {
       const root = compileNode(schema, 1, state);
       return {
          ok: true,
-         warnings: SCHEMA_GUIDELINES.filter((guideline) => state.measured.has(guideline)).map((guideline) => {
-            return guidelineWarning(guideline, state.measured.get(guideline));
-         }),
+         warnings: schemaWarnings(state),
          listed: {
             $schema: 'http://json-schema.org/draft-07/schema#',
             ...listedNode(schema),
@@ -868,9 +939,12 @@ export function compileSchema(schema, options = {}) {
          },
       };
    } catch (cause) {
+      // A compile too deep for the stack throws a RangeError, which concerns this schema only.
+      /** @type {string} The reason for a failure that is not a refusal. */
+      const failure = cause instanceof RangeError ? SCHEMA_TOO_DEEP_REASON : 'the schema is unreadable';
       return {
          ok: false,
-         reason: cause instanceof SchemaRefusal ? cause.message : 'the schema is unreadable',
+         reason: cause instanceof SchemaRefusal ? cause.message : failure,
       };
    }
 }

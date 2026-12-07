@@ -2,6 +2,7 @@ import { getBudget } from '$shared/budgets.js';
 import { isModuleId } from '$shared/gates.js';
 import { cleanForLog } from '$shared/logText.js';
 import { PLUGIN_NAME_PATTERN, SCRIPT_API_VERSION } from '$shared/scripts.js';
+import { registerQuery as registerGuardedQuery } from '~/bridge/queryGuard.js';
 import { scriptRegistry } from '~/bridge/scripts/registry.js';
 import { fetchModuleText, readSkillFiles } from '~/bridge/skillFiles.js';
 import { skillRegistry } from '~/bridge/skillRegistry.js';
@@ -47,11 +48,21 @@ import { skillRegistry } from '~/bridge/skillRegistry.js';
  */
 
 /**
+ * @typedef {object} PluginQueryInput
+ * @property {string} moduleId - The registering module's id from its `module.json`; the module must be active.
+ * @property {string} name - The short query name, one or more of `A-Z`, `a-z`, `0-9`, `_` and `-`, without the
+ * `<moduleId>__` prefix; Wiretap registers `wiretap.<moduleId>__<name>`.
+ * @property {import('~/bridge/queryGuard.js').QueryHandler} handler - The handler a GM sender reaches.
+ */
+
+/**
  * @typedef {object} PluginApi
  * @property {number} apiVersion - The plugin API version, `SCRIPT_API_VERSION`.
  * @property {(input: unknown) => RegistrationOutcome} registerTool - Register one plugin tool; never throws.
  * @property {(input: unknown) => Promise<RegistrationOutcome>} registerSkill - Register one plugin skill; never
  * rejects.
+ * @property {(input: unknown) => RegistrationOutcome} registerQuery - Register one plugin user query behind the GM
+ * check; never throws.
  */
 
 /**
@@ -75,7 +86,7 @@ const OPTIONAL_FIELDS = Object.freeze([
  * Longest tool label written to a log line, in UTF-8 bytes; the same bound the registry's log lines use.
  * @type {number}
  */
-const LOG_LABEL_BYTES = 48;
+const LOG_LABEL_BYTES = 50;
 
 /**
  * Longest module id echoed in the inactive-module reason, in UTF-8 bytes. The short-name reasons echo the whole id:
@@ -96,6 +107,19 @@ const NOT_AN_OBJECT = 'registerTool takes one object: { moduleId, name, version,
  * @type {string}
  */
 const SKILL_NOT_AN_OBJECT = 'registerSkill takes one object: { moduleId, name, files }';
+
+/**
+ * The refusal reason for a query input that is not one object.
+ * @type {string}
+ */
+const QUERY_NOT_AN_OBJECT = 'registerQuery takes one object: { moduleId, name, handler }';
+
+/**
+ * The refusal reason for a malformed module id; the same text the shared definition check gives a plugin tool.
+ * @type {string}
+ */
+const MODULE_ID_REASON = 'moduleId must be your module\'s id from module.json: one or more of A-Z, a-z, 0-9, _ and - '
+   + '(no dots or spaces)';
 
 /**
  * The refusal reason for an input that could not be read, for example a getter that throws.
@@ -123,9 +147,11 @@ function ownValue(source, key) {
  * @param {() => boolean} options.isGM - Whether this client is a GM's, the only kind that connects to the sidecar.
  * @param {(path: string) => Promise<string>} options.readText - Reads one module file by its path below the Foundry
  * route.
+ * @param {(name: string, handler: import('~/bridge/queryGuard.js').QueryHandler) => void} options.registerQuery -
+ * Puts a query in `CONFIG.queries` behind the GM check (`registerQuery` of `queryGuard.js`).
  * @returns {Readonly<PluginApi>} The frozen API.
  */
-export function createPluginApi({ registry, skills, isModuleActive, isGM, readText }) {
+export function createPluginApi({ registry, skills, isModuleActive, isGM, readText, registerQuery }) {
    /**
     * Refuse a registration before it reaches the registry: log the reason and build the outcome.
     * @param {string} label - The tool's label for the log line.
@@ -330,10 +356,98 @@ export function createPluginApi({ registry, skills, isModuleActive, isGM, readTe
       return outcome;
    }
 
+   /**
+    * Refuse a query registration: log the reason and build the outcome.
+    * @param {string} label - The query's label for the log line.
+    * @param {string} reason - The reason given to the author.
+    * @returns {{ ok: false, reason: string }} The refusal.
+    */
+   function refuseQuery(label, reason) {
+      registry.log(`Wiretap | plugin query refused ${JSON.stringify(label)}: ${reason}`);
+      return {
+         ok: false,
+         reason,
+      };
+   }
+
+   /**
+    * Register one user query from another module as `wiretap.<moduleId>__<name>` in `CONFIG.queries`, behind the
+    * same GM check as Wiretap's own queries, so a sender who is not a GM never reaches the handler. Every client
+    * registers it, because the receiving client judges a query. A name already in `CONFIG.queries` is refused.
+    * @param {unknown} input - The untrusted `PluginQueryInput`.
+    * @returns {RegistrationOutcome} `{ ok: true, name }` with the registered name, or `{ ok: false, reason }`; never
+    * throws.
+    */
+   function registerQueryInput(input) {
+      /** @type {string} The label used in log lines. */
+      let label = '<unnamed>';
+      try {
+         if (typeof input !== 'object' || input === null || Array.isArray(input)) {
+            return refuseQuery(label, QUERY_NOT_AN_OBJECT);
+         }
+         /** @type {unknown} The untrusted module id. */
+         const moduleId = ownValue(input, 'moduleId');
+         /** @type {unknown} The untrusted short query name. */
+         const name = ownValue(input, 'name');
+         if (typeof name === 'string') {
+            label = cleanForLog(name, LOG_LABEL_BYTES);
+         }
+         if (!isModuleId(moduleId)) {
+            return refuseQuery(label, MODULE_ID_REASON);
+         }
+         /** @type {string} The prefix Wiretap puts before the short name. */
+         const prefix = `${moduleId}__`;
+         if (typeof name === 'string') {
+            label = cleanForLog(`wiretap.${prefix}${name}`, LOG_LABEL_BYTES);
+         }
+         if (!isModuleActive(moduleId)) {
+            return refuseQuery(
+               label,
+               `moduleId "${cleanForLog(moduleId, ID_ECHO_BYTES)}" is not an active module in this world: pass your ` +
+                  'own module\'s id and enable the module',
+            );
+         }
+         if (typeof name === 'string' && name.startsWith(prefix)) {
+            return refuseQuery(
+               label,
+               `name already starts with "${prefix}"; pass only the short name, Wiretap adds the prefix`,
+            );
+         }
+         if (typeof name !== 'string' || !PLUGIN_NAME_PATTERN.test(name)) {
+            return refuseQuery(
+               label,
+               `name is your query's short name: one or more of A-Z, a-z, 0-9, _ and -; Wiretap adds "${prefix}" ` +
+                  'itself',
+            );
+         }
+         /** @type {string} The registered query name. */
+         const fullName = `wiretap.${prefix}${name}`;
+         if (Object.hasOwn(CONFIG.queries, fullName)) {
+            return refuseQuery(
+               label,
+               `name "${cleanForLog(fullName, ID_ECHO_BYTES)}" is already registered: choose another query name`,
+            );
+         }
+         /** @type {unknown} The untrusted handler. */
+         const handler = ownValue(input, 'handler');
+         if (typeof handler !== 'function') {
+            return refuseQuery(label, 'handler must be a function');
+         }
+         registerQuery(fullName, /** @type {import('~/bridge/queryGuard.js').QueryHandler} */ (handler));
+         return {
+            ok: true,
+            name: fullName,
+         };
+      } catch {
+         return refuseQuery(label, UNREADABLE);
+      }
+   }
+
    return Object.freeze({
       apiVersion: SCRIPT_API_VERSION,
       registerTool,
       registerSkill,
+      registerQuery: registerQueryInput,
    });
 }
 
@@ -349,4 +463,5 @@ export const pluginApi = createPluginApi({
    isModuleActive: (id) => game.modules?.get(id)?.active === true,
    isGM: () => game.user?.isGM === true,
    readText: fetchModuleText,
+   registerQuery: registerGuardedQuery,
 });

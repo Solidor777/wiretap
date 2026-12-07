@@ -157,6 +157,26 @@ function overCapEntries() {
 }
 
 /**
+ * Build an argument schema whose root holds a chain of nested object schemas.
+ * @param {number} levels - How many object levels below the root.
+ * @returns {object} The root object schema that holds the chain.
+ */
+function deepSchema(levels) {
+   /** @type {object} The innermost schema so far. */
+   let node = { type: 'string' };
+   for (let level = 0; level < levels; level += 1) {
+      node = {
+         type: 'object',
+         properties: { n: node },
+      };
+   }
+   return {
+      type: 'object',
+      properties: { n: node },
+   };
+}
+
+/**
  * Build the text of a store file that the store must find unusable.
  * @param {string} kind - Which fault the file has.
  * @returns {string} The file text.
@@ -322,22 +342,57 @@ describe('createAgentScriptStore', () => {
       });
    });
 
-   it('refuses code over 8000 UTF-8 bytes and leaves the file unchanged', () => {
-      expect(store.save(input({ code: '//' + 'x'.repeat(7998) })).ok).toBe(true);
-      /** @type {Buffer} The file before the refused save. */
-      const before = bytes(store);
-      /** @type {ReturnType<AgentScriptStore['save']>} The refused save. */
-      const refused = store.save(input({ code: '//' + '€'.repeat(2667) }));
-      expect(refused).toEqual({
-         ok: false,
-         code: 'AGENT_SCRIPT_TOO_LARGE',
-         message: 'code is 8003 bytes of UTF-8, at most 8000; shorten it or split it into two scripts.',
+   it('saves code of 8000 UTF-8 bytes with no warning and code over it with the code guideline warning', () => {
+      expect(store.save(input({ code: '//' + 'x'.repeat(7998) }))).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 1,
       });
-      expect(bytes(store).equals(before)).toBe(true);
+      /** @type {AgentScriptInput} A save whose code is 8003 bytes of UTF-8 in 2669 characters. */
+      const large = input({ code: '//' + '€'.repeat(2667) });
+      expect(store.save(large)).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 2,
+         warnings: ['code is 8003 bytes, over the 8000-byte guideline'],
+      });
+      expect(content(store).entries[1]).toEqual(entryOf(large, 2, true));
+      expect(store.find('agent__double').entry.version).toBe(2);
+      expect(lines).toContain('Wiretap sidecar | agent script agent__double version 2 warning: code is 8003 bytes, '
+         + 'over the 8000-byte guideline');
    });
 
-   it('refuses a save past 1,000,000 bytes, leaves the file unchanged, and still disables', () => {
-      // 126 disabled entries of 8000-byte code and one enabled entry: the file is over the cap before the save.
+   it('saves a description over 240 characters with the description guideline warning', () => {
+      /** @type {AgentScriptInput} A save whose description is 241 characters. */
+      const long = input({ description: 'd'.repeat(241) });
+      expect(store.save(long)).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 1,
+         warnings: ['description is 241 characters, over the 240-character guideline'],
+      });
+      expect(store.find('agent__double').entry.description).toBe('d'.repeat(241));
+      expect(lines).toContain('Wiretap sidecar | agent script agent__double version 1 warning: description is 241 '
+         + 'characters, over the 240-character guideline');
+   });
+
+   it('saves a result budget over 16000 bytes clamped to 16000 with the budget warning', () => {
+      expect(store.save(input({ budgetBytes: 20_000 }))).toEqual({
+         ok: true,
+         name: 'agent__double',
+         version: 1,
+         warnings: ['result.budgetBytes is 20000, over the 16000-byte result cap; the cap applies'],
+      });
+      /** @type {ReturnType<AgentScriptStore['find']>} The listing of the saved script. */
+      const listing = store.find('agent__double');
+      expect(listing.tool.budgetBytes).toBe(16_000);
+      expect(listing.definition.result.budgetBytes).toBe(16_000);
+      expect(lines).toContain('Wiretap sidecar | agent script agent__double version 1 warning: result.budgetBytes is '
+         + '20000, over the 16000-byte result cap; the cap applies');
+   });
+
+   it('saves past 1,000,000 bytes with the store guideline warning, and still disables', () => {
+      // 126 disabled entries of 8000-byte code and one enabled entry: the file is over the guideline before the save.
       /** @type {string} The over-cap file text. */
       const text = formatAgentScriptsFile({
          version: 1,
@@ -350,18 +405,24 @@ describe('createAgentScriptStore', () => {
       writeFile(root, text);
       /** @type {AgentScriptStore} The store over the full file. */
       const full = createAgentScriptStore(options);
-      /** @type {Buffer} The file before the refused save. */
-      const before = bytes(full);
-      expect(full.save(input({
+      /** @type {ReturnType<AgentScriptStore['save']>} The save over the guideline. */
+      const saved = full.save(input({
          name: 'agent__tiny',
          code: 'return 1;',
-      }))).toEqual({
-         ok: false,
-         code: 'AGENT_SCRIPTS_FULL',
-         message: 'The saved-script file would pass 1000000 bytes; the GM can move .wiretap/agent-scripts.json to '
-            + 'the recycle bin by hand and restart the sidecar to start an empty one.',
+      }));
+      expect(saved.ok).toBe(true);
+      /** @type {number} The size of the file the save wrote. */
+      const size = bytes(full).length;
+      expect(size).toBeGreaterThan(Buffer.byteLength(text));
+      expect(saved).toEqual({
+         ok: true,
+         name: 'agent__tiny',
+         version: 1,
+         warnings: [`the agent script store is ${size} bytes, over the 1000000-byte guideline`],
       });
-      expect(bytes(full).equals(before)).toBe(true);
+      expect(full.find('agent__tiny').entry.version).toBe(1);
+      expect(lines).toContain(`Wiretap sidecar | agent script agent__tiny version 1 warning: the agent script store `
+         + `is ${size} bytes, over the 1000000-byte guideline`);
       expect(full.disable('agent__keep')).toEqual({
          ok: true,
          name: 'agent__keep',
@@ -450,6 +511,42 @@ describe('createAgentScriptStore', () => {
          name: 'agent__bad',
          disabled: 1,
       });
+   });
+
+   it('refuses only a stored entry whose schema nests 1,200 object levels, logs it once and loads the rest', () => {
+      writeFile(root, formatAgentScriptsFile({
+         version: 1,
+         entries: [
+            entryOf(input({ name: 'agent__good' }), 1, true),
+            entryOf(input({
+               name: 'agent__deep',
+               inputSchema: deepSchema(1200),
+            }), 1, true),
+         ],
+      }));
+      /** @type {AgentScriptStore} The store over the file holding the deep entry. */
+      const loaded = createAgentScriptStore(options);
+      expect(loaded.usable()).toBe(true);
+      expect(loaded.listed().map((listing) => listing.tool.name)).toEqual(['agent__good']);
+      expect(lines).toEqual([
+         'Wiretap sidecar | agent script agent__deep version 1 is not listed: the schema could not be processed: it '
+            + 'nests deeper than this process can walk',
+      ]);
+      expect(loaded.save(input({ name: 'agent__other' })).ok).toBe(true);
+      expect(loaded.disable('agent__deep')).toEqual({
+         ok: true,
+         name: 'agent__deep',
+         disabled: 1,
+      });
+   });
+
+   it('refuses to save a schema that nests 1,200 object levels and writes nothing', () => {
+      expect(store.save(input({ inputSchema: deepSchema(1200) }))).toEqual({
+         ok: false,
+         code: 'AGENT_SCRIPT_INVALID',
+         message: 'the schema could not be processed: it nests deeper than this process can walk',
+      });
+      expect(fs.existsSync(store.file)).toBe(false);
    });
 
    it.each([
@@ -648,12 +745,15 @@ describe('createAgentScriptStore', () => {
       });
    });
 
-   it('keeps every refusal within 256 bytes and never quotes the code', () => {
+   it('keeps every refusal and warning within 256 bytes and never quotes the code', () => {
       /** @type {string} A marker that appears only in the code. */
       const marker = 'MARKER_CODE_TEXT';
-      /** @type {string[]} The refusal messages. */
+      /** @type {ReturnType<AgentScriptStore['save']>} A save over the code guideline, accepted with its warning. */
+      const large = store.save(input({ code: marker + '€'.repeat(2667) }));
+      expect(large.ok).toBe(true);
+      /** @type {string[]} The warnings and refusal messages. */
       const messages = [
-         store.save(input({ code: marker + '€'.repeat(2667) })).message,
+         ...large.warnings,
          store.save(input({
             name: 'agent__Bad',
             code: marker,

@@ -110,7 +110,7 @@ export async function updateDocumentsHandler(args, ctx) {
          /** @type {ReturnType<typeof ctx.shape.paths>} The slices of the updated document. */
          const sliced = ctx.shape.paths(document.exported, args.paths);
          if (!sliced.ok) {
-            throw shapeRefusal(sliced.error);
+            throw shapeRefusal(sliced);
          }
          return document.partial === true
             ? {

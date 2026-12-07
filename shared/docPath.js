@@ -34,6 +34,8 @@ import { hasOperatorSegment, isOperatorWrapper, keyNames } from './writeKeys.js'
  * @property {PathErrorCode} code - Machine-readable reason.
  * @property {string} message - Reason within the `PATH_ERROR_MAX_BYTES` budget; the only caller text it can name is
  * a refused segment, which is `prototype` or a member of `Object.prototype`.
+ * @property {import('./budgets.js').LimitPass} [limit] - On a `PATH_LIMIT` refusal only: the budget the path passed
+ * (`PATH_BYTES_MAX` or `PATH_SEGMENTS_MAX`), its measured size and the bound, for the caller's warning line.
  */
 
 /**
@@ -153,15 +155,21 @@ const ENCODER = new TextEncoder();
  * Builds a failed result.
  * @param {PathErrorCode} code - Machine-readable reason.
  * @param {string} message - Human-readable reason.
+ * @param {import('./budgets.js').LimitPass} [limit] - The limit a `PATH_LIMIT` refusal passed.
  * @returns {{ok: false, error: PathError}} The failure.
  */
-function fail(code, message) {
+function fail(code, message, limit) {
+   /** @type {PathError} The reason, with the passed limit when there is one. */
+   const error = {
+      code,
+      message,
+   };
+   if (limit !== undefined) {
+      error.limit = limit;
+   }
    return {
       ok: false,
-      error: {
-         code,
-         message,
-      },
+      error,
    };
 }
 
@@ -204,16 +212,25 @@ export function parsePath(path) {
    }
    /** @type {number} Largest accepted path size in UTF-8 bytes. */
    const bytesMax = getBudget('PATH_BYTES_MAX').value;
-   // A character is at least one byte, so a longer string is over the limit without encoding it.
-   if (path.length > bytesMax || ENCODER.encode(path).length > bytesMax) {
-      return fail('PATH_LIMIT', `A path may be at most ${bytesMax} bytes.`);
+   /** @type {number} The path's size in UTF-8 bytes. */
+   const bytes = ENCODER.encode(path).length;
+   if (bytes > bytesMax) {
+      return fail('PATH_LIMIT', `A path may be at most ${bytesMax} bytes.`, {
+         budget: 'PATH_BYTES_MAX',
+         value: bytes,
+         limit: bytesMax,
+      });
    }
    /** @type {string[]} The path text split at every dot. */
    const names = path.split('.');
    /** @type {number} Largest accepted segment count. */
    const segmentsMax = getBudget('PATH_SEGMENTS_MAX').value;
    if (names.length > segmentsMax) {
-      return fail('PATH_LIMIT', `A path may have at most ${segmentsMax} segments.`);
+      return fail('PATH_LIMIT', `A path may have at most ${segmentsMax} segments.`, {
+         budget: 'PATH_SEGMENTS_MAX',
+         value: names.length,
+         limit: segmentsMax,
+      });
    }
    /** @type {PathSegment[]} The parsed segments. */
    const segments = [];

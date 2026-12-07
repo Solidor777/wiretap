@@ -633,7 +633,7 @@ describe('images', () => {
 });
 
 describe('image hardening', () => {
-   /** @type {number} The largest accepted base64 payload in characters. */
+   /** @type {number} The image data guideline in base64 characters; a longer payload is accepted with a warning. */
    const MAX_CHARS = 1_000_000;
 
    /**
@@ -656,11 +656,13 @@ describe('image hardening', () => {
       expect((await enforce(result)).out).toEqual(result);
    });
 
-   it('refuses a payload of 1,000,001 characters even though the header is a valid PNG', async () => {
-      const { out } = await enforce({ content: [imageOfLength(MAX_CHARS + 1)] });
-      expect(out.isError).toBe(true);
-      expect(out.content[0].text.startsWith('IMAGE_LIMIT: ')).toBe(true);
-      expect(Buffer.byteLength(out.content[0].text, 'utf8')).toBeLessThanOrEqual(256);
+   it('warns, not refuses, for image data over the guideline on the sidecar', async () => {
+      const result = { content: [imageOfLength(MAX_CHARS + 1)] };
+      const { out, lines } = await enforce(result);
+      expect(out).toEqual(result);
+      expect(lines).toEqual([
+         'Wiretap sidecar | mock_tool result image data is 1000001 characters, over the 1000000-character guideline',
+      ]);
    });
 
    it.each([

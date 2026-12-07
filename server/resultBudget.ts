@@ -207,9 +207,10 @@ function readPngSize(data: string): { width: number; height: number } | null {
 type ImageCheck = { refusal: string } | { refusal: null; warnings: string[] };
 
 /**
- * Check the images of a result: each `image/png` with plain base64 data within the data budget and a readable size.
- * Any number of images of any side is accepted; a result past the best-practice image count gets one warning line,
- * and one past the best-practice longest side gets one warning line naming its first such image.
+ * Check the images of a result: each `image/png` with plain base64 data and a readable size. Any number of images of
+ * any data length or side is accepted; a result past the best-practice image count gets one warning line, one past the
+ * image data guideline gets one warning line naming its first such image, and one past the best-practice longest side
+ * gets one warning line naming its first such image.
  * @param {CallToolResult['content']} content - The content items.
  * @param {string} toolName - The tool's name, for the warning lines.
  * @returns {ImageCheck} The refusal, or the warning lines when the images are acceptable.
@@ -221,9 +222,10 @@ function checkImages(content: CallToolResult['content'], toolName: string): Imag
    const maxImages: number = getBudget('IMAGE_MAX_PER_RESULT').value;
    // Best-practice longest side of an image.
    const maxSide: number = getBudget('IMAGE_MAX_SIDE_PIXELS').value;
-   // Most base64 characters one image may carry.
+   // Guideline for the base64 characters of one image.
    const maxData: number = getBudget('IMAGE_DATA_MAX_BYTES').value;
-   // The warning lines of an accepted result, in order: the count line, then the side line.
+   // The warning lines of an accepted result, in order: the count line, then the data and side lines as the images
+   // meet them.
    const warnings: string[] = [];
    if (images.length > maxImages) {
       warnings.push(
@@ -231,6 +233,8 @@ function checkImages(content: CallToolResult['content'], toolName: string): Imag
             'best-practice count',
       );
    }
+   // Whether the data line is already written.
+   let dataWarned: boolean = false;
    // Whether the side line is already written.
    let sideWarned: boolean = false;
    for (const item of images) {
@@ -242,8 +246,12 @@ function checkImages(content: CallToolResult['content'], toolName: string): Imag
       if (typeof fields.data !== 'string') {
          return { refusal: 'IMAGE_LIMIT: the image data must be a base64 string.' };
       }
-      if (fields.data.length > maxData) {
-         return { refusal: `IMAGE_LIMIT: image data is ${fields.data.length} characters; at most ${maxData}.` };
+      if (!dataWarned && fields.data.length > maxData) {
+         dataWarned = true;
+         warnings.push(
+            `Wiretap sidecar | ${toolName} result image data is ${fields.data.length} characters, over the ` +
+               `${maxData}-character guideline`,
+         );
       }
       if (!BASE64_PATTERN.test(fields.data)) {
          return { refusal: 'IMAGE_LIMIT: image data is not plain base64.' };

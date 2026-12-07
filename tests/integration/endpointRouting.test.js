@@ -93,6 +93,7 @@ describe('endpoint routing over Socket.IO', () => {
       mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       await server.ready;
       return server.io.httpServer.address().port;

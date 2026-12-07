@@ -262,3 +262,49 @@ describe('resolveHandleArgs', () => {
       expect(spy.mock.calls[0][2]).toBe(getBudget('HANDLE_ENTRY_MAX_BYTES').value);
    });
 });
+
+/**
+ * The pattern of the one warning line a refusal at a kept limit writes:
+ * `<prefix> | <budget name>: <measured value> past the <limit> limit; <what was refused>`, with the prefix
+ * `Wiretap` in the GM client and `Wiretap sidecar` in the sidecar. The text after the semicolon is free but must
+ * echo no caller text.
+ * @param {string} prefix - `Wiretap` in the GM client, `Wiretap sidecar` in the sidecar.
+ * @param {string} budget - The budget name of the limit.
+ * @param {number} value - The measured value that passed the limit.
+ * @param {number} limit - The bound the value passed.
+ * @returns {RegExp} The pattern of the whole line.
+ */
+function limitWarning(prefix, budget, value, limit) {
+   return new RegExp(`^${prefix} \\| ${budget}: ${value} past the ${limit} limit; \\S.*$`);
+}
+
+describe('resolveHandleArgs: the store size warning', () => {
+   it('warns with HANDLE_STORE_MAX_BYTES, the call\'s bytes and the limit when the texts pass the store', () => {
+      const { store } = makeStore();
+      /** @type {string} A document of about 7,500,000 bytes, within one stored entry. */
+      const big = `{"name":"${'a'.repeat(7_500_000)}"}`;
+      /** @type {string} The one reference repeated. */
+      const ref = reference(store, big);
+      /** @type {string[]} The sidecar log lines. */
+      const lines = [];
+      const outcome = resolveHandleArgs(
+         store,
+         OWNER,
+         { data: Array.from({ length: 9 }, () => ref) },
+         ['data'],
+         (line) => lines.push(line),
+      );
+      expect(outcome).toEqual({
+         ok: false,
+         error: {
+            code: 'HANDLE_TOO_LARGE',
+            message: `The data of one call may not pass ${HANDLE_STORE_MAX_BYTES} bytes in all, the most the handle `
+               + 'store holds.',
+         },
+      });
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatch(
+         limitWarning('Wiretap sidecar', 'HANDLE_STORE_MAX_BYTES', 9 * big.length, HANDLE_STORE_MAX_BYTES),
+      );
+   });
+});

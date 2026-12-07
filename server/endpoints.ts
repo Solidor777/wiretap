@@ -82,7 +82,8 @@ export interface InvokeOptions {
    requireGate?: RequiredGate;
    // How long to wait for the endpoint's reply, in milliseconds (default: `DEFAULT_REPLY_WAIT_MS`).
    replyWaitMs?: number;
-   // When true, the call needs a DOM-capable endpoint: of the agent kind unless `endpoint` restricts the kind.
+   // When true, the call needs a DOM-capable endpoint: an agent one first, else a human one, unless `endpoint`
+   // restricts the kind.
    dom?: boolean;
    // Runs synchronously after the pick and the `requireGate` check and before the send, with the picked endpoint and
    // the invocation's requestId. An object it returns replaces `params`; a throw aborts the call with that error and
@@ -171,12 +172,13 @@ export interface EndpointRegistry {
 /** The router that picks an endpoint for an invocation and runs it, and probes endpoints that stop answering. */
 export interface Router {
    invoke: (op: string, params: object, options?: InvokeOptions) => Promise<unknown>;
-   // Like `invoke`, and also answers the images the client acked beside the result (none when it acked none).
+   // Like `invoke`, and also answers the images the client acked beside the result (none when it acked none) and the
+   // kind of the endpoint that ran the call.
    invokeWithImages: (
       op: string,
       params: object,
       options?: InvokeOptions,
-   ) => Promise<{ result: unknown; images: AckImage[] }>;
+   ) => Promise<{ result: unknown; images: AckImage[]; kind: EndpointKind }>;
    // Runs the `callTool` operation for a registry tool on the picked endpoint. The tool is resolved by name on that
    // endpoint: its own declaration (not the listed one) supplies the gates that are judged in order against that
    // endpoint's snapshot and is returned with the result. Fails with TOOL_GONE when the endpoint no longer registers
@@ -187,7 +189,7 @@ export interface Router {
       name: string,
       args: Record<string, unknown>,
       options: ToolInvokeOptions,
-   ) => Promise<{ result: unknown; tool: RegistryTool; images: AckImage[] }>;
+   ) => Promise<{ result: unknown; tool: RegistryTool; images: AckImage[]; kind: EndpointKind }>;
    // Display and diagnostic accessor only: copies the gate snapshot of the endpoint a call with the same `endpoint`
    // option would reach now, every gate closed when none is eligible. It is not a gate check, because a later `invoke`
    // may pick a different endpoint; enforcement uses the `requireGate` option of `invoke`.
@@ -250,10 +252,11 @@ export interface RouterDeps {
 // the person for the tab they are using. This is the only place the order is defined; README.md documents it.
 export const ROUTE_ORDER: readonly EndpointKind[] = ['agent', 'human'];
 
-// The endpoint kinds a script that `requires` the DOM routes to by default: only the agent endpoint, because a person's
-// tab is where they are working and a DOM script (opening sheets, measuring layout) would disturb it. A session that
-// restricts its endpoint kind (`?endpoint=human`) overrides this and is then routed to that kind alone.
-export const DOM_ROUTE_ORDER: readonly EndpointKind[] = ['agent'];
+// The endpoint kinds a script that `requires` the DOM routes to by default, in order: an agent endpoint first, because
+// a person's tab is where they are working and a DOM script (opening sheets, measuring layout) would disturb it, then a
+// person's GM tab when no DOM-capable agent endpoint is connected. Either must have identified as DOM-capable. A
+// session that restricts its endpoint kind (`?endpoint=human`) overrides this and is then routed to that kind alone.
+export const DOM_ROUTE_ORDER: readonly EndpointKind[] = ['agent', 'human'];
 
 // Milliseconds between probes of an unresponsive endpoint: restores a recovered tab within seconds while a stuck tab
 // receives at most 12 pings a minute.
@@ -783,18 +786,26 @@ export function formatBridgeError(error: BridgeError): string {
  * Build the NO_ENDPOINT error for a request.
  * @param {EndpointKind} [kind] - The restricted kind when the call carried an `endpoint` override.
  * @param {boolean} [dom] - Whether the call needs a DOM-capable endpoint; the message then names the DOM requirement
- *        and the kind that was looked for (the agent kind unless the session restricted it).
+ *        and either both kinds (an unrestricted call) or the restricted kind.
  * @returns {BridgeError} The error, its message bounded to 256 bytes.
  */
 export function noEndpoint(kind?: EndpointKind, dom: boolean = false): BridgeError {
    if (dom) {
-      // The kind the DOM script was routed to.
-      const wanted: EndpointKind = kind ?? 'agent';
+      if (kind === undefined) {
+         return new BridgeError(
+            NO_ENDPOINT,
+            truncateUtf8(
+               'No DOM-capable GM endpoint is connected: enable an agent, or open a GM tab in Foundry with Wiretap '
+                  + 'enabled.',
+               MAX_NO_ENDPOINT_BYTES,
+            ),
+         );
+      }
       return new BridgeError(
          NO_ENDPOINT,
          truncateUtf8(
-            `No DOM-capable '${wanted}' GM endpoint is connected: ${
-               wanted === 'agent'
+            `No DOM-capable '${kind}' GM endpoint is connected: ${
+               kind === 'agent'
                   ? 'enable an agent, or restrict this session to a human tab with ?endpoint=human'
                   : 'open a GM tab in Foundry with Wiretap enabled'
             }.`,
@@ -966,7 +977,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
    // `snapshot` reuse the pick for display and preparation only.
    /**
     * Choose the endpoint a call with these options would reach: the first healthy endpoint of the first eligible
-    * kind. A call that needs the DOM considers the agent kind only (unless restricted) and only DOM-capable endpoints.
+    * kind. A call that needs the DOM considers only DOM-capable endpoints, in `DOM_ROUTE_ORDER` unless restricted.
     * @param {InvokeOptions} options - `endpoint` restricts the choice to one kind with no fallback.
     * @param {boolean} [dom] - Whether the call needs a DOM-capable endpoint (default: `options.dom === true`).
     * @returns {{ endpoint: Endpoint | undefined, kinds: readonly EndpointKind[] }} The endpoint (undefined when none
@@ -1000,8 +1011,9 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
     *        `prepare` and `onSent` run around the send; `connection` is sent with the call; `signal` cancels it.
     * @param {number} waitMs - How long to wait for the endpoint's reply, in milliseconds.
     * @param {RegistryTool} [listed] - The listed tool of a registry tool call.
-    * @returns {Promise<{ result: unknown, tool?: RegistryTool, images: AckImage[] }>} The result, the picked
-    *          endpoint's declaration of the tool for a registry tool call, and the images the client acked.
+    * @returns {Promise<{ result: unknown, tool?: RegistryTool, images: AckImage[], kind: EndpointKind }>} The
+    *          result, the picked endpoint's declaration of the tool for a registry tool call, the images the client
+    *          acked and the kind of the endpoint that ran the call.
     */
    async function dispatch(
       op: string,
@@ -1009,7 +1021,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
       options: InvokeOptions,
       waitMs: number,
       listed?: RegistryTool,
-   ): Promise<{ result: unknown; tool?: RegistryTool; images: AckImage[] }> {
+   ): Promise<{ result: unknown; tool?: RegistryTool; images: AckImage[]; kind: EndpointKind }> {
       // Whether the call needs the DOM: a registry tool call for a script that requires it, or a plain call that sets
       // `dom`.
       const dom: boolean = listed?.requires === 'dom' || options.dom === true;
@@ -1159,6 +1171,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             result: (ack as { result?: unknown }).result,
             tool: declared,
             images: read.images,
+            kind: endpoint.kind,
          };
       }
       const error: BridgeError = normalizeAckError(ack);
@@ -1279,14 +1292,15 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
        * @param {string} op - The operation name.
        * @param {object} params - The operation parameters.
        * @param {InvokeOptions} [options] - The same options as `invoke`.
-       * @returns {Promise<{ result: unknown, images: AckImage[] }>} The operation result and the acked images (none
-       *          when the client acked none); rejects as `invoke` does, and with OP_FAILED for a malformed images ack.
+       * @returns {Promise<{ result: unknown, images: AckImage[], kind: EndpointKind }>} The operation result, the
+       *          acked images (none when the client acked none) and the kind of the endpoint that ran it; rejects as
+       *          `invoke` does, and with OP_FAILED for a malformed images ack.
        */
       async invokeWithImages(
          op: string,
          params: object,
          options: InvokeOptions = {},
-      ): Promise<{ result: unknown; images: AckImage[] }> {
+      ): Promise<{ result: unknown; images: AckImage[]; kind: EndpointKind }> {
          // The outcome of the dispatch.
          const outcome: Awaited<ReturnType<typeof dispatch>> = await dispatch(
             op,
@@ -1297,6 +1311,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
          return {
             result: outcome.result,
             images: outcome.images,
+            kind: outcome.kind,
          };
       },
 
@@ -1306,16 +1321,17 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
        * @param {Record<string, unknown>} args - The validated tool arguments.
        * @param {ToolInvokeOptions} options - `endpoint` restricts the kind; `listed` is the listed definition;
        *        `connection` and `signal` are the MCP session key and the request's abort signal.
-       * @returns {Promise<{ result: unknown, tool: RegistryTool, images: AckImage[] }>} The result, the picked
-       *          endpoint's declaration of the tool and the images the client acked; rejects as `invoke` does, plus
-       *          TOOL_GONE and the GATE_DENIED of a changed declaration.
+       * @returns {Promise<{ result: unknown, tool: RegistryTool, images: AckImage[], kind: EndpointKind }>} The
+       *          result, the picked endpoint's declaration of the tool, the images the client acked and the kind of
+       *          the endpoint that ran it; rejects as `invoke` does, plus TOOL_GONE and the GATE_DENIED of a changed
+       *          declaration.
        */
       async invokeTool(
          name: string,
          args: Record<string, unknown>,
          options: ToolInvokeOptions,
-      ): Promise<{ result: unknown; tool: RegistryTool; images: AckImage[] }> {
-         // The result, and the declaration of the tool on the endpoint that ran it.
+      ): Promise<{ result: unknown; tool: RegistryTool; images: AckImage[]; kind: EndpointKind }> {
+         // The result, the declaration of the tool on the endpoint that ran it and that endpoint's kind.
          const outcome: Awaited<ReturnType<typeof dispatch>> = await dispatch(
             OP_CALL_TOOL,
             {
@@ -1335,6 +1351,7 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
             result: outcome.result,
             tool: outcome.tool as RegistryTool,
             images: outcome.images,
+            kind: outcome.kind,
          };
       },
 

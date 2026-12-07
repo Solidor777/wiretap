@@ -79,7 +79,7 @@ export async function getDocumentHandler(args, ctx) {
       /** @type {ReturnType<typeof ctx.shape.paths>} The slices, or the refusal. */
       const sliced = ctx.shape.paths(data, args.paths);
       if (!sliced.ok) {
-         throw shapeRefusal(sliced.error);
+         throw shapeRefusal(sliced);
       }
       return {
          values: sliced.values,
@@ -92,7 +92,7 @@ export async function getDocumentHandler(args, ctx) {
       /** @type {ReturnType<typeof ctx.shape.project>} The projection, or the refusal. */
       const projected = ctx.shape.project(data, args.fields);
       if (!projected.ok) {
-         throw shapeRefusal(projected.error);
+         throw shapeRefusal(projected);
       }
       return {
          fields: projected.value,

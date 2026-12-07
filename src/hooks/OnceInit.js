@@ -1,9 +1,9 @@
 import { bridgeState, reidentifyBridge } from '~/bridge/foundryBridge.js';
-import WiretapSidebarTab from '~/apps/WiretapSidebarTab.js';
 import { registerGateSettings } from '~/settings/gates.js';
 import { registerWritePermissionSettings } from '~/settings/writePermissions.js';
 import { registerBridgeSettings } from '~/settings/bridgeSettings.js';
 import { registerSkillReviewMenu } from '~/settings/skillReviewMenu.js';
+import { registerWriteLogMenu } from '~/settings/writeLogMenu.js';
 import { registerTerminalSettings } from '~/settings/terminalSettings.js';
 import { registerSheetQueries } from '~/bridge/sheetQuery.js';
 import { TERMINAL_THEME_CHOICES, terminalTheme } from '~/components/terminalThemes.svelte.js';
@@ -16,26 +16,13 @@ import {
 } from '~/components/terminalFontSize.svelte.js';
 
 /**
- * Foundry `init` handler. Registers the Wiretap sidebar tab, exposes the module API, and installs the
- * test-only probe when built for e2e. Runs before the sidebar renders so the tab is available in time.
+ * Foundry `init` handler. Registers the module settings, menus and sheet queries, exposes the module API, and
+ * installs the test-only probe when built for e2e. The sidebar tab is registered at `setup`, for GMs only.
  * @returns {void}
  */
 export default function onceInit() {
-   // The v14 sidebar namespace; guard against a version where it is unavailable.
-   const sidebar = foundry.applications.sidebar;
-   if (!sidebar?.AbstractSidebarTab || !sidebar?.Sidebar) {
-      console.error('Wiretap | AbstractSidebarTab unavailable; sidebar tab not registered.');
-      return;
-   }
-
-   // Register the tab application class so the Sidebar instantiates ui.wiretap from it.
-   CONFIG.ui.wiretap = WiretapSidebarTab;
-
-   // Add the sidebar navigation button (icon + tooltip) for the Wiretap tab.
-   sidebar.Sidebar.TABS.wiretap = {
-      tooltip: 'WIRETAP.SidebarTab',
-      icon: 'fa-solid fa-user-secret',
-   };
+   // The four client-scope terminal settings below register on every client with `config: true`; `onceSetup` hides
+   // them from Configure Settings for a player, since `game.user` is still null here.
 
    // The sidecar URL is per-client (each GM's machine runs its own sidecar), so the setting is client-scoped.
    game.settings.register('wiretap', 'serverUrl', {
@@ -112,8 +99,11 @@ export default function onceInit() {
    // The GM-only settings menu whose button opens the window where the GM allows or blocks risky plugin skills.
    registerSkillReviewMenu();
 
-   // The sheet user queries, on every client: a player's client must be able to receive them. Each handler refuses a
-   // sender who is not a GM.
+   // The GM-only settings menu whose button opens the window listing the mutating calls agents made.
+   registerWriteLogMenu();
+
+   // The sheet user queries, on every client: a player's client must be able to receive them. The central query
+   // guard refuses a sender who is not a GM with QUERY_DENIED.
    registerSheetQueries();
 
    // Whether this client is a person's tab or an agent-runner browser; sent in the bridge identify. Not shown in the

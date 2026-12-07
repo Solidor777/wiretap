@@ -126,10 +126,11 @@ const WORLD_ONLY = Object.freeze([
  * Build a coded error.
  * @param {string} code - A stable error code such as `CURSOR_INVALID`.
  * @param {string} message - The refusal text, cut to 256 bytes.
+ * @param {import('$shared/budgets.js').LimitPass} [limit] - The kept limit a `PATH_LIMIT` refusal passed.
  * @returns {ScriptError} The error.
  */
-function fail(code, message) {
-   return new ScriptError(code, truncateUtf8(message, 256));
+function fail(code, message, limit) {
+   return new ScriptError(code, truncateUtf8(message, 256), { limit });
 }
 
 /**
@@ -143,7 +144,7 @@ function parseSearchPath(path, documentName) {
    /** @type {ReturnType<typeof parsePath>} The parse. */
    const parsed = parsePath(path);
    if (!parsed.ok) {
-      throw fail(parsed.error.code, parsed.error.message);
+      throw fail(parsed.error.code, parsed.error.message, parsed.error.limit);
    }
    if (parsed.segments.some((segment) => segment.type === 'wildcard')) {
       throw fail('PATH_INVALID', 'A search path has no wildcard.');

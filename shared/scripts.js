@@ -8,8 +8,9 @@
  *
  * Fields:
  *
- * `name`: the MCP tool name. Shipped scripts: 1 to 32 characters (`CORE_TOOL_NAME_MAX_CHARS`) of `a-z`, `0-9`, `_`
- * and `-`, starting with a letter, and never holding `__`, which marks plugin and agent names. Plugin scripts:
+ * `name`: the MCP tool name. Shipped scripts: 1 to 50 characters (`PLUGIN_TOOL_NAME_MAX_CHARS`) of `a-z`, `0-9`,
+ * `_` and `-`, starting with a letter, and never holding `__`, which marks plugin and agent names; a shipped name
+ * over 32 characters (`CORE_TOOL_NAME_MAX_CHARS`, a guideline) is accepted with a warning. Plugin scripts:
  * `<moduleId>__<tool>`, where `<tool>` uses `A-Z`, `a-z`, `0-9`, `_` and `-` (the alphabet of a module id), at most
  * 50 characters in all (`PLUGIN_TOOL_NAME_MAX_CHARS`), which also bounds the module id: Claude Code lists each tool as
  * `mcp__wiretap__<name>` and the Anthropic API refuses tool names over 64 characters. Agent-saved scripts:
@@ -17,22 +18,23 @@
  * `RESERVED_SCRIPT_NAMES` and the names of `Object.prototype` members are refused.
  *
  * `version`: a non-empty string. Semver-like (`MAJOR.MINOR.PATCH`, optional `-prerelease` and `+build`) and at most 32
- * characters (`SCRIPT_VERSION_MAX_CHARS`) are best practices: a shipped script is refused past either, a plugin script
- * is accepted with one warning per best practice it passes.
+ * characters (`SCRIPT_VERSION_MAX_CHARS`) are best practices: a script past either is accepted with one warning per
+ * best practice it passes.
  *
  * `description`: one non-empty line. Over 160 characters (`DESCRIPTION_TARGET_CHARS`) is accepted with a warning;
- * over 240 (`DESCRIPTION_MAX_CHARS`) is refused for shipped and agent scripts and accepted with a warning for plugin
- * scripts.
+ * over 240 (`DESCRIPTION_MAX_CHARS`) is accepted with the guideline warning instead.
  *
- * `inputSchema`: a JSON Schema object. The sidecar further restricts it to a documented subset when it converts it
- * (see `server/toolRegistry.ts`).
+ * `inputSchema`: a JSON Schema object that `schemaProcessProblem` of `shared/schemaValidate.js` can walk: one that
+ * expands past `SCHEMA_PROCESS_NODES_MAX` nodes, contains itself or is too deep for the stack is refused before
+ * anything serializes it. The sidecar further restricts it to a documented subset when it converts it (see
+ * `server/toolRegistry.ts`).
  *
- * `result.budgetBytes`: the script's own result budget, a positive integer. Shipped and agent scripts are refused over
- * `RESULT_HARD_CAP_MAX_BYTES`; a plugin script's larger budget is clamped to it with a warning.
+ * `result.budgetBytes`: the script's own result budget, a positive integer. A larger budget than
+ * `RESULT_HARD_CAP_MAX_BYTES` is clamped to it with a warning.
  *
  * `requires`: where the script can run. `'api'`: any client endpoint. `'dom'`: only an endpoint that renders and
- * measures (`dom: true`), the agent endpoint by default. `'none'`: the sidecar itself; a client cannot register it.
- * Required, never defaulted.
+ * measures (`dom: true`): an agent endpoint first, else a human GM tab. `'none'`: the sidecar itself; a client
+ * cannot register it. Required, never defaulted.
  *
  * `mutates`: whether the script changes the world. Required, never defaulted: a definition without a boolean is
  * refused.
@@ -41,10 +43,10 @@
  * `allowedPluginModules` is not a script gate.
  *
  * `handleArgs`: optional list of at least one argument name whose text, or whose list of texts, may be given as a
- * reference to a stored result (`handle:<id>`) instead of inline. More than 4 names (`HANDLE_ARGS_MAX`) is refused for
- * shipped scripts and accepted with a warning for plugin scripts. The sidecar replaces the reference with
- * the text the session's handle holds before it sends the call to the client (`server/handleInput.ts`). Each name must
- * be a declared argument of type `string`, or an array of `string`. It is not part of the listed definition.
+ * reference to a stored result (`handle:<id>`) instead of inline. More than 4 names (`HANDLE_ARGS_MAX`) is accepted
+ * with a warning. The sidecar replaces the reference with the text the session's handle holds before it sends the call
+ * to the client (`server/handleInput.ts`). Each name must be a declared argument of type `string`, or an array of
+ * `string`. It is not part of the listed definition.
  *
  * `moduleId`: the owning module id of a plugin script (required for that source, refused for the others): one or more
  * letters of either case, digits, `_` and `-`, as Foundry accepts (`isModuleId` of `shared/gates.js`), matched exactly.
@@ -54,13 +56,12 @@
  * sidecar also sets it for every name in `USER_INTERACTION_TOOLS`, whatever the definition says. It is not part of the
  * definition size.
  *
- * The total of `{name, description, inputSchema}` serialized is held to `DEFINITION_MAX_BYTES` for shipped and agent
- * scripts. A plugin script's size is a guideline: the listed form is measured where it is listed, with a warning.
+ * The total of `{name, description, inputSchema}` serialized, `DEFINITION_MAX_BYTES`, is a guideline: the listed form
+ * is measured where it is listed (the client registry and the sidecar), with a warning.
  *
  * Best-practice limits (definition size, description length, result budget, version form and length, `handleArgs`
- * count and the schema guidelines of `shared/schemaValidate.js`) refuse a shipped script, so Wiretap's own tools are
- * held to them, and only warn for a plugin script. Every other rule is needed for the tool to work and refuses every
- * source, with a reason that says what to change.
+ * count and the schema guidelines of `shared/schemaValidate.js`) only warn, for every source. Every other rule is
+ * needed for the tool to work and refuses every source, with a reason that says what to change.
  *
  * The `source` of a script ('shipped', 'plugin' or 'agent') is not a field of the definition: it is implied by the
  * route the definition registered through, and the caller passes it to the validator.
@@ -68,6 +69,7 @@
 import { getBudget } from './budgets.js';
 import { GATES, isModuleId } from './gates.js';
 import { CONTROL_PATTERN } from './logText.js';
+import { schemaProcessProblem } from './schemaValidate.js';
 
 /**
  * @typedef {'shipped' | 'plugin' | 'agent'} ScriptSource
@@ -82,8 +84,8 @@ import { CONTROL_PATTERN } from './logText.js';
 /**
  * @typedef {object} ScriptDefinition
  * @property {string} name - The MCP tool name.
- * @property {string} version - A semver-like version string; over 32 characters only for a plugin script.
- * @property {string} description - One non-empty line; at most 240 characters except for a plugin script.
+ * @property {string} version - A non-empty version string, semver-like and at most 32 characters by best practice.
+ * @property {string} description - One non-empty line, at most 240 characters by guideline.
  * @property {object} inputSchema - A JSON Schema object describing the arguments.
  * @property {{ budgetBytes: number }} result - The result limits; `budgetBytes` is the script's own result budget.
  * @property {ScriptRequires} requires - Where the script runs.
@@ -111,7 +113,7 @@ import { CONTROL_PATTERN } from './logText.js';
  */
 
 /**
- * The most argument names a shipped definition may list in `handleArgs`; a plugin definition past it is warned.
+ * The best-practice number of argument names in `handleArgs`; a definition past it is warned.
  * @type {number}
  */
 export const HANDLE_ARGS_MAX = 4;
@@ -255,8 +257,8 @@ function refuse(reason) {
  * @returns {string | null} The reason the name is refused, or null when it is acceptable.
  */
 function nameProblem(name, source, moduleId) {
-   /** @type {number} The longest name this source may have. */
-   const max = getBudget(source === 'shipped' ? 'CORE_TOOL_NAME_MAX_CHARS' : 'PLUGIN_TOOL_NAME_MAX_CHARS').value;
+   /** @type {number} The longest name any source may have. */
+   const max = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
    if (source === 'plugin') {
       /** @type {string} The prefix a plugin name starts with. */
       const pluginPrefix = `${moduleId}${NAME_SEPARATOR}`;
@@ -294,23 +296,16 @@ function nameProblem(name, source, moduleId) {
 
 /**
  * Check the `handleArgs` of a definition against its argument schema. The sidecar resolves each listed name on its
- * own (`server/handleInput.ts`), so any number of names works; more than `HANDLE_ARGS_MAX` is a best practice that
- * refuses a shipped script and is left to the caller's warning for a plugin script. An empty list, a repeated name or
- * a name that is not a declared text argument cannot carry a handle and refuses every source.
+ * own (`server/handleInput.ts`), so any number of names works; more than `HANDLE_ARGS_MAX` is a best practice left to
+ * the caller's warning. An empty list, a repeated name or a name that is not a declared text argument cannot carry a
+ * handle and refuses every source.
  * @param {unknown} handleArgs - The untrusted list.
  * @param {Record<string, unknown>} inputSchema - The argument schema.
- * @param {ScriptSource} source - The source the script registers as.
  * @returns {string | null} The reason the list is refused, or null when it is acceptable.
  */
-function handleArgsProblem(handleArgs, inputSchema, source) {
-   if (
-      !Array.isArray(handleArgs) ||
-      handleArgs.length < 1 ||
-      (source !== 'plugin' && handleArgs.length > HANDLE_ARGS_MAX)
-   ) {
-      return source === 'plugin'
-         ? 'handleArgs must list at least one argument name'
-         : `handleArgs must list 1 to ${HANDLE_ARGS_MAX} argument names`;
+function handleArgsProblem(handleArgs, inputSchema) {
+   if (!Array.isArray(handleArgs) || handleArgs.length < 1) {
+      return 'handleArgs must list at least one argument name';
    }
    /** @type {unknown} The declared properties. */
    const properties = ownValue(inputSchema, 'properties');
@@ -358,11 +353,12 @@ export function definitionBytes(name, description, inputSchema) {
 /**
  * Validate one script definition. Reads own properties only and copies the known fields, so nothing of the received
  * object is kept and a getter that throws or a field that cannot be serialized is a refusal, never an exception. Every
- * field is checked for every source. A plugin definition passes the best-practice limits with a warning: a version
- * over 32 characters or not semver-like, a description over 240 characters, a result budget over the hard cap
- * (clamped to the cap), more than 4 `handleArgs` names and a listed size over `DEFINITION_MAX_BYTES` (not measured
- * here). An agent definition, saved through the `save_script` tool, is held to the shipped limits and the agent name
- * rule and is accepted and normalized like a shipped one.
+ * field is checked for every source. Every source passes the best-practice limits with a warning: a version over 32
+ * characters or not semver-like, a description over 240 characters, a result budget over the hard cap (clamped to the
+ * cap) and more than 4 `handleArgs` names; the listed size over `DEFINITION_MAX_BYTES` is measured and warned where
+ * the definition is listed, not here. The source decides the name rules and `moduleId`; an agent definition, saved
+ * through the `save_script` tool, follows the agent name rule. The schema is walked by `schemaProcessProblem` before
+ * it is serialized, so a schema too large or too deep to process is refused without building its text.
  * @param {unknown} input - The untrusted definition.
  * @param {ScriptSource} source - The source implied by the route the definition registered through.
  * @returns {ScriptOutcome} A fresh definition (and warnings) or the reason for the refusal.
@@ -413,57 +409,37 @@ export function validateScriptDefinition(input, source) {
       if (badName !== null) {
          return refuse(badName);
       }
-      /** @type {number} The longest version of a shipped script, and the length a plugin version is warned past. */
+      /** @type {number} The version length a version is warned past. */
       const versionMax = getBudget('SCRIPT_VERSION_MAX_CHARS').value;
       // Only a non-empty string is needed to work: the sidecar compares the version as text in the tool's change
-      // signature and nothing parses it as semver. The semver-like form and the length are best practices that refuse a
-      // shipped script and only warn for a plugin script.
-      if (
-         typeof version !== 'string' ||
-         version.length === 0 ||
-         (source !== 'plugin' && (version.length > versionMax || !VERSION_PATTERN.test(version)))
-      ) {
-         return refuse(
-            source === 'plugin'
-               ? 'version must be a non-empty string'
-               : `version must be a semver-like string (for example 1.0.0) of at most ${versionMax} characters`,
-         );
+      // signature and nothing parses it as semver. The semver-like form and the length are best practices that warn.
+      if (typeof version !== 'string' || version.length === 0) {
+         return refuse('version must be a non-empty string');
       }
-      /** @type {number} The longest accepted description. */
+      /** @type {number} The description length a description is warned past as over the guideline. */
       const descriptionMax = getBudget('DESCRIPTION_MAX_CHARS').value;
-      if (
-         typeof description !== 'string' ||
-         description.length === 0 ||
-         (source !== 'plugin' && description.length > descriptionMax) ||
-         CONTROL_PATTERN.test(description)
-      ) {
-         return refuse(
-            source === 'plugin'
-               ? 'description must be one line of text, not empty'
-               : `description must be 1 to ${descriptionMax} characters on one line`,
-         );
+      if (typeof description !== 'string' || description.length === 0 || CONTROL_PATTERN.test(description)) {
+         return refuse('description must be one line of text, not empty');
       }
       if (!isRecord(inputSchema)) {
          return refuse('inputSchema must be an object');
+      }
+      // Walked before anything serializes the schema: a schema of a few shared objects can expand to billions of
+      // nodes, which a serializer would try to write out in full.
+      /** @type {string | null} Why the schema cannot be processed, if it cannot. */
+      const unprocessable = schemaProcessProblem(inputSchema);
+      if (unprocessable !== null) {
+         return refuse(unprocessable);
       }
       if (!isRecord(result)) {
          return refuse('result must be an object with budgetBytes');
       }
       /** @type {unknown} The untrusted result budget. */
       const budgetBytes = ownValue(result, 'budgetBytes');
-      /** @type {number} The largest result budget a script may declare. */
+      /** @type {number} The largest result budget that applies; a larger one is clamped to it. */
       const budgetMax = getBudget('RESULT_HARD_CAP_MAX_BYTES').value;
-      if (
-         typeof budgetBytes !== 'number' ||
-         !Number.isInteger(budgetBytes) ||
-         budgetBytes < 1 ||
-         (source !== 'plugin' && budgetBytes > budgetMax)
-      ) {
-         return refuse(
-            source === 'plugin'
-               ? 'result.budgetBytes must be a positive integer'
-               : `result.budgetBytes must be an integer from 1 to ${budgetMax}`,
-         );
+      if (typeof budgetBytes !== 'number' || !Number.isInteger(budgetBytes) || budgetBytes < 1) {
+         return refuse('result.budgetBytes must be a positive integer');
       }
       if (typeof requires !== 'string' || !SCRIPT_REQUIRES.includes(requires)) {
          return refuse(`requires must be one of ${SCRIPT_REQUIRES.join(', ')}`);
@@ -472,7 +448,7 @@ export function validateScriptDefinition(input, source) {
          return refuse('mutates must be declared as true or false');
       }
       /** @type {string | null} The reason `handleArgs` is refused, if it is. */
-      const badHandleArgs = handleArgs === undefined ? null : handleArgsProblem(handleArgs, inputSchema, source);
+      const badHandleArgs = handleArgs === undefined ? null : handleArgsProblem(handleArgs, inputSchema);
       if (badHandleArgs !== null) {
          return refuse(badHandleArgs);
       }
@@ -488,20 +464,19 @@ export function validateScriptDefinition(input, source) {
       ) {
          return refuse('gate must be a registered risk gate other than allowedPluginModules');
       }
-      /** @type {number} The listed definition size. */
-      let bytes;
+      // The registry lists the schema as JSON, so it must serialize (a BigInt does not).
       try {
-         bytes = definitionBytes(name, description, inputSchema);
+         JSON.stringify(inputSchema);
       } catch {
          return refuse('inputSchema cannot be serialized');
       }
-      /** @type {number} The most bytes a definition may list. */
-      const maxDefinition = getBudget('DEFINITION_MAX_BYTES').value;
-      if (source !== 'plugin' && bytes > maxDefinition) {
-         return refuse(`definition is ${bytes} bytes, at most ${maxDefinition} bytes`);
-      }
-      /** @type {string[]} Non-fatal findings; the best-practice ones are reachable only by a plugin script. */
+      /** @type {string[]} Non-fatal findings: the best practices the definition passes. */
       const warnings = [];
+      /** @type {number} The shipped name length past which a warning is logged. */
+      const nameGuideline = getBudget('CORE_TOOL_NAME_MAX_CHARS').value;
+      if (source === 'shipped' && name.length > nameGuideline) {
+         warnings.push(`name is ${name.length} characters, over the ${nameGuideline}-character guideline`);
+      }
       if (version.length > versionMax) {
          warnings.push(`version is ${version.length} characters, over the ${versionMax}-character best practice`);
       }

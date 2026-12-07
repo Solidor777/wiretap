@@ -54,6 +54,8 @@ export class ScriptError extends Error {
     * @param {{ path: string, message: string }[]} [details.failures] - The failures to ack; the bridge keeps the
     * first 10 and bounds each text.
     * @param {number} [details.failureCount] - The true number of failures when `failures` holds fewer.
+    * @param {import('$shared/budgets.js').LimitPass} [details.limit] - The kept limit a refusal passed; `callTool`
+    * writes its warning line, and it is never acked.
     */
    constructor(code, message, details = {}) {
       super(message);
@@ -66,6 +68,10 @@ export class ScriptError extends Error {
          /** @type {number | undefined} The true failure total. */
          this.failureCount = details.failureCount ?? details.failures.length;
       }
+      if (details.limit !== undefined) {
+         /** @type {import('$shared/budgets.js').LimitPass | undefined} The kept limit the refusal passed. */
+         this.limit = details.limit;
+      }
    }
 }
 
@@ -76,10 +82,11 @@ export class ScriptError extends Error {
 export const REGISTRY_WARNING_PREFIX = 'Wiretap | script registry warning for ';
 
 /**
- * Longest script label written to a log line, in UTF-8 bytes.
+ * Longest script label written to a log line, in UTF-8 bytes: the longest name any source may register, so a valid
+ * name is never cut.
  * @type {number}
  */
-const LOG_LABEL_BYTES = 48;
+const LOG_LABEL_BYTES = getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value;
 
 /**
  * Longest refusal reason written to a log line, in UTF-8 bytes.
@@ -96,10 +103,10 @@ const NAME_ECHO_BYTES = 64;
 /**
  * Create a script registry: the shipped and plugin scripts a Foundry client offers to the sidecar, or the one
  * agent-saved script a `runAgentScript` call runs. Registration applies the shared definition validator and the
- * argument-schema subset the sidecar converts, both for the registration's source, and measures the listed form the
- * sidecar lists. A best-practice limit refuses a shipped script and only draws a logged warning for a plugin script; a
- * rule a tool needs to work refuses both. There is no limit on the number of scripts. The registry never keeps a
- * reference to the objects it was given.
+ * argument-schema subset the sidecar converts, and measures the listed form the sidecar lists. A best-practice limit
+ * draws a logged warning for every source; a rule a tool needs to work, and a schema too large or too deep to process,
+ * refuses. There is no limit on the number of scripts. The registry never keeps a reference to the objects it was
+ * given.
  * @param {object} [options] - Optional settings of the registry.
  * @param {(line: string) => void} [options.log] - Receives one line per refusal or warning; defaults to
  * `console.warn`.
@@ -192,7 +199,6 @@ export function createScriptRegistry(options = {}) {
             /** @type {ReturnType<typeof compileSchema>} The compiled argument validator. */
             const compiled = compileSchema(normalized.inputSchema, {
                strictNested: normalized.strictNested === true,
-               source,
                tool: normalized.name,
             });
             if (!compiled.ok) {
@@ -200,7 +206,7 @@ export function createScriptRegistry(options = {}) {
             }
             /** @type {number} The bytes the sidecar lists for this definition, which its context pays for. */
             const listed = definitionBytes(normalized.name, normalized.description, compiled.listed);
-            /** @type {number} The most bytes one listed definition may take. */
+            /** @type {number} The listed definition size past which a warning is logged. */
             const definitionMax = getBudget('DEFINITION_MAX_BYTES').value;
             /** @type {string[]} The warnings to log, in order: the definition's, the schema's, the listed size. */
             const warnings = [
@@ -208,9 +214,6 @@ export function createScriptRegistry(options = {}) {
                ...compiled.warnings,
             ];
             if (listed > definitionMax) {
-               if (source !== 'plugin') {
-                  return refuse(label, `listed definition is ${listed} bytes, at most ${definitionMax} bytes`);
-               }
                warnings.push(`listed definition is ${listed} bytes, over the ${definitionMax}-byte guideline`);
             }
             for (const warning of warnings) {

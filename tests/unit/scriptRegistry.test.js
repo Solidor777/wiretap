@@ -98,9 +98,9 @@ describe('script registry: refusals', () => {
    /** @type {Array<[string, unknown, RegExp]>} Label, definition and the expected reason. */
    const INVALID = [
       [
-         'a name over 32 characters',
-         script('a'.repeat(33)),
-         /name/,
+         'a name over 50 characters',
+         script('a'.repeat(51)),
+         /1 to 50 characters/,
       ],
       [
          'a reserved name',
@@ -113,16 +113,6 @@ describe('script registry: refusals', () => {
          /mutates/,
       ],
       [
-         'a bad version',
-         script('alpha', { version: 'one' }),
-         /version/,
-      ],
-      [
-         'a result budget over the hard cap',
-         script('alpha', { result: { budgetBytes: 16001 } }),
-         /budgetBytes/,
-      ],
-      [
          'an unknown gate',
          script('alpha', { gate: 'allowEverything' }),
          /gate/,
@@ -131,11 +121,6 @@ describe('script registry: refusals', () => {
          'a plugin-only moduleId',
          script('alpha', { moduleId: 'some-module' }),
          /moduleId/,
-      ],
-      [
-         'a definition over 800 bytes',
-         script('alpha', { description: 'd'.repeat(240), inputSchema: bigSchema(900) }),
-         /800/,
       ],
       [
          'a client-side requires none',
@@ -285,14 +270,135 @@ describe('script registry: refusals', () => {
       );
    });
 
-   it('keeps the hard refusals of the shipped route', () => {
-      const { registry } = make();
-      expect(registry.register(script('big', { inputSchema: paddedSchema(1500) }), () => null).reason).toMatch(
-         /definition is \d+ bytes, at most 800 bytes/,
-      );
+   it('registers a shipped definition listed at 900 bytes and logs the guideline warning', () => {
+      const { registry, lines } = make();
+      /** @type {{ ok: boolean, name?: string }} The outcome of the registration. */
+      const outcome = registry.register(script('padded_script', {
+         description: 'd'.repeat(20),
+         inputSchema: bigSchema(900),
+      }), noop);
+      expect(outcome).toEqual({
+         ok: true,
+         name: 'padded_script',
+      });
+      expect(lines).toEqual([
+         expect.stringMatching(new RegExp(
+            '^Wiretap \\| script registry warning for "padded_script": listed definition is \\d+ bytes, ' +
+               'over the 800-byte guideline$',
+         )),
+      ]);
+      expect(registry.definitions().map((definition) => definition.name)).toEqual(['padded_script']);
    });
 
-   it('refuses a definition that is within the budget as received but over it as listed', () => {
+   it('registers a shipped script past the version, description and budget best practices, one warning each', () => {
+      const { registry, lines } = make();
+      /** @type {{ ok: boolean, name?: string }} The outcome of the registration. */
+      const outcome = registry.register(script('alpha', {
+         version: 'one',
+         description: 'd'.repeat(241),
+         inputSchema: { type: 'object' },
+         result: { budgetBytes: 16001 },
+      }), noop);
+      expect(outcome.ok).toBe(true);
+      expect(lines).toEqual([
+         'Wiretap | script registry warning for "alpha": version is not semver-like (MAJOR.MINOR.PATCH, for example ' +
+            '1.0.0)',
+         'Wiretap | script registry warning for "alpha": description is 241 characters, over the 240-character ' +
+            'guideline',
+         'Wiretap | script registry warning for "alpha": result.budgetBytes is 16001, over the 16000-byte result ' +
+            'cap; the cap applies',
+      ]);
+      expect(registry.definitions()[0].result).toEqual({ budgetBytes: 16000 });
+   });
+
+   it('registers an agent-source script listed over 800 bytes with the guideline warning', () => {
+      const { registry, lines } = make();
+      expect(registry.register(script('agent__big', { inputSchema: paddedSchema(1500) }), noop, 'agent').ok).toBe(true);
+      expect(lines).toEqual([
+         expect.stringMatching(new RegExp(
+            '^Wiretap \\| script registry warning for "agent__big": listed definition is \\d+ bytes, ' +
+               'over the 800-byte guideline$',
+         )),
+      ]);
+   });
+
+   it('refuses a schema too deep to walk with the processing reason and registers nothing', () => {
+      const { registry, lines } = make();
+      /** @type {object} A schema nested 20,000 object levels deep. */
+      let inputSchema = { type: 'string' };
+      for (let level = 0; level < 20_000; level += 1) {
+         inputSchema = {
+            type: 'object',
+            properties: { n: inputSchema },
+         };
+      }
+      /** @type {{ ok: boolean, reason?: string }} The outcome of the registration. */
+      const outcome = registry.register(script('deep_tool', { inputSchema }), noop);
+      expect(outcome).toEqual({
+         ok: false,
+         reason: 'the schema could not be processed: it nests deeper than this process can walk',
+      });
+      expect(lines).toHaveLength(1);
+      expect(registry.definitions()).toEqual([]);
+   });
+
+   it('refuses a plugin schema too large to walk before it measures the listed size', () => {
+      const { registry, lines } = make();
+      /**
+       * @type {object} One object reused at each of 21 levels: a few dozen objects in memory, but 2^22 - 1
+       * (4,194,303) nodes when walked or serialized. That is past the process ceiling, yet a walk with no ceiling still
+       * ends, so a broken ceiling fails this test instead of hanging the run: the per-test limit cannot stop a walk
+       * that never yields.
+       */
+      let inputSchema = { type: 'string' };
+      for (let level = 0; level < 21; level += 1) {
+         inputSchema = {
+            type: 'object',
+            properties: {
+               a: inputSchema,
+               b: inputSchema,
+            },
+         };
+      }
+      /** @type {string} The refusal reason for a schema past the process ceiling. */
+      const reason = 'the schema could not be processed: it expands to more than 1000000 nodes, more than this ' +
+         'process can walk';
+      /** @type {typeof JSON.stringify} The real serializer, which the spy calls for every other value. */
+      const stringify = JSON.stringify;
+      /**
+       * @type {import('vitest').MockInstance} A serializer that throws at once when handed this schema, directly or as
+       * the inputSchema of its argument. Serializing the schema never returns (it walks every expanded node), and the
+       * per-test limit cannot interrupt code that never yields, so a registry that serializes before it refuses fails
+       * here instead of hanging the run.
+       */
+      const spy = vi.spyOn(JSON, 'stringify').mockImplementation((value, replacer, space) => {
+         if (value === inputSchema || value?.inputSchema === inputSchema) {
+            throw new TypeError('the test schema was serialized before the registry refused it');
+         }
+         return stringify(value, replacer, space);
+      });
+      try {
+         /** @type {{ ok: boolean, reason?: string }} The outcome of the registration. */
+         const outcome = registry.register(
+            script('my-mod__huge', {
+               moduleId: 'my-mod',
+               inputSchema,
+            }),
+            noop,
+            'plugin',
+         );
+         expect(outcome).toEqual({
+            ok: false,
+            reason,
+         });
+         expect(lines).toEqual([`Wiretap | script registry refused "my-mod__huge": ${reason}`]);
+         expect(registry.definitions()).toEqual([]);
+      } finally {
+         spy.mockRestore();
+      }
+   }, 5000);
+
+   it('registers a definition within the budget as received but over it as listed, with the size warning', () => {
       const { registry, lines } = make();
       /** @type {object} A schema that is within the budget as received. */
       const inputSchema = {
@@ -314,10 +420,14 @@ describe('script registry: refusals', () => {
       const description = 'd'.repeat(790 - base);
       expect(definitionBytes('alpha', description, inputSchema)).toBe(790);
       const outcome = registry.register(script('alpha', { description, inputSchema }), noop);
-      expect(outcome.ok).toBe(false);
-      expect(outcome.reason).toMatch(/listed definition is \d+ bytes, at most 800 bytes/);
-      expect(lines).toHaveLength(1);
-      expect(registry.definitions()).toEqual([]);
+      expect(outcome.ok).toBe(true);
+      expect(lines).toEqual([
+         expect.stringMatching(new RegExp(
+            '^Wiretap \\| script registry warning for "alpha": listed definition is \\d+ bytes, ' +
+               'over the 800-byte guideline$',
+         )),
+      ]);
+      expect(registry.definitions()).toHaveLength(1);
    });
 
    it('never throws for a hostile definition or a throwing log', () => {

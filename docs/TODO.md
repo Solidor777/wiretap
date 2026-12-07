@@ -86,18 +86,12 @@
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
       name them
-- [ ] `ctx.dom` is `{ document }` only and no shipped script requires `dom` (DOM scripts dropped, D37); the client
-      always identifies with `dom: true`. Define the DOM surface with the first `requires: 'dom'` script, if one is added
+- [ ] `ctx.dom` is `{ document }` only; the client always identifies with `dom: true`. `view_scene` is the one shipped
+      script that requires `dom`, and it draws with the page's own `document`. Define a wider DOM surface when a script
+      needs one
 - [ ] The executing client's own gate check is covered by unit tests only: through the sidecar a closed gate is denied
       by the sidecar's snapshot before anything is sent (e2e `scripts.spec.js` shows that path). An e2e that reaches the
       client check needs a way to hold the sidecar's snapshot stale, for example a test-only observer command
-- [ ] owner: decide whether non-core Settings are readable at all. Today every Setting outside the `wiretap.` namespace
-      and the credential denylist is returned with secret-named keys dropped from its value (docs/PLAN.md section 4.4),
-      so another module's setting that stores a secret under a name the pattern does not match is exposed. Options: a
-      setting allowlist, or refusing all module settings by default
-- [ ] owner: decide whether ChatMessage whispers and blind rolls are readable. A GM client reads every message, so
-      `get_document` and `search_documents` return whispers addressed to other users and blind rolls; there is no
-      per-message visibility rule
 - [ ] `search_documents` still builds an ordering key for every readable document of the class on each call (a world
       with tens of thousands of ChatMessages pays that cost per page, with yields) before the scan cap applies, and
       `total` is only a count over the candidates examined. Add a persistent name index or a streaming order if a world
@@ -150,14 +144,8 @@ Accepted by the owner; each needs a design walkthrough when picked up. The surve
 Every item stays system agnostic; game-system support goes in separate add-on modules that depend on Wiretap, after
 Wiretap is done.
 
-- [ ] Audit log of agent writes: one line per mutating call (time, tool, endpoint kind, uuids, changed paths, result
-      code), no document contents, readable by the GM. File growth is handled by moving a full file to the recycle bin
-      (no permanent delete).
-- [ ] One central guard on every `CONFIG.queries` handler Wiretap or a plugin registers, refusing a sender who is not a
-      GM, plus a test that lists every registered `wiretap.*` handler and asserts each refuses a non-GM (with a count
-      floor). foundry-vtt-mcp `packages/foundry-module/src/query-guard.ts` (MIT) may be adapted; keep its MIT notice.
 - [ ] Range comparisons and a sort path in `search_documents` filters, over any document path (system agnostic), within
-      the 800 B definition limit.
+      the 800 B definition guideline (past it the listing warns).
 - [ ] A condition toggle script through Foundry core `Actor#toggleStatusEffect` (`client/documents/actor.mjs:547`).
       Item use is not in Foundry core, so it belongs in a system add-on, not Wiretap.
 - [ ] Low priority: a player roll-request chat card, chat spoken as a token with whispers that fail on an ambiguous
@@ -182,10 +170,10 @@ Wiretap is done.
 - [ ] `replace_document` supports primary document classes only; replacing an embedded document goes through
       `update_documents` paths. Decide whether embedded replace is wanted.
 - [ ] `batch` has no `pack` or `keepId` on creates and cannot refer to a document an earlier operation creates; the flat
-      schema is forced by the 800 B definition and depth 4 limits.
+      schema keeps it within the 800 B definition and depth 4 guidelines (past them the listing warns).
 - [ ] `batch` entries are strict through the unlisted `strictNested` flag, but `required` on entries, an `op` enum and
       `maxLength` bounds are not in the schema: they would list at 915 B plus about 70 B against the 800 B definition
-      limit (MEASURED). The handler checks them. Decide whether to raise `DEFINITION_MAX_BYTES`.
+      guideline (MEASURED), which now warns instead of refusing. The handler checks them. Decide whether to add them.
 - [ ] `batch` cannot re-check compendium pack operations after a failure (the ghost and phantom repair reads the world
       database only).
 - [ ] The idempotency record stamp (`u`, `d`) keeps mistakes out; two GM clients creating with one key at once are not
@@ -203,20 +191,13 @@ Wiretap is done.
 - [ ] `APPROVAL_ASK_CAUSES` (`shared/approvalAsk.js`) is exported but only its test reads it. Use it or remove it.
 - [ ] `resolveWatchPid` (`scripts/lib/superviseServer.mjs`) throws on a malformed `FOUNDRY_WATCH_PID`, which only the
       e2e harness sets. Decide whether the check stays.
-- [ ] owner: decide whether the e2e sweep may delete an unrecorded `Wiretap E2E ` Assistant user. `sweepPrefixed`
-      (`tests/e2e/registryCore.js`) deletes any prefixed user below Gamemaster except the signed-in one; the M9 plan
-      both forbids deleting an unrecorded user and asks that a prefixed Assistant be swept. If the first is meant,
-      report a prefixed Assistant as a violation instead of deleting it.
-- [ ] owner: decide whether these writes need a gate; none is gated now. An author or user field a caller can set to
-      any user id: ChatMessage `author`, Macro `author`, Drawing `author`, Note author, `Setting.user`,
-      `FogExploration.user`.
-- [ ] owner: decide whether `_stats.createdTime` should be writable. The idempotency retention reads it, so a caller
-      who rewrites it can make a record look expired or fresh.
-- [ ] owner: decide whether `folder` and `sort` need a gate; both are writable through any path or data.
 - [ ] Integration tests wait for the GM identify and for an invocation with polls capped at 1,000 ms
       (`tests/integration/serverModes.test.js` and the other sidecar tests); under a CPU overload far beyond a normal run
       (four concurrent vitest runs on 24 cores) they expire. Make them wait on the event itself, or decide that the
       overload case is out of scope.
+
+- [ ] File tools beyond listing user data (not built in M23): uploading files, file previews (names are enough for
+      now), and file sources other than Foundry user data (core `public` files, S3)
 
 - [ ] `diff_since` mode 2 (the paths of one document changed since a stored snapshot; not built, docs/PLAN.md D35):
       about 8k tokens saved per edit cycle against a full re-read, about 0.7k against a compact re-read, for one more

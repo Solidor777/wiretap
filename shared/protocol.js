@@ -104,6 +104,13 @@ export const BRIDGE_IDENTIFY = 'bridge:identify';
 // socket that is not a registered endpoint is refused and its snapshot is not applied.
 export const BRIDGE_GATE_STATE = 'bridge:gateState';
 
+// Client → server, with an ack callback: read one page of the sidecar's write log, newest first. The payload is a
+// `WriteLogQuery` `{ tool?, uuid?, limit?, cursor? }` (`server/writeLog.ts`); the ack is `{ ok: true, page }` with a
+// `WriteLogPage` `{ entries, nextCursor? }` (no entries when the sidecar keeps no write log), `{ ok: false, code:
+// 'NOT_GM' }` for a socket that is not a registered GM endpoint, or `{ ok: false, code: 'ARGS_INVALID' }` for a
+// payload that is not an object or a field of the wrong type.
+export const BRIDGE_WRITE_LOG = 'bridge:writeLog';
+
 // Client → server, with an optional ack callback: the registered GM endpoint's complete script and skill lists, a
 // `ScriptRegistryPayload` `{ apiVersion, scripts, skills }` (see `shared/scripts.js`). Each event replaces the
 // endpoint's previous lists; an empty array clears its list. A socket that is not a registered endpoint is refused and

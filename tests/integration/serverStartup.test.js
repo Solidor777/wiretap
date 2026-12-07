@@ -95,6 +95,7 @@ describe('createWiretapServer ready', () => {
       /** @type {{ ready: Promise<void>, dispose: () => void }} The server whose MCP port is taken. */
       const server = createWiretapServer(0, await occupyPort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       servers.push(server);
       await expect(server.ready).rejects.toMatchObject({ code: 'EADDRINUSE' });
@@ -104,6 +105,7 @@ describe('createWiretapServer ready', () => {
       /** @type {{ ready: Promise<void>, dispose: () => void }} The server whose Socket.IO port is taken. */
       const server = createWiretapServer(await occupyPort(), await reservePort(), 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       servers.push(server);
       await expect(server.ready).rejects.toMatchObject({ code: 'EADDRINUSE' });
@@ -167,6 +169,7 @@ describe('awaitStartup', () => {
       /** @type {{ ready: Promise<void>, dispose: () => void }} The server whose Socket.IO port is taken. */
       const server = createWiretapServer(await occupyPort(), mcpPort, 'mcp-only', {
          agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+         writeLog: { root: scratchRoot('write-log-sidecar') },
       });
       /** @type {import('vitest').Mock} The exit function. */
       const exit = vi.fn();
