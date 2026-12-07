@@ -293,8 +293,13 @@ test.describe('wiretap write approval window', () => {
    test('lists a scene wall delete under Maps with the scene name, once for the whole list', async ({ page }) => {
       /** @type {string} The throwaway scene's name. */
       const sceneName = `${E2E_PREFIX}Scene ${Date.now()}`;
+      // Foundry activates a created scene when no scene is active, and the GM page then draws it; the canvas render
+      // loop holds the page's main thread past the 1,000 ms waits on the window, so the scene is created inactive.
       /** @type {{ isError: boolean, text: string }} The scene create call. */
-      const sceneCall = await callText(client, 'create_documents', createArguments('Scene', [{ name: sceneName }]));
+      const sceneCall = await callText(client, 'create_documents', createArguments('Scene', [{
+         name: sceneName,
+         active: false,
+      }]));
       expect(sceneCall.isError, sceneCall.text).toBe(false);
       /** @type {string} The uuid Foundry gave the created scene. */
       const sceneUuid = JSON.parse(sceneCall.text)[0].uuid;
@@ -417,10 +422,14 @@ test.describe('wiretap write approval window', () => {
          `${E2E_PREFIX}Bulk A ${Date.now()}`,
          `${E2E_PREFIX}Bulk B ${Date.now()}`,
       ];
+      // Created inactive, so the GM page draws no canvas while the window is open (see the wall delete test).
       /** @type {{ isError: boolean, text: string }} The scene create call. */
       const created = await callText(client, 'create_documents', createArguments(
          'Scene',
-         names.map((name) => ({ name })),
+         names.map((name) => ({
+            name,
+            active: false,
+         })),
       ));
       expect(created.isError, created.text).toBe(false);
       /** @type {string[]} The scene uuids. */
