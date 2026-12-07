@@ -107,9 +107,13 @@ test.describe('wiretap reset_fog', () => {
       await expect
          .poll(async () => (await client.listTools()).tools.map((tool) => tool.name), { timeout: POLL_MS })
          .toEqual(expect.arrayContaining(['create_documents', 'reset_fog']));
+      // Foundry activates a created scene when no scene is active, and the GM page then draws it; the canvas render
+      // loop holds the page's main thread past the 1,000 ms waits on the approval window, so the scene is created
+      // inactive. reset_fog needs no canvas.
       /** @type {{ isError: boolean, text: string }} The scene create call. */
       const created = await callText('create_documents', createArguments('Scene', [{
          name: `${E2E_PREFIX}Fog ${Date.now()}`,
+         active: false,
       }]));
       expect(created.isError, created.text).toBe(false);
       /** @type {string} The uuid Foundry gave the created scene. */
