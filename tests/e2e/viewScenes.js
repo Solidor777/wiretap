@@ -52,9 +52,12 @@ export async function createViewScene(page) {
    /** @type {{ id: string, level1: string, level2: string }} The new scene and its level ids. */
    const scene = await page.evaluate(
       async ({ name, src }) => {
+         // Created inactive: Foundry activates a created scene when no scene is active, and the GM page would then
+         // draw it. view_scene draws on its own canvas, so the scene needs no Foundry canvas.
          /** @type {Scene} The new scene. */
          const created = await Scene.implementation.create({
             name,
+            active: false,
             width: 1000,
             height: 800,
             padding: 0.25,

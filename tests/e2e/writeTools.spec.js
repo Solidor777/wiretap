@@ -1761,9 +1761,14 @@ test.describe('wiretap core write tools', () => {
    test('gates the token delta of a throwaway scene by its field type, and refuses every other spelling', async ({
       page,
    }) => {
+      // Created inactive: Foundry activates a created scene when no scene is active, and the GM page would then draw
+      // its canvas, which this test does not need.
       const [scene] = await callJson(
          'create_documents',
-         createArguments('Scene', [{ name: `${E2E_PREFIX}Scene ${Date.now()}` }]),
+         createArguments('Scene', [{
+            name: `${E2E_PREFIX}Scene ${Date.now()}`,
+            active: false,
+         }]),
       );
       await record(page, 'Scene', scene.uuid);
       const [token] = await callJson(
@@ -1888,7 +1893,12 @@ test.describe('wiretap core write tools', () => {
                }
             };
             const tokensAfter = async (label, run) => {
-               const scene = await Scene.create({ name: `${prefix}Repr ${label}` });
+               // Created inactive: Foundry activates a created scene when no scene is active, and the page would then
+               // draw a canvas no scenario needs.
+               const scene = await Scene.create({
+                  name: `${prefix}Repr ${label}`,
+                  active: false,
+               });
                scenes.push(scene);
                await scene.createEmbeddedDocuments('Token', [{
                   name: `${prefix}Repr token`,
@@ -1950,7 +1960,11 @@ test.describe('wiretap core write tools', () => {
                   item.update({ effects: { [item.effects.contents[0].id]: null } }));
                const unlinked = async (label, run) => {
                   const { actor } = await fresh(label);
-                  const scene = await Scene.create({ name: `${prefix}Repr ${label}` });
+                  // Created inactive, like the scenes of `tokensAfter`.
+                  const scene = await Scene.create({
+                     name: `${prefix}Repr ${label}`,
+                     active: false,
+                  });
                   scenes.push(scene);
                   const [token] = await scene.createEmbeddedDocuments('Token', [{
                      name: `${prefix}Repr token`,
