@@ -761,6 +761,11 @@ Expected: `searchFilters.test.js` FAILS to resolve `src/bridge/scripts/searchFil
 
 ### T6: update_matching tests
 
+> **Controller amendment (2026-12-08): `update_matching` timeout.** `update_matching` declares the shared `timeoutMs`
+> argument with `execute_macro`'s bounds (1 to 2^31 - 1 - 2,000 ms; the sidecar reads it and waits `timeoutMs` + 2 s),
+> so an edit of many documents can run past the 8,000 ms script limit; the guide skill tells the agent to pass one for a
+> large edit. Reason: up to 1,000 writes one parent at a time may not fit 8,000 ms, and a timeout stops the call partway.
+
 Context: the owner asked for one tool that changes every document a search matches: dry run first, one GM approval,
 at most 1,000 documents, `+=` and `*=` (spec 6.5, §9 "update_matching details"; anti-goal: no bulk edit that changes
 documents the agent did not see counted first, or without a single approval). This is a security-boundary task
@@ -904,6 +909,11 @@ exported); every existing test still PASSES.
 
 
 ### T8: Definition, registration and budget tests
+
+> **Controller amendment (2026-12-08): `update_matching` timeout.** `update_matching` declares the shared `timeoutMs`
+> argument with `execute_macro`'s bounds (1 to 2^31 - 1 - 2,000 ms; the sidecar reads it and waits `timeoutMs` + 2 s),
+> so an edit of many documents can run past the 8,000 ms script limit; the guide skill tells the agent to pass one for a
+> large edit. Reason: up to 1,000 writes one parent at a time may not fit 8,000 ms, and a timeout stops the call partway.
 
 Context: the four new tools must be listed, registered and measured like every shipped script (spec §7: "definitions
 within budget; results within budget through the sidecar"; "definition sizes reported; acks within stated budgets"),
@@ -1138,6 +1148,11 @@ files it wrote>` clean, `npm run typecheck` passing when it touched `server/` or
 
 
 ### I1: Definitions of the four tools and the search arguments
+
+> **Controller amendment (2026-12-08): `update_matching` timeout.** `update_matching` declares the shared `timeoutMs`
+> argument with `execute_macro`'s bounds (1 to 2^31 - 1 - 2,000 ms; the sidecar reads it and waits `timeoutMs` + 2 s),
+> so an edit of many documents can run past the 8,000 ms script limit; the guide skill tells the agent to pass one for a
+> large edit. Reason: up to 1,000 writes one parent at a time may not fit 8,000 ms, and a timeout stops the call partway.
 
 Context: the owner asked for `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching`, and for
 `search_documents` sort and cross-parent search (spec 6.1 to 6.5). Tool definitions have no size limit, only a warning
@@ -1424,6 +1439,11 @@ writes one warning line. Load skills `wiretap:wiretap-scripts`.
 
 ### I8: update_matching
 
+> **Controller amendment (2026-12-08): `update_matching` timeout.** `update_matching` declares the shared `timeoutMs`
+> argument with `execute_macro`'s bounds (1 to 2^31 - 1 - 2,000 ms; the sidecar reads it and waits `timeoutMs` + 2 s),
+> so an edit of many documents can run past the 8,000 ms script limit; the guide skill tells the agent to pass one for a
+> large edit. Reason: up to 1,000 writes one parent at a time may not fit 8,000 ms, and a timeout stops the call partway.
+
 Context: the owner asked for one tool that changes every document a search matches, with a dry run, one GM approval,
 at most 1,000 documents, and `+=` / `*=` (spec 6.5, §9 "update_matching details"). Security boundary: one approval
 covers up to 1,000 writes, so every write still passes the `update_documents` guard (every gate and the six write
@@ -1526,6 +1546,11 @@ approval window and to the sidecar. Load skills `wiretap:wiretap-write-approval`
 - [ ] **Step 3: Commit**, message `feat: the approval window shows the tool's detail line`.
 
 ### I11: Registration, core operations and the user-facing skill
+
+> **Controller amendment (2026-12-08): `update_matching` timeout.** `update_matching` declares the shared `timeoutMs`
+> argument with `execute_macro`'s bounds (1 to 2^31 - 1 - 2,000 ms; the sidecar reads it and waits `timeoutMs` + 2 s),
+> so an edit of many documents can run past the 8,000 ms script limit; the guide skill tells the agent to pass one for a
+> large edit. Reason: up to 1,000 writes one parent at a time may not fit 8,000 ms, and a timeout stops the call partway.
 
 Context: the four tools reach agents only once registered; plugin tools reach the same operations through
 `ctx.core`, bound to the call's approval as `resetFog` is (`src/bridge/scripts/core.js:107-138`). The guide skill
@@ -1674,6 +1699,12 @@ I11; then I12; then I13.
 ---
 
 ## Spec deltas and controller calls
+
+**Controller amendment (2026-12-08): `update_matching` timeout.** `update_matching` declares the shared `timeoutMs`
+argument with `execute_macro`'s bounds (1 to 2^31 - 1 - 2,000 ms; the sidecar reads it and waits `timeoutMs` + 2 s),
+so an edit of many documents can run past the 8,000 ms script limit; the guide skill tells the agent to pass one for a
+large edit. Reason: up to 1,000 writes one parent at a time may not fit 8,000 ms, and a timeout stops the call partway.
+
 
 Values a builder cannot choose alone (spec §8 "Left to the builder"), each a **controller call** the owner can see:
 
