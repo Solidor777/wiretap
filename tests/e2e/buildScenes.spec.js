@@ -1,8 +1,8 @@
 // The scene-building tools on the live world, through the gate sidecar with only the human GM tab connected:
 // `place_tokens` spreads goblins around a point on a two-level scene whose Ground level has walls and a closed door,
-// `edit_tokens` changes them under one Ask approval, and `place_tiles` places a prop, two edge-to-edge map sections and a
-// roof that `view_scene` then draws. The tests run in order on one GM page and one scene: each builds on the documents
-// the one before it placed.
+// `edit_tokens` changes them under one Ask approval, and `place_tiles` places a prop, two edge-to-edge map sections
+// and a roof that `view_scene` then draws. The tests run in order on one GM page and one scene: each builds on the
+// documents the one before it placed.
 import { test, expect } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -39,7 +39,7 @@ const GROUND_POINT = {
 
 /**
  * @type {{ x: number, y: number }} A point one space left of the solid Ground wall, where both levels spread tokens:
- * its space and their first ring of spaces hold nine spaces, three of them past x 1300.
+ * its space and its first ring of spaces hold nine spaces, three of them past x 1300.
  */
 const WALL_POINT = {
    x: 1250,
@@ -47,7 +47,7 @@ const WALL_POINT = {
 };
 
 /**
- * @type {{ x: number, y: number }} A point one space above the closed door: its space and their first ring of spaces
+ * @type {{ x: number, y: number }} A point one space above the closed door: its space and its first ring of spaces
  * hold nine spaces, three of them below y 1300, two behind the door and one behind the wall beside it.
  */
 const DOOR_POINT = {
