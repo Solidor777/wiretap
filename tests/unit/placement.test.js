@@ -452,8 +452,8 @@ describe('spreadPositions', () => {
          y: 500,
       });
       for (const p of positions) {
-         expect((p.x - 500) % 100).toBe(0);
-         expect((p.y - 500) % 100).toBe(0);
+         expect(Math.abs(p.x - 500) % 100).toBe(0);
+         expect(Math.abs(p.y - 500) % 100).toBe(0);
       }
       expect(new Set(positions.map(key)).size).toBe(5);
    });
