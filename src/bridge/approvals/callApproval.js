@@ -1,6 +1,7 @@
 import {
    APPROVAL_DENIED,
    APPROVAL_STALE,
+   DETAIL_MAX_CHARS,
    REASON_MAX_CHARS,
    TURN_GRANT_MS,
    permissionSetting,
@@ -18,6 +19,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @property {string[]} keys - The need keys the question asks about.
  * @property {import('$shared/approvalAsk.js').SummaryRow[]} rows - The summary rows the question shows.
  * @property {string | undefined} reason - The agent's reason, shown as plain text.
+ * @property {string} [detail] - The tool's own account of the writes, at most `DETAIL_MAX_CHARS` characters, shown as
+ * plain text; absent when the tool gave none.
  * @property {AbortSignal | undefined} signal - Aborts the request, which counts as a deny.
  */
 
@@ -51,8 +54,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @typedef {object} CallApproval
  * @property {Function} uncovered - Takes needs and returns those not approved for this call and not covered by a
  * turn grant.
- * @property {Function} ask - Takes needs and an optional reason, asks the GM or the person in the MCP client about
- * them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
+ * @property {Function} ask - Takes needs, an optional reason and an optional detail, asks the GM or the person in
+ * the MCP client about them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
  * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
  * call runs it right before it writes, whatever the permission of its area.
  */
@@ -169,21 +172,26 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
             return !approved.has(key) && !service.grants.covers(connection, key);
          });
       },
-      async ask(needs, reason) {
+      async ask(needs, reason, detail) {
          /** @type {string[]} The distinct keys asked about, sorted. */
          const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))].sort();
+         /** @type {ApprovalRequest} The question to ask. */
+         const request = {
+            requestId,
+            connection,
+            keys,
+            rows: summarizeNeeds(needs),
+            reason,
+            signal,
+         };
+         if (detail !== undefined) {
+            request.detail = detail;
+         }
          wait?.pause();
          /** @type {ApprovalAnswer} */
          let result;
          try {
-            result = await service.request({
-               requestId,
-               connection,
-               keys,
-               rows: summarizeNeeds(needs),
-               reason,
-               signal,
-            });
+            result = await service.request(request);
          } finally {
             wait?.resume();
          }
@@ -221,13 +229,15 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
  * @param {object} options - The write's approval inputs.
  * @param {boolean} options.dryRun - True for a preview, which never asks.
  * @param {string | undefined} options.reason - The agent's reason, shown with the question.
+ * @param {string} [options.detail] - The tool's own account of the writes, shown with the question; cut to
+ * `DETAIL_MAX_CHARS` UTF-16 code units.
  * @param {(needs: import('~/bridge/approvals/needs.js').NeedList) => Promise<T>} prepare - Plans the write and adds
  * every need to the list; runs twice when approval is asked.
  * @returns {Promise<T>} The plan to write.
  * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
  * `APPROVAL_STALE` when the re-plan differs.
  */
-export async function approveWrite(approval, { dryRun, reason }, prepare) {
+export async function approveWrite(approval, { dryRun, reason, detail }, prepare) {
    const first = createNeedList();
    const plan = await prepare(first);
    if (dryRun || first.size === 0) {
@@ -244,7 +254,11 @@ export async function approveWrite(approval, { dryRun, reason }, prepare) {
       return plan;
    }
    /** @type {ApprovalRoute} Who answered the question, named in the stale text. */
-   const route = await approval.ask(missing, reason);
+   const route = await approval.ask(
+      missing,
+      reason,
+      detail === undefined ? undefined : detail.slice(0, DETAIL_MAX_CHARS),
+   );
    const second = createNeedList();
    const replanned = await prepare(second);
    if (second.signature() !== first.signature() || approval.uncovered(second.list()).length > 0) {

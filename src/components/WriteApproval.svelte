@@ -31,6 +31,9 @@
 
 <section class="wiretap-approval">
    <div class="wiretap-approval__body">
+      {#if request.detail !== undefined}
+         <p class="wiretap-approval__detail">{request.detail}</p>
+      {/if}
       <h3 class="wiretap-approval__heading">{game.i18n.localize('WIRETAP.WriteApproval.Reason')}</h3>
       {#if request.reason}
          <p class="wiretap-approval__reason">{request.reason}</p>
@@ -104,6 +107,7 @@
       }
 
       &__heading,
+      &__detail,
       &__reason,
       &__names,
       &__containers,
@@ -111,7 +115,8 @@
          margin: 0;
       }
 
-      // The reason and names are agent text: keep its line breaks and break long words.
+      // The detail, reason and names are agent text: keep its line breaks and break long words.
+      &__detail,
       &__reason,
       &__names,
       &__containers {
