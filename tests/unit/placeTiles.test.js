@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { tileSize, tilePosition, naturalSize, placeTiles } from '~/bridge/scripts/tiles.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
+import { installWriteWorld } from './mockWriteWorld.js';
 
 vi.mock('~/bridge/view/viewCore.js', () => ({
    viewNumbers: vi.fn(),
@@ -69,6 +70,10 @@ let savedConst;
 
 /** @type {object} The `game` global the setup file made, restored after each test. */
 let savedGame;
+/** @type {object} The foundry global before the test. */
+let savedFoundry;
+/** @type {object} The CONFIG global before the test. */
+let savedConfig;
 
 /** @type {object} The mock world scene. */
 let scene;
@@ -335,6 +340,13 @@ function place(tiles, level = L1) {
 beforeEach(() => {
    savedConst = globalThis.CONST;
    savedGame = globalThis.game;
+   savedFoundry = globalThis.foundry;
+   savedConfig = globalThis.CONFIG;
+   /** @type {object} The mock write world, which gives the write guard its document classes and operators. */
+   const world = installWriteWorld(vi.fn);
+   // The mock world has no Tile class; the guard's create path needs only a document class with a schema, which the
+   // mock Token class gives.
+   globalThis.CONFIG.Tile = { documentClass: world.classes.Token };
    created = [];
    scene = makeScene();
    globalThis.game = {
@@ -342,7 +354,7 @@ beforeEach(() => {
       scenes: { get: vi.fn((id) => (id === SCENE_ID ? scene : undefined)) },
    };
    globalThis.CONST = {
-      ...savedConst,
+      ...globalThis.CONST,
       OCCLUSION_MODES: {
          NONE: 0,
          FADE: 1,
@@ -365,6 +377,8 @@ beforeEach(() => {
 afterEach(() => {
    globalThis.CONST = savedConst;
    globalThis.game = savedGame;
+   globalThis.foundry = savedFoundry;
+   globalThis.CONFIG = savedConfig;
    vi.unstubAllGlobals();
 });
 
