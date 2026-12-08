@@ -7,9 +7,13 @@ import { getBudget } from '$shared/budgets.js';
 import { utf8Bytes } from '$shared/utf8.js';
 import { exportDocument, resolveDocument } from '~/bridge/scripts/canonical.js';
 import { resetFog } from '~/bridge/scripts/fog.js';
+import { updateMatching } from '~/bridge/scripts/matching.js';
 import { describeSchema } from '~/bridge/scripts/schemaDescribe.js';
 import { searchDocuments } from '~/bridge/scripts/search.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
+import { placeTiles } from '~/bridge/scripts/tiles.js';
+import { editTokens } from '~/bridge/scripts/tokenEdits.js';
+import { placeTokens } from '~/bridge/scripts/tokens.js';
 import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
 import { createDocuments, deleteDocuments, updateDocuments } from '~/bridge/scripts/writes.js';
@@ -96,13 +100,14 @@ async function readDocument(reference, options) {
 
 /**
  * The frozen core operation table a script receives as `ctx.core`: the reads, the writes, the scene view and its
- * numbering, and the fog reset.
+ * numbering, the fog reset, the token and tile placement, the token edits and the edit of every search match.
  * @type {Readonly<{ documentTypes: typeof documentTypes, readDocument: typeof readDocument,
  * searchDocuments: typeof searchDocuments, describeSchema: typeof describeSchema,
  * createDocuments: typeof createDocuments, updateDocuments: typeof updateDocuments,
  * deleteDocuments: typeof deleteDocuments, replaceDocument: typeof replaceDocument,
  * batchDocuments: typeof batchDocuments, viewScene: typeof viewScene, viewNumbers: typeof viewNumbers,
- * resetFog: typeof resetFog }>}
+ * resetFog: typeof resetFog, placeTokens: typeof placeTokens, editTokens: typeof editTokens,
+ * placeTiles: typeof placeTiles, updateMatching: typeof updateMatching }>}
  */
 export const scriptCore = Object.freeze({
    documentTypes,
@@ -117,15 +122,20 @@ export const scriptCore = Object.freeze({
    viewScene,
    viewNumbers,
    resetFog,
+   placeTokens,
+   editTokens,
+   placeTiles,
+   updateMatching,
 });
 
 /**
  * Bind a call's approval into the write operations of the core table. The returned table is a frozen copy of
- * `scriptCore` whose six writes (`createDocuments`, `updateDocuments`, `deleteDocuments`, `replaceDocument`,
- * `batchDocuments` and `resetFog`) receive `approval` with their params: all but `createDocuments` ask for approval
- * through it, and all six check it right before each write, so a cancelled call writes nothing more. The bound
- * approval replaces any `approval` a script put in its params, so a script cannot swap in an approval of its own.
- * Every other member is the one of `scriptCore`.
+ * `scriptCore` whose eight approval-taking writes (`createDocuments`, `updateDocuments`, `deleteDocuments`,
+ * `replaceDocument`, `batchDocuments`, `resetFog`, `editTokens` and `updateMatching`) receive `approval` with their
+ * params: all but `createDocuments` ask for approval through it, and all eight check it right before each write, so a
+ * cancelled call writes nothing more. The bound approval replaces any `approval` a script put in its params, so a
+ * script cannot swap in an approval of its own. `placeTokens` and `placeTiles` only create and take no approval, so
+ * they, like every other member, are the ones of `scriptCore`.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of the call.
  * @returns {typeof scriptCore} The table a script of that call receives as `ctx.core`.
  */
@@ -144,5 +154,7 @@ export function bindCore(approval) {
       replaceDocument: bound(replaceDocument),
       batchDocuments: bound(batchDocuments),
       resetFog: bound(resetFog),
+      editTokens: bound(editTokens),
+      updateMatching: bound(updateMatching),
    });
 }
