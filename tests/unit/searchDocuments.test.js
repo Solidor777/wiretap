@@ -1523,6 +1523,82 @@ describe('search_documents sort', () => {
       expect(new Set(seen).size).toBe(30);
    });
 
+   it('keeps a sorted cursor stable when documents are added and removed around it between pages', async () => {
+      /** @type {number[]} Thirty levels, each level three times. */
+      const levels = Array.from({ length: 30 }, (_, index) => (index * 7) % 10);
+      const all = valuedActors(levels.map((level) => ({ system: { level } })));
+      installWorld({ documents: all }, vi.fn);
+      /** @type {{ path: string, direction: string }} Highest level first, ties by uuid. */
+      const sort = {
+         path: 'system.level',
+         direction: 'desc',
+      };
+      const first = await search({
+         documentName: 'Actor',
+         limit: 10,
+         sort,
+      });
+      /** @type {string[]} The uuids of the first page: levels 9, 8 and 7, then the first level 6 by uuid. */
+      const firstUuids = first.rows.map((row) => row[0]);
+      expect(firstUuids.at(-1)).toBe('Actor.MOCKVALUE0000008');
+      /** @type {object[]} Two new actors that sort before the cursor: a higher level, and a tie with a lower uuid. */
+      const added = [
+         {
+            id: 'MOCKADDED0000001',
+            level: 9,
+         },
+         {
+            id: 'MOCKADDED0000002',
+            level: 6,
+         },
+      ].map(({ id, level }) => mockDocument(
+         {
+            documentName: 'Actor',
+            id,
+            name: `MOCK_Added_${level}`,
+            type: 'npc',
+            source: { system: { level } },
+         },
+         vi.fn,
+      ));
+      /** @type {string} An actor past the cursor (level 0) that is removed before the next page. */
+      const removed = 'Actor.MOCKVALUE0000010';
+      /** @type {object[]} The actors that remain. */
+      const surviving = all.filter((actor) => actor.uuid !== removed);
+      installWorld({ documents: [
+         ...surviving,
+         ...added,
+      ] }, vi.fn);
+      /** @type {string[]} The surviving original uuids by level, highest first, ties by uuid. */
+      const expected = all
+         .map((actor, index) => ({
+            uuid: actor.uuid,
+            level: levels[index],
+         }))
+         .filter((entry) => entry.uuid !== removed)
+         .sort((a, b) => b.level - a.level || (a.uuid < b.uuid ? -1 : 1))
+         .map((entry) => entry.uuid);
+      /** @type {string[]} Every row uuid, page after page. */
+      const seen = [...firstUuids];
+      /** @type {string | undefined} The cursor of the previous page. */
+      let cursor = first.nextCursor;
+      /** @type {number} The pages read after the first. */
+      let pages = 0;
+      while (cursor !== undefined && pages < 10) {
+         const page = await search({
+            documentName: 'Actor',
+            limit: 10,
+            sort,
+            cursor,
+         });
+         seen.push(...page.rows.map((row) => row[0]));
+         cursor = page.nextCursor;
+         pages += 1;
+      }
+      expect(seen).toEqual(expected);
+      expect(new Set(seen).size).toBe(29);
+   });
+
    it('refuses a cursor made for another sort with CURSOR_INVALID', async () => {
       installWorld({ documents: valuedActors([
          3,
