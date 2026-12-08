@@ -1276,6 +1276,11 @@ skipped }` (File structure).
 
 ### I4: place_tokens and the scene combat
 
+> **Controller call (2026-12-08): compendium groups.** For a compendium actor with no world copy, the agent's values and
+> every other argument are checked before the import; the token data built from the imported actor is then judged by
+> the create guard before any token is created. A refusal at that second check leaves the imported actor in the world
+> (it is the reusable world copy, found again by `_stats.compendiumSource`), and the refusal text says so.
+
 > **Controller amendment (2026-12-08): token value paths.** Each `values` path of `place_tokens` and `edit_tokens` is
 > checked with the same path rules `update_documents` uses (`shared/docPath.js`), so an unsafe segment such as `_id` is
 > `PATH_UNSAFE_SEGMENT`, before the data reaches the guard's create or update path.
@@ -1752,6 +1757,12 @@ I11; then I12; then I13.
 ---
 
 ## Spec deltas and controller calls
+
+**Controller call (2026-12-08): compendium groups.** For a compendium actor with no world copy, the agent's values and
+every other argument are checked before the import; the token data built from the imported actor is then judged by
+the create guard before any token is created. A refusal at that second check leaves the imported actor in the world
+(it is the reusable world copy, found again by `_stats.compendiumSource`), and the refusal text says so.
+
 
 **Controller amendment (2026-12-08): token value paths.** Each `values` path of `place_tokens` and `edit_tokens` is
 checked with the same path rules `update_documents` uses (`shared/docPath.js`), so an unsafe segment such as `_id` is
