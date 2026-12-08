@@ -122,28 +122,76 @@ const HEX_STEPS = {
 };
 
 /**
+ * The height of a pointy-top hex space of grid size 100: Foundry's sizeY for row grids, 2 * size / sqrt(3)
+ * (common/grid/hexagonal.mjs:836).
+ * @type {number}
+ */
+const HEX_SIZE_Y = 200 / Math.sqrt(3);
+
+/**
+ * The distance between neighbouring rows, three quarters of the hex height (common/grid/hexagonal.mjs:838). It is less
+ * than {@link HEX_SIZE_Y}, so the bounding rectangles of neighbouring rows overlap, as Foundry's hex spaces interlock.
+ * @type {number}
+ */
+const HEX_ROW_STEP = 0.75 * HEX_SIZE_Y;
+
+/**
  * The horizontal shift of a row of the fake hex grid.
  * @param {number} i - The row.
  * @returns {number} 50 for an odd row, else 0.
  */
 const hexShift = (i) => (Math.abs(i) % 2 === 1 ? 50 : 0);
 
-/** @type {object} A fake hex grid of 100 px spaces whose six neighbours come from {@link HEX_STEPS}. */
+/**
+ * The centre point of a space of the fake hex grid.
+ * @param {{ i: number, j: number }} offset - A space.
+ * @returns {{ x: number, y: number }} Its centre.
+ */
+const hexCenter = ({ i, j }) => ({
+   x: j * 100 + hexShift(i) + 50,
+   y: i * HEX_ROW_STEP + HEX_SIZE_Y / 2,
+});
+
+/**
+ * A fake pointy-top hex grid of size 100 laid out as Foundry's row hex grids are: spaces 100 px wide and
+ * {@link HEX_SIZE_Y} tall, rows {@link HEX_ROW_STEP} apart, odd rows shifted right by half a space, six neighbours from
+ * {@link HEX_STEPS}.
+ * @type {object}
+ */
 const hex = {
    type: 2,
    size: 100,
+   sizeX: 100,
+   sizeY: HEX_SIZE_Y,
    /**
-    * The offset of the space holding a point.
+    * The offset of the space holding a point: the space whose centre is nearest, which for regular hexagons is the
+    * hexagon containing the point.
     * @param {{ x: number, y: number }} point - A scene point.
     * @returns {{ i: number, j: number }} The row and column of its space.
     */
    getOffset: (point) => {
-      /** @type {number} The row holding the point. */
-      const i = Math.floor(point.y / 100);
-      return {
+      /** @type {number} The row whose band of row steps holds the point. */
+      const row = Math.floor(point.y / HEX_ROW_STEP);
+      /** @type {Array<{ i: number, j: number }>} The nearest space of that row and of the rows above and below. */
+      const candidates = [
+         row - 1,
+         row,
+         row + 1,
+      ].map((i) => ({
          i,
-         j: Math.floor((point.x - hexShift(i)) / 100),
+         j: Math.round((point.x - hexShift(i) - 50) / 100),
+      }));
+      /**
+       * The squared distance from the point to the centre of a space.
+       * @param {{ i: number, j: number }} offset - A space.
+       * @returns {number} The squared distance.
+       */
+      const distance = (offset) => {
+         /** @type {{ x: number, y: number }} The centre of the space. */
+         const c = hexCenter(offset);
+         return (c.x - point.x) ** 2 + (c.y - point.y) ** 2;
       };
+      return candidates.reduce((best, offset) => (distance(offset) < distance(best) ? offset : best));
    },
    /**
     * The six offsets around a space.
@@ -155,23 +203,15 @@ const hex = {
       j: j + dj,
    })),
    /**
-    * The top-left point of a space.
+    * The top-left point of the bounding rectangle of a space.
     * @param {{ i: number, j: number }} offset - A space.
     * @returns {{ x: number, y: number }} Its top-left point.
     */
    getTopLeftPoint: ({ i, j }) => ({
       x: j * 100 + hexShift(i),
-      y: i * 100,
+      y: i * HEX_ROW_STEP,
    }),
-   /**
-    * The centre point of a space.
-    * @param {{ i: number, j: number }} offset - A space.
-    * @returns {{ x: number, y: number }} Its centre.
-    */
-   getCenterPoint: ({ i, j }) => ({
-      x: j * 100 + hexShift(i) + 50,
-      y: i * 100 + 50,
-   }),
+   getCenterPoint: hexCenter,
 };
 
 /** @type {{ type: number, size: number }} A gridless grid with a 100 px grid size. */
@@ -437,6 +477,41 @@ describe('spreadPositions', () => {
       expect(positions).toHaveLength(7);
       expect(positions[0]).toEqual(hex.getTopLeftPoint(home));
       expect(positions.map(key).sort()).toEqual(expected.sort());
+   });
+
+   it('a 1x1 token on the neighbouring hex space blocks only that space', () => {
+      /** @type {{ i: number, j: number }} The hex space holding the point. */
+      const home = hex.getOffset(origin);
+      /** @type {{ i: number, j: number }} The space east of it, where a token already stands. */
+      const east = {
+         i: home.i,
+         j: home.j + 1,
+      };
+      /** @type {{ x: number, y: number, width: number, height: number }} That token's bounds, one space in size. */
+      const taken = {
+         ...hex.getTopLeftPoint(east),
+         width: hex.sizeX,
+         height: hex.sizeY,
+      };
+      const { positions } = spreadPositions({
+         grid: hex,
+         sceneRect,
+         at: origin,
+         count: 7,
+         size: oneSpace,
+         occupied: [taken],
+         walls: [],
+         levelId: L1,
+      });
+      /** @type {string[]} The top-left points of the point's space and its five free neighbours. */
+      const expected = [
+         home,
+         ...hex.getAdjacentOffsets(home).filter((offset) => offset.j !== east.j || offset.i !== east.i),
+      ].map((offset) => key(hex.getTopLeftPoint(offset)));
+      expect(positions).toHaveLength(7);
+      expect(positions.slice(0, 6).map(key).sort()).toEqual(expected.sort());
+      expect(positions.map(key)).not.toContain(key(hex.getTopLeftPoint(east)));
+      expect(expected).not.toContain(key(positions[6]));
    });
 
    it('stops after 12 rings and reports the rest as skipped', () => {
