@@ -184,6 +184,15 @@ describe('sanitizeRegistry: strict tools', () => {
 });
 
 describe('the item cap of the shipped list arguments', () => {
+   it('lists the four new tools among the uncapped-list tools', () => {
+      expect(UNCAPPED_LIST_TOOLS).toEqual(expect.arrayContaining([
+         'place_tokens',
+         'edit_tokens',
+         'place_tiles',
+         'update_matching',
+      ]));
+   });
+
    /**
     * Collect the `maxItems` of every array node of a schema.
     * @param {unknown} node - A JSON Schema node.

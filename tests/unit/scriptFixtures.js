@@ -5,6 +5,11 @@
 import { compileSchema } from '../../shared/schemaValidate.js';
 import { SCRIPT_API_VERSION, definitionBytes } from '../../shared/scripts.js';
 import {
+   editTokensDefinition,
+   placeTilesDefinition,
+   placeTokensDefinition,
+} from '../../src/bridge/scripts/buildDefinitions.js';
+import {
    batchDefinition,
    createDocumentsDefinition,
    deleteDocumentsDefinition,
@@ -19,6 +24,7 @@ import { drawTableDefinition, rollDefinition } from '../../src/bridge/scripts/di
 import { browseFilesDefinition, findFilesDefinition } from '../../src/bridge/scripts/fileDefinitions.js';
 import { resetFogDefinition } from '../../src/bridge/scripts/fogDefinitions.js';
 import { executeMacroDefinition } from '../../src/bridge/scripts/macroDefinitions.js';
+import { updateMatchingDefinition } from '../../src/bridge/scripts/matchDefinitions.js';
 import { createPackDefinition, deletePackDefinition } from '../../src/bridge/scripts/packDefinitions.js';
 import { closeSheetDefinition, openSheetDefinition } from '../../src/bridge/scripts/sheetDefinitions.js';
 import { viewSceneDefinition } from '../../src/bridge/scripts/viewDefinitions.js';
@@ -141,6 +147,10 @@ export function shippedScripts() {
       findFilesDefinition,
       viewSceneDefinition,
       resetFogDefinition,
+      placeTokensDefinition,
+      editTokensDefinition,
+      placeTilesDefinition,
+      updateMatchingDefinition,
    ].map((definition) => structuredClone(definition));
 }
 

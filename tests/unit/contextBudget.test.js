@@ -139,6 +139,10 @@ describe('context budgets of the real MCP server', () => {
             'find_files',
             'view_scene',
             'reset_fog',
+            'place_tokens',
+            'edit_tokens',
+            'place_tiles',
+            'update_matching',
             'read_handle',
             'read_skill',
             'replace_document',
@@ -255,6 +259,31 @@ describe('context budgets of the real MCP server', () => {
          'find_files',
          'view_scene',
          'reset_fog',
+      ];
+      /** @type {string[]} One size line per tool, in the order of `names`. */
+      const lines = names.map((name) => {
+         /** @type {{ name: string, definitionBytes: number } | undefined} The tool's listing entry. */
+         const listed = report.listing.find((tool) => tool.name === name);
+         return listed === undefined
+            ? `tool "${name}": not listed`
+            : `tool "${name}": listed definition is ${listed.definitionBytes} bytes`;
+      });
+      for (const line of lines) {
+         console.info(`context budget size | ${line}`);
+      }
+      for (const [index, name] of names.entries()) {
+         expect(lines[index]).toMatch(new RegExp(`^tool "${name}": listed definition is \\d+ bytes$`));
+      }
+   });
+
+   it('reports the listed size of place_tokens, edit_tokens, place_tiles and update_matching', async () => {
+      const report = await reportWith([], {}, NO_SKILLS_ROOT);
+      /** @type {string[]} The four tools whose listed sizes are reported. */
+      const names = [
+         'place_tokens',
+         'edit_tokens',
+         'place_tiles',
+         'update_matching',
       ];
       /** @type {string[]} One size line per tool, in the order of `names`. */
       const lines = names.map((name) => {
