@@ -269,6 +269,12 @@ Phase-1 tasks do not run the e2e specs they write; T11 runs them all once, seria
 
 ### T1: Placement geometry tests
 
+> **Controller amendment (2026-12-08): occupancy on gridded scenes.** On square and hex grids, a candidate is taken
+> when any grid space it would cover is covered by a token already there or placed earlier: the spaces a token covers are
+> the grid offsets of its size-by-size block, from the offset of its top-left space (`grid.getOffset`), compared as
+> offset keys. Rectangle overlap is used only on gridless scenes. Reason: hex spaces interlock, so neighbouring hex
+> tokens' bounding rectangles overlap and a rectangle test would refuse every neighbour of a placed token.
+
 Context: the owner asked that `place_tokens` spread tokens around a point to the nearest free spaces reachable from it
 without crossing a wall on the token's level (spec 6.1, §9 "Reach rules"; owner call 2026-12-08: reach is the straight
 line from the point, so a space behind a corner may be skipped). This task writes the failing tests of the pure
@@ -1210,6 +1216,12 @@ the new tools' list arguments declare none, which `tests/unit/schemaStrict.test.
 
 ### I3: Placement geometry
 
+> **Controller amendment (2026-12-08): occupancy on gridded scenes.** On square and hex grids, a candidate is taken
+> when any grid space it would cover is covered by a token already there or placed earlier: the spaces a token covers are
+> the grid offsets of its size-by-size block, from the offset of its top-left space (`grid.getOffset`), compared as
+> offset keys. Rectangle overlap is used only on gridless scenes. Reason: hex spaces interlock, so neighbouring hex
+> tokens' bounding rectangles overlap and a rectangle test would refuse every neighbour of a placed token.
+
 Context: the owner asked that a spread places each token on the nearest free space reachable from the point without
 crossing a wall on the token's level (spec 6.1, §9 "Reach rules"; owner call: the straight segment from the point).
 The agent browser has no drawn canvas, so reach is computed from wall documents and Foundry's grid classes on
@@ -1701,6 +1713,13 @@ I11; then I12; then I13.
 ---
 
 ## Spec deltas and controller calls
+
+**Controller amendment (2026-12-08): occupancy on gridded scenes.** On square and hex grids, a candidate is taken
+when any grid space it would cover is covered by a token already there or placed earlier: the spaces a token covers are
+the grid offsets of its size-by-size block, from the offset of its top-left space (`grid.getOffset`), compared as
+offset keys. Rectangle overlap is used only on gridless scenes. Reason: hex spaces interlock, so neighbouring hex
+tokens' bounding rectangles overlap and a rectangle test would refuse every neighbour of a placed token.
+
 
 **Controller amendment (2026-12-08): `update_matching` timeout.** `update_matching` declares the shared `timeoutMs`
 argument with `execute_macro`'s bounds (1 to 2^31 - 1 - 2,000 ms; the sidecar reads it and waits `timeoutMs` + 2 s),
