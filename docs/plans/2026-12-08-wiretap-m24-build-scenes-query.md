@@ -290,7 +290,7 @@ geometry module. Load skills `wiretap:wiretap-scripts`, `wiretap:wiretap-build-t
 - Consumes (written in I3), from `src/bridge/scripts/placement.js`: `SPREAD_RINGS_MAX` (12), `blocksMovement(wall,
   levelId, origin)`, `crossesWall(from, to, walls, levelId)`, `spreadPositions({ grid, sceneRect, at, count, size,
   occupied, walls, levelId })` → `{ positions, skipped }` (types in File structure).
-- The module reads only `grid.type`, `grid.size`, `grid.getOffset(point)`, `grid.getAdjacentOffsets(offset)`,
+- The module reads only `grid.type`, `grid.size`, `grid.sizeX`, `grid.sizeY`, `grid.getOffset(point)`, `grid.getAdjacentOffsets(offset)`,
   `grid.getTopLeftPoint(offset)`, `grid.getCenterPoint(offset)`, `CONST.GRID_TYPES.GRIDLESS`, the `CONST.WALL_*` and
   `CONST.EDGE_DIRECTIONS` values, and `foundry.utils.orient2dFast` / `foundry.utils.lineSegmentIntersects`.
 - Test setup: `globalThis.CONST` with `GRID_TYPES { GRIDLESS: 0, SQUARE: 1 }`, `WALL_MOVEMENT_TYPES { NONE: 0, NORMAL: 20
