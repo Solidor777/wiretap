@@ -275,6 +275,8 @@ beforeEach(() => {
       grid: {
          type: 1,
          size: 100,
+         sizeX: 100,
+         sizeY: 100,
       },
       dimensions: {
          sceneX: 0,
