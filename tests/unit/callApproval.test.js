@@ -306,13 +306,13 @@ describe('approveWrite detail', () => {
       const request = await askWith({
          dryRun: false,
          reason: 'r',
-         detail: `${'d'.repeat(497)}${'😀'.repeat(10)}`,
+         detail: `${'d'.repeat(498)}${'😀'.repeat(10)}`,
       });
       /** @type {string} The detail sent with the question. */
       const sent = request.mock.calls[0][0].detail;
       expect(sent.length).toBeLessThanOrEqual(500);
       expect(sent.endsWith('…')).toBe(true);
-      expect(sent).toBe(`${'d'.repeat(497)}…`);
+      expect(sent).toBe(`${'d'.repeat(498)}…`);
    });
 
    it('sends no detail when none is given', async () => {
