@@ -219,6 +219,27 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
 }
 
 /**
+ * Cut an approval detail to `DETAIL_MAX_CHARS` UTF-16 code units. A longer detail keeps at most one unit fewer than
+ * the bound, drops one more when the last kept unit is the first half of a surrogate pair (a two-unit character), and
+ * ends in "…", so the GM sees that the list goes on.
+ * @param {string} detail - The tool's own account of the writes.
+ * @returns {string} The detail unchanged when it fits, else the cut detail ending in "…".
+ */
+function cutDetail(detail) {
+   if (detail.length <= DETAIL_MAX_CHARS) {
+      return detail;
+   }
+   /** @type {number} The number of code units kept before the marker. */
+   let end = DETAIL_MAX_CHARS - 1;
+   /** @type {number} The last kept code unit. */
+   const last = detail.charCodeAt(end - 1);
+   if (last >= 0xd800 && last <= 0xdbff) {
+      end -= 1;
+   }
+   return `${detail.slice(0, end)}…`;
+}
+
+/**
  * Run a write's planning around its approval (the GM's window, or the question in the MCP client of an agent client).
  * The order is the safety property: plan and collect needs, return at once for a dry run or when nothing needs asking,
  * ask for what is not yet approved, then plan again and refuse when the documents to write are no longer the ones
@@ -229,8 +250,8 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
  * @param {object} options - The write's approval inputs.
  * @param {boolean} options.dryRun - True for a preview, which never asks.
  * @param {string | undefined} options.reason - The agent's reason, shown with the question.
- * @param {string} [options.detail] - The tool's own account of the writes, shown with the question; cut to
- * `DETAIL_MAX_CHARS` UTF-16 code units.
+ * @param {string} [options.detail] - The tool's own account of the writes, shown with the question; a detail longer
+ * than `DETAIL_MAX_CHARS` UTF-16 code units is cut by `cutDetail` and ends in "…".
  * @param {(needs: import('~/bridge/approvals/needs.js').NeedList) => Promise<T>} prepare - Plans the write and adds
  * every need to the list; runs twice when approval is asked.
  * @returns {Promise<T>} The plan to write.
@@ -257,7 +278,7 @@ export async function approveWrite(approval, { dryRun, reason, detail }, prepare
    const route = await approval.ask(
       missing,
       reason,
-      detail === undefined ? undefined : detail.slice(0, DETAIL_MAX_CHARS),
+      detail === undefined ? undefined : cutDetail(detail),
    );
    const second = createNeedList();
    const replanned = await prepare(second);
