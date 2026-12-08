@@ -5,10 +5,12 @@ import type { BridgeApprovalAskAck } from '../shared/protocol.js';
 import { truncateUtf8, utf8Bytes } from '../shared/utf8.js';
 import { APPROVAL_WAIT_MS, type WriteAction, type WriteArea } from '../shared/writePermissions.js';
 
-/** One approval question: the summary rows of the writes to approve and the agent's own reason. */
+/** One approval question: the summary rows of the writes to approve, the tool's detail and the agent's own reason. */
 export type ApprovalQuestion = {
    // The summary rows, one per area and action.
    rows: SummaryRow[];
+   // The tool's own account of the writes (the count, the filter and the changes), shown as plain text.
+   detail?: string;
    // The agent's reason for the writes, shown as plain text.
    reason?: string;
 };
@@ -34,7 +36,10 @@ export const APPROVAL_CHOICE_DENY: string = 'Deny';
 // The first line of every approval question.
 const MESSAGE_HEADER: string = "Wiretap: the agent's Foundry browser asks to make these changes.";
 
-// The text between the row lines and the reason.
+// The text between the row lines and the detail.
+const DETAIL_PREFIX: string = '\n\n';
+
+// The text between the row lines (or the detail) and the reason.
 const REASON_PREFIX: string = '\n\nReason: ';
 
 // The label of each write area in a row line.
@@ -99,9 +104,10 @@ function rowLine(row: SummaryRow): string {
 }
 
 /**
- * Word an approval question as plain text of at most `ELICITATION_MAX_BYTES` UTF-8 bytes. When the whole is too long
- * only the reason is cut; when the row lines alone are too long they are cut at the bound and the reason is left out.
- * @param {ApprovalQuestion} question - The rows and the reason.
+ * Word an approval question as plain text of at most `ELICITATION_MAX_BYTES` UTF-8 bytes: the row lines, then the
+ * detail, then the reason. When the whole is too long the reason is cut first, then the detail; when the row lines
+ * alone are too long they are cut at the bound and the detail and the reason are left out.
+ * @param {ApprovalQuestion} question - The rows, the detail and the reason.
  * @returns {string} The message.
  */
 export function elicitationMessage(question: ApprovalQuestion): string {
@@ -110,14 +116,20 @@ export function elicitationMessage(question: ApprovalQuestion): string {
       MESSAGE_HEADER,
       ...question.rows.map(rowLine),
    ].join('\n');
-   // The bytes left for the reason after the header, the row lines and the reason prefix.
-   const room: number = ELICITATION_MAX_BYTES - utf8Bytes(head) - utf8Bytes(REASON_PREFIX);
+   // The bytes left for the detail after the header, the row lines and the detail prefix.
+   const detailRoom: number = ELICITATION_MAX_BYTES - utf8Bytes(head) - utf8Bytes(DETAIL_PREFIX);
+   // The detail cut to the room left; empty when there is no detail or no room for it.
+   const detail: string = truncateUtf8(question.detail ?? '', detailRoom);
+   // The header, the row lines and the detail when it has room; the rows cut at the bound when they alone are too long.
+   const body: string = detail === '' ? truncateUtf8(head, ELICITATION_MAX_BYTES) : head + DETAIL_PREFIX + detail;
+   // The bytes left for the reason after the body and the reason prefix.
+   const reasonRoom: number = ELICITATION_MAX_BYTES - utf8Bytes(body) - utf8Bytes(REASON_PREFIX);
    // The reason cut to the room left; empty when there is no reason or no room for it.
-   const reason: string = truncateUtf8(question.reason ?? '', room);
+   const reason: string = truncateUtf8(question.reason ?? '', reasonRoom);
    if (reason === '') {
-      return truncateUtf8(head, ELICITATION_MAX_BYTES);
+      return body;
    }
-   return head + REASON_PREFIX + reason;
+   return body + REASON_PREFIX + reason;
 }
 
 /**

@@ -78,6 +78,12 @@ export const TURN_GRANT_MS = 300000;
 export const REASON_MAX_CHARS = 500;
 
 /**
+ * The longest detail text a tool adds to its approval question (the count, the filter and the changes), in characters.
+ * @type {number}
+ */
+export const DETAIL_MAX_CHARS = 500;
+
+/**
  * The error code of a write denied by whoever was asked (the GM in the approval window or the person in the MCP
  * client), or whose question was closed, timed out, could not be asked or was cancelled with its call.
  * @type {string}

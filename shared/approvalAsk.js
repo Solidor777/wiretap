@@ -5,7 +5,13 @@
  */
 
 import { CONNECTION_KEY_PATTERN } from './protocol.js';
-import { REASON_MAX_CHARS, WRITE_ACTIONS, WRITE_AREAS, WRITE_PERMISSIONS } from './writePermissions.js';
+import {
+   DETAIL_MAX_CHARS,
+   REASON_MAX_CHARS,
+   WRITE_ACTIONS,
+   WRITE_AREAS,
+   WRITE_PERMISSIONS,
+} from './writePermissions.js';
 import { cleanForLog } from './logText.js';
 
 /**
@@ -49,6 +55,12 @@ export const REQUEST_ID_MAX_CHARS = 64;
  * @type {number}
  */
 export const APPROVAL_REASON_MAX_BYTES = 1500;
+
+/**
+ * The longest cleaned detail kept from an ask, in UTF-8 bytes.
+ * @type {number}
+ */
+export const APPROVAL_DETAIL_MAX_BYTES = 1500;
 
 /**
  * The answers to an ask: approve this request, approve for this turn, deny.
@@ -180,7 +192,7 @@ export function sanitizeApprovalAsk(payload) {
          reason: 'the ask is not an object',
       };
    }
-   const { requestId, connection, rows, reason } = payload;
+   const { requestId, connection, rows, reason, detail } = payload;
    if (typeof requestId !== 'string' || requestId.length === 0 || requestId.length > REQUEST_ID_MAX_CHARS) {
       return {
          ok: false,
@@ -205,6 +217,12 @@ export function sanitizeApprovalAsk(payload) {
          reason: `the reason is not a string of at most ${REASON_MAX_CHARS} characters`,
       };
    }
+   if (detail !== undefined && (typeof detail !== 'string' || detail.length > DETAIL_MAX_CHARS)) {
+      return {
+         ok: false,
+         reason: `the detail is not a string of at most ${DETAIL_MAX_CHARS} characters`,
+      };
+   }
    /** @type {SummaryRow[]} The cleaned rows. */
    const cleanRows = [];
    for (const value of rows) {
@@ -226,6 +244,9 @@ export function sanitizeApprovalAsk(payload) {
    };
    if (reason !== undefined) {
       ask.reason = cleanForLog(reason, APPROVAL_REASON_MAX_BYTES);
+   }
+   if (detail !== undefined) {
+      ask.detail = cleanForLog(detail, APPROVAL_DETAIL_MAX_BYTES);
    }
    return {
       ok: true,
