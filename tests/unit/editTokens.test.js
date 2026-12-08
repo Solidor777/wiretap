@@ -374,8 +374,8 @@ beforeEach(() => {
    vi.mocked(addToCombat).mockClear();
    vi.mocked(combatantsOf).mockReset();
    vi.mocked(combatantsOf).mockImplementation((unused, ids) => ids.map((id) => ({
-      id: `CBT${id.slice(3)}`,
-      uuid: `Combat.${combat.id}.Combatant.CBT${id.slice(3)}`,
+      id: `CBT${id.slice(5)}`,
+      uuid: `Combat.${combat.id}.Combatant.CBT${id.slice(5)}`,
       documentName: 'Combatant',
       name: scene.tokens.get(id).name,
       tokenId: id,
