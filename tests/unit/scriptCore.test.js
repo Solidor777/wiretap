@@ -220,4 +220,26 @@ describe('bindCore', () => {
          approval,
       });
    });
+
+   it('bindCore passes the call approval into placeTokens and placeTiles, so a cancelled call stops them', async () => {
+      const bound = bindCore(approval);
+      await bound.placeTokens({
+         scene: 'MOCKSCENE0000001',
+         groups: [],
+      });
+      await bound.placeTiles({
+         scene: 'MOCKSCENE0000001',
+         tiles: [],
+      });
+      expect(build.placeTokens).toHaveBeenCalledWith({
+         scene: 'MOCKSCENE0000001',
+         groups: [],
+         approval,
+      });
+      expect(build.placeTiles).toHaveBeenCalledWith({
+         scene: 'MOCKSCENE0000001',
+         tiles: [],
+         approval,
+      });
+   });
 });
