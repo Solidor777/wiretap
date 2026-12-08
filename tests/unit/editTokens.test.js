@@ -154,6 +154,27 @@ function tokenId(n) {
 }
 
 /**
+ * Make a mock active effect that carries one status. Foundry's `Actor#statuses` holds the statuses of active effects
+ * only, while `Actor#toggleStatusEffect(id, { active: false })` deletes every effect whose statuses are exactly that
+ * id, enabled or not (`client/documents/actor.mjs:547-570`).
+ * @param {string} status - The status id the effect carries.
+ * @param {object} state - Whether the effect applies.
+ * @param {boolean} [state.disabled] - Whether the effect is disabled.
+ * @param {boolean} [state.isSuppressed] - Whether the effect is suppressed.
+ * @returns {object} The mock effect.
+ */
+function makeEffect(status, { disabled = false, isSuppressed = false }) {
+   return {
+      id: `EFFECT${status.padStart(10, '0').slice(-10)}`,
+      documentName: 'ActiveEffect',
+      statuses: new Set([status]),
+      disabled,
+      isSuppressed,
+      active: !disabled && !isSuppressed,
+   };
+}
+
+/**
  * Make a mock token on level 1 of the scene, with its actor: a synthetic actor for an unlinked token, the world actor
  * for a linked one.
  * @param {object} spec - The token's fields.
@@ -164,9 +185,10 @@ function tokenId(n) {
  * @param {number} spec.x - The token's left edge.
  * @param {number} spec.y - The token's top edge.
  * @param {string[]} spec.statuses - The status ids its actor has.
+ * @param {object[]} [spec.effects] - Its actor's effects; by default one enabled effect per status.
  * @returns {object} The mock token.
  */
-function makeToken({ n, name, linked, hidden, x, y, statuses }) {
+function makeToken({ n, name, linked, hidden, x, y, statuses, effects }) {
    /** @type {string} The token id. */
    const id = tokenId(n);
    /** @type {object} The token document. */
@@ -195,7 +217,7 @@ function makeToken({ n, name, linked, hidden, x, y, statuses }) {
       parent: token,
       pack: null,
       statuses: new Set(statuses),
-      effects: [],
+      effects: effects ?? statuses.map((status) => makeEffect(status, {})),
       toggleStatusEffect: vi.fn(async () => true),
    };
    return token;
@@ -262,7 +284,7 @@ beforeEach(() => {
       parent: null,
       pack: null,
       statuses: new Set(['poisoned']),
-      effects: [],
+      effects: [makeEffect('poisoned', {})],
       toggleStatusEffect: vi.fn(async () => true),
    };
    scene = {
@@ -993,6 +1015,202 @@ describe('editTokens approval and writes', () => {
          message: expect.any(String),
       });
    });
+
+   it('turning a condition off asks a delete for a disabled or suppressed effect the toggle deletes', async () => {
+      setTokens([
+         tokens[0],
+         makeToken({
+            n: 2,
+            name: 'MOCK_Bandit B',
+            linked: false,
+            hidden: true,
+            x: 100,
+            y: 0,
+            statuses: [],
+            effects: [makeEffect('poisoned', { disabled: true })],
+         }),
+         tokens[2],
+      ]);
+      captain.statuses = new Set();
+      captain.effects = [makeEffect('poisoned', { isSuppressed: true })];
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't2',
+            't3',
+         ],
+         conditions: { off: ['poisoned'] },
+         approval,
+      });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(service.request.mock.calls[0][0].keys).toEqual([
+         'maps.delete',
+         'world.delete',
+      ]);
+      expect(tokens[1].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+      expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+   });
+
+   it('Always deny refuses turning off a condition whose only effect is disabled, writing nothing', async () => {
+      setTokens([
+         tokens[0],
+         makeToken({
+            n: 2,
+            name: 'MOCK_Bandit B',
+            linked: false,
+            hidden: true,
+            x: 100,
+            y: 0,
+            statuses: [],
+            effects: [makeEffect('poisoned', { disabled: true })],
+         }),
+         tokens[2],
+      ]);
+      stored.mapDeletes = 'deny';
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t2'],
+         hidden: false,
+         conditions: { off: ['poisoned'] },
+         approval,
+      })).rejects.toMatchObject({
+         code: GATE_DENIED,
+         message: permissionDenial('maps', 'delete'),
+      });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(runUpdates).not.toHaveBeenCalled();
+      expect(tokens[1].actor.toggleStatusEffect).not.toHaveBeenCalled();
+   });
+
+   it('an empty selection with combat add writes nothing and adds nothing to combat', async () => {
+      /** @type {Array<object>} Each selection that chooses no token. */
+      const empty = [
+         { tokens: [] },
+         { filter: { name: 'MOCK_Nobody' } },
+      ];
+      for (const selection of empty) {
+         /** @type {object} The tool's result. */
+         const result = await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            ...selection,
+            combat: 'add',
+            approval,
+         });
+         expect(result).toEqual({ changed: 0 });
+      }
+      expect(addToCombat).not.toHaveBeenCalled();
+      expect(service.request).not.toHaveBeenCalled();
+      expect(runUpdates).not.toHaveBeenCalled();
+   });
+
+   it('a token the spread finds no space for gets no patch and fails with NO_SPACE', async () => {
+      vi.mocked(spreadPositions).mockReturnValue({
+         positions: [
+            {
+               x: 500,
+               y: 500,
+            },
+         ],
+         skipped: 1,
+      });
+      /** @type {object} The tool's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         move: {
+            at: {
+               x: 550,
+               y: 550,
+            },
+            level: L2,
+         },
+         hidden: false,
+         name: 'MOCK_Guard {n}',
+         values: [
+            {
+               path: 'system.hp.value',
+               value: '3',
+            },
+         ],
+         approval,
+      });
+      expect(patchedIds()).toEqual([tokenId(1)]);
+      expect(lastPatches()).toEqual(expect.arrayContaining([
+         {
+            path: `tokens.${tokenId(1)}.level`,
+            value: L2,
+         },
+         {
+            path: `tokens.${tokenId(1)}.x`,
+            value: 500,
+         },
+      ]));
+      expect(result).toMatchObject({
+         changed: 1,
+         failed: 1,
+      });
+      expect(result.failures).toEqual([
+         {
+            token: tokenId(2),
+            code: 'NO_SPACE',
+            message: expect.any(String),
+         },
+      ]);
+   });
+
+   it('a patched token Foundry did not update fails with WRITE_NOT_APPLIED; condition and combat changes never do',
+      async () => {
+         vi.mocked(runUpdates).mockImplementation(async (plans) => plans.map((plan) => ({
+            uuid: plan.entry.uuid,
+            changed: plan.entry.patches
+               .map((patch) => patch.path)
+               .filter((path) => !path.startsWith(`tokens.${tokenId(2)}.`)),
+         })));
+         /** @type {object} The result of the call whose update left token 2 out. */
+         const result = await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't2',
+            ],
+            hidden: true,
+            approval,
+         });
+         expect(result).toMatchObject({
+            changed: 1,
+            failed: 1,
+         });
+         expect(result.failures).toEqual([
+            {
+               token: tokenId(2),
+               code: 'WRITE_NOT_APPLIED',
+               message: expect.any(String),
+            },
+         ]);
+
+         vi.mocked(runUpdates).mockImplementation(async () => []);
+         /** @type {object} The result of a call with only condition and combat changes. */
+         const unpatched = await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't2',
+            ],
+            conditions: { on: ['prone'] },
+            combat: 'add',
+            approval,
+         });
+         expect(unpatched).toEqual({ changed: 2 });
+      });
 
    it('lists the change kinds in a fixed order', () => {
       expect(EDIT_KINDS).toEqual([

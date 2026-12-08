@@ -261,4 +261,29 @@ describe('combatantsOf', () => {
          secondA,
       ]));
    });
+
+   it('finds the tokens\' combatants in a combat with no scene by the combatant\'s scene id', () => {
+      /** @type {object} The combatant of token A, on this scene, in a combat linked to no scene. */
+      const unlinkedA = makeCombatant('COMBATANT0000001', 'TOKEN0000000000A', scene.id);
+      /** @type {object} The combatant of token B in a combat linked to this scene. */
+      const linkedB = makeCombatant('COMBATANT0000002', 'TOKEN0000000000B', scene.id);
+      combats = [
+         makeCombat('COMBAT000000NULL', null, true, [
+            unlinkedA,
+            makeCombatant('COMBATANT0000003', 'TOKEN0000000000A', otherScene.id),
+            makeCombatant('COMBATANT0000004', 'TOKEN0000000000C', scene.id),
+         ]),
+         makeCombat('COMBAT0000000001', scene, false, [linkedB]),
+      ];
+      /** @type {object[]} The combatants found. */
+      const found = combatantsOf(scene, [
+         'TOKEN0000000000A',
+         'TOKEN0000000000B',
+      ]);
+      expect(found).toHaveLength(2);
+      expect(found).toEqual(expect.arrayContaining([
+         unlinkedA,
+         linkedB,
+      ]));
+   });
 });
