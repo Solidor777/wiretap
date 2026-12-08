@@ -700,4 +700,31 @@ describe('naturalSize', () => {
       await expect(place([roomTile({ src: MISSING })])).rejects.toMatchObject({ code: 'FILE_NOT_FOUND' });
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
+
+   it('judges the tile data with the write guard: a data URI image is refused while allowFileUpload is closed', async () => {
+      /** @type {string} A tile image sent inline as a data URI, which needs the upload gate open. */
+      const inline = 'data:image/png;base64,AAAA';
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+         ok: true,
+         status: 200,
+      })));
+      IMAGES.set(inline, {
+         width: 100,
+         height: 100,
+      });
+      globalThis.game = {
+         ...globalThis.game,
+         settings: {
+            ...savedGame.settings,
+            get: (module, key) => (key === 'allowFileUpload' ? false : savedGame.settings.get(module, key)),
+         },
+      };
+      try {
+         await expect(place([roomTile({ src: inline })])).rejects.toMatchObject({ code: 'GATE_DENIED' });
+         expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+      }
+      finally {
+         IMAGES.delete(inline);
+      }
+   });
 });
