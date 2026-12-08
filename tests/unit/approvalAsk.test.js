@@ -207,8 +207,7 @@ describe('sanitizeApprovalAsk', () => {
       /** @type {object} The sanitizer's outcome for a detail of 500 three-byte characters. */
       const long = sanitizeApprovalAsk(ask({ detail: '€'.repeat(500) }));
       expect(long.ok).toBe(true);
-      expect(utf8Bytes(long.ask.detail)).toBeLessThanOrEqual(1500);
-      expect(long.ask.detail.startsWith('€')).toBe(true);
+      expect(long.ask.detail).toBe('€'.repeat(500));
    });
 
    it('refuses a detail that is not a string of at most 500 characters', () => {
