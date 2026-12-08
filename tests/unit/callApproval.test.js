@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
 import { createCallApproval, approveWrite, checkReason, readPermission } from '~/bridge/approvals/callApproval.js';
 import { utf8Bytes } from '$shared/utf8.js';
-import { WRITE_PERMISSIONS } from '$shared/writePermissions.js';
+import { DETAIL_MAX_CHARS, WRITE_PERMISSIONS } from '$shared/writePermissions.js';
 
 /** @type {number} The injected clock. */
 let clock;
@@ -254,6 +254,50 @@ describe('approveWrite', () => {
       const approval = createCallApproval({ connection: 'A'.repeat(22), service, wait });
       await expect(runWrite(approval, [['a']])).rejects.toThrow('boom');
       expect(wait.resume).toHaveBeenCalledTimes(1);
+   });
+});
+
+describe('approveWrite detail', () => {
+   /**
+    * Run one approveWrite that asks about one need, with the given options.
+    * @param {object} options - The approveWrite options.
+    * @returns {Promise<import('vitest').Mock>} The service's request spy, after the call.
+    */
+   async function askWith(options) {
+      const service = fakeService({ answer: 'once' });
+      const approval = createCallApproval({ connection: 'A'.repeat(22), service });
+      await runWrite(approval, [['a']], options);
+      return service.request;
+   }
+
+   it('passes the detail to the question', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: 'edit_tokens: 3 tokens; changes: move',
+      });
+      expect(request.mock.calls[0][0].detail).toBe('edit_tokens: 3 tokens; changes: move');
+   });
+
+   it('cuts a detail to 500 characters', async () => {
+      expect(DETAIL_MAX_CHARS).toBe(500);
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: 'd'.repeat(600),
+      });
+      expect(request.mock.calls[0][0].detail).toBe('d'.repeat(500));
+   });
+
+   it('sends no detail when none is given', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+      });
+      expect(request.mock.calls[0][0]).not.toHaveProperty('detail');
    });
 });
 
