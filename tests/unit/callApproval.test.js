@@ -280,7 +280,7 @@ describe('approveWrite detail', () => {
       expect(request.mock.calls[0][0].detail).toBe('edit_tokens: 3 tokens; changes: move');
    });
 
-   it('cuts a detail to 500 characters', async () => {
+   it('cuts a detail to 500 characters, marking the cut with an ellipsis', async () => {
       expect(DETAIL_MAX_CHARS).toBe(500);
       /** @type {import('vitest').Mock} The service's request spy. */
       const request = await askWith({
@@ -288,7 +288,31 @@ describe('approveWrite detail', () => {
          reason: 'r',
          detail: 'd'.repeat(600),
       });
+      expect(request.mock.calls[0][0].detail).toBe(`${'d'.repeat(499)}…`);
+   });
+
+   it('keeps a detail of exactly 500 characters whole', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: 'd'.repeat(500),
+      });
       expect(request.mock.calls[0][0].detail).toBe('d'.repeat(500));
+   });
+
+   it('never cuts a two-unit character in half', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: `${'d'.repeat(497)}${'😀'.repeat(10)}`,
+      });
+      /** @type {string} The detail sent with the question. */
+      const sent = request.mock.calls[0][0].detail;
+      expect(sent.length).toBeLessThanOrEqual(500);
+      expect(sent.endsWith('…')).toBe(true);
+      expect(sent).toBe(`${'d'.repeat(497)}…`);
    });
 
    it('sends no detail when none is given', async () => {
