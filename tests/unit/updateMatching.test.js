@@ -426,6 +426,47 @@ describe('updateMatching approval', () => {
       })).rejects.toMatchObject({ code: APPROVAL_DENIED });
       expect(writeCalls()).toEqual([]);
    });
+   it('a cancel during the writes stops before the next parent and fails the call', async () => {
+      stored.worldChanges = 'ask';
+      /** @type {AbortController} The call's cancel, fired by the first parent's write. */
+      const controller = new AbortController();
+      answerWith({
+         answer: 'once',
+         route: 'window',
+      }, controller.signal);
+      /** @type {object[]} The two actors that hold the items. */
+      const actors = [
+         world.add('Actor', {
+            name: 'MOCK_actor_a',
+            type: 'npc',
+         }),
+         world.add('Actor', {
+            name: 'MOCK_actor_b',
+            type: 'npc',
+         }),
+      ];
+      addChildItem(actors[0], 'MOCK_item_a', 100);
+      addChildItem(actors[1], 'MOCK_item_b', 200);
+      for (const actor of actors) {
+         iterateValues(actor.items);
+         /** @type {Function} The mock world's embedded update of this actor. */
+         const write = actor.updateEmbeddedDocuments.getMockImplementation();
+         // Whichever parent is written first cancels the call once its write is sent.
+         actor.updateEmbeddedDocuments.mockImplementation(async (...args) => {
+            controller.abort();
+            return write(...args);
+         });
+      }
+      await expect(updateMatching({
+         ...PRICED,
+         parentType: 'Actor',
+         changes: RAISE,
+         approval,
+         signal: controller.signal,
+      })).rejects.toMatchObject({ code: APPROVAL_DENIED });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(writeCalls()).toEqual(['Actor.updateEmbeddedDocuments']);
+   });
 });
 
 describe('updateMatching guard', () => {
@@ -457,6 +498,69 @@ describe('updateMatching guard', () => {
          ],
          approval,
       })).rejects.toMatchObject({ code: 'STATS_READ_ONLY' });
+      expect(writeCalls()).toEqual([]);
+   });
+
+   it('refuses a change to _id with PATH_UNSAFE_SEGMENT, on a world and an embedded match, asking nothing', async () => {
+      stored.worldChanges = 'ask';
+      addItem('MOCK_item_a', 100);
+      /** @type {object} The actor that holds an embedded match. */
+      const actor = world.add('Actor', {
+         name: 'MOCK_actor_a',
+         type: 'npc',
+      });
+      addChildItem(actor, 'MOCK_item_b', 200);
+      iterateValues(actor.items);
+      for (const parentType of [
+         undefined,
+         'Actor',
+      ]) {
+         await expect(updateMatching({
+            ...PRICED,
+            ...(parentType === undefined ? {} : { parentType }),
+            changes: [
+               {
+                  path: '_id',
+                  value: '"MOCKNEWID0000001"',
+               },
+            ],
+            approval,
+         }), String(parentType)).rejects.toMatchObject({ code: 'PATH_UNSAFE_SEGMENT' });
+      }
+      expect(service.request).not.toHaveBeenCalled();
+      expect(writeCalls()).toEqual([]);
+   });
+
+   it('refuses a change to flags.wiretap with GATE_DENIED, on a world and an embedded match, asking nothing', async () => {
+      stored.worldChanges = 'ask';
+      addItem('MOCK_item_a', 100);
+      /** @type {object} The actor that holds an embedded match. */
+      const actor = world.add('Actor', {
+         name: 'MOCK_actor_a',
+         type: 'npc',
+      });
+      addChildItem(actor, 'MOCK_item_b', 200);
+      iterateValues(actor.items);
+      for (const parentType of [
+         undefined,
+         'Actor',
+      ]) {
+         await expect(updateMatching({
+            ...PRICED,
+            ...(parentType === undefined ? {} : { parentType }),
+            changes: [
+               {
+                  path: 'flags.wiretap.x',
+                  value: '1',
+               },
+            ],
+            approval,
+         }), String(parentType)).rejects.toMatchObject({
+            code: GATE_DENIED,
+            message: expect.stringContaining('flags.wiretap'),
+         });
+      }
+      expect(service.request).not.toHaveBeenCalled();
       expect(writeCalls()).toEqual([]);
    });
 
