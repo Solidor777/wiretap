@@ -358,6 +358,8 @@ export const AGENT_SCRIPT_INVALID = 'AGENT_SCRIPT_INVALID';
  * @property {string} requestId - The `requestId` of the pending call whose writes need approval.
  * @property {string} connection - The connection key the call carried; matches `CONNECTION_KEY_PATTERN`.
  * @property {import('./approvalAsk.js').SummaryRow[]} rows - The summary rows of the writes to approve.
+ * @property {string} [detail] - The tool's own account of the writes (the count, the filter and the changes), shown as
+ * plain text.
  * @property {string} [reason] - The agent's reason for the writes, shown as plain text.
  */
 
