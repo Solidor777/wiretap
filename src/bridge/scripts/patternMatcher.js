@@ -1,6 +1,7 @@
 /**
- * The worker that tests `find_files` names against a `/pattern/`. A pattern can take exponential time on some
- * names (catastrophic backtracking), so it runs in a dedicated worker off the GM tab's main thread, which the call
+ * The worker that tests texts against a regular expression pattern: `find_files` names against a `/pattern/` and
+ * `search_documents` values against a `~` or `!~` filter pattern. A pattern can take exponential time on some
+ * texts (catastrophic backtracking), so it runs in a dedicated worker off the GM tab's main thread, which the call
  * stops with `terminate` when the test does not finish in time. The worker's code is a function in this file, loaded
  * from a `data:` URL, so it ships inside `dist/index.js` with no extra file and no dynamic import.
  */
@@ -15,7 +16,7 @@
  */
 
 /**
- * The worker's code: it compiles the case-insensitive pattern once and answers each list of names with a list of
+ * The worker's code: it compiles the pattern once with the flags sent and answers each list of names with a list of
  * results. It runs in the worker scope, so it must not reference anything outside its own body.
  * @returns {void}
  */
@@ -23,7 +24,7 @@ function patternWorker() {
    /** @type {RegExp | undefined} The compiled pattern, made from the first message. */
    let pattern;
    globalThis.onmessage = (event) => {
-      pattern ??= new RegExp(event.data.body, 'i');
+      pattern ??= new RegExp(event.data.body, event.data.flags);
       globalThis.postMessage(event.data.names.map((name) => pattern.test(name)));
    };
 }
@@ -35,12 +36,14 @@ function patternWorker() {
 const WORKER_URL = `data:text/javascript;charset=utf-8,${encodeURIComponent(`(${patternWorker.toString()})();`)}`;
 
 /**
- * Make a matcher for one pattern body. The body is compiled already on the main thread, so it is a valid pattern.
- * @param {string} body - The text between the slashes of a `/pattern/` name.
+ * Make a matcher for one pattern body. The body is compiled already on the main thread with the same flags, so it is a
+ * valid pattern.
+ * @param {string} body - The text between the slashes of a `/pattern/`.
  * @param {{ Worker: typeof Worker }} [deps] - The worker constructor; the browser's by default.
- * @returns {PatternMatcher} The matcher; its caller closes it when the walk ends.
+ * @param {string} [flags] - The regular expression flags; `i` (ignore case) by default, as `find_files` uses.
+ * @returns {PatternMatcher} The matcher; its caller closes it when its work ends.
  */
-export function createPatternMatcher(body, deps = { Worker: globalThis.Worker }) {
+export function createPatternMatcher(body, deps = { Worker: globalThis.Worker }, flags = 'i') {
    /** @type {Worker} The worker that runs the pattern. */
    const worker = new deps.Worker(WORKER_URL);
    /** @type {boolean} Whether the worker is terminated. */
@@ -91,6 +94,7 @@ export function createPatternMatcher(body, deps = { Worker: globalThis.Worker })
             timer = setTimeout(close, timeoutMs);
             worker.postMessage({
                body,
+               flags,
                names,
             });
          });
