@@ -238,6 +238,9 @@ test.beforeAll(async ({ browser }) => {
    await expect
       .poll(() => page.evaluate(() => game.modules.get('wiretap').api.bridge.identified), { timeout: POLL_MS })
       .toBe(true);
+   // The scene and actor come before the tool-list check, so a run without the tools still exercises this setup.
+   made = await createBuildScene(page);
+   statusId = await page.evaluate(() => CONFIG.statusEffects[0].id);
    client = new Client({
       name: 'wiretap-e2e',
       version: '0.0.0',
@@ -251,8 +254,6 @@ test.beforeAll(async ({ browser }) => {
          'place_tiles',
          'view_scene',
       ]));
-   made = await createBuildScene(page);
-   statusId = await page.evaluate(() => CONFIG.statusEffects[0].id);
 });
 
 test.afterAll(async () => {
