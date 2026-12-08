@@ -1,0 +1,1005 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { GATE_DENIED } from '$shared/protocol.js';
+import { APPROVAL_DENIED, permissionDenial } from '$shared/writePermissions.js';
+import { createGrantStore } from '~/bridge/approvals/grants.js';
+import { createCallApproval, readPermission } from '~/bridge/approvals/callApproval.js';
+import { needOf } from '~/bridge/approvals/needs.js';
+import { ScriptError } from '~/bridge/scripts/registry.js';
+import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
+import { spreadPositions } from '~/bridge/scripts/placement.js';
+import { addToCombat, combatantsOf } from '~/bridge/scripts/combat.js';
+import { viewNumbers } from '~/bridge/view/viewCore.js';
+import { EDIT_KINDS, editTokens } from '~/bridge/scripts/tokenEdits.js';
+
+vi.mock('~/bridge/scripts/writes.js', async (importOriginal) => ({
+   ...(await importOriginal()),
+   prepareUpdates: vi.fn(),
+   runUpdates: vi.fn(),
+}));
+
+vi.mock('~/bridge/scripts/placement.js', () => ({
+   SPREAD_RINGS_MAX: 12,
+   spreadPositions: vi.fn(),
+}));
+
+vi.mock('~/bridge/scripts/combat.js', () => ({
+   sceneCombat: vi.fn(),
+   addToCombat: vi.fn(async (scene, tokens) => tokens.length),
+   combatantsOf: vi.fn(() => []),
+}));
+
+vi.mock('~/bridge/view/viewCore.js', () => ({
+   viewNumbers: vi.fn(),
+}));
+
+// The pattern worker needs the browser's Worker, which the unit environment lacks, so a /pattern/ name runs in
+// process here with the same flags rule.
+vi.mock('~/bridge/scripts/patternMatcher.js', () => ({
+   createPatternMatcher: vi.fn((body, deps, flags = 'i') => ({
+      test: async (names) => names.map((name) => new RegExp(body, flags).test(name)),
+      close: () => {},
+   })),
+}));
+
+/** @type {string} The id of the mock world scene. */
+const SCENE_ID = 'SCENE00000000001';
+
+/** @type {string} The level every mock token stands on. */
+const L1 = 'LEVEL00000000001';
+
+/** @type {string} The scene's second level. */
+const L2 = 'LEVEL00000000002';
+
+/** @type {string} The world actor the unlinked tokens were made from. */
+const BANDIT_ID = 'ACTOR00000000001';
+
+/** @type {string} The world actor of the linked token. */
+const CAPTAIN_ID = 'ACTOR00000000002';
+
+/** @type {string} The connection key of the asking session. */
+const CONNECTION = 'A'.repeat(22);
+
+/**
+ * A fake Foundry collection: a Map with the array helpers Foundry's `Collection` adds.
+ * @extends {Map<string, object>}
+ */
+class MockCollection extends Map {
+   /**
+    * Make a collection keyed by each entry's id.
+    * @param {object[]} entries - The documents, in collection order.
+    */
+   constructor(entries) {
+      super(entries.map((entry) => [
+         entry.id,
+         entry,
+      ]));
+   }
+
+   /**
+    * The documents in collection order.
+    * @returns {object[]} The values as an array.
+    */
+   get contents() {
+      return [...this.values()];
+   }
+
+   /**
+    * Keep the documents a test accepts.
+    * @param {(entry: object) => boolean} test - Whether a document is kept.
+    * @returns {object[]} The documents that pass.
+    */
+   filter(test) {
+      return this.contents.filter(test);
+   }
+
+   /**
+    * Find the first document a test accepts.
+    * @param {(entry: object) => boolean} test - Whether a document is kept.
+    * @returns {object | undefined} The document, if any.
+    */
+   find(test) {
+      return this.contents.find(test);
+   }
+
+   /**
+    * Map every document.
+    * @param {(entry: object) => unknown} transform - The mapping.
+    * @returns {unknown[]} The mapped values.
+    */
+   map(transform) {
+      return this.contents.map(transform);
+   }
+
+   /**
+    * Whether any document passes a test.
+    * @param {(entry: object) => boolean} test - Whether a document is kept.
+    * @returns {boolean} True when one passes.
+    */
+   some(test) {
+      return this.contents.some(test);
+   }
+}
+
+/** @type {Record<string, unknown>} Stored setting values keyed by setting name. */
+let stored;
+
+/** @type {object} The mock world scene. */
+let scene;
+
+/** @type {object[]} The scene's tokens, in collection (and view number) order. */
+let tokens;
+
+/** @type {object} The linked world actor. */
+let captain;
+
+/** @type {import('vitest').Mock} The fake approval service's request; it records each question. */
+let request;
+
+/** @type {object} The fake approval service. */
+let service;
+
+/** @type {object} The call approval the tool receives. */
+let approval;
+
+/** @type {object} The mock combat of the scene. */
+let combat;
+
+/**
+ * Name the id of the n-th mock token.
+ * @param {number} n - The token's 1-based number.
+ * @returns {string} A 16-character id.
+ */
+function tokenId(n) {
+   return `TOKEN${String(n).padStart(11, '0')}`;
+}
+
+/**
+ * Make a mock token on level 1 of the scene, with its actor: a synthetic actor for an unlinked token, the world actor
+ * for a linked one.
+ * @param {object} spec - The token's fields.
+ * @param {number} spec.n - The token's 1-based number.
+ * @param {string} spec.name - The name the token shows on the map.
+ * @param {boolean} spec.linked - Whether the token is linked to its world actor.
+ * @param {boolean} spec.hidden - Whether the token is hidden.
+ * @param {number} spec.x - The token's left edge.
+ * @param {number} spec.y - The token's top edge.
+ * @param {string[]} spec.statuses - The status ids its actor has.
+ * @returns {object} The mock token.
+ */
+function makeToken({ n, name, linked, hidden, x, y, statuses }) {
+   /** @type {string} The token id. */
+   const id = tokenId(n);
+   /** @type {object} The token document. */
+   const token = {
+      id,
+      uuid: `Scene.${SCENE_ID}.Token.${id}`,
+      documentName: 'Token',
+      name,
+      actorId: linked ? CAPTAIN_ID : BANDIT_ID,
+      actorLink: linked,
+      hidden,
+      x,
+      y,
+      width: 1,
+      height: 1,
+      level: L1,
+      parent: scene,
+      pack: null,
+   };
+   token.actor = linked ? captain : {
+      id: BANDIT_ID,
+      uuid: `${token.uuid}.Actor.${BANDIT_ID}`,
+      documentName: 'Actor',
+      name,
+      isToken: true,
+      parent: token,
+      pack: null,
+      statuses: new Set(statuses),
+      effects: [],
+      toggleStatusEffect: vi.fn(async () => true),
+   };
+   return token;
+}
+
+/**
+ * Put the given tokens in the scene.
+ * @param {object[]} list - The tokens, in collection order.
+ * @returns {void}
+ */
+function setTokens(list) {
+   tokens = list;
+   scene.tokens = new MockCollection(list);
+}
+
+/**
+ * Make a call approval whose service answers every question with the given answer.
+ * @param {object} answer - The answer to give.
+ * @returns {object} The call approval.
+ */
+function approvalAnswering(answer) {
+   request = vi.fn(async () => answer);
+   service = {
+      request,
+      grants: createGrantStore({ now: () => 1000 }),
+   };
+   return createCallApproval({
+      connection: CONNECTION,
+      service,
+   });
+}
+
+/**
+ * Every patch of the last call of `prepareUpdates`.
+ * @returns {Array<{ path: string, value: unknown }>} The patches, in order.
+ */
+function lastPatches() {
+   return vi.mocked(prepareUpdates).mock.calls.at(-1)[0].flatMap((entry) => entry.patches);
+}
+
+/**
+ * The ids of the tokens the last call of `prepareUpdates` patches, in first-patch order.
+ * @returns {string[]} The token ids.
+ */
+function patchedIds() {
+   return [...new Set(lastPatches().map((patch) => patch.path.split('.')[1]))];
+}
+
+beforeEach(() => {
+   stored = {
+      worldChanges: 'ask',
+      worldDeletes: 'ask',
+      mapChanges: 'ask',
+      mapDeletes: 'ask',
+      compendiumChanges: 'ask',
+      compendiumDeletes: 'ask',
+   };
+   captain = {
+      id: CAPTAIN_ID,
+      uuid: `Actor.${CAPTAIN_ID}`,
+      documentName: 'Actor',
+      name: 'MOCK_Captain',
+      isToken: false,
+      parent: null,
+      pack: null,
+      statuses: new Set(['poisoned']),
+      effects: [],
+      toggleStatusEffect: vi.fn(async () => true),
+   };
+   scene = {
+      id: SCENE_ID,
+      uuid: `Scene.${SCENE_ID}`,
+      name: 'MOCK Scene',
+      documentName: 'Scene',
+      parent: null,
+      pack: null,
+      grid: {
+         type: 1,
+         size: 100,
+      },
+      dimensions: {
+         sceneX: 0,
+         sceneY: 0,
+         sceneWidth: 1000,
+         sceneHeight: 1000,
+         width: 1000,
+         height: 1000,
+         size: 100,
+      },
+      levels: new MockCollection([
+         { id: L1 },
+         { id: L2 },
+      ]),
+      walls: new MockCollection([]),
+   };
+   scene.initialLevel = scene.levels.get(L1);
+   setTokens([
+      makeToken({
+         n: 1,
+         name: 'MOCK_Bandit A',
+         linked: false,
+         hidden: false,
+         x: 0,
+         y: 0,
+         statuses: ['poisoned'],
+      }),
+      makeToken({
+         n: 2,
+         name: 'MOCK_Bandit B',
+         linked: false,
+         hidden: true,
+         x: 100,
+         y: 0,
+         statuses: [],
+      }),
+      makeToken({
+         n: 3,
+         name: 'MOCK_Captain',
+         linked: true,
+         hidden: false,
+         x: 300,
+         y: 300,
+         statuses: [],
+      }),
+   ]);
+   combat = {
+      id: 'COMBAT0000000001',
+      uuid: 'Combat.COMBAT0000000001',
+      documentName: 'Combat',
+      parent: null,
+      pack: null,
+      deleteEmbeddedDocuments: vi.fn(async () => []),
+   };
+   globalThis.game = {
+      settings: {
+         get: vi.fn((module, key) => stored[key]),
+      },
+      scenes: {
+         get: vi.fn((id) => (id === SCENE_ID ? scene : undefined)),
+      },
+      actors: {
+         get: vi.fn((id) => (id === CAPTAIN_ID ? captain : undefined)),
+      },
+   };
+   globalThis.CONFIG = {
+      statusEffects: [
+         { id: 'poisoned' },
+         { id: 'prone' },
+      ],
+   };
+   // The update_documents guard asks one maps change per token patched, or refuses under Always deny.
+   vi.mocked(prepareUpdates).mockReset();
+   vi.mocked(prepareUpdates).mockImplementation(async (updates, { needs } = {}) => {
+      /** @type {string} The mapChanges permission as the guard reads it. */
+      const permission = readPermission('maps', 'change');
+      if (permission === 'deny') {
+         throw new ScriptError(GATE_DENIED, permissionDenial('maps', 'change'));
+      }
+      for (const entry of updates) {
+         for (const id of new Set(entry.patches.map((patch) => patch.path.split('.')[1]))) {
+            if (permission === 'ask') {
+               needs?.add(needOf(scene.tokens.get(id), 'maps', 'change'));
+            }
+         }
+      }
+      return updates.map((entry) => ({ entry }));
+   });
+   vi.mocked(runUpdates).mockReset();
+   vi.mocked(runUpdates).mockImplementation(async (plans) => plans.map((plan) => ({
+      uuid: plan.entry.uuid,
+      changed: plan.entry.patches.map((patch) => patch.path),
+   })));
+   vi.mocked(spreadPositions).mockReset();
+   vi.mocked(addToCombat).mockClear();
+   vi.mocked(combatantsOf).mockReset();
+   vi.mocked(combatantsOf).mockImplementation((unused, ids) => ids.map((id) => ({
+      id: `CBT${id.slice(3)}`,
+      uuid: `Combat.${combat.id}.Combatant.CBT${id.slice(3)}`,
+      documentName: 'Combatant',
+      name: scene.tokens.get(id).name,
+      tokenId: id,
+      parent: combat,
+      pack: null,
+   })));
+   vi.mocked(viewNumbers).mockReset();
+   vi.mocked(viewNumbers).mockImplementation(() => tokens
+      .filter((token) => token.level === L1)
+      .map((token, index) => ({
+         label: `t${index + 1}`,
+         id: token.id,
+      })));
+   approval = approvalAnswering({
+      answer: 'once',
+      route: 'window',
+   });
+});
+
+afterEach(() => {
+   delete globalThis.game;
+   delete globalThis.CONFIG;
+});
+
+describe('editTokens selection', () => {
+   it('selects tokens by id and by view number', async () => {
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            't3',
+         ],
+         hidden: true,
+         approval,
+      });
+      expect(patchedIds()).toEqual([
+         tokenId(1),
+         tokenId(3),
+      ]);
+   });
+
+   it('selects tokens by filter: a name pattern, an actor uuid, hidden or visible', async () => {
+      /** @type {Array<[object, string[]]>} Each filter and the tokens it selects. */
+      const cases = [
+         [
+            { name: '/^mock_bandit/i' },
+            [
+               tokenId(1),
+               tokenId(2),
+            ],
+         ],
+         [
+            { name: 'MOCK_Captain' },
+            [tokenId(3)],
+         ],
+         [
+            { actor: `Actor.${BANDIT_ID}` },
+            [
+               tokenId(1),
+               tokenId(2),
+            ],
+         ],
+         [
+            { actor: `Actor.${CAPTAIN_ID}` },
+            [tokenId(3)],
+         ],
+         [
+            { hidden: true },
+            [tokenId(2)],
+         ],
+         [
+            { hidden: false },
+            [
+               tokenId(1),
+               tokenId(3),
+            ],
+         ],
+      ];
+      for (const [filter, expected] of cases) {
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            filter,
+            name: 'MOCK_Renamed',
+            approval,
+         });
+         expect(patchedIds()).toEqual(expected);
+      }
+   });
+
+   it('refuses tokens with filter, and a call naming neither', async () => {
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t1'],
+         filter: { hidden: true },
+         hidden: false,
+         approval,
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         hidden: false,
+         approval,
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(request).not.toHaveBeenCalled();
+      expect(runUpdates).not.toHaveBeenCalled();
+   });
+
+   it('refuses a call with no change', async () => {
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t1'],
+         approval,
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(request).not.toHaveBeenCalled();
+      expect(runUpdates).not.toHaveBeenCalled();
+   });
+});
+
+describe('editTokens approval and writes', () => {
+   it('asks once for the whole call with the count and the change kinds', async () => {
+      vi.mocked(spreadPositions).mockReturnValue({
+         positions: [
+            {
+               x: 500,
+               y: 500,
+            },
+            {
+               x: 600,
+               y: 500,
+            },
+            {
+               x: 500,
+               y: 600,
+            },
+         ],
+         skipped: 0,
+      });
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+            't3',
+         ],
+         move: {
+            at: {
+               x: 550,
+               y: 550,
+            },
+         },
+         hidden: true,
+         conditions: { on: ['poisoned'] },
+         combat: 'remove',
+         approval,
+      });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(service.request.mock.calls[0][0]).toMatchObject({
+         keys: [
+            'maps.change',
+            'world.delete',
+         ],
+         detail: 'edit_tokens: 3 tokens; changes: move, hidden, conditions, combat',
+      });
+   });
+
+   it('writes token changes as one update of the scene through prepareUpdates and runUpdates', async () => {
+      /** @type {object} The tool's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+            't3',
+         ],
+         hidden: true,
+         approval,
+      });
+      expect(prepareUpdates.mock.calls.at(-1)[0]).toEqual([
+         {
+            uuid: scene.uuid,
+            patches: expect.arrayContaining([
+               {
+                  path: `tokens.${tokenId(1)}.hidden`,
+                  value: true,
+               },
+               {
+                  path: `tokens.${tokenId(2)}.hidden`,
+                  value: true,
+               },
+               {
+                  path: `tokens.${tokenId(3)}.hidden`,
+                  value: true,
+               },
+            ]),
+         },
+      ]);
+      expect(runUpdates).toHaveBeenCalledTimes(1);
+      expect(runUpdates).toHaveBeenCalledWith(
+         await vi.mocked(prepareUpdates).mock.results.at(-1).value,
+         expect.objectContaining({ approval }),
+      );
+      expect(result).toMatchObject({ changed: 3 });
+      expect(result.failures).toBeUndefined();
+   });
+
+   it('moves by exact positions, or spreads with the reach rule leaving the moved tokens out of the occupied spaces',
+      async () => {
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't2',
+            ],
+            move: {
+               positions: [
+                  {
+                     x: 200,
+                     y: 200,
+                  },
+                  {
+                     x: 300,
+                     y: 200,
+                  },
+               ],
+            },
+            approval,
+         });
+         expect(spreadPositions).not.toHaveBeenCalled();
+         expect(lastPatches()).toEqual(expect.arrayContaining([
+            {
+               path: `tokens.${tokenId(1)}.x`,
+               value: 200,
+            },
+            {
+               path: `tokens.${tokenId(1)}.y`,
+               value: 200,
+            },
+            {
+               path: `tokens.${tokenId(2)}.x`,
+               value: 300,
+            },
+            {
+               path: `tokens.${tokenId(2)}.y`,
+               value: 200,
+            },
+         ]));
+
+         vi.mocked(spreadPositions).mockReturnValue({
+            positions: [
+               {
+                  x: 500,
+                  y: 500,
+               },
+               {
+                  x: 600,
+                  y: 500,
+               },
+            ],
+            skipped: 0,
+         });
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't2',
+            ],
+            move: {
+               at: {
+                  x: 550,
+                  y: 550,
+               },
+            },
+            approval,
+         });
+         expect(spreadPositions).toHaveBeenCalledTimes(1);
+         /** @type {Record<string, unknown>} The spread inputs of the one call. */
+         const input = vi.mocked(spreadPositions).mock.calls[0][0];
+         expect(input).toMatchObject({
+            grid: scene.grid,
+            at: {
+               x: 550,
+               y: 550,
+            },
+            count: 2,
+            size: {
+               width: 1,
+               height: 1,
+            },
+            levelId: L1,
+         });
+         expect(input.occupied).toContainEqual({
+            x: 300,
+            y: 300,
+            width: 100,
+            height: 100,
+         });
+         expect(input.occupied).not.toContainEqual(expect.objectContaining({
+            x: 0,
+            y: 0,
+         }));
+         expect(input.occupied).not.toContainEqual(expect.objectContaining({
+            x: 100,
+            y: 0,
+         }));
+         expect(lastPatches()).toEqual(expect.arrayContaining([
+            {
+               path: `tokens.${tokenId(1)}.x`,
+               value: 500,
+            },
+            {
+               path: `tokens.${tokenId(2)}.x`,
+               value: 600,
+            },
+         ]));
+      });
+
+   it('moves to another level with move.level', async () => {
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t1'],
+         move: {
+            positions: [
+               {
+                  x: 200,
+                  y: 200,
+               },
+            ],
+            level: L2,
+         },
+         approval,
+      });
+      expect(lastPatches()).toEqual(expect.arrayContaining([
+         {
+            path: `tokens.${tokenId(1)}.level`,
+            value: L2,
+         },
+      ]));
+   });
+
+   it('renames with the name pattern', async () => {
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't3',
+            't1',
+            't2',
+         ],
+         name: 'MOCK_Guard {n}',
+         approval,
+      });
+      // The selection is in view number order whatever order the call names the tokens in.
+      expect(lastPatches()).toEqual(expect.arrayContaining([
+         {
+            path: `tokens.${tokenId(1)}.name`,
+            value: 'MOCK_Guard 1',
+         },
+         {
+            path: `tokens.${tokenId(2)}.name`,
+            value: 'MOCK_Guard 2',
+         },
+         {
+            path: `tokens.${tokenId(3)}.name`,
+            value: 'MOCK_Guard 3',
+         },
+      ]));
+   });
+
+   it('writes values on unlinked tokens as delta patches', async () => {
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         values: [
+            {
+               path: 'system.hp.value',
+               value: '3',
+            },
+         ],
+         approval,
+      });
+      expect(lastPatches()).toEqual(expect.arrayContaining([
+         {
+            path: `tokens.${tokenId(1)}.delta.system.hp.value`,
+            value: 3,
+         },
+         {
+            path: `tokens.${tokenId(2)}.delta.system.hp.value`,
+            value: 3,
+         },
+      ]));
+   });
+
+   it('refuses values when a selected token is linked, naming update_documents, and asks nothing', async () => {
+      /** @type {unknown} What the call threw. */
+      const error = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't3',
+         ],
+         values: [
+            {
+               path: 'system.hp.value',
+               value: '3',
+            },
+         ],
+         approval,
+      }).catch((caught) => caught);
+      expect(error).toMatchObject({ code: 'ARGS_INVALID' });
+      expect(error.message).toContain('update_documents');
+      expect(request).not.toHaveBeenCalled();
+      expect(runUpdates).not.toHaveBeenCalled();
+   });
+
+   it('turning a condition on asks nothing and toggles it on', async () => {
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't2',
+            't3',
+         ],
+         conditions: { on: ['poisoned'] },
+         approval,
+      });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(tokens[1].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: true });
+      expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: true });
+   });
+
+   it('turning a condition off asks under worldDeletes for a linked actor and mapDeletes for an unlinked one',
+      async () => {
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't3',
+            ],
+            conditions: { off: ['poisoned'] },
+            approval,
+         });
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(service.request.mock.calls[0][0].keys).toEqual([
+            'maps.delete',
+            'world.delete',
+         ]);
+         expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+         expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+      });
+
+   it('adding to combat asks nothing and uses addToCombat', async () => {
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         combat: 'add',
+         approval,
+      });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(addToCombat).toHaveBeenCalledTimes(1);
+      expect(addToCombat).toHaveBeenCalledWith(scene, [
+         tokens[0],
+         tokens[1],
+      ]);
+   });
+
+   it('removing from combat asks under worldDeletes and deletes those combatants', async () => {
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         combat: 'remove',
+         approval,
+      });
+      expect(combatantsOf).toHaveBeenCalledWith(scene, [
+         tokenId(1),
+         tokenId(2),
+      ]);
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(service.request.mock.calls[0][0].keys).toEqual(['world.delete']);
+      expect(service.request.mock.calls[0][0].rows).toEqual([expect.objectContaining({
+         area: 'world',
+         action: 'delete',
+         count: 2,
+         types: ['Combatant'],
+      })]);
+      expect(combat.deleteEmbeddedDocuments).toHaveBeenCalledWith('Combatant', [
+         'CBT00000000001',
+         'CBT00000000002',
+      ]);
+   });
+
+   it('Always deny refuses with GATE_DENIED before any ask or write', async () => {
+      stored.mapChanges = 'deny';
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t1'],
+         hidden: true,
+         conditions: { off: ['poisoned'] },
+         approval,
+      })).rejects.toMatchObject({
+         code: GATE_DENIED,
+         message: permissionDenial('maps', 'change'),
+      });
+      stored.mapChanges = 'ask';
+      stored.worldDeletes = 'deny';
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         hidden: true,
+         combat: 'remove',
+         approval,
+      })).rejects.toMatchObject({
+         code: GATE_DENIED,
+         message: permissionDenial('world', 'delete'),
+      });
+      stored.worldDeletes = 'ask';
+      stored.mapDeletes = 'deny';
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t1'],
+         conditions: { off: ['poisoned'] },
+         approval,
+      })).rejects.toMatchObject({
+         code: GATE_DENIED,
+         message: permissionDenial('maps', 'delete'),
+      });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(runUpdates).not.toHaveBeenCalled();
+      expect(tokens[0].actor.toggleStatusEffect).not.toHaveBeenCalled();
+      expect(combat.deleteEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('a deny writes nothing', async () => {
+      approval = approvalAnswering({
+         answer: 'deny',
+         cause: 'denied',
+         route: 'window',
+      });
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't3',
+         ],
+         hidden: true,
+         conditions: { off: ['poisoned'] },
+         combat: 'remove',
+         approval,
+      })).rejects.toMatchObject({ code: APPROVAL_DENIED });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(runUpdates).not.toHaveBeenCalled();
+      expect(tokens[0].actor.toggleStatusEffect).not.toHaveBeenCalled();
+      expect(captain.toggleStatusEffect).not.toHaveBeenCalled();
+      expect(combat.deleteEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('reports failures capped at 10 with the true count, naming tokens under token', async () => {
+      setTokens(Array.from({ length: 12 }, (unused, index) => makeToken({
+         n: index + 1,
+         name: `MOCK_Bandit ${index + 1}`,
+         linked: false,
+         hidden: false,
+         x: 100 * (index % 10),
+         y: 100 * Math.floor(index / 10),
+         statuses: [],
+      })));
+      for (const token of tokens) {
+         token.actor.toggleStatusEffect.mockRejectedValue(new Error('MOCK status failure'));
+      }
+      /** @type {object} The tool's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: tokens.map((token) => token.id),
+         conditions: { on: ['poisoned'] },
+         approval,
+      });
+      expect(result).toMatchObject({
+         changed: 0,
+         failed: 12,
+      });
+      expect(result.failures).toHaveLength(10);
+      expect(result.failures[0]).toEqual({
+         token: tokenId(1),
+         code: expect.any(String),
+         message: expect.any(String),
+      });
+   });
+
+   it('lists the change kinds in a fixed order', () => {
+      expect(EDIT_KINDS).toEqual([
+         'move',
+         'hidden',
+         'conditions',
+         'values',
+         'name',
+         'combat',
+      ]);
+   });
+});
