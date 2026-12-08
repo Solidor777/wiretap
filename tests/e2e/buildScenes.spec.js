@@ -37,11 +37,29 @@ const GROUND_POINT = {
    y: 1050,
 };
 
-/** @type {{ x: number, y: number }} The point the Upper goblins spread around, one space left of the Ground wall. */
-const UPPER_POINT = {
+/**
+ * @type {{ x: number, y: number }} A point one space left of the solid Ground wall, where both levels spread tokens:
+ * its space and their first ring of spaces hold nine spaces, three of them past x 1300.
+ */
+const WALL_POINT = {
    x: 1250,
    y: 1050,
 };
+
+/**
+ * @type {{ x: number, y: number }} A point one space above the closed door: its space and their first ring of spaces
+ * hold nine spaces, three of them below y 1300, two behind the door and one behind the wall beside it.
+ */
+const DOOR_POINT = {
+   x: 1050,
+   y: 1250,
+};
+
+/**
+ * @type {number} The number of tokens spread next to a wall or the door: more than the six near-side spaces of the
+ * point's first ring, so a spread that ignores walls fills that ring and puts tokens on the far side.
+ */
+const NEAR_WALL_COUNT = 12;
 
 /** @type {{ x: number, y: number }} The point the edited goblins move to. */
 const MOVE_POINT = {
@@ -51,6 +69,9 @@ const MOVE_POINT = {
 
 /** @type {number} The x of the solid Ground wall; the Upper level has no wall there. */
 const WALL_X = 1300;
+
+/** @type {number} The y of the Ground wall that holds the closed door. */
+const DOOR_Y = 1300;
 
 /**
  * @type {number} The farthest a moved token's centre may be from the move point on either axis, in scene pixels: six
@@ -332,6 +353,44 @@ test('places six hidden goblins reachable from the point on the ground level', a
    expect(combats[0].round).toBe(0);
 });
 
+test('spreads next to the ground wall and the closed door stay on the near side', async () => {
+   /** @type {Array<{ at: { x: number, y: number }, near: (token: TokenState) => boolean }>} Each point and its side. */
+   const spreads = [
+      {
+         at: WALL_POINT,
+         near: (token) => token.cx < WALL_X,
+      },
+      {
+         at: DOOR_POINT,
+         near: (token) => token.cy < DOOR_Y,
+      },
+   ];
+   for (const spread of spreads) {
+      /** @type {any} The place_tokens result. */
+      const result = await callJson('place_tokens', {
+         scene: made.sceneId,
+         level: made.ground,
+         groups: [
+            {
+               actor: made.actorUuid,
+               count: NEAR_WALL_COUNT,
+               at: spread.at,
+            },
+         ],
+      });
+      expect(result.groups[0].placed).toBe(NEAR_WALL_COUNT);
+      /** @type {TokenState[]} The placed tokens. */
+      const tokens = await readTokens(result.groups[0].tokens.map((token) => token.id), spread.at);
+      for (const token of tokens) {
+         /** @type {string} The point and the token's centre, for a failure message. */
+         const where = `from ${spread.at.x}, ${spread.at.y} to ${token.cx}, ${token.cy}`;
+         expect(token.level, where).toBe(made.ground);
+         expect(spread.near(token), where).toBe(true);
+         expect(token.crossesGroundWall, where).toBe(false);
+      }
+   }
+});
+
 test('a ground-level wall does not stop tokens on the upper level', async () => {
    /** @type {any} The place_tokens result. */
    const result = await callJson('place_tokens', {
@@ -340,14 +399,14 @@ test('a ground-level wall does not stop tokens on the upper level', async () => 
       groups: [
          {
             actor: made.actorUuid,
-            count: 12,
-            at: UPPER_POINT,
+            count: NEAR_WALL_COUNT,
+            at: WALL_POINT,
          },
       ],
    });
-   expect(result.groups[0].placed).toBe(12);
+   expect(result.groups[0].placed).toBe(NEAR_WALL_COUNT);
    /** @type {TokenState[]} The placed tokens. */
-   const tokens = await readTokens(result.groups[0].tokens.map((token) => token.id), UPPER_POINT);
+   const tokens = await readTokens(result.groups[0].tokens.map((token) => token.id), WALL_POINT);
    for (const token of tokens) {
       expect(token.level).toBe(made.upper);
    }
