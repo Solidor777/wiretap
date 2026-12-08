@@ -38,14 +38,27 @@ const build = vi.hoisted(() => ({
    updateMatching: vi.fn(async () => 'matched'),
 }));
 
-// The scene building and bulk edit operations are replaced by spies, so a test sees the params the bound core passes.
-vi.mock('~/bridge/scripts/tokens.js', () => ({ placeTokens: build.placeTokens }));
+// The scene building and bulk edit operations are replaced by spies, so a test sees the params the bound core passes;
+// the modules' other exports stay real, so core.js may import them.
+vi.mock('~/bridge/scripts/tokens.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   placeTokens: build.placeTokens,
+}));
 
-vi.mock('~/bridge/scripts/tokenEdits.js', () => ({ editTokens: build.editTokens }));
+vi.mock('~/bridge/scripts/tokenEdits.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   editTokens: build.editTokens,
+}));
 
-vi.mock('~/bridge/scripts/tiles.js', () => ({ placeTiles: build.placeTiles }));
+vi.mock('~/bridge/scripts/tiles.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   placeTiles: build.placeTiles,
+}));
 
-vi.mock('~/bridge/scripts/matching.js', () => ({ updateMatching: build.updateMatching }));
+vi.mock('~/bridge/scripts/matching.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   updateMatching: build.updateMatching,
+}));
 
 describe('scriptCore', () => {
    it('is a frozen table, so a script cannot replace an operation', () => {
