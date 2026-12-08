@@ -9,7 +9,7 @@ vi.mock('~/bridge/view/viewCore.js', () => ({
 /** @type {string} The id of the mock world scene. */
 const SCENE_ID = 'SCENE00000000001';
 
-/** @type {string} The id of the level with a finite top at elevation 20. */
+/** @type {string} The id of the level with its bottom at 10, its base at 15 and its top at 20. */
 const L1 = 'LEVEL00000000001';
 
 /** @type {string} The id of the level with no finite top. */
@@ -254,9 +254,9 @@ function makeScene(tiles = []) {
       {
          id: L1,
          elevation: {
-            bottom: 0,
+            bottom: 10,
             top: 20,
-            base: 0,
+            base: 15,
          },
       },
       {
@@ -530,7 +530,7 @@ describe('placeTiles layers', () => {
    it('puts ground tiles at the level base with no occlusion', async () => {
       await place([roomTile()]);
       expect(created[0]).toMatchObject({
-         elevation: 0,
+         elevation: 15,
          levels: [L1],
          occlusion: { modes: [] },
       });

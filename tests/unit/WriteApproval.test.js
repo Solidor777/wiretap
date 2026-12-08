@@ -106,17 +106,18 @@ describe('WriteApproval.svelte', () => {
       expect(onanswer.mock.calls).toEqual([['once'], ['turn'], ['deny']]);
    });
 
-   it('shows the detail as plain text', () => {
+   it('shows the detail as plain text, never as markup', () => {
       render(WriteApproval, {
          props: {
-            request: makeRequest([need('world', 'change', 'A')], 'why', 'edit_tokens: 3 tokens; changes: move'),
+            request: makeRequest([need('world', 'change', 'A')], 'why', 'edit_tokens: 3 tokens; changes: <b>move</b>'),
             onanswer: vi.fn(),
          },
       });
       /** @type {HTMLElement} The detail paragraph. */
       const detail = document.querySelector('.wiretap-approval__detail');
       expect(detail.tagName).toBe('P');
-      expect(detail.textContent).toBe('edit_tokens: 3 tokens; changes: move');
+      expect(detail.textContent).toBe('edit_tokens: 3 tokens; changes: <b>move</b>');
+      expect(document.querySelector('.wiretap-approval__detail b')).toBeNull();
       /** @type {HTMLElement} The reason paragraph. */
       const reason = document.querySelector('.wiretap-approval__reason');
       expect(detail.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
