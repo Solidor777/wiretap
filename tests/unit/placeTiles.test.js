@@ -669,6 +669,24 @@ describe('placeTiles creation and result', () => {
       ]);
    });
 
+   it('creates nothing when the call is cancelled before the write', async () => {
+      /** @type {{ stopIfCancelled: () => never }} The approval of a call that has been cancelled. */
+      const approval = {
+         stopIfCancelled: () => {
+            throw Object.assign(new Error('The call was cancelled; nothing more was written.'), {
+               code: 'APPROVAL_DENIED',
+            });
+         },
+      };
+      await expect(placeTiles({
+         scene: SCENE_ID,
+         level: L1,
+         tiles: [roomTile()],
+         approval,
+      })).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
    it('lists the tiles in argument order when Foundry returns them in another order', async () => {
       reverseCreated = true;
       /** @type {{ tiles: Array<{ id: string, label: string }> }} The call's result. */

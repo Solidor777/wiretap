@@ -345,6 +345,26 @@ afterEach(() => {
    delete globalThis.CONST;
 });
 
+describe('placeTokens cancel', () => {
+   it('creates nothing when the call is cancelled before the write', async () => {
+      /** @type {{ stopIfCancelled: () => never }} The approval of a call that has been cancelled. */
+      const approval = {
+         stopIfCancelled: () => {
+            throw Object.assign(new Error('The call was cancelled; nothing more was written.'), {
+               code: 'APPROVAL_DENIED',
+            });
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [exactGroup(goblin, 1)],
+         approval,
+      })).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+});
+
 describe('placeTokens token data', () => {
    it('builds each token from getTokenDocument with x, y, level, hidden and name, the scene as parent', async () => {
       await placeTokens({
