@@ -48,6 +48,8 @@ const oneSpace = {
 const square = {
    type: 1,
    size: 100,
+   sizeX: 100,
+   sizeY: 100,
    /**
     * The offset of the space holding a point.
     * @param {{ x: number, y: number }} point - A scene point.

@@ -186,6 +186,8 @@ function makeScene(tokens = [], walls = []) {
       grid: {
          type: 1,
          size: 100,
+         sizeX: 100,
+         sizeY: 100,
       },
       levels: collection(levels),
       initialLevel: levels[0],
