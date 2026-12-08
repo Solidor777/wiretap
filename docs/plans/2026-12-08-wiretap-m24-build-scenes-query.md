@@ -1276,6 +1276,10 @@ skipped }` (File structure).
 
 ### I4: place_tokens and the scene combat
 
+> **Controller amendment (2026-12-08): token value paths.** Each `values` path of `place_tokens` and `edit_tokens` is
+> checked with the same path rules `update_documents` uses (`shared/docPath.js`), so an unsafe segment such as `_id` is
+> `PATH_UNSAFE_SEGMENT`, before the data reaches the guard's create or update path.
+
 > **Controller amendment (2026-12-08): placement creates pass the write guard.** `place_tokens` and `place_tiles`
 > judge their create data with the write guard's create path (as `create_documents` does, through `prepareCreate` or
 > `guardWrite` with action `create`), so its gates and path rules (`_id`, `flags.wiretap`, `_stats`, ownership) apply;
@@ -1333,6 +1337,10 @@ combat (spec 6.1; §9 "Compendium import", "Combat"). Creates only, so nothing i
 - [ ] **Step 6: Commit**, message `feat: place_tokens places spread or exact tokens and adds them to the scene combat`.
 
 ### I5: edit_tokens
+
+> **Controller amendment (2026-12-08): token value paths.** Each `values` path of `place_tokens` and `edit_tokens` is
+> checked with the same path rules `update_documents` uses (`shared/docPath.js`), so an unsafe segment such as `_id` is
+> `PATH_UNSAFE_SEGMENT`, before the data reaches the guard's create or update path.
 
 Context: the owner asked that `edit_tokens` take `place_tokens`' options on existing tokens with one approval for the
 whole call under `mapChanges`, naming the count and the change kinds (spec 6.2; §9: removing a combatant asks under
@@ -1744,6 +1752,11 @@ I11; then I12; then I13.
 ---
 
 ## Spec deltas and controller calls
+
+**Controller amendment (2026-12-08): token value paths.** Each `values` path of `place_tokens` and `edit_tokens` is
+checked with the same path rules `update_documents` uses (`shared/docPath.js`), so an unsafe segment such as `_id` is
+`PATH_UNSAFE_SEGMENT`, before the data reaches the guard's create or update path.
+
 
 **Controller amendment (2026-12-08): placement creates pass the write guard.** `place_tokens` and `place_tiles`
 judge their create data with the write guard's create path (as `create_documents` does, through `prepareCreate` or
