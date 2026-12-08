@@ -3,6 +3,7 @@ import { placeTokens } from '~/bridge/scripts/tokens.js';
 import { spreadPositions } from '~/bridge/scripts/placement.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
+import { installWriteWorld } from './mockWriteWorld.js';
 
 vi.mock('~/bridge/scripts/placement.js', () => ({
    SPREAD_RINGS_MAX: 12,
@@ -42,6 +43,9 @@ let savedGame;
 
 /** @type {object | undefined} The `foundry` global the setup file made, restored after each test. */
 let savedFoundry;
+
+/** @type {object} The mock write world: the document classes and globals the write guard's create path reads. */
+let world;
 
 /** @type {object} The mock world scene. */
 let scene;
@@ -171,6 +175,8 @@ function makeScene(tokens = [], walls = []) {
       { id: L2 },
    ];
    return {
+      // The create path reads the embedded classes of the parent from its class metadata.
+      constructor: world.classes.Scene,
       id: SCENE_ID,
       uuid: `Scene.${SCENE_ID}`,
       documentName: 'Scene',
@@ -258,6 +264,7 @@ function exactGroup(actor, count, more = {}) {
 beforeEach(() => {
    savedGame = globalThis.game;
    savedFoundry = globalThis.foundry;
+   world = installWriteWorld(vi.fn);
    created = [];
    scene = makeScene();
    goblin = makeActor('MOCK_Goblin');
@@ -306,15 +313,16 @@ beforeEach(() => {
       packs: { get: vi.fn((id) => (id === PACK_ID ? pack : undefined)) },
    };
    globalThis.foundry = {
-      ...savedFoundry,
+      ...globalThis.foundry,
       utils: {
-         ...savedFoundry.utils,
+         ...globalThis.foundry.utils,
          setProperty,
          getProperty,
       },
    };
-   globalThis.fromUuid = vi.fn(async (uuid) => byUuid.get(uuid) ?? null);
+   globalThis.fromUuid = vi.fn(async (uuid) => (uuid === scene.uuid ? scene : (byUuid.get(uuid) ?? null)));
    globalThis.CONFIG = {
+      ...globalThis.CONFIG,
       statusEffects: [
          { id: 'poisoned' },
          { id: 'prone' },
@@ -334,6 +342,7 @@ afterEach(() => {
    globalThis.foundry = savedFoundry;
    delete globalThis.fromUuid;
    delete globalThis.CONFIG;
+   delete globalThis.CONST;
 });
 
 describe('placeTokens token data', () => {
