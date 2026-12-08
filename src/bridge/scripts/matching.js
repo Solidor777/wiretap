@@ -1,0 +1,458 @@
+/**
+ * The core op `updateMatching`: changes every document a search matches, at most `MATCH_MAX`, with one approval for
+ * the whole call. The matches come from `searchDocuments` paged to its end; each match becomes one `update_documents`
+ * entry, so every gate of the write guard and the six write permissions judge it as they judge `update_documents`.
+ * The matches are counted again after the approval answer, so a change while the GM is asked is `APPROVAL_STALE`.
+ * The writes run one parent at a time and are not atomic: a failed parent is recorded and the rest go on, and a
+ * cancelled call writes nothing more.
+ */
+
+import { getBudget } from '$shared/budgets.js';
+import { CONTROL_PATTERN, cleanForLog } from '$shared/logText.js';
+import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
+import { createNeedList } from '~/bridge/approvals/needs.js';
+import { ScriptError } from '~/bridge/scripts/registry.js';
+import { searchDocuments } from '~/bridge/scripts/search.js';
+import { compareSortEntries } from '~/bridge/scripts/searchFilters.js';
+import { parseJson } from '~/bridge/scripts/writeArgs.js';
+import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
+
+/**
+ * The most documents one call changes; more matches refuse the call, in a dry run too.
+ * @type {number}
+ */
+export const MATCH_MAX = 1000;
+
+/**
+ * The most names a dry run lists; `count` carries the true number of matches.
+ * @type {number}
+ */
+export const DRY_RUN_NAMES_MAX = 10;
+
+/**
+ * The most failures a result lists; `failed` carries the true count.
+ * @type {number}
+ */
+const FAILURES_MAX = getBudget('ERROR_MAX_FAILURES').value;
+
+/**
+ * The longest failure message in a result, in UTF-8 bytes.
+ * @type {number}
+ */
+const FAILURE_MESSAGE_MAX_BYTES = 120;
+
+/**
+ * Control characters and line separators, global, replaced by spaces so an agent value in the approval detail stays on
+ * one line and cannot forge a line of the account.
+ * @type {RegExp}
+ */
+const LINE_BREAKS = new RegExp(CONTROL_PATTERN.source, 'g');
+
+/**
+ * Matches the uuid of a compendium document and captures its pack id (`Compendium.<scope>.<name>.<rest>`).
+ * @type {RegExp}
+ */
+const PACK_DOCUMENT_UUID = /^Compendium\.([^.]+\.[^.]+)\./;
+
+/**
+ * @typedef {object} MatchChange
+ * @property {string} path - The dotted field path, relative to each matched document.
+ * @property {'=' | '+=' | '*='} [op] - `=` sets the value (the default); `+=` adds to and `*=` multiplies the
+ * current number.
+ * @property {string} value - The JSON text of the value; a number for `+=` and `*=`.
+ */
+
+/**
+ * @typedef {object} ParsedChange
+ * @property {string} path - The dotted field path, relative to each matched document.
+ * @property {'=' | '+=' | '*='} op - The operation.
+ * @property {unknown} value - The parsed value.
+ * @property {string} text - The value text as given, shown in the approval detail.
+ */
+
+/**
+ * @typedef {object} Match
+ * @property {string} uuid - The matched document.
+ * @property {string} name - Its name as the search lists it.
+ * @property {string | number | undefined} sortValue - The scalar at the sort path, when the call sorts.
+ */
+
+/**
+ * @typedef {object} MatchFailure
+ * @property {string} target - The uuid of the document that was not changed.
+ * @property {string} code - The error code.
+ * @property {string} message - The error text, at most `FAILURE_MESSAGE_MAX_BYTES` UTF-8 bytes.
+ */
+
+/**
+ * @typedef {object} MatchGroup
+ * @property {import('~/bridge/scripts/writes.js').UpdateEntry} entry - The update of one world or pack document, or of
+ * one parent with all its embedded matches.
+ * @property {string[]} targets - The matched uuids the entry writes.
+ */
+
+/**
+ * @typedef {object} MatchPlan
+ * @property {Array<{ plan: import('~/bridge/scripts/writes.js').UpdatePlan, targets: string[] }>} writes - One
+ * update plan per world or pack document, or per parent of embedded matches, with the matched uuids it writes.
+ * @property {MatchFailure[]} failures - The matches that were left out, in match order.
+ */
+
+/**
+ * @typedef {object} UpdateMatchingResult
+ * @property {number} [changed] - How many documents were written.
+ * @property {number} [failed] - How many matched documents were not changed.
+ * @property {MatchFailure[]} [failures] - The first `FAILURES_MAX` failures, present when any failed.
+ * @property {true} [dryRun] - Present on a dry run.
+ * @property {number} [count] - The matches, on a dry run.
+ * @property {string[]} [names] - The first `DRY_RUN_NAMES_MAX` match names, on a dry run.
+ */
+
+/**
+ * Build the failure entry of a document. The key is `target`, not `uuid`, so the write log does not list a failed
+ * document as written.
+ * @param {string} target - The uuid of the document.
+ * @param {string} code - The error code.
+ * @param {string} message - The error text.
+ * @returns {MatchFailure} The failure entry.
+ */
+function failureOf(target, code, message) {
+   return {
+      target,
+      code,
+      message: cleanForLog(message, FAILURE_MESSAGE_MAX_BYTES),
+   };
+}
+
+/**
+ * Check the changes and parse their values.
+ * @param {MatchChange[]} changes - The changes as given.
+ * @returns {ParsedChange[]} The parsed changes, in the order given.
+ * @throws {ScriptError} `ARGS_INVALID` for a value that is not JSON text, or a `+=` or `*=` value that is not a
+ * finite number.
+ */
+function parseChanges(changes) {
+   return changes.map((change, index) => {
+      /** @type {'=' | '+=' | '*='} The operation; `=` by default. */
+      const op = change.op ?? '=';
+      /** @type {unknown} The parsed value. */
+      const value = parseJson(change.value, `changes[${index}].value`);
+      if (op !== '=' && (typeof value !== 'number' || !Number.isFinite(value))) {
+         throw new ScriptError('ARGS_INVALID', `changes[${index}].value must be a finite number for ${op}.`);
+      }
+      return {
+         path: change.path,
+         op,
+         value,
+         text: change.value,
+      };
+   });
+}
+
+/**
+ * Find every match of the search: page through `searchDocuments` until it gives no cursor, so its scan and export
+ * caps bound each page and not the call.
+ * @param {import('~/bridge/scripts/search.js').SearchParams} search - The search arguments that pick documents.
+ * @param {AbortSignal | undefined} signal - The call's signal; an aborted search stops.
+ * @returns {Promise<Match[]>} Every match, in search order (name order).
+ * @throws {ScriptError} `MATCH_LIMIT` past `MATCH_MAX` matches, `PACK_LOCKED` for a match in a locked pack, or a
+ * search error (`ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_*`, `PATTERN_TIMEOUT`, `SEARCH_ABORTED`).
+ */
+async function findMatches(search, signal) {
+   /** @type {string | undefined} The sort path, read into each row as a field. */
+   const sortPath = search.sort?.path;
+   /** @type {Match[]} The matches found so far. */
+   const matches = [];
+   /** @type {string | undefined} The cursor of the next page. */
+   let cursor;
+   do {
+      /** @type {import('~/bridge/scripts/search.js').SearchResult} One page of the search. */
+      const page = await searchDocuments({
+         ...search,
+         sort: undefined,
+         limit: getBudget('SEARCH_MAX_LIMIT').value,
+         fields: sortPath === undefined ? undefined : [sortPath],
+         cursor,
+      }, signal);
+      for (const row of page.rows) {
+         matches.push({
+            uuid: row[0],
+            name: row[1],
+            sortValue: sortPath === undefined ? undefined : row[3]?.[sortPath],
+         });
+      }
+      cursor = page.nextCursor;
+   } while (cursor !== undefined);
+   if (matches.length > MATCH_MAX) {
+      throw new ScriptError(
+         'MATCH_LIMIT',
+         `${matches.length} documents match; at most ${MATCH_MAX} can be changed in one call. Narrow the search.`,
+      );
+   }
+   for (const match of matches) {
+      /** @type {string | undefined} The id of the pack that holds the match, if any. */
+      const packId = PACK_DOCUMENT_UUID.exec(match.uuid)?.[1];
+      if (packId !== undefined && game.packs.get(packId)?.locked === true) {
+         throw new ScriptError('PACK_LOCKED', 'The pack is locked; unlock it in Foundry first.');
+      }
+   }
+   return matches;
+}
+
+/**
+ * Read the value at a dotted path of a document's source.
+ * @param {Record<string, unknown>} source - The document's source data.
+ * @param {string} path - The dotted path.
+ * @returns {unknown} The value, or undefined when the path is missing.
+ */
+function valueAt(source, path) {
+   return path.split('.').reduce((node, key) => (node !== null && typeof node === 'object' ? node[key] : undefined),
+      source);
+}
+
+/**
+ * Build the approval detail: the count, the filter and the changes, on one line.
+ * @param {number} count - How many documents match.
+ * @param {import('~/bridge/scripts/search.js').SearchParams} search - The search arguments.
+ * @param {ParsedChange[]} changes - The parsed changes.
+ * @returns {string} The detail; `approveWrite` cuts it to its bound.
+ */
+function detailOf(count, search, changes) {
+   /** @type {string[]} The filter items: the subtype, the name query, then each filter. */
+   const items = [
+      ...(search.type === undefined ? [] : [`type=${search.type}`]),
+      ...(search.query === undefined ? [] : [`query=${search.query}`]),
+      ...(search.filters ?? []),
+   ];
+   /** @type {string} The changes as `<path> <op> <value text>`. */
+   const changeText = changes.map((change) => `${change.path} ${change.op} ${change.text}`).join(' | ');
+   /** @type {string} The filter text, or `none`. */
+   const filterText = items.length === 0 ? 'none' : items.join(' | ');
+   return `update_matching: ${count} ${search.documentName} documents; filters: ${filterText}; changes: ${changeText}`
+      .replace(LINE_BREAKS, ' ');
+}
+
+/**
+ * Build the update of one match: its document's patches, or its parent's patches addressing it by `_id` when it is
+ * embedded (`shared/docPath.js` addresses an embedded document as `<collection>.<id>.<path>`).
+ * @param {Match} match - The matched document's uuid, name and sort value.
+ * @param {ParsedChange[]} changes - The parsed changes.
+ * @returns {Promise<{ entry: import('~/bridge/scripts/writes.js').UpdateEntry } | { failure: MatchFailure }>} The
+ * update entry, or the failure of a `+=` or `*=` whose current value is missing or not a number.
+ * @throws {ScriptError} `DOC_NOT_FOUND` when the match is gone.
+ */
+async function entryOf(match, changes) {
+   /** @type {object | null} The matched document. */
+   const document = await fromUuid(match.uuid);
+   if (!document) {
+      throw new ScriptError('DOC_NOT_FOUND', `No document ${cleanForLog(match.uuid, 80)}.`);
+   }
+   /** @type {object | null} The parent of an embedded match. */
+   const parent = document.parent ?? null;
+   /** @type {string} The path prefix that addresses the match from the document written. */
+   const prefix = parent === null
+      ? ''
+      : `${parent.constructor.metadata.embedded[document.documentName]}.${document.id}.`;
+   /** @type {import('~/bridge/scripts/writes.js').UpdatePatch[]} One patch per change, in the order given. */
+   const patches = [];
+   for (const change of changes) {
+      /** @type {unknown} The value written. */
+      let value = change.value;
+      if (change.op !== '=') {
+         /** @type {unknown} The current value in the document's source. */
+         const current = valueAt(document._source, change.path);
+         if (typeof current !== 'number' || !Number.isFinite(current)) {
+            return {
+               failure: failureOf(
+                  match.uuid,
+                  'VALUE_NOT_NUMBER',
+                  `${change.path} is missing or not a number, so ${change.op} cannot change it.`,
+               ),
+            };
+         }
+         value = change.op === '+=' ? current + change.value : current * change.value;
+      }
+      patches.push({
+         path: `${prefix}${change.path}`,
+         value,
+      });
+   }
+   return {
+      entry: {
+         uuid: parent === null ? document.uuid : parent.uuid,
+         patches,
+      },
+   };
+}
+
+/**
+ * Plan the writes of the matches. Each match is judged alone by the `update_documents` planner first: a validation
+ * failure leaves that document out, and any other refusal (a gate, a permission deny, a path rule) refuses the call.
+ * The matches that pass are grouped, one entry per world or pack document and one per parent of embedded matches,
+ * and planned together, which adds their needs to the list.
+ * @param {Match[]} matches - The documents the search found, in search order.
+ * @param {ParsedChange[]} changes - The parsed changes.
+ * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs approval.
+ * @returns {Promise<MatchPlan>} The plans and the failures.
+ * @throws {ScriptError} `DOC_NOT_FOUND`, a `PATH_*` code, `STATS_READ_ONLY` or `GATE_DENIED`.
+ */
+async function planMatches(matches, changes, needs) {
+   /** @type {MatchFailure[]} The matches left out. */
+   const failures = [];
+   /** @type {Map<string, MatchGroup>} The grouped entries by the uuid of the document written. */
+   const grouped = new Map();
+   for (const match of matches) {
+      /** @type {Awaited<ReturnType<typeof entryOf>>} The entry, or its failure. */
+      const built = await entryOf(match, changes);
+      if ('failure' in built) {
+         failures.push(built.failure);
+         continue;
+      }
+      try {
+         await prepareUpdates([built.entry], { needs: createNeedList() });
+      } catch (error) {
+         if (error instanceof ScriptError && error.code === 'VALIDATION_FAILED') {
+            failures.push(failureOf(match.uuid, error.code, error.message));
+            continue;
+         }
+         throw error;
+      }
+      /** @type {MatchGroup | undefined} The group of the document written. */
+      const group = grouped.get(built.entry.uuid);
+      if (group === undefined) {
+         grouped.set(built.entry.uuid, {
+            entry: built.entry,
+            targets: [match.uuid],
+         });
+      } else {
+         group.entry.patches.push(...built.entry.patches);
+         group.targets.push(match.uuid);
+      }
+   }
+   /** @type {MatchGroup[]} The entries to plan, in first-match order. */
+   const groups = [...grouped.values()];
+   /** @type {import('~/bridge/scripts/writes.js').UpdatePlan[]} The plans in group order; none when no match passed. */
+   const plans = groups.length === 0 ? [] : await prepareUpdates(groups.map((group) => group.entry), { needs });
+   return {
+      writes: plans.map((plan, index) => ({
+         plan,
+         targets: groups[index].targets,
+      })),
+      failures,
+   };
+}
+
+/**
+ * Change every document a search matches. A dry run returns the count and the first names and asks nothing. A real
+ * run counts the matches, asks once with the count, the filter and the changes, counts again after the answer, then
+ * writes one parent at a time, recording a failed parent's documents and going on.
+ * @param {object} params - What to change.
+ * @param {string} params.documentName - The document class.
+ * @param {string} [params.type] - Only documents of this subtype.
+ * @param {string} [params.query] - Only documents whose name contains this text, ignoring case.
+ * @param {string[]} [params.filters] - The search filters, all of which must match.
+ * @param {string} [params.pack] - The compendium to search.
+ * @param {string} [params.parentUuid] - The parent whose embedded documents to search.
+ * @param {string} [params.parentType] - The parent class whose world documents' embedded documents to search.
+ * @param {{ path: string, direction?: 'asc' | 'desc' }} [params.sort] - Orders the names of a dry run.
+ * @param {MatchChange[]} params.changes - The changes made to every match.
+ * @param {boolean} [params.dryRun] - Count and name the matches; write nothing.
+ * @param {string} [params.reason] - The agent's reason, shown with the approval question.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [params.approval] - The call's approval.
+ * @param {AbortSignal} [params.signal] - The call's signal; an aborted search stops.
+ * @returns {Promise<UpdateMatchingResult>} The dry-run count and names, or how many documents changed and the
+ * failures.
+ * @throws {ScriptError} `ARGS_INVALID`, `MATCH_LIMIT`, `PACK_LOCKED`, a search error, `DOC_NOT_FOUND`, a `PATH_*`
+ * code, `STATS_READ_ONLY`, `GATE_DENIED`, `APPROVAL_DENIED` or `APPROVAL_STALE`.
+ */
+export async function updateMatching({
+   documentName,
+   type,
+   query,
+   filters,
+   pack,
+   parentUuid,
+   parentType,
+   sort,
+   changes,
+   dryRun = false,
+   reason,
+   approval,
+   signal,
+}) {
+   /** @type {string | undefined} The reason that passed the length check. */
+   const checkedReason = checkReason(reason);
+   /** @type {ParsedChange[]} The parsed changes. */
+   const parsed = parseChanges(changes);
+   /** @type {import('~/bridge/scripts/search.js').SearchParams} The search arguments that pick documents. */
+   const search = {
+      documentName,
+      type,
+      query,
+      filters,
+      pack,
+      parentUuid,
+      parentType,
+      sort,
+   };
+   /** @type {Match[]} The matches before anything is asked. */
+   const matches = await findMatches(search, signal);
+   if (dryRun) {
+      /** @type {Match[]} The matches in the order the names are listed. */
+      const listed = sort === undefined
+         ? matches
+         : [...matches].sort((a, b) => compareSortEntries({
+            value: a.sortValue,
+            uuid: a.uuid,
+         }, {
+            value: b.sortValue,
+            uuid: b.uuid,
+         }, sort.direction ?? 'asc'));
+      return {
+         dryRun: true,
+         count: matches.length,
+         names: listed.slice(0, DRY_RUN_NAMES_MAX).map((match) => match.name),
+      };
+   }
+   /** @type {boolean} Whether the planner has not run yet: its first run uses the matches already found. */
+   let first = true;
+   /** @type {MatchPlan} The approved plan. */
+   const plan = await approveWrite(approval, {
+      dryRun: false,
+      reason: checkedReason,
+      detail: detailOf(matches.length, search, parsed),
+   }, async (needs) => {
+      /** @type {Match[]} The matches: those found, then a fresh search after the answer. */
+      const current = first ? matches : await findMatches(search, signal);
+      first = false;
+      return planMatches(current, parsed, needs);
+   });
+   /** @type {MatchFailure[]} Every failure, in the order it happened. */
+   const failures = [...plan.failures];
+   /** @type {number} The documents written. */
+   let changed = 0;
+   for (const write of plan.writes) {
+      approval?.stopIfCancelled();
+      try {
+         await runUpdates([write.plan], { approval });
+         changed += write.targets.length;
+      } catch (error) {
+         for (const target of write.targets) {
+            failures.push(failureOf(
+               target,
+               error instanceof ScriptError ? error.code : 'OP_FAILED',
+               String(error?.message ?? error),
+            ));
+         }
+      }
+   }
+   /** @type {UpdateMatchingResult} The changed count, with the failures when any document failed. */
+   const result = {
+      changed,
+      failed: failures.length,
+   };
+   if (failures.length > 0) {
+      result.failures = failures.slice(0, FAILURES_MAX);
+   }
+   return result;
+}
