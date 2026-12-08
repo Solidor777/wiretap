@@ -631,4 +631,63 @@ describe('crossesWall', () => {
          y: 550,
       }, [wall], L1)).toBe(false);
    });
+
+   it('is false across a wall that meets the segment but does not block it', () => {
+      /** @type {{ x: number, y: number }} A point right of the wall, so the segment from the origin meets it. */
+      const right = {
+         x: 850,
+         y: 550,
+      };
+      /** @type {object[]} Walls that meet the segment and let movement through from the origin's side. */
+      const passable = [
+         {
+            ...wall,
+            move: 0,
+         },
+         {
+            ...wall,
+            door: 1,
+            ds: 1,
+         },
+         {
+            ...wall,
+            levels: ['LEVEL00000000002'],
+         },
+         {
+            ...wall,
+            levels: new Set(['LEVEL00000000002']),
+         },
+         {
+            ...wall,
+            dir: 1,
+         },
+      ];
+      for (const open of passable) {
+         expect(crossesWall(origin, right, [open], L1), JSON.stringify({
+            ...open,
+            levels: [...open.levels],
+         })).toBe(false);
+      }
+   });
+
+   it('spreads past an open door', () => {
+      const { positions } = spreadPositions({
+         grid: square,
+         sceneRect,
+         at: origin,
+         count: 30,
+         size: oneSpace,
+         occupied: [],
+         walls: [
+            {
+               ...wall,
+               door: 1,
+               ds: 1,
+            },
+         ],
+         levelId: L1,
+      });
+      expect(positions).toHaveLength(30);
+      expect(positions.some((p) => p.x + 50 > 700)).toBe(true);
+   });
 });
