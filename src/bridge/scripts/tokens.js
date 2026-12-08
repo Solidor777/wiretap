@@ -1,0 +1,350 @@
+/**
+ * The core op `placeTokens`: groups of actor tokens placed on a scene level, spread around a point to reachable free
+ * spaces or set at exact points, hidden or not, with conditions, starting values on unlinked tokens, a name pattern and
+ * the scene combat. Every argument of a call is checked and the agent's values judged by the write guard before any
+ * write; a compendium actor with no world copy is imported only after that, and the token data built from it is judged
+ * by the write guard's create path before one `createEmbeddedDocuments` call writes every token. A create is never
+ * judged by the write permissions, so nothing is asked. No call rolls initiative or starts a combat.
+ */
+
+import { groupWrites } from '$shared/docPath.js';
+import { addToCombat } from '~/bridge/scripts/combat.js';
+import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
+import { ScriptError } from '~/bridge/scripts/registry.js';
+import { parseJson } from '~/bridge/scripts/writeArgs.js';
+import { guardWrite } from '~/bridge/scripts/writeGuard.js';
+import { onLevel } from '~/bridge/view/numbers.js';
+import { resolveTarget } from '~/bridge/view/target.js';
+import { viewNumbers } from '~/bridge/view/viewCore.js';
+
+/**
+ * @typedef {object} TokenGroup
+ * @property {string} actor - The uuid of a world or compendium actor.
+ * @property {number} [count] - How many tokens the group places; the number of `positions`, else 1.
+ * @property {{ x: number, y: number }} [at] - The scene point the tokens spread around.
+ * @property {Array<{ x: number, y: number }>} [positions] - The exact top-left points of the tokens.
+ * @property {boolean} [hidden] - Whether the tokens are hidden until revealed.
+ * @property {string[]} [conditions] - The status effect ids turned on for every token.
+ * @property {Array<{ path: string, value: string }>} [values] - Starting values of the unlinked tokens: an actor data
+ * path and its JSON text value, written into each token's delta.
+ * @property {string} [name] - The token name; `{n}` is replaced by 1 to `count` within the group.
+ * @property {boolean} [combat] - Whether the tokens join the scene combat.
+ */
+
+/**
+ * @typedef {object} PlacedGroup
+ * @property {number} placed - How many tokens the group placed.
+ * @property {Array<{ id: string, label: string }>} tokens - Each placed token's id and view number.
+ * @property {number} [skipped] - How many tokens found no space; only when the group placed fewer than `count`.
+ * @property {string} [reason] - Why tokens were skipped; only with `skipped`.
+ */
+
+/**
+ * @typedef {object} PlaceTokensResult
+ * @property {PlacedGroup[]} groups - One entry per group, in argument order.
+ */
+
+/**
+ * @typedef {object} CheckedGroup
+ * @property {TokenGroup} group - The group's arguments.
+ * @property {number} count - How many tokens the group places.
+ * @property {Array<{ path: string, value: unknown }>} values - The parsed values.
+ * @property {boolean} [fromPack] - Whether the group names a compendium actor.
+ */
+
+/**
+ * Resolve an actor uuid to the actor document it names, world or compendium.
+ * @param {string} uuid - The uuid of a world or compendium actor.
+ * @returns {Promise<object>} The Actor document.
+ * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor.
+ */
+async function sourceActor(uuid) {
+   /** @type {object | null} The document the uuid names. */
+   const document = await fromUuid(uuid);
+   if (document?.documentName !== 'Actor') {
+      throw new ScriptError('DOC_NOT_FOUND', `No Actor ${uuid}.`);
+   }
+   return document;
+}
+
+/**
+ * Resolve an actor uuid to a world actor. A world actor is itself. A compendium actor is the first world actor imported
+ * from it, found by `_stats.compendiumSource`, which `WorldCollection#fromCompendium` sets on an import
+ * (`client/documents/abstract/world-collection.mjs:115`), else a new import at the world root
+ * (`client/documents/abstract/world-collection.mjs:80`).
+ * @param {string} uuid - The uuid of a world or compendium actor.
+ * @returns {Promise<object>} The world Actor document.
+ * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor.
+ */
+export async function worldActorFor(uuid) {
+   /** @type {object} The actor the uuid names. */
+   const actor = await sourceActor(uuid);
+   if (!actor.pack) {
+      return actor;
+   }
+   return game.actors.find((candidate) => candidate._stats?.compendiumSource === actor.uuid)
+      ?? game.actors.importFromCompendium(game.packs.get(actor.pack), actor.id, {}, { clearFolder: true });
+}
+
+/**
+ * Check one group's arguments and parse its values. The value paths follow the path rules of `update_documents`
+ * (`groupWrites` of `shared/docPath.js`), read relative to the token's actor data.
+ * @param {TokenGroup} group - The group's arguments.
+ * @param {number} index - The group's index, for error texts.
+ * @returns {CheckedGroup} The group with its token count and parsed values.
+ * @throws {ScriptError} ARGS_INVALID, or a `PATH_*` code of the path rules.
+ */
+function checkGroup(group, index) {
+   if (group.at !== undefined && group.positions !== undefined) {
+      throw new ScriptError('ARGS_INVALID', 'at and positions exclude each other.');
+   }
+   if (group.at === undefined && group.positions === undefined) {
+      throw new ScriptError('ARGS_INVALID', `groups[${index}] needs at or positions.`);
+   }
+   /** @type {number} How many tokens the group places. */
+   const count = group.count ?? group.positions?.length ?? 1;
+   if (group.positions !== undefined && group.positions.length !== count) {
+      throw new ScriptError(
+         'ARGS_INVALID',
+         `groups[${index}] has ${group.positions.length} positions for count ${count}.`,
+      );
+   }
+   for (const id of group.conditions ?? []) {
+      if (!CONFIG.statusEffects.some((effect) => effect.id === id)) {
+         throw new ScriptError('ARGS_INVALID', `groups[${index}]: no condition ${id}.`);
+      }
+   }
+   /** @type {Array<{ path: string, value: unknown }>} The parsed values. */
+   const values = (group.values ?? []).map((entry, valueIndex) => ({
+      path: entry.path,
+      value: parseJson(entry.value, `groups[${index}].values[${valueIndex}].value`),
+   }));
+   if (values.length > 0) {
+      /** @type {ReturnType<typeof groupWrites>} The path rules' verdict on the values. */
+      const grouped = groupWrites(values, []);
+      if (!grouped.ok) {
+         throw new ScriptError(grouped.error.code, grouped.error.message, { limit: grouped.error.limit });
+      }
+   }
+   return {
+      group,
+      count,
+      values,
+   };
+}
+
+/**
+ * Build the delta object of a group's values: each value set at its path.
+ * @param {Array<{ path: string, value: unknown }>} values - The parsed values.
+ * @returns {Record<string, unknown>} The delta data.
+ */
+function deltaOf(values) {
+   /** @type {Record<string, unknown>} The delta data. */
+   const delta = {};
+   for (const entry of values) {
+      foundry.utils.setProperty(delta, entry.path, entry.value);
+   }
+   return delta;
+}
+
+/**
+ * Place groups of actor tokens on a scene level in one create. Spread groups take the nearest free spaces reachable
+ * from `at` (`spreadPositions`), counting the tokens on the level and those placed by earlier groups of the call as
+ * occupied; a group that finds fewer spaces than `count` places the rest and reports the skipped number. Each
+ * token's data comes from `Actor#getTokenDocument` with the scene passed as parent, because the agent browser has no
+ * `canvas.scene` (`client/documents/actor.mjs:332-335`). Conditions are turned on with `Actor#toggleStatusEffect`
+ * (`client/documents/actor.mjs:542`) after the create, and the tokens of groups that set `combat` are added to the scene combat.
+ * @param {object} params - What to place.
+ * @param {string} params.scene - The world scene id.
+ * @param {string} [params.level] - The level id; the scene's initial level by default.
+ * @param {TokenGroup[]} params.groups - The token groups.
+ * @returns {Promise<PlaceTokensResult>} Each group's placed tokens.
+ * @throws {ScriptError} SCENE_NOT_FOUND, LEVEL_NOT_FOUND, ARGS_INVALID, DOC_NOT_FOUND, GATE_DENIED, STATS_READ_ONLY or
+ * a `PATH_*` code.
+ */
+export async function placeTokens({ scene, level, groups }) {
+   /** @type {import('~/bridge/view/target.js').ViewTarget} The scene and level the tokens go on. */
+   const target = resolveTarget({
+      scene,
+      level,
+   });
+   /** @type {CheckedGroup[]} The checked groups, in argument order. */
+   const checked = groups.map(checkGroup);
+   for (const entry of checked) {
+      /** @type {object} The actor the group names, before any import. */
+      const actor = await sourceActor(entry.group.actor);
+      entry.fromPack = Boolean(actor.pack);
+      if (entry.values.length === 0) {
+         continue;
+      }
+      if (actor.prototypeToken.actorLink) {
+         throw new ScriptError(
+            'ARGS_INVALID',
+            `The tokens of ${actor.uuid} are linked, so their values are the actor's: `
+               + 'change them with update_documents.',
+         );
+      }
+      guardWrite({
+         documentName: 'Token',
+         action: 'create',
+         values: [{ delta: deltaOf(entry.values) }],
+         agentData: true,
+      });
+   }
+   /** @type {Map<string, Promise<object>>} The world actor of each actor uuid, resolved once per call. */
+   const worldActors = new Map();
+   /** @type {object} The Scene document the tokens are created in. */
+   const sceneDocument = target.scene;
+   /** @type {number} The scene's pixels per grid space. */
+   const gridSize = sceneDocument.grid.size;
+   /** @type {Array<{ x: number, y: number, width: number, height: number }>} The rectangles of the level's tokens. */
+   const occupied = sceneDocument.tokens
+      .filter((token) => onLevel(token, 'tokens', target.level, sceneDocument))
+      .map((token) => ({
+         x: token.x,
+         y: token.y,
+         width: token.width * gridSize,
+         height: token.height * gridSize,
+      }));
+   /** @type {object[]} The scene's walls, as the spread reads them. */
+   const walls = sceneDocument.walls.map((wall) => ({
+      c: wall.c,
+      move: wall.move,
+      door: wall.door,
+      ds: wall.ds,
+      dir: wall.dir,
+      levels: wall.levels,
+   }));
+   /** @type {Record<string, unknown>[]} The data of every token of the call. */
+   const data = [];
+   /** @type {Array<{ ids: string[], skipped: number, tokens?: object[] }>} Each group's token ids and skipped count. */
+   const planned = [];
+   for (const entry of checked) {
+      if (!worldActors.has(entry.group.actor)) {
+         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor));
+      }
+      /** @type {object} The world actor the tokens come from. */
+      const actor = await worldActors.get(entry.group.actor);
+      /** @type {{ width: number, height: number }} The token size in grid spaces. */
+      const size = {
+         width: actor.prototypeToken.width,
+         height: actor.prototypeToken.height,
+      };
+      /** @type {{ positions: Array<{ x: number, y: number }>, skipped: number }} The token positions. */
+      const spread = entry.group.positions === undefined
+         ? spreadPositions({
+            grid: sceneDocument.grid,
+            sceneRect: {
+               x: target.rect.sceneX,
+               y: target.rect.sceneY,
+               width: target.rect.sceneWidth,
+               height: target.rect.sceneHeight,
+            },
+            at: entry.group.at,
+            count: entry.count,
+            size,
+            occupied: [...occupied],
+            walls,
+            levelId: target.level.id,
+         })
+         : {
+            positions: entry.group.positions,
+            skipped: 0,
+         };
+      /** @type {string[]} The ids the group's tokens are created with. */
+      const ids = [];
+      for (const [index, position] of spread.positions.entries()) {
+         /** @type {Record<string, unknown>} The token fields the call sets. */
+         const fields = {
+            x: position.x,
+            y: position.y,
+            level: target.level.id,
+            hidden: entry.group.hidden === true,
+         };
+         if (entry.group.name !== undefined) {
+            fields.name = entry.group.name.replaceAll('{n}', String(index + 1));
+         }
+         /** @type {Record<string, unknown>} The data of this token, values written into its delta. */
+         const tokenData = (await actor.getTokenDocument(fields, { parent: sceneDocument })).toObject();
+         for (const value of entry.values) {
+            foundry.utils.setProperty(tokenData, `delta.${value.path}`, value.value);
+         }
+         // Foundry answers a create in the order its new ids resolve, not the request's, so each token is sent with
+         // its own id under keepId and matched by it (see runCreate in writes.js).
+         tokenData._id = foundry.utils.randomID();
+         ids.push(tokenData._id);
+         data.push(tokenData);
+         occupied.push({
+            x: position.x,
+            y: position.y,
+            width: size.width * gridSize,
+            height: size.height * gridSize,
+         });
+      }
+      planned.push({
+         ids,
+         skipped: spread.skipped,
+      });
+   }
+   try {
+      guardWrite({
+         documentName: 'Token',
+         action: 'create',
+         values: data,
+      });
+   } catch (error) {
+      if (!(error instanceof ScriptError) || !checked.some((entry) => entry.fromPack)) {
+         throw error;
+      }
+      // The import is not undone: the world copy is the one a later call finds again by its compendium source.
+      throw new ScriptError(
+         error.code,
+         `No token was placed; the imported compendium actor stays in the world. ${error.message}`,
+      );
+   }
+   /** @type {object[]} The created tokens. */
+   const created = await sceneDocument.createEmbeddedDocuments('Token', data, { keepId: true });
+   /** @type {Map<string, object>} The created tokens by the id they were sent with. */
+   const byId = new Map(created.map((token) => [
+      token._id,
+      token,
+   ]));
+   /** @type {object[]} The tokens that join the scene combat. */
+   const combatTokens = [];
+   for (const [index, entry] of checked.entries()) {
+      /** @type {object[]} The group's created tokens. */
+      const tokens = planned[index].ids.map((id) => byId.get(id)).filter((token) => token !== undefined);
+      for (const token of tokens) {
+         for (const id of entry.group.conditions ?? []) {
+            await token.actor.toggleStatusEffect(id, { active: true });
+         }
+      }
+      if (entry.group.combat === true) {
+         combatTokens.push(...tokens);
+      }
+      planned[index].tokens = tokens;
+   }
+   if (combatTokens.length > 0) {
+      await addToCombat(sceneDocument, combatTokens);
+   }
+   /** @type {Map<string, string>} The view number of each token on the level after the create. */
+   const labels = new Map(viewNumbers(sceneDocument.id, target.level.id, 'tokens').map((entry) => [
+      entry.id,
+      entry.label,
+   ]));
+   return {
+      groups: planned.map((entry) => ({
+         placed: entry.tokens.length,
+         tokens: entry.tokens.map((token) => ({
+            id: token.id,
+            label: labels.get(token.id),
+         })),
+         ...(entry.skipped > 0
+            ? {
+               skipped: entry.skipped,
+               reason: `no free reachable space within ${SPREAD_RINGS_MAX} rings of the point`,
+            }
+            : {}),
+      })),
+   };
+}
