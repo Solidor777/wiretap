@@ -501,7 +501,7 @@ describe('updateMatching guard', () => {
       expect(writeCalls()).toEqual([]);
    });
 
-   it('refuses a change to _id with PATH_UNSAFE_SEGMENT, on a world and an embedded match, asking nothing', async () => {
+   it('refuses _id with PATH_UNSAFE_SEGMENT, on a world and an embedded match, asking nothing', async () => {
       stored.worldChanges = 'ask';
       addItem('MOCK_item_a', 100);
       /** @type {object} The actor that holds an embedded match. */
@@ -531,7 +531,7 @@ describe('updateMatching guard', () => {
       expect(writeCalls()).toEqual([]);
    });
 
-   it('refuses a change to flags.wiretap with GATE_DENIED, on a world and an embedded match, asking nothing', async () => {
+   it('refuses flags.wiretap with GATE_DENIED, on a world and an embedded match, asking nothing', async () => {
       stored.worldChanges = 'ask';
       addItem('MOCK_item_a', 100);
       /** @type {object} The actor that holds an embedded match. */
