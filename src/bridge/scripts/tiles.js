@@ -241,14 +241,16 @@ function layerData(tile, level) {
 /**
  * Place tiles from user-data images on a scene level. Every tile is checked, its image read and the data of the whole
  * call judged by the write guard's create path before any write; then every tile is created in one
- * `createEmbeddedDocuments` call. `next` names a tile, by view number or id, that is on the level before the call.
+ * `createEmbeddedDocuments` call, each tile under its own new id, and the result lists them in argument order. `next`
+ * names a tile, by view number or id, that is on the level before the call.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
  * @param {TileArgs[]} params.tiles - The tiles to place.
- * @returns {Promise<{ tiles: Array<{ id: string, label: string }> }>} The created tiles' ids and view numbers.
- * @throws {ScriptError} SCENE_NOT_FOUND, LEVEL_NOT_FOUND, ARGS_INVALID, FILE_NOT_FOUND, IMAGE_UNREADABLE or
- * GATE_DENIED.
+ * @returns {Promise<{ tiles: Array<{ id: string, label: string }> }>} The created tiles' ids and view numbers, in
+ * argument order.
+ * @throws {ScriptError} SCENE_NOT_FOUND, LEVEL_NOT_FOUND, ARGS_INVALID, FILE_NOT_FOUND, IMAGE_UNREADABLE,
+ * GATE_DENIED, or WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked.
  */
 export async function placeTiles({ scene, level, tiles }) {
    /** @type {import('~/bridge/view/target.js').ViewTarget} The scene and level the tiles go on. */
@@ -297,6 +299,9 @@ export async function placeTiles({ scene, level, tiles }) {
          elevation: layer.elevation,
          occlusion: layer.occlusion,
          levels: [target.level.id],
+         // Foundry answers a create in the order its new ids resolve, not the request's, so each tile is sent with its
+         // own id under keepId and matched by it (see runCreate in writes.js).
+         _id: foundry.utils.randomID(),
       });
    }
    guardWrite({
@@ -304,15 +309,26 @@ export async function placeTiles({ scene, level, tiles }) {
       action: 'create',
       values: data,
    });
-   /** @type {{ id: string }[]} The created tiles. */
-   const created = await target.scene.createEmbeddedDocuments('Tile', data);
+   /** @type {{ id: string }[]} The created tiles, in the order Foundry answered. */
+   const created = await target.scene.createEmbeddedDocuments('Tile', data, { keepId: true });
+   if (created.length !== data.length) {
+      throw new ScriptError(
+         'WRITE_NOT_APPLIED',
+         `${created.length} of ${data.length} tiles were created; a hook or the system cancelled the rest.`,
+      );
+   }
+   /** @type {Map<string, { id: string }>} The created tiles by id. */
+   const byId = new Map(created.map((document) => [
+      document.id,
+      document,
+   ]));
    /** @type {Map<string, string>} The view number of each tile on the level after the call, by id. */
    const labels = new Map(viewNumbers(target.scene.id, target.level.id, 'tiles').map((entry) => [
       entry.id,
       entry.label,
    ]));
    return {
-      tiles: created.map((document) => ({
+      tiles: data.map((tile) => byId.get(tile._id)).map((document) => ({
          id: document.id,
          label: labels.get(document.id),
       })),
