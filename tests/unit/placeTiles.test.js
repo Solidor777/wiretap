@@ -81,6 +81,9 @@ let scene;
 /** @type {object[]} The tile data the mock scene created, in creation order. */
 let created;
 
+/** @type {boolean} Whether the mock create returns the made tiles in reverse order, as Foundry may. */
+let reverseCreated = false;
+
 /** @type {object[]} The tiles the mock scene holds, in creation order. */
 let sceneTiles;
 
@@ -294,14 +297,14 @@ function makeScene(tiles = []) {
       initialLevel: levels[0],
       tiles: collection(sceneTiles),
       createEmbeddedDocuments: vi.fn(async (name, data) => {
-         /** @type {object[]} The documents this call creates. */
+         /** @type {object[]} The documents this call creates, keeping a sent id as Foundry does with keepId. */
          const made = data.map((entry, index) => ({
             ...entry,
-            id: `TILE${String(created.length + index + 1).padStart(12, '0')}`,
+            id: entry._id ?? `TILE${String(created.length + index + 1).padStart(12, '0')}`,
          }));
          created.push(...made);
          sceneTiles.push(...made);
-         return made;
+         return reverseCreated ? [...made].reverse() : made;
       }),
    };
 }
@@ -643,11 +646,11 @@ describe('placeTiles creation and result', () => {
       });
       expect(result.tiles).toEqual([
          {
-            id: 'TILE000000000001',
+            id: created[0].id,
             label: 'i2',
          },
          {
-            id: 'TILE000000000002',
+            id: created[1].id,
             label: 'i3',
          },
       ]);
@@ -659,10 +662,35 @@ describe('placeTiles creation and result', () => {
       expect(viewNumbers).toHaveBeenCalledWith(SCENE_ID, L1, 'tiles');
       expect(result.tiles).toEqual([
          {
-            id: 'TILE000000000001',
+            id: created[0].id,
             label: 'i1',
          },
       ]);
+   });
+
+   it('lists the tiles in argument order when Foundry returns them in another order', async () => {
+      reverseCreated = true;
+      /** @type {{ tiles: Array<{ id: string, label: string }> }} The call's result. */
+      const result = await place([
+         roomTile(),
+         roomTile({
+            x: 100,
+            y: 100,
+         }),
+      ]);
+      expect(scene.createEmbeddedDocuments).toHaveBeenCalledWith('Tile', expect.any(Array), expect.objectContaining({
+         keepId: true,
+      }));
+      expect(created.map((tile) => tile._id)).toEqual([
+         expect.stringMatching(/^[A-Za-z0-9]{16}$/),
+         expect.stringMatching(/^[A-Za-z0-9]{16}$/),
+      ]);
+      expect(result.tiles.map((tile) => tile.id)).toEqual(created.map((tile) => tile._id));
+   });
+
+   it('reports WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked', async () => {
+      scene.createEmbeddedDocuments.mockImplementationOnce(async () => []);
+      await expect(place([roomTile()])).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
    });
 });
 
