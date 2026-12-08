@@ -17,6 +17,9 @@ const SKILL_FILE = path.join(import.meta.dirname, '..', '..', 'skills', 'wiretap
 /** @type {string} The skill text. */
 const text = fs.readFileSync(SKILL_FILE, 'utf8').replace(/\r\n/g, '\n');
 
+/** @type {string} The text of the skill's reference file, read on demand by the agent. */
+const reference = fs.readFileSync(path.join(path.dirname(SKILL_FILE), 'reference.md'), 'utf8').replace(/\r\n/g, '\n');
+
 describe('the user-facing wiretap skill', () => {
    it('has a name and a description in its frontmatter', () => {
       const match = /^---\nname: wiretap\ndescription: (.+)\n---\n/.exec(text);
@@ -53,6 +56,26 @@ describe('the user-facing wiretap skill', () => {
    it('points to its reference file and says how to read it', () => {
       expect(text).toContain('`reference.md`');
       expect(text).toContain('file: "reference.md"');
+   });
+
+   it('tells the agent to dry-run update_matching and to back up the matches first', () => {
+      expect(text).toContain('mcp__wiretap__update_matching');
+      expect(text).toContain('dryRun');
+      expect(text).toContain('mcp__wiretap__backup_documents');
+   });
+
+   it('lists the filter operators, sort and parentType in its reference', () => {
+      for (const word of [
+         '!=',
+         '<=',
+         '>=',
+         '~/',
+         '!~/',
+         'sort',
+         'parentType',
+      ]) {
+         expect(reference, word).toContain(word);
+      }
    });
 
    it('names no tool that does not exist', () => {

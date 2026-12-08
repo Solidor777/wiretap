@@ -452,6 +452,48 @@ function budgetProbeScript() {
 }
 
 /**
+ * Check that a tool call reached the fake GM and returned its ack, so a fixture measures the ack and not a refusal of
+ * the arguments.
+ * @param {{ isError?: boolean, content: { text: string }[] }} result - The result of the call.
+ * @param {string} tool - The tool name, for the error text.
+ * @returns {{ isError?: boolean, content: { text: string }[] }} The same result.
+ * @throws {Error} When the call was refused before the fake GM answered.
+ */
+function reachedGm(result, tool) {
+   if (result.isError) {
+      throw new Error(`${tool} did not reach the fake GM: ${result.content[0].text}`);
+   }
+   return result;
+}
+
+/**
+ * Build the ack rows of placed tokens or tiles: 16-character ids and view number labels.
+ * @param {number} count - How many tokens or tiles the ack lists.
+ * @param {string} prefix - The view number letter: `t` for tokens, `i` for tiles.
+ * @param {number} [first] - The view number of the first row.
+ * @returns {Array<{ id: string, label: string }>} One entry per placed token or tile, in view number order.
+ */
+function placedRows(count, prefix, first = 1) {
+   return Array.from({ length: count }, (_, index) => ({
+      id: `MOCKDOC${String(first + index).padStart(9, '0')}`,
+      label: `${prefix}${first + index}`,
+   }));
+}
+
+/**
+ * Build the ten failure entries an ack keeps, each message cut to 120 bytes.
+ * @param {string} key - The key that names the failed document: `token` or `target`.
+ * @returns {Array<Record<string, string>>} The entries.
+ */
+function tenFailures(key) {
+   return Array.from({ length: getBudget('ERROR_MAX_FAILURES').value }, (_, index) => ({
+      [key]: key === 'token' ? `t${index + 1}` : `Actor.MOCKACTOR${String(index).padStart(8, '0')}`,
+      code: 'VALIDATION_FAILED',
+      message: `MOCK failure ${index}: `.padEnd(120, 'm'),
+   }));
+}
+
+/**
  * The representative-result fixtures, keyed by tool name. Every listed tool needs an entry; the data is synthetic.
  * @type {Record<string, FixtureCase[]>}
  */
@@ -862,6 +904,32 @@ export const FIXTURES = {
             });
          },
       },
+      {
+         label: 'search_documents sorted page',
+         budget: 'SEARCH_PAGE_MAX_BYTES',
+         run: async ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               rows: Array.from({ length: 20 }, (_, index) => [
+                  `Actor.MOCKACTOR${String(index).padStart(8, '0')}.Item.MOCKITEM${String(index).padStart(8, '0')}`,
+                  `MOCK_ITEM_${String(index).padStart(3, '0')}_${'x'.repeat(20)}`,
+                  'weapon',
+               ]),
+               total: 113,
+               nextCursor: 'W' + 'c'.repeat(120),
+            }));
+            return reachedGm(await client.callTool({
+               name: 'search_documents',
+               arguments: {
+                  documentName: 'Item',
+                  parentType: 'Actor',
+                  sort: {
+                     path: 'system.price',
+                     direction: 'desc',
+                  },
+               },
+            }), 'search_documents');
+         },
+      },
    ],
    browse_files: [
       {
@@ -972,6 +1040,129 @@ export const FIXTURES = {
                   reason: 'MOCK clear the explored areas',
                },
             });
+         },
+      },
+   ],
+   place_tokens: [
+      {
+         label: 'place_tokens ack of three groups of 20 tokens',
+         budget: 'ACK_BATCH_MAX_BYTES',
+         run: async ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               groups: [
+                  0,
+                  1,
+                  2,
+               ].map((group) => ({
+                  placed: 20,
+                  tokens: placedRows(20, 't', group * 20 + 1),
+               })),
+            }));
+            return reachedGm(await client.callTool({
+               name: 'place_tokens',
+               arguments: {
+                  scene: 'MOCKSCENE0000001',
+                  groups: [
+                     'Actor.MOCKACTOR0000001',
+                     'Actor.MOCKACTOR0000002',
+                     'Actor.MOCKACTOR0000003',
+                  ].map((actor) => ({
+                     actor,
+                     count: 20,
+                  })),
+               },
+            }), 'place_tokens');
+         },
+      },
+   ],
+   edit_tokens: [
+      {
+         label: 'edit_tokens ack with 10 failures',
+         budget: 'ACK_BATCH_MAX_BYTES',
+         run: async ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               changed: 40,
+               failed: 25,
+               failures: tenFailures('token'),
+            }));
+            return reachedGm(await client.callTool({
+               name: 'edit_tokens',
+               arguments: {
+                  scene: 'MOCKSCENE0000001',
+                  hidden: true,
+                  reason: 'MOCK hide the ambush',
+               },
+            }), 'edit_tokens');
+         },
+      },
+   ],
+   place_tiles: [
+      {
+         label: 'place_tiles ack of 20 tiles',
+         budget: 'ACK_BATCH_MAX_BYTES',
+         run: async ({ client, setGmAck }) => {
+            setGmAck(okAck({ tiles: placedRows(20, 'i') }));
+            return reachedGm(await client.callTool({
+               name: 'place_tiles',
+               arguments: {
+                  scene: 'MOCKSCENE0000001',
+                  tiles: Array.from({ length: 20 }, (_, index) => ({
+                     src: `mock-art/tiles/MOCK_TILE_${String(index).padStart(2, '0')}.webp`,
+                  })),
+               },
+            }), 'place_tiles');
+         },
+      },
+   ],
+   update_matching: [
+      {
+         label: 'update_matching dry run',
+         budget: 'ACK_BATCH_MAX_BYTES',
+         run: async ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               dryRun: true,
+               count: 1000,
+               names: Array.from({ length: 10 }, (_, index) => `MOCK_ACTOR_${index}_`.padEnd(120, 'n')),
+            }));
+            return reachedGm(await client.callTool({
+               name: 'update_matching',
+               arguments: {
+                  documentName: 'Actor',
+                  filters: ['system.hp<5'],
+                  changes: [
+                     {
+                        path: 'system.hp',
+                        op: '+=',
+                        value: '5',
+                     },
+                  ],
+                  dryRun: true,
+               },
+            }), 'update_matching');
+         },
+      },
+      {
+         label: 'update_matching ack with 10 failures',
+         budget: 'ACK_BATCH_MAX_BYTES',
+         run: async ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               changed: 975,
+               failed: 25,
+               failures: tenFailures('target'),
+            }));
+            return reachedGm(await client.callTool({
+               name: 'update_matching',
+               arguments: {
+                  documentName: 'Actor',
+                  changes: [
+                     {
+                        path: 'system.hp',
+                        value: '10',
+                     },
+                  ],
+                  reason: 'MOCK heal every actor',
+               },
+            }), 'update_matching');
          },
       },
    ],
