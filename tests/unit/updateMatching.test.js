@@ -337,15 +337,86 @@ describe('updateMatching approval', () => {
       expect(service.request.mock.calls[0][0]).toMatchObject({
          keys: ['world.change'],
          reason: 'raise prices',
-         detail:
-            'update_matching: 3 Item documents; filters: flags.world.price>=100 | flags.world.price<=500; ' +
-            'changes: flags.world.price *= 1.1',
       });
+      /** @type {string} The detail the GM is shown. */
+      const detail = service.request.mock.calls[0][0].detail;
+      expect(detail.startsWith(
+         'update_matching: 3 Item documents; changes: ' +
+            `${JSON.stringify('flags.world.price')} *= ${JSON.stringify('1.1')}`,
+      )).toBe(true);
+      /** @type {number} Where the changes end: the filters come after them. */
+      const changesEnd = detail.indexOf(JSON.stringify('1.1')) + JSON.stringify('1.1').length;
+      for (const filter of PRICED.filters) {
+         expect(detail.indexOf(JSON.stringify(filter)), filter).toBeGreaterThanOrEqual(changesEnd);
+      }
       expect(writeCalls()).toEqual([
          'Item.update',
          'Item.update',
          'Item.update',
       ]);
+   });
+
+it('keeps the whole changes text in the detail when a 500-character query fills the bound', async () => {
+      stored.worldChanges = 'ask';
+      /** @type {string} A 500-character name, matched by a query of the whole name. */
+      const longName = `MOCK_${'x'.repeat(495)}`;
+      addItem(longName, 100);
+      await updateMatching({
+         documentName: 'Item',
+         query: longName,
+         changes: RAISE,
+         approval,
+      });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      /** @type {string} The detail the GM is shown. */
+      const detail = service.request.mock.calls[0][0].detail;
+      expect(detail.length).toBeLessThanOrEqual(500);
+      expect(detail).toContain(`changes: ${JSON.stringify('flags.world.price')} *= ${JSON.stringify('1.1')}`);
+   });
+
+   it('quotes a filter that holds "; changes:", after the real changes', async () => {
+      stored.worldChanges = 'ask';
+      addItem('MOCK_item_a', 100);
+      /** @type {string} A filter that matches every name and carries text shaped like a changes section. */
+      const forged = 'name!=x; changes: img = "ok"';
+      await updateMatching({
+         documentName: 'Item',
+         query: 'MOCK_item_a',
+         filters: [forged],
+         changes: RAISE,
+         approval,
+      });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      /** @type {string} The detail the GM is shown. */
+      const detail = service.request.mock.calls[0][0].detail;
+      /** @type {string} The real changes section, which opens the detail. */
+      const realChanges =
+         'update_matching: 1 Item documents; changes: ' +
+         `${JSON.stringify('flags.world.price')} *= ${JSON.stringify('1.1')}`;
+      expect(detail.startsWith(realChanges)).toBe(true);
+      /** @type {number} Where the quoted filter starts. */
+      const quoted = detail.indexOf(JSON.stringify(forged));
+      expect(quoted).toBeGreaterThanOrEqual(realChanges.length);
+      /** @type {string} The detail with the quoted filter taken out. */
+      const outsideQuotes = detail.slice(0, quoted) + detail.slice(quoted + JSON.stringify(forged).length);
+      expect(outsideQuotes.split('changes:')).toHaveLength(2);
+   });
+
+   it('refuses changes that cannot fit the 500-character detail with ARGS_INVALID before any ask', async () => {
+      stored.worldChanges = 'ask';
+      addItem('MOCK_item_a', 100);
+      await expect(updateMatching({
+         documentName: 'Item',
+         changes: [
+            {
+               path: 'flags.world.note',
+               value: JSON.stringify('x'.repeat(600)),
+            },
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(writeCalls()).toEqual([]);
    });
 
    it('the real run searches again and asks with the count it finds', async () => {
@@ -383,6 +454,60 @@ describe('updateMatching approval', () => {
       });
       await expect(updateMatching({
          ...PRICED,
+         changes: RAISE,
+         approval,
+      })).rejects.toMatchObject({ code: APPROVAL_STALE });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(writeCalls()).toEqual([]);
+   });
+
+it('a new embedded match under a parent that already had one is APPROVAL_STALE and writes nothing', async () => {
+      stored.worldChanges = 'ask';
+      /** @type {object} The actor that holds the matches. */
+      const actor = world.add('Actor', {
+         name: 'MOCK_actor_a',
+         type: 'npc',
+      });
+      addChildItem(actor, 'MOCK_item_a', 100);
+      iterateValues(actor.items);
+      answerWith(async () => {
+         addChildItem(actor, 'MOCK_item_b', 200);
+         return {
+            answer: 'once',
+            route: 'window',
+         };
+      });
+      await expect(updateMatching({
+         ...PRICED,
+         parentType: 'Actor',
+         changes: RAISE,
+         approval,
+      })).rejects.toMatchObject({ code: APPROVAL_STALE });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(writeCalls()).toEqual([]);
+   });
+
+   it('a dropped embedded match under a parent that keeps another is APPROVAL_STALE and writes nothing', async () => {
+      stored.worldChanges = 'ask';
+      /** @type {object} The actor that holds the matches. */
+      const actor = world.add('Actor', {
+         name: 'MOCK_actor_a',
+         type: 'npc',
+      });
+      addChildItem(actor, 'MOCK_item_a', 100);
+      /** @type {object} The embedded match removed while the GM is asked. */
+      const dropped = addChildItem(actor, 'MOCK_item_b', 200);
+      iterateValues(actor.items);
+      answerWith(async () => {
+         actor.items.delete(dropped.id);
+         return {
+            answer: 'once',
+            route: 'window',
+         };
+      });
+      await expect(updateMatching({
+         ...PRICED,
+         parentType: 'Actor',
          changes: RAISE,
          approval,
       })).rejects.toMatchObject({ code: APPROVAL_STALE });
@@ -795,7 +920,117 @@ describe('updateMatching changes', () => {
          'code',
          'message',
       ]);
-      expect(JSON.stringify(result)).not.toContain('"uuid"');
+      expect(JSON.stringify(result.failures)).not.toContain('"uuid"');
+   });
+
+   it('counts a document Foundry did not update as a WRITE_NOT_APPLIED failure, not as changed', async () => {
+      /** @type {object} The item Foundry updates. */
+      const good = addItem('MOCK_item_a', 100);
+      /** @type {object} The item whose update Foundry does not apply. */
+      const skipped = addItem('MOCK_item_b', 200);
+      skipped.update.mockImplementation(async () => undefined);
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         ...PRICED,
+         changes: RAISE,
+         approval,
+      });
+      expect(result).toMatchObject({
+         changed: 1,
+         failed: 1,
+         failures: [
+            {
+               target: skipped.uuid,
+               code: 'WRITE_NOT_APPLIED',
+            },
+         ],
+      });
+      expect(priceOf(good)).toBeCloseTo(110);
+   });
+
+   it('counts an embedded match Foundry did not update as a WRITE_NOT_APPLIED failure', async () => {
+      /** @type {object} The actor that holds the matches. */
+      const actor = world.add('Actor', {
+         name: 'MOCK_actor_a',
+         type: 'npc',
+      });
+      addChildItem(actor, 'MOCK_item_a', 100);
+      /** @type {object} The embedded match Foundry leaves out of its answer. */
+      const skipped = addChildItem(actor, 'MOCK_item_b', 200);
+      iterateValues(actor.items);
+      actor.updateEmbeddedDocuments.mockImplementation(async (name, updates) => updates
+         .filter((update) => update._id !== skipped.id)
+         .map((update) => actor.items.get(update._id)));
+      expect(await updateMatching({
+         ...PRICED,
+         parentType: 'Actor',
+         changes: RAISE,
+         approval,
+      })).toMatchObject({
+         changed: 1,
+         failed: 1,
+         failures: [
+            {
+               target: skipped.uuid,
+               code: 'WRITE_NOT_APPLIED',
+            },
+         ],
+      });
+   });
+
+   it('returns the written documents as { uuid, changed } rows and keeps failed ones out of them', async () => {
+      /** @type {object[]} The two items written. */
+      const written = [
+         addItem('MOCK_item_a', 100),
+         addItem('MOCK_item_b', 200),
+      ];
+      /** @type {object} The item whose price is text, which fails. */
+      const bad = addItem('MOCK_item_c', 'cheap');
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         documentName: 'Item',
+         changes: [
+            {
+               path: 'flags.world.price',
+               op: '+=',
+               value: '1',
+            },
+         ],
+         approval,
+      });
+      expect(result.rows).toEqual(written.map((item) => ({
+         uuid: item.uuid,
+         changed: ['flags.world.price'],
+      })));
+      expect(result.failures).toEqual([
+         expect.objectContaining({ target: bad.uuid }),
+      ]);
+      expect(JSON.stringify(result.rows)).not.toContain(bad.uuid);
+   });
+
+   it('names each written embedded match in the rows by its own uuid', async () => {
+      /** @type {object} The actor that holds the matches. */
+      const actor = world.add('Actor', {
+         name: 'MOCK_actor_a',
+         type: 'npc',
+      });
+      /** @type {object[]} The two embedded matches. */
+      const children = [
+         addChildItem(actor, 'MOCK_item_a', 100),
+         addChildItem(actor, 'MOCK_item_b', 200),
+      ];
+      iterateValues(actor.items);
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         ...PRICED,
+         parentType: 'Actor',
+         changes: RAISE,
+         approval,
+      });
+      expect(result.rows).toEqual(children.map((child) => ({
+         uuid: child.uuid,
+         changed: [expect.stringMatching(/flags\.world\.price$/)],
+      })));
    });
 });
 
