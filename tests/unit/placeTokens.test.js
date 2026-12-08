@@ -456,6 +456,96 @@ describe('placeTokens refusals', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
+   it('refuses a value at a reserved path with the write guard\'s code and creates nothing', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               values: [
+                  {
+                     path: 'flags.wiretap.x',
+                     value: '1',
+                  },
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({
+         code: 'GATE_DENIED',
+         message: expect.stringContaining('flags.wiretap'),
+      });
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               values: [
+                  {
+                     path: '_id',
+                     value: '"ACTOR0000FORGED1"',
+                  },
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({ code: 'PATH_UNSAFE_SEGMENT' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a call before importing the compendium actor it names', async () => {
+      /** @type {object} A compendium actor whose prototype token is linked. */
+      const linkedPackActor = makeActor(PACK_ACTOR_ID, {
+         uuid: PACK_UUID,
+         pack: PACK_ID,
+         linked: true,
+      });
+      byUuid.set(PACK_UUID, linkedPackActor);
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+               values: [
+                  {
+                     path: 'system.hp.value',
+                     value: '7',
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      byUuid.set(PACK_UUID, packActor);
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+               values: [
+                  {
+                     path: 'flags.wiretap.x',
+                     value: '1',
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'GATE_DENIED' });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
    it('refuses a value that is not JSON with ARGS_INVALID', async () => {
       await expect(placeTokens({
          scene: SCENE_ID,
