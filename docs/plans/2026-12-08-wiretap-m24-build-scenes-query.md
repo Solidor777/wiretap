@@ -271,7 +271,9 @@ Phase-1 tasks do not run the e2e specs they write; T11 runs them all once, seria
 
 > **Controller amendment (2026-12-08): occupancy on gridded scenes.** On square and hex grids, a candidate is taken
 > when any grid space it would cover is covered by a token already there or placed earlier: the spaces a token covers are
-> the grid offsets of its block of `width / grid.sizeX` by `height / grid.sizeY` spaces, starting from the space
+> the grid offsets of its block of spaces (its size in spaces is the inverse of Foundry's
+> `TokenDocument#getSize`, `common/documents/token.mjs:481-495`, so a 2-high token on a row hex grid, 1.75 `sizeY`
+> tall, covers 2 rows), starting from the space
 > that holds the centre of its first space (`grid.getOffset` of a point inside the space, never of the bounding
 > rectangle's corner, which on a hex grid lies in a neighbouring space), compared as offset keys. Rectangle overlap is used only on gridless scenes. Reason: hex spaces interlock, so neighbouring hex
 > tokens' bounding rectangles overlap and a rectangle test would refuse every neighbour of a placed token.
@@ -1219,7 +1221,9 @@ the new tools' list arguments declare none, which `tests/unit/schemaStrict.test.
 
 > **Controller amendment (2026-12-08): occupancy on gridded scenes.** On square and hex grids, a candidate is taken
 > when any grid space it would cover is covered by a token already there or placed earlier: the spaces a token covers are
-> the grid offsets of its block of `width / grid.sizeX` by `height / grid.sizeY` spaces, starting from the space
+> the grid offsets of its block of spaces (its size in spaces is the inverse of Foundry's
+> `TokenDocument#getSize`, `common/documents/token.mjs:481-495`, so a 2-high token on a row hex grid, 1.75 `sizeY`
+> tall, covers 2 rows), starting from the space
 > that holds the centre of its first space (`grid.getOffset` of a point inside the space, never of the bounding
 > rectangle's corner, which on a hex grid lies in a neighbouring space), compared as offset keys. Rectangle overlap is used only on gridless scenes. Reason: hex spaces interlock, so neighbouring hex
 > tokens' bounding rectangles overlap and a rectangle test would refuse every neighbour of a placed token.
@@ -1718,7 +1722,9 @@ I11; then I12; then I13.
 
 **Controller amendment (2026-12-08): occupancy on gridded scenes.** On square and hex grids, a candidate is taken
 when any grid space it would cover is covered by a token already there or placed earlier: the spaces a token covers are
-the grid offsets of its block of `width / grid.sizeX` by `height / grid.sizeY` spaces, starting from the space
+the grid offsets of its block of spaces (its size in spaces is the inverse of Foundry's
+> `TokenDocument#getSize`, `common/documents/token.mjs:481-495`, so a 2-high token on a row hex grid, 1.75 `sizeY`
+> tall, covers 2 rows), starting from the space
 that holds the centre of its first space (`grid.getOffset` of a point inside the space, never of the bounding
 rectangle's corner, which on a hex grid lies in a neighbouring space), compared as offset keys. Rectangle overlap is used only on gridless scenes. Reason: hex spaces interlock, so neighbouring hex
 tokens' bounding rectangles overlap and a rectangle test would refuse every neighbour of a placed token.
