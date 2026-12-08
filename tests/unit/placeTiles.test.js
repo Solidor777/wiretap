@@ -351,6 +351,7 @@ beforeEach(() => {
    // mock Token class gives.
    globalThis.CONFIG.Tile = { documentClass: world.classes.Token };
    created = [];
+   reverseCreated = false;
    scene = makeScene();
    globalThis.game = {
       ...savedGame,
@@ -586,7 +587,7 @@ describe('placeTiles layers', () => {
 });
 
 describe('placeTiles creation and result', () => {
-   it('creates every tile of the call in one createEmbeddedDocuments call with src, size, position, rotation and hidden',
+   it('creates every tile in one createEmbeddedDocuments call with src, size, position, rotation and hidden',
       async () => {
          await place([
             roomTile(),
@@ -729,7 +730,7 @@ describe('naturalSize', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
-   it('judges the tile data with the write guard: a data URI image is refused while allowFileUpload is closed', async () => {
+   it('judges the tile data with the write guard: a data URI is refused while allowFileUpload is closed', async () => {
       /** @type {string} A tile image sent inline as a data URI, which needs the upload gate open. */
       const inline = 'data:image/png;base64,AAAA';
       vi.stubGlobal('fetch', vi.fn(async () => ({
