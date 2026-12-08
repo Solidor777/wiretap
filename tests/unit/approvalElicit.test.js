@@ -378,6 +378,55 @@ describe('elicitationMessage', () => {
       expect(message).not.toContain('Reason:');
    });
 
+   it('puts the detail after the row lines and before the reason', () => {
+      /** @type {string} The line of the one row. */
+      const rowLine = '- World changes: 1 (Actor): MOCK_ACTOR';
+      const text = elicitationMessage({
+         rows: [ROW],
+         detail: 'update_matching: 3 Item documents',
+         reason: 'raise prices',
+      });
+      expect(text.indexOf(rowLine)).toBeGreaterThan(-1);
+      expect(text.indexOf('update_matching: 3 Item documents')).toBeGreaterThan(text.indexOf(rowLine));
+      expect(text.indexOf('raise prices')).toBeGreaterThan(text.indexOf('update_matching: 3 Item documents'));
+   });
+
+   it('cuts the reason first, then the detail, to 2,000 bytes', () => {
+      /** @type {string} A detail of 1,000 bytes. */
+      const detail = textOf('MOCK_DETAIL_', 1000);
+      /** @type {string} The message whose reason does not fit beside the whole detail. */
+      const reasonCut = elicitationMessage({
+         rows: [ROW],
+         detail,
+         reason: '€'.repeat(500),
+      });
+      expect(utf8Bytes(reasonCut)).toBeLessThanOrEqual(2000);
+      expect(reasonCut).toContain(detail);
+      expect(reasonCut).toContain('\n\nReason: €');
+      expect(reasonCut.endsWith('…')).toBe(true);
+      /** @type {import('../../shared/approvalAsk.js').SummaryRow[]} Rows that fit under the bound together. */
+      const rows = [
+         0,
+         1,
+         2,
+      ].map((index) => longRow(index, 0));
+      /** @type {string} A detail of 1,500 bytes, which does not fit beside these rows. */
+      const longDetail = textOf('MOCK_DETAIL_', 1500);
+      /** @type {string} The message whose detail is cut and whose reason is left out. */
+      const detailCut = elicitationMessage({
+         rows,
+         detail: longDetail,
+         reason: 'MOCK_REASON',
+      });
+      expect(utf8Bytes(detailCut)).toBeLessThanOrEqual(2000);
+      for (const row of rows) {
+         expect(detailCut).toContain(`- Maps deletes: 9 (Wall): ${row.names.join(', ')} and 4 more\n`);
+      }
+      expect(detailCut).toContain('MOCK_DETAIL_');
+      expect(detailCut).not.toContain(longDetail);
+      expect(detailCut).not.toContain('MOCK_REASON');
+   });
+
    it('omits the reason line when no reason is given', () => {
       expect(elicitationMessage({ rows: [ROW] })).toBe(`${HEADER}\n- World changes: 1 (Actor): MOCK_ACTOR`);
    });

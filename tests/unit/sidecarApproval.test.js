@@ -97,6 +97,18 @@ describe('createSidecarApprovals', () => {
       });
    });
 
+   it('sends the detail with the ask', async () => {
+      const { approvals, socket } = setup();
+      approvals.request(makeRequest({ detail: 'edit_tokens: 3 tokens; changes: move' }));
+      expect(socket.asks[0].payload).toStrictEqual({
+         requestId: 'r-1',
+         connection: KEY,
+         rows: [ROW],
+         reason: 'MOCK_REASON',
+         detail: 'edit_tokens: 3 tokens; changes: move',
+      });
+   });
+
    it('names the MCP client as the route of each answer, with or without a connection key', async () => {
       const { approvals, socket } = setup();
       const keyed = approvals.request(makeRequest());

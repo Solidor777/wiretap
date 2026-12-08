@@ -61,9 +61,10 @@ describe('the approval question of a call in an agent GM client', () => {
     * @param {object} [options] - Settings.
     * @param {'agent' | 'human'} [options.kind] - The endpoint kind.
     * @param {string} [options.connection] - The connection key to ask with; default the invocation's own.
+    * @param {string} [options.detail] - The tool's detail line to ask with; the question has none when not given.
     * @returns {Promise<{ gm: Gm, replies: object[] }>} The GM and the answers it received, in order.
     */
-   async function askingGm({ kind = 'agent', connection } = {}) {
+   async function askingGm({ kind = 'agent', connection, detail } = {}) {
       /** @type {object[]} The answers to the GM's questions. */
       const replies = [];
       /** @type {Gm} The GM client, set once it is connected. */
@@ -77,6 +78,7 @@ describe('the approval question of a call in an agent GM client', () => {
                connection: connection ?? request.connection,
                rows: [ROW],
                reason: 'MOCK_REASON',
+               ...(detail === undefined ? {} : { detail }),
             });
             replies.push(reply);
             return {
@@ -130,6 +132,24 @@ describe('the approval question of a call in an agent GM client', () => {
       expect(asked).toHaveLength(1);
       expect(asked[0]).toContain('MOCK_REASON');
       expect(other).toHaveLength(0);
+   });
+
+   it('the detail reaches the question the MCP client is asked', async () => {
+      harness = createHarness();
+      await harness.start();
+      await askingGm({ detail: 'update_matching: 3 Item documents' });
+      /** @type {string[]} The messages of the questions the calling session received. */
+      const asked = [];
+      const { client } = await harness.connectClient('', {
+         onElicit: (request) => {
+            asked.push(request.params.message);
+            return APPROVE_ONCE;
+         },
+      });
+      expect(await callWrite(client)).toEqual({ answer: 'once' });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('update_matching: 3 Item documents');
+      expect(asked[0].indexOf('MOCK_REASON')).toBeGreaterThan(asked[0].indexOf('update_matching: 3 Item documents'));
    });
 
    it('passes Approve for this turn back as turn', async () => {
