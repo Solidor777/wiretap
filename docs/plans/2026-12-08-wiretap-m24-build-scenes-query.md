@@ -375,6 +375,13 @@ Expected: FAIL with "Failed to resolve import" naming `src/bridge/scripts/placem
 
 ### T2: place_tokens tests
 
+> **Controller amendment (2026-12-08): placement creates pass the write guard.** `place_tokens` and `place_tiles`
+> judge their create data with the write guard's create path (as `create_documents` does, through `prepareCreate` or
+> `guardWrite` with action `create`), so its gates and path rules (`_id`, `flags.wiretap`, `_stats`, ownership) apply;
+> creates are still never judged by the six write permissions, so nothing is asked. Every argument check of a call,
+> the guard included, runs before any write, and a compendium actor is imported only after them. Reason: token values
+> are agent-supplied paths written into token data, and every other write path is guarded.
+
 Context: the owner asked for one call that places groups of an actor's tokens on a scene level: spread or exact,
 hidden ("hidden until revealed"), conditions, starting values on unlinked tokens, a name pattern, added to the combat
 tracker, never rolling or starting combat (spec 6.1, §9 "Compendium import", "Combat"). This task writes the failing
@@ -1269,6 +1276,13 @@ skipped }` (File structure).
 
 ### I4: place_tokens and the scene combat
 
+> **Controller amendment (2026-12-08): placement creates pass the write guard.** `place_tokens` and `place_tiles`
+> judge their create data with the write guard's create path (as `create_documents` does, through `prepareCreate` or
+> `guardWrite` with action `create`), so its gates and path rules (`_id`, `flags.wiretap`, `_stats`, ownership) apply;
+> creates are still never judged by the six write permissions, so nothing is asked. Every argument check of a call,
+> the guard included, runs before any write, and a compendium actor is imported only after them. Reason: token values
+> are agent-supplied paths written into token data, and every other write path is guarded.
+
 Context: the owner asked for one call placing groups of tokens: spread or exact, hidden ("hidden until revealed"),
 conditions, starting values on unlinked tokens, a name pattern, added to the combat tracker; never rolling or starting
 combat (spec 6.1; §9 "Compendium import", "Combat"). Creates only, so nothing is asked. Load skills
@@ -1365,6 +1379,13 @@ the call asks once. Load skills `wiretap:wiretap-scripts`, `wiretap:wiretap-writ
 - [ ] **Step 5: Commit**, message `feat: edit_tokens changes placed tokens with one GM approval`.
 
 ### I6: place_tiles
+
+> **Controller amendment (2026-12-08): placement creates pass the write guard.** `place_tokens` and `place_tiles`
+> judge their create data with the write guard's create path (as `create_documents` does, through `prepareCreate` or
+> `guardWrite` with action `create`), so its gates and path rules (`_id`, `flags.wiretap`, `_stats`, ownership) apply;
+> creates are still never judged by the six write permissions, so nothing is asked. Every argument check of a call,
+> the guard included, runs before any write, and a compendium actor is imported only after them. Reason: token values
+> are agent-supplied paths written into token data, and every other write path is guarded.
 
 Context: the owner asked for tiles from user-data images: props, map sections placed edge to edge, and overhead pieces
 (spec 6.3; §9 "Images", "Overhead tiles"; owner call: fade, radial, vision or none, default fade). Creates only, so
@@ -1723,6 +1744,14 @@ I11; then I12; then I13.
 ---
 
 ## Spec deltas and controller calls
+
+**Controller amendment (2026-12-08): placement creates pass the write guard.** `place_tokens` and `place_tiles`
+judge their create data with the write guard's create path (as `create_documents` does, through `prepareCreate` or
+`guardWrite` with action `create`), so its gates and path rules (`_id`, `flags.wiretap`, `_stats`, ownership) apply;
+creates are still never judged by the six write permissions, so nothing is asked. Every argument check of a call,
+the guard included, runs before any write, and a compendium actor is imported only after them. Reason: token values
+are agent-supplied paths written into token data, and every other write path is guarded.
+
 
 **Controller amendment (2026-12-08): occupancy on gridded scenes.** On square and hex grids, a candidate is taken
 when any grid space it would cover is covered by a token already there or placed earlier: the spaces a token covers are
