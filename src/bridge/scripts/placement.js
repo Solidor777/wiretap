@@ -46,8 +46,8 @@ export const SPREAD_RINGS_MAX = 12;
  */
 
 /**
- * Whether a wall stops movement from a point. Mirrors Foundry's movement sweep: an edge collinear with the origin, or a
- * one-way edge whose side toward the origin equals its direction, is ignored
+ * Whether a wall stops movement from a point. Mirrors Foundry's movement sweep: an edge collinear with the origin is
+ * ignored whatever its direction, and a one-way edge whose side toward the origin equals its direction is ignored
  * (`client/canvas/geometry/clockwise-sweep.mjs:269-276`). The side is Foundry's `Edge#orientPoint`:
  * `orient2dFast(a, b, point)` negative is LEFT, positive RIGHT and zero BOTH
  * (`client/canvas/geometry/edges/edge.mjs:238-242`).
@@ -68,25 +68,23 @@ export function blocksMovement(wall, levelId, origin) {
    if (wall.door !== CONST.WALL_DOOR_TYPES.NONE && wall.ds === CONST.WALL_DOOR_STATES.OPEN) {
       return false;
    }
-   if (wall.dir !== CONST.EDGE_DIRECTIONS.BOTH) {
-      /** @type {number} The orientation of the origin against the wall from its first point to its second. */
-      const orientation = foundry.utils.orient2dFast({
-         x: wall.c[0],
-         y: wall.c[1],
-      }, {
-         x: wall.c[2],
-         y: wall.c[3],
-      }, origin);
-      if (orientation === 0) {
-         return false;
-      }
-      /** @type {number} The origin's side of the wall, a `CONST.EDGE_DIRECTIONS` value. */
-      const side = orientation < 0 ? CONST.EDGE_DIRECTIONS.LEFT : CONST.EDGE_DIRECTIONS.RIGHT;
-      if (side === wall.dir) {
-         return false;
-      }
+   /** @type {number} The orientation of the origin against the wall from its first point to its second. */
+   const orientation = foundry.utils.orient2dFast({
+      x: wall.c[0],
+      y: wall.c[1],
+   }, {
+      x: wall.c[2],
+      y: wall.c[3],
+   }, origin);
+   if (orientation === 0) {
+      return false;
    }
-   return true;
+   if (wall.dir === CONST.EDGE_DIRECTIONS.BOTH) {
+      return true;
+   }
+   /** @type {number} The origin's side of the wall, a `CONST.EDGE_DIRECTIONS` value. */
+   const side = orientation < 0 ? CONST.EDGE_DIRECTIONS.LEFT : CONST.EDGE_DIRECTIONS.RIGHT;
+   return side !== wall.dir;
 }
 
 /**
