@@ -604,6 +604,24 @@ describe('blocksMovement', () => {
       }, L1, right)).toBe(false);
    });
 
+   it('a wall the spread point lies on does not block, in either direction setting', () => {
+      /** @type {{ x: number, y: number }} A point on the default wall's line. */
+      const onWall = {
+         x: 700,
+         y: 550,
+      };
+      for (const dir of [0, 1, 2]) {
+         expect(blocksMovement({
+            ...wall,
+            dir,
+         }, L1, onWall)).toBe(false);
+      }
+      expect(crossesWall(onWall, {
+         x: 850,
+         y: 550,
+      }, [wall], L1)).toBe(false);
+   });
+
    it('a wall on another level does not block; a wall with no levels blocks on every level', () => {
       expect(blocksMovement({
          ...wall,
