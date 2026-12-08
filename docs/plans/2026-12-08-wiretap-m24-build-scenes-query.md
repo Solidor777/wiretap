@@ -112,6 +112,8 @@ this "milestone 2 of four"; the plan numbers it M24, as `docs/PLAN.md` §5 does.
 
 ## Model/Effort directives
 
+Loop owner: the mainline session (controller), as in M23; the owner was away and the plan records it here.
+
 - Plan written by sdd-plan-writer-opus (owner chose a dispatched plan writer).
 - Execution method: parallel (parallel-subagent-development), two phases.
 - Loop owner: the mainline session, not `sdd-dispatcher`.
