@@ -1020,6 +1020,10 @@ lands; record their names in the report.
 
 ### T9: e2e tokens and tiles
 
+> **Controller note (2026-12-08): e2e scene for T9.** Both levels carry the background `ui/denim075.png` (`view_scene`
+> refuses a level with none) and test 4 asks `view_scene` for the `tiles` overlay (the default overlays are walls and
+> tokens). Both are required for the tests to pass; they are not defects.
+
 Context: spec §7 e2e: "place goblins in a walled test scene on two levels and assert none crosses a wall; edit them
 (move, hide, conditions, combat) with Ask; place three kinds of tiles and view them". Written now, run in T11 (red) and
 I12 (green). Load skills `wiretap:wiretap-build-test` (read its e2e reference), `wiretap:wiretap-write-approval`,
