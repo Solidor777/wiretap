@@ -598,6 +598,30 @@ describe('placeTokens refusals', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
+   it('refuses a data URI behind a leading no-break space while allowFileUpload is closed, and creates nothing',
+      async () => {
+         /** @type {string} A base64 data URI after a blank that Foundry's string fields trim before storing. */
+         const uri = String.fromCharCode(0xA0) + 'data:image/png;base64,iVBORw0KGgo=';
+         await expect(placeTokens({
+            scene: SCENE_ID,
+            level: L1,
+            groups: [
+               exactGroup(goblin, 1, {
+                  values: [
+                     {
+                        path: 'img',
+                        value: JSON.stringify(uri),
+                     },
+                  ],
+               }),
+            ],
+         })).rejects.toMatchObject({
+            code: 'GATE_DENIED',
+            message: expect.stringContaining('allowFileUpload'),
+         });
+         expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+      });
+
    it('refuses a call before importing the compendium actor it names', async () => {
       /** @type {object} A compendium actor whose prototype token is linked. */
       const linkedPackActor = makeActor(PACK_ACTOR_ID, {
