@@ -147,7 +147,12 @@ test.beforeAll(async ({ browser }) => {
                price,
             },
          },
-      }))).then((created) => created.map((item) => item.uuid)),
+      }))).then((created) => {
+         // Foundry answers a create in the order its writes finish, not the order sent, so each uuid is found by name.
+         /** @type {Map<string, string>} The created items' uuids by name. */
+         const byName = new Map(created.map((item) => [item.name, item.uuid]));
+         return prices.map((price, index) => byName.get(`${name} ${index + 1}`));
+      }),
       {
          name: PRICE_NAME,
          prices: BASE_PRICES,
