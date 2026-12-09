@@ -2,9 +2,9 @@
  * The core op `editTokens`: changes to tokens already on a scene level, chosen by id or view number or by a filter,
  * with one approval for the whole call. Token fields (position, level, visibility, name and the delta values of
  * unlinked tokens) are written as one update of the scene through the `update_documents` planner (`prepareUpdates`),
- * so every gate of the write guard and the `mapChanges` permission judge them. Turning a condition off deletes an
- * active effect and removing a token from combat deletes its combatant, so those ask as deletes in the area of the
- * document deleted. Turning a condition on and adding to combat are creates and ask nothing.
+ * so every gate of the write guard and the `mapChanges` permission judge them. Turning a condition off deletes the
+ * condition's active effects and removing a token from combat deletes its combatant, so those ask as deletes in the
+ * area of the document deleted. Turning a condition on and adding to combat are creates and ask nothing.
  */
 
 import { cleanForLog } from '$shared/logText.js';
@@ -90,8 +90,9 @@ const NAME_PATTERN_FLAGS = Object.freeze([
 /**
  * @typedef {object} EditPlan
  * @property {import('~/bridge/scripts/writes.js').UpdatePlan[]} updates - The planned scene update, or none.
+ * @property {Array<{ path: string, value: unknown }>} patches - The patches of the scene update.
  * @property {Array<{ token: string, code: string, message: string }>} skipped - The tokens a spread found no space
- * for, which keep their position.
+ * for, which get no patch.
  * @property {object[]} combatants - The combatants a `combat: 'remove'` deletes.
  */
 
@@ -394,8 +395,10 @@ function planPositions(target, level, selection, move) {
 }
 
 /**
- * Build the scene patches of the token field changes, token by token in selection order.
+ * Build the scene patches of the token field changes, token by token in selection order. A skipped token gets no
+ * patch.
  * @param {object[]} selection - The selected tokens.
+ * @param {Set<string>} skipped - The ids of the tokens a spread found no space for.
  * @param {object} changes - The token field changes.
  * @param {Map<string, { x: number, y: number }>} changes.positions - The new position of each moved token.
  * @param {string} [changes.level] - The id of the level the tokens move to.
@@ -404,10 +407,13 @@ function planPositions(target, level, selection, move) {
  * @param {Array<{ path: string, value: unknown }>} changes.values - The parsed delta values.
  * @returns {Array<{ path: string, value: unknown }>} The patches of the scene.
  */
-function tokenPatches(selection, { positions, level, hidden, name, values }) {
+function tokenPatches(selection, skipped, { positions, level, hidden, name, values }) {
    /** @type {Array<{ path: string, value: unknown }>} The patches of the scene. */
    const patches = [];
    for (const [index, token] of selection.entries()) {
+      if (skipped.has(token.id)) {
+         continue;
+      }
       /** @type {Record<string, unknown>} The token fields written, by path below the token. */
       const fields = {};
       /** @type {{ x: number, y: number } | undefined} The token's new position. */
@@ -436,6 +442,37 @@ function tokenPatches(selection, { positions, level, hidden, name, values }) {
       }
    }
    return patches;
+}
+
+/**
+ * Tell whether a token's source already holds a patch's value. Foundry leaves a token whose changes all equal its
+ * source out of the update (`client/data/client-backend.mjs:246-262`), so none of its paths is applied.
+ * @param {object} token - The Token document.
+ * @param {string} path - The patched path below the token.
+ * @param {unknown} value - The patched value.
+ * @returns {boolean} Whether the source value equals the patched value.
+ */
+function sameAsSource(token, path, value) {
+   /** @type {unknown} The source value at the path, or undefined when the path is not set. */
+   const current = path.split('.').reduce((node, key) => node?.[key], token._source);
+   if (current === value) {
+      return true;
+   }
+   return typeof current === 'object' && current !== null && typeof value === 'object' && value !== null
+      && foundry.utils.objectsEqual(current, value);
+}
+
+/**
+ * Tell whether `Actor#toggleStatusEffect(id, { active: false })` deletes any effect of an actor: it deletes every
+ * effect whose statuses are exactly the one id, enabled, disabled or suppressed alike
+ * (`client/documents/actor.mjs:557-570`). `Actor#statuses` holds the statuses of active effects only, so it cannot
+ * tell.
+ * @param {object} actor - The Actor document.
+ * @param {string} id - The status id.
+ * @returns {boolean} Whether turning the status off deletes an effect.
+ */
+function toggleDeletes(actor, id) {
+   return actor.effects.some((effect) => effect.statuses.size === 1 && effect.statuses.has(id));
 }
 
 /**
@@ -477,7 +514,9 @@ function failureOf(token, error) {
  * numbers) or by `filter`. Token fields become one update of the scene through `prepareUpdates` and `runUpdates`; a
  * condition is turned on or off with `Actor#toggleStatusEffect` (`client/documents/actor.mjs:542`); combat adds go
  * through `addToCombat`, and removals delete the tokens' combatants from their combats. A failed condition or combat
- * write of one token is recorded and the rest go on; the failures are keyed by `token`, not `uuid`, so the write log
+ * write of one token is recorded and the rest go on. A token a spread finds no space for fails with `NO_SPACE`, and a
+ * patched token Foundry did not update, though its source differs from the patch, fails with `WRITE_NOT_APPLIED`.
+ * The failures are keyed by `token`, not `uuid`, so the write log
  * does not list a failed token as written.
  * @param {object} params - What to change.
  * @param {string} params.scene - The world scene id.
@@ -569,7 +608,7 @@ export async function editTokens({
          }
          : planPositions(target, destination, selection, move);
       /** @type {Array<{ path: string, value: unknown }>} The patches of the scene. */
-      const patches = tokenPatches(selection, {
+      const patches = tokenPatches(selection, new Set(moved.skipped), {
          positions: moved.positions,
          level: move?.level,
          hidden,
@@ -587,7 +626,7 @@ export async function editTokens({
          ], { needs });
       for (const id of conditions?.off ?? []) {
          for (const token of selection) {
-            if (token.actor?.statuses.has(id)) {
+            if (token.actor && toggleDeletes(token.actor, id)) {
                addDeleteNeed(needs, token.actor, areaOf(token.actor));
             }
          }
@@ -599,6 +638,7 @@ export async function editTokens({
       }
       return {
          updates,
+         patches,
          skipped: moved.skipped.map((token) => ({
             token,
             code: 'NO_SPACE',
@@ -626,7 +666,17 @@ export async function editTokens({
    };
    if (plan.updates.length > 0) {
       approval?.stopIfCancelled();
-      await runUpdates(plan.updates, { approval });
+      /** @type {import('~/bridge/scripts/writes.js').UpdatedRow[]} The acknowledgements of the scene update. */
+      const rows = await runUpdates(plan.updates, { approval });
+      /** @type {Set<string>} The ids of the tokens with a path Foundry applied. */
+      const applied = new Set(rows.flatMap((row) => row.changed).map((path) => path.split('.')[1]));
+      for (const patch of plan.patches) {
+         /** @type {string[]} The patch path: `tokens`, the token id, then the path below the token. */
+         const [, id, ...rest] = patch.path.split('.');
+         if (!applied.has(id) && !sameAsSource(target.scene.tokens.get(id), rest.join('.'), patch.value)) {
+            record(id, new ScriptError('WRITE_NOT_APPLIED', 'Foundry did not apply the token changes.'));
+         }
+      }
    }
    for (const [active, list] of [
       [
@@ -649,7 +699,7 @@ export async function editTokens({
          }
       }
    }
-   if (combat === 'add') {
+   if (combat === 'add' && selection.length > 0) {
       approval?.stopIfCancelled();
       try {
          await addToCombat(target.scene, selection);

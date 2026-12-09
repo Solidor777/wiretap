@@ -44,13 +44,17 @@ export async function addToCombat(scene, tokens) {
 }
 
 /**
- * List the combatants of the given tokens in every combat linked to the scene.
+ * List the combatants of the given tokens in every combat linked to the scene or to no scene. A combatant matches by
+ * its scene id and token id, as Foundry finds the combatants of deleted tokens
+ * (`client/documents/combat.mjs:1188-1198`, `Combat._onDeleteTokens`).
  * @param {{ id: string }} scene - The Scene document.
  * @param {string[]} tokenIds - The ids of the tokens.
  * @returns {object[]} The Combatant documents, combat by combat.
  */
 export function combatantsOf(scene, tokenIds) {
    return game.combats
-      .filter((combat) => combat.scene?.id === scene.id)
-      .flatMap((combat) => combat.combatants.filter((combatant) => tokenIds.includes(combatant.tokenId)));
+      .filter((combat) => !combat.scene || (combat.scene.id === scene.id))
+      .flatMap((combat) => combat.combatants.filter((combatant) => {
+         return (combatant.sceneId === scene.id) && tokenIds.includes(combatant.tokenId);
+      }));
 }
