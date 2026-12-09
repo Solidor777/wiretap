@@ -302,7 +302,7 @@ method `405`.
   well. Every call is guarded as a whole before the first write: a User write needs `allowUserWrites` (password fields
   are refused whatever the gate, and the signed-in user and the last game master cannot be deleted), a Setting write
   needs `allowSettingWrites` and never a `wiretap.*` key (a by-id write is judged by the key of the existing document),
-  the module configuration setting also needs `allowModuleConfigWrites`, a base64 data URI needs `allowFileUpload`, an
+  the module configuration setting also needs `allowModuleConfigWrites`, any data URI needs `allowFileUpload`, an
   `ownership` field or path needs `allowOwnershipWrites`, macro code needs `allowMacroExecution` (a Macro `command`, a
   Macro `type` changed to `script`, an Adventure's stored `macros`, or a region behavior of type `executeScript` in a
   region, a scene or an Adventure; re-stating the `script` type of a Macro that is already a script, or the
@@ -1283,7 +1283,7 @@ operation for agents:
   (in a region, a scene or an Adventure); a `dryRun` of such a write needs it too
 - `allowUserWrites`: Creating, updating and deleting User documents
 - `allowSettingWrites`: Writing Setting documents and world or user settings
-- `allowFileUpload`: Base64 data in file-path fields and the file upload tool
+- `allowFileUpload`: Data URIs (inline file data) in any written value and the file upload tool
 - `allowOwnershipWrites`: Changing the ownership of documents
 - `allowModuleConfigWrites`: Writing the module configuration (enables and disables modules)
 - `allowPackDeletion`: Deleting an unlocked world compendium pack and every document in it with `delete_pack`,

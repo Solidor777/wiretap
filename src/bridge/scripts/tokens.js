@@ -72,19 +72,29 @@ async function sourceActor(uuid) {
  * Resolve an actor uuid to a world actor. A world actor is itself. A compendium actor is the first world actor imported
  * from it, found by `_stats.compendiumSource`, which `WorldCollection#fromCompendium` sets on an import
  * (`client/documents/abstract/world-collection.mjs:115`), else a new import at the world root
- * (`client/documents/abstract/world-collection.mjs:80`).
+ * (`client/documents/abstract/world-collection.mjs:80`). The import is a write, so the call's approval is checked for a
+ * cancel after the actor is fetched and right before `importFromCompendium`: a cancel that lands during the fetch
+ * imports nothing.
  * @param {string} uuid - The uuid of a world or compendium actor.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, checked for a
+ * cancel before an import.
  * @returns {Promise<object>} The world Actor document.
- * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor.
+ * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor, or APPROVAL_DENIED when the call is cancelled
+ * before an import.
  */
-export async function worldActorFor(uuid) {
+export async function worldActorFor(uuid, approval) {
    /** @type {object} The actor the uuid names. */
    const actor = await sourceActor(uuid);
    if (!actor.pack) {
       return actor;
    }
-   return game.actors.find((candidate) => candidate._stats?.compendiumSource === actor.uuid)
-      ?? game.actors.importFromCompendium(game.packs.get(actor.pack), actor.id, {}, { clearFolder: true });
+   /** @type {object | undefined} The world actor already imported from the compendium actor. */
+   const imported = game.actors.find((candidate) => candidate._stats?.compendiumSource === actor.uuid);
+   if (imported) {
+      return imported;
+   }
+   approval?.stopIfCancelled();
+   return game.actors.importFromCompendium(game.packs.get(actor.pack), actor.id, {}, { clearFolder: true });
 }
 
 /**
@@ -226,9 +236,10 @@ export async function placeTokens({ scene, level, groups, approval }) {
    const planned = [];
    for (const entry of checked) {
       if (!worldActors.has(entry.group.actor)) {
-         // Importing a compendium actor is a write, so a cancelled call stops before it.
+         // A cancelled call stops before the actor is resolved; `worldActorFor` checks again after the fetch, right
+         // before an import, because the cancel can land while the actor is fetched.
          approval?.stopIfCancelled();
-         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor));
+         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor, approval));
       }
       /** @type {object} The world actor the tokens come from. */
       const actor = await worldActors.get(entry.group.actor);

@@ -73,13 +73,45 @@ const STATS_READ_ONLY = 'STATS_READ_ONLY';
 const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; remove _stats from the data.";
 
 /**
- * Matches text that is a data URI (RFC 2397: `data:[<media type>][;base64],<data>`) of any media type and encoding,
- * base64 or not, in any letter case: file content an agent sends inside a value, which the server can turn into an
- * uploaded file when it sits in a file-path field. The media type holds no comma or white space, so prose that only
- * starts with "data:" and a space does not match.
+ * Matches text, as `urlText` leaves it, that a browser reads as a data URI (RFC 2397:
+ * `data:[<media type>][;base64],<data>`): the scheme in any letter case, then anything up to the first comma, which
+ * the Fetch standard's data: URL processor reads as the media type with its surrounding white space stripped
+ * (https://fetch.spec.whatwg.org/#data-url-processor). Foundry's server turns only a lower-case base64 image data URI
+ * in a file-path field into an uploaded file (`sanitizeFilePathField`, `dist/database/sanitization.mjs` line 1;
+ * `isBase64Data`, `common/data/validators.mjs:30-33`); the gate covers every other data URI too, because each puts
+ * file content inline in a stored value that a browser later loads. Prose that starts like "Data: x, y" matches as
+ * well and is refused while `allowFileUpload` is closed.
  * @type {RegExp}
  */
-const DATA_URI = /^\s*data:[^,\s]*,/i;
+const DATA_URI = /^data:[^,]*,/i;
+
+/**
+ * Matches an ASCII tab or newline, which the URL parser removes from anywhere in a URL
+ * (https://url.spec.whatwg.org/#concept-basic-url-parser).
+ * @type {RegExp}
+ */
+const URL_TAB_OR_NEWLINE = /[\t\n\r]/g;
+
+/**
+ * The highest code of a C0 control or space (U+0000 to U+0020), which the URL parser strips from the start of a URL.
+ * @type {number}
+ */
+const C0_CONTROL_OR_SPACE_MAX = 0x20;
+
+/**
+ * Read text as the URL parser reads it before the scheme (https://url.spec.whatwg.org/#concept-basic-url-parser):
+ * leading C0 controls and spaces stripped, then every ASCII tab and newline removed.
+ * @param {string} text - A written string value.
+ * @returns {string} The text as a URL parser reads it.
+ */
+function urlText(text) {
+   /** @type {number} The index of the first character that is not a C0 control or space. */
+   let start = 0;
+   while (start < text.length && text.charCodeAt(start) <= C0_CONTROL_OR_SPACE_MAX) {
+      start += 1;
+   }
+   return text.slice(start).replace(URL_TAB_OR_NEWLINE, '');
+}
 
 /**
  * The normalized key of the setting that holds the module configuration.
@@ -351,7 +383,7 @@ export function scanWriteValues(values, { operators = 'refuse' } = {}) {
             found.operator = true;
          }
       } else if (typeof node === 'string') {
-         if (DATA_URI.test(node)) {
+         if (DATA_URI.test(urlText(node))) {
             found.dataUri = true;
          }
       } else if (Array.isArray(node)) {
