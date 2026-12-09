@@ -3,7 +3,7 @@
  * level, sized by spaces, by the art's pixels per space or in pixels, at a point or edge to edge against a tile, on the
  * ground or overhead. Every tile of a call is checked, its image read and its data judged by the write guard before
  * one `createEmbeddedDocuments` call writes them all. A create is never judged by the write permissions, so nothing
- * is asked.
+ * is asked, but a cancelled call stops right before the write.
  */
 
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -242,17 +242,21 @@ function layerData(tile, level) {
  * Place tiles from user-data images on a scene level. Every tile is checked, its image read and the data of the whole
  * call judged by the write guard's create path before any write; then every tile is created in one
  * `createEmbeddedDocuments` call, each tile under its own new id, and the result lists them in argument order. `next`
- * names a tile, by view number or id, that is on the level before the call.
+ * names a tile, by view number or id, that is on the level before the call. The call's approval is checked right
+ * before the create, so a cancelled call writes nothing.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
  * @param {TileArgs[]} params.tiles - The tiles to place.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [params.approval] - The call's approval, checked
+ * for a cancel before the write.
  * @returns {Promise<{ tiles: Array<{ id: string, label: string }> }>} The created tiles' ids and view numbers, in
  * argument order.
  * @throws {ScriptError} SCENE_NOT_FOUND, LEVEL_NOT_FOUND, ARGS_INVALID, FILE_NOT_FOUND, IMAGE_UNREADABLE,
- * GATE_DENIED, or WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked.
+ * GATE_DENIED, WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked, or APPROVAL_DENIED when the call is
+ * cancelled.
  */
-export async function placeTiles({ scene, level, tiles }) {
+export async function placeTiles({ scene, level, tiles, approval }) {
    /** @type {import('~/bridge/view/target.js').ViewTarget} The scene and level the tiles go on. */
    const target = resolveTarget({
       scene,
@@ -309,6 +313,7 @@ export async function placeTiles({ scene, level, tiles }) {
       action: 'create',
       values: data,
    });
+   approval?.stopIfCancelled();
    /** @type {{ id: string }[]} The created tiles, in the order Foundry answered. */
    const created = await target.scene.createEmbeddedDocuments('Tile', data, { keepId: true });
    if (created.length !== data.length) {

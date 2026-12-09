@@ -4,7 +4,8 @@
  * the scene combat. Every argument of a call is checked and the agent's values judged by the write guard before any
  * write; a compendium actor with no world copy is imported only after that, and the token data built from it is judged
  * by the write guard's create path before one `createEmbeddedDocuments` call writes every token. A create is never
- * judged by the write permissions, so nothing is asked. No call rolls initiative or starts a combat.
+ * judged by the write permissions, so nothing is asked, but a cancelled call stops right before each write. No call
+ * rolls initiative or starts a combat.
  */
 
 import { groupWrites } from '$shared/docPath.js';
@@ -153,16 +154,20 @@ function deltaOf(values) {
  * occupied; a group that finds fewer spaces than `count` places the rest and reports the skipped number. Each
  * token's data comes from `Actor#getTokenDocument` with the scene passed as parent, because the agent browser has no
  * `canvas.scene` (`client/documents/actor.mjs:332-335`). Conditions are turned on with `Actor#toggleStatusEffect`
- * (`client/documents/actor.mjs:542`) after the create, and the tokens of groups that set `combat` are added to the scene combat.
+ * (`client/documents/actor.mjs:542`) after the create, and the tokens of groups that set `combat` are added to the
+ * scene combat. The call's approval is checked right before the create, each condition write and the combat write, so a
+ * cancelled call writes nothing more.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
  * @param {TokenGroup[]} params.groups - The token groups.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [params.approval] - The call's approval, checked
+ * for a cancel before each write.
  * @returns {Promise<PlaceTokensResult>} Each group's placed tokens.
  * @throws {ScriptError} SCENE_NOT_FOUND, LEVEL_NOT_FOUND, ARGS_INVALID, DOC_NOT_FOUND, GATE_DENIED, STATS_READ_ONLY or
- * a `PATH_*` code.
+ * a `PATH_*` code, or APPROVAL_DENIED when the call is cancelled.
  */
-export async function placeTokens({ scene, level, groups }) {
+export async function placeTokens({ scene, level, groups, approval }) {
    /** @type {import('~/bridge/view/target.js').ViewTarget} The scene and level the tokens go on. */
    const target = resolveTarget({
       scene,
@@ -302,6 +307,7 @@ export async function placeTokens({ scene, level, groups }) {
          `No token was placed; the imported compendium actor stays in the world. ${error.message}`,
       );
    }
+   approval?.stopIfCancelled();
    /** @type {object[]} The created tokens. */
    const created = await sceneDocument.createEmbeddedDocuments('Token', data, { keepId: true });
    /** @type {Map<string, object>} The created tokens by the id they were sent with. */
@@ -316,6 +322,7 @@ export async function placeTokens({ scene, level, groups }) {
       const tokens = planned[index].ids.map((id) => byId.get(id)).filter((token) => token !== undefined);
       for (const token of tokens) {
          for (const id of entry.group.conditions ?? []) {
+            approval?.stopIfCancelled();
             await token.actor.toggleStatusEffect(id, { active: true });
          }
       }
@@ -325,6 +332,7 @@ export async function placeTokens({ scene, level, groups }) {
       planned[index].tokens = tokens;
    }
    if (combatTokens.length > 0) {
+      approval?.stopIfCancelled();
       await addToCombat(sceneDocument, combatTokens);
    }
    /** @type {Map<string, string>} The view number of each token on the level after the create. */
