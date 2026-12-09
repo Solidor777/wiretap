@@ -470,7 +470,7 @@ World-scope settings, `restricted: true` (GM only), `config: true`, default off 
 | `allowPackDeletion` | `delete_pack` | Removes pack files through the Foundry server; always prompts (D30) |
 | `allowUserWrites` | Create/update/delete of `User` documents (incl. role) | Password fields always refused |
 | `allowSettingWrites` | `Setting` documents and world/user settings via skills | `wiretap.*` always refused |
-| `allowFileUpload` | Base64 data in `FilePathField`s; file upload tool | Server also requires `FILES_UPLOAD` (READ `dist/database/sanitization.mjs`) |
+| `allowFileUpload` | Data URIs (inline file data) in any written value and the file upload tool | Server also requires `FILES_UPLOAD` (READ `dist/database/sanitization.mjs`) |
 | `allowOwnershipWrites` | Writes to `ownership` | Escalation-capable |
 | `allowModuleConfigWrites` | `core.moduleConfiguration` | Escalation-capable |
 | `allowedPluginModules` | Plugin tools per module id | Default: none enabled |

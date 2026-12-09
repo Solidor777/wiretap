@@ -76,10 +76,12 @@ const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; re
  * Matches text, as `urlText` leaves it, that a browser reads as a data URI (RFC 2397:
  * `data:[<media type>][;base64],<data>`): the scheme in any letter case, then anything up to the first comma, which
  * the Fetch standard's data: URL processor reads as the media type with its surrounding white space stripped
- * (https://fetch.spec.whatwg.org/#data-url-processor). Foundry's server turns only a lower-case base64 image data URI
- * in a file-path field into an uploaded file (`sanitizeFilePathField`, `dist/database/sanitization.mjs` line 1;
- * `isBase64Data`, `common/data/validators.mjs:30-33`); the gate covers every other data URI too, because each puts
- * file content inline in a stored value that a browser later loads. Prose that starts like "Data: x, y" matches as
+ * (https://fetch.spec.whatwg.org/#data-url-processor). Foundry's server turns a base64 data URI of any lower-case
+ * media type in a file-path field into an uploaded file (`sanitizeFilePathField`, `dist/database/sanitization.mjs`
+ * line 1, pattern `^data:([a-z]+)\/([a-z0-9]+);base64,`); the field's file categories limit which media types it
+ * accepts (`FilePathField#_validateType`, `common/data/fields.mjs:3757-3762`, through `isBase64Data`,
+ * `common/data/validators.mjs:30-33`). The gate covers every other data URI too, because each puts file
+ * content inline in a stored value that a browser later loads. Prose that starts like "Data: x, y" matches as
  * well and is refused while `allowFileUpload` is closed.
  * @type {RegExp}
  */
@@ -99,18 +101,24 @@ const URL_TAB_OR_NEWLINE = /[\t\n\r]/g;
 const C0_CONTROL_OR_SPACE_MAX = 0x20;
 
 /**
- * Read text as the URL parser reads it before the scheme (https://url.spec.whatwg.org/#concept-basic-url-parser):
- * leading C0 controls and spaces stripped, then every ASCII tab and newline removed.
+ * Read text as Foundry stores it and a browser then reads it as a URL. A string field trims its value with
+ * `String.prototype.trim` when it is cleaned (`StringField#clean` with the default `trim: true`,
+ * `common/data/fields.mjs:1732` and `:1765`), which removes blanks the URL parser keeps, such as a no-break space,
+ * a byte order mark or a line separator. The URL parser then strips leading C0 controls and spaces and removes every
+ * ASCII tab and newline before it reads the scheme (https://url.spec.whatwg.org/#concept-basic-url-parser). Trimming
+ * first loses no match: the URL parser alone reads a data URI in no text that this reading does not.
  * @param {string} text - A written string value.
- * @returns {string} The text as a URL parser reads it.
+ * @returns {string} The text as a URL parser reads it once Foundry has stored it.
  */
 function urlText(text) {
+   /** @type {string} The text as a string field stores it. */
+   const stored = text.trim();
    /** @type {number} The index of the first character that is not a C0 control or space. */
    let start = 0;
-   while (start < text.length && text.charCodeAt(start) <= C0_CONTROL_OR_SPACE_MAX) {
+   while (start < stored.length && stored.charCodeAt(start) <= C0_CONTROL_OR_SPACE_MAX) {
       start += 1;
    }
-   return text.slice(start).replace(URL_TAB_OR_NEWLINE, '');
+   return stored.slice(start).replace(URL_TAB_OR_NEWLINE, '');
 }
 
 /**
