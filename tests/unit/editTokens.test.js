@@ -118,6 +118,82 @@ class MockCollection extends Map {
    some(test) {
       return this.contents.some(test);
    }
+
+   /**
+    * Iterate the documents, as Foundry's `Collection` does, rather than the key and value pairs of a Map.
+    * @returns {IterableIterator<object>} The documents in collection order.
+    */
+   [Symbol.iterator]() {
+      return this.values();
+   }
+}
+
+/** @type {string} The status whose configuration has a fixed `_id` and an implied second status. */
+const STUNNED = 'stunned';
+
+/** @type {string} The fixed `_id` of the stunned status's effect. */
+const STUNNED_EFFECT_ID = 'stunnedEffect000';
+
+/**
+ * Make the status configuration Foundry builds: an array whose entries are also keyed by status id
+ * (`client/config.mjs:1690`, the `statusEffects` proxy).
+ * @param {object[]} entries - The status configurations, each with an `id`.
+ * @returns {object[]} The array, with each entry also under its id.
+ */
+function statusConfig(entries) {
+   /** @type {object[]} The configuration array. */
+   const list = [...entries];
+   for (const entry of entries) {
+      list[entry.id] = entry;
+   }
+   return list;
+}
+
+/**
+ * Read the value at a dotted path of an object.
+ * @param {object} source - The object read.
+ * @param {string} path - The dotted path.
+ * @returns {unknown} The value, or undefined when the path is not set.
+ */
+function valueAt(source, path) {
+   return path.split('.').reduce((node, key) => node?.[key], source);
+}
+
+/**
+ * Compute what a dry-run `updateSource` returns: the changes that differ from the source after cleaning. Foundry
+ * cleans each change against its field (`client/data/client-backend.mjs:229-262`); the mock cleans the one case the
+ * tests use, a numeric string written over a number, which a number field casts to a number.
+ * @param {object} source - The document's source data.
+ * @param {object} changes - The changes, nested or with dotted keys.
+ * @param {string} [prefix] - The path of `changes` below the source.
+ * @returns {object} The differences, nested; empty when nothing would change.
+ */
+function dryRunDiff(source, changes, prefix = '') {
+   /** @type {object} The differences found so far. */
+   const diff = {};
+   for (const [key, value] of Object.entries(changes)) {
+      /** @type {string} The full path of the change. */
+      const path = prefix === '' ? key : `${prefix}.${key}`;
+      if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
+         /** @type {object} The differences below the key. */
+         const inner = dryRunDiff(source, value, path);
+         if (Object.keys(inner).length > 0) {
+            diff[key] = inner;
+         }
+         continue;
+      }
+      /** @type {unknown} The stored value. */
+      const current = valueAt(source, path);
+      /** @type {unknown} The value after cleaning against the stored value's type. */
+      const cleaned = typeof current === 'number' && typeof value === 'string' && value.trim() !== ''
+         && Number.isFinite(Number(value))
+         ? Number(value)
+         : value;
+      if (JSON.stringify(cleaned) !== JSON.stringify(current)) {
+         diff[key] = cleaned;
+      }
+   }
+   return diff;
 }
 
 /** @type {Record<string, unknown>} Stored setting values keyed by setting name. */
@@ -155,8 +231,8 @@ function tokenId(n) {
 
 /**
  * Make a mock active effect that carries one status. Foundry's `Actor#statuses` holds the statuses of active effects
- * only, while `Actor#toggleStatusEffect(id, { active: false })` deletes every effect whose statuses are exactly that
- * id, enabled or not (`client/documents/actor.mjs:547-570`).
+ * only, while `Actor#toggleStatusEffect(id, { active: false })` deletes, for a status with no fixed `_id`, every
+ * effect whose statuses are exactly that id, enabled or not (`client/documents/actor.mjs:558-570`).
  * @param {string} status - The status id the effect carries.
  * @param {object} state - Whether the effect applies.
  * @param {boolean} [state.disabled] - Whether the effect is disabled.
@@ -186,9 +262,10 @@ function makeEffect(status, { disabled = false, isSuppressed = false }) {
  * @param {number} spec.y - The token's top edge.
  * @param {string[]} spec.statuses - The status ids its actor has.
  * @param {object[]} [spec.effects] - Its actor's effects; by default one enabled effect per status.
+ * @param {object} [spec.delta] - The source of its actor delta; empty by default.
  * @returns {object} The mock token.
  */
-function makeToken({ n, name, linked, hidden, x, y, statuses, effects }) {
+function makeToken({ n, name, linked, hidden, x, y, statuses, effects, delta = {} }) {
    /** @type {string} The token id. */
    const id = tokenId(n);
    /** @type {object} The token document. */
@@ -208,6 +285,20 @@ function makeToken({ n, name, linked, hidden, x, y, statuses, effects }) {
       parent: scene,
       pack: null,
    };
+   token._source = {
+      _id: id,
+      name,
+      actorId: token.actorId,
+      actorLink: linked,
+      hidden,
+      x,
+      y,
+      width: 1,
+      height: 1,
+      level: L1,
+      delta,
+   };
+   token.updateSource = vi.fn((changes) => dryRunDiff(token._source, changes));
    token.actor = linked ? captain : {
       id: BANDIT_ID,
       uuid: `${token.uuid}.Actor.${BANDIT_ID}`,
@@ -365,10 +456,15 @@ beforeEach(() => {
       },
    };
    globalThis.CONFIG = {
-      statusEffects: [
+      statusEffects: statusConfig([
          { id: 'poisoned' },
          { id: 'prone' },
-      ],
+         {
+            id: STUNNED,
+            _id: STUNNED_EFFECT_ID,
+            statuses: ['incapacitated'],
+         },
+      ]),
    };
    // The update_documents guard asks one maps change per token patched, or refuses under Always deny.
    vi.mocked(prepareUpdates).mockReset();
@@ -1173,7 +1269,7 @@ describe('editTokens approval and writes', () => {
                .map((patch) => patch.path)
                .filter((path) => !path.startsWith(`tokens.${tokenId(2)}.`)),
          })));
-         /** @type {object} The result of the call whose update left token 2 out. */
+         /** @type {object} The result of the call whose update left token 2 out, though its name differs. */
          const result = await editTokens({
             scene: SCENE_ID,
             level: L1,
@@ -1181,7 +1277,7 @@ describe('editTokens approval and writes', () => {
                't1',
                't2',
             ],
-            hidden: true,
+            name: 'MOCK_Guard {n}',
             approval,
          });
          expect(result).toMatchObject({
@@ -1196,8 +1292,11 @@ describe('editTokens approval and writes', () => {
             },
          ]);
 
+         vi.mocked(runUpdates).mockReset();
          vi.mocked(runUpdates).mockImplementation(async () => []);
-         /** @type {object} The result of a call with only condition and combat changes. */
+         // The level patch holds the level both tokens already stand on, so Foundry applies nothing and no token fails
+         // for it; the condition and combat changes add no failure either.
+         /** @type {object} The result of a call whose only token patch changes nothing. */
          const unpatched = await editTokens({
             scene: SCENE_ID,
             level: L1,
@@ -1205,11 +1304,170 @@ describe('editTokens approval and writes', () => {
                't1',
                't2',
             ],
+            move: { level: L1 },
             conditions: { on: ['prone'] },
             combat: 'add',
             approval,
          });
+         expect(runUpdates).toHaveBeenCalledTimes(1);
          expect(unpatched).toEqual({ changed: 2 });
+      });
+
+   it('a token Foundry leaves out because it already holds the patched value is not a failure', async () => {
+      // Foundry skips a document whose cleaned diff is empty (client/data/client-backend.mjs:246-262), so its rows
+      // leave token 2, already hidden, out.
+      vi.mocked(runUpdates).mockImplementation(async (plans) => plans.map((plan) => ({
+         uuid: plan.entry.uuid,
+         changed: plan.entry.patches
+            .map((patch) => patch.path)
+            .filter((path) => !path.startsWith(`tokens.${tokenId(2)}.`)),
+      })));
+      /** @type {object} The tool's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         hidden: true,
+         approval,
+      });
+      expect(runUpdates).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ changed: 2 });
+   });
+
+   it('a token whose patch Foundry cleans to the stored value is not a failure', async () => {
+      setTokens([
+         makeToken({
+            n: 1,
+            name: 'MOCK_Bandit A',
+            linked: false,
+            hidden: false,
+            x: 0,
+            y: 0,
+            statuses: [],
+            delta: { system: { hp: { value: 5 } } },
+         }),
+         makeToken({
+            n: 2,
+            name: 'MOCK_Bandit B',
+            linked: false,
+            hidden: true,
+            x: 100,
+            y: 0,
+            statuses: [],
+            delta: { system: { hp: { value: 3 } } },
+         }),
+      ]);
+      // A number field casts the string "3" to 3, which token 2 already holds, so Foundry's rows leave it out.
+      vi.mocked(runUpdates).mockImplementation(async (plans) => plans.map((plan) => ({
+         uuid: plan.entry.uuid,
+         changed: plan.entry.patches
+            .map((patch) => patch.path)
+            .filter((path) => !path.startsWith(`tokens.${tokenId(2)}.`)),
+      })));
+      /** @type {object} The tool's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         values: [
+            {
+               path: 'system.hp.value',
+               value: '"3"',
+            },
+         ],
+         approval,
+      });
+      expect(runUpdates).toHaveBeenCalledTimes(1);
+      expect(result).toEqual({ changed: 2 });
+   });
+
+   it('turning off a status with a fixed _id asks a delete for the effect at that id, whatever statuses it holds',
+      async () => {
+         /** @type {object} The effect Foundry makes for the stunned status: its fixed id and two statuses. */
+         const stunnedEffect = {
+            id: STUNNED_EFFECT_ID,
+            documentName: 'ActiveEffect',
+            statuses: new Set([
+               STUNNED,
+               'incapacitated',
+            ]),
+            disabled: false,
+            isSuppressed: false,
+            active: true,
+         };
+         setTokens([
+            makeToken({
+               n: 1,
+               name: 'MOCK_Bandit A',
+               linked: false,
+               hidden: false,
+               x: 0,
+               y: 0,
+               statuses: [
+                  STUNNED,
+                  'incapacitated',
+               ],
+               effects: new MockCollection([stunnedEffect]),
+            }),
+         ]);
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: ['t1'],
+            conditions: { off: [STUNNED] },
+            approval,
+         });
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(service.request.mock.calls[0][0].keys).toEqual(['maps.delete']);
+         expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith(STUNNED, { active: false });
+
+         tokens[0].actor.toggleStatusEffect.mockClear();
+         stored.mapDeletes = 'deny';
+         await expect(editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: ['t1'],
+            hidden: true,
+            conditions: { off: [STUNNED] },
+            approval,
+         })).rejects.toMatchObject({
+            code: GATE_DENIED,
+            message: permissionDenial('maps', 'delete'),
+         });
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(runUpdates).not.toHaveBeenCalled();
+         expect(tokens[0].actor.toggleStatusEffect).not.toHaveBeenCalled();
+      });
+
+   it('turning off a status with a fixed _id asks nothing when no effect has that id, even a one-status one',
+      async () => {
+         setTokens([
+            makeToken({
+               n: 1,
+               name: 'MOCK_Bandit A',
+               linked: false,
+               hidden: false,
+               x: 0,
+               y: 0,
+               statuses: [STUNNED],
+               effects: new MockCollection([makeEffect(STUNNED, {})]),
+            }),
+         ]);
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: ['t1'],
+            conditions: { off: [STUNNED] },
+            approval,
+         });
+         expect(service.request).not.toHaveBeenCalled();
+         expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith(STUNNED, { active: false });
       });
 
    it('lists the change kinds in a fixed order', () => {
