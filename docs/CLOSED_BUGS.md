@@ -20,7 +20,10 @@
   `data:image/svg+xml,...` source got past the `allowFileUpload` gate in every create and update path. Found by the
   code review of `place_tiles`.
 - **Fix:** `DATA_URI` matches every data URI (RFC 2397 `data:[<media type>][;base64],<data>`), any media type,
-  base64 or not, any letter case. Tests: `writeCreate.test.js`, `writeUpdate.test.js`.
+  base64 or not, any letter case. `urlText` reads each written string as Foundry stores it and a browser reads it:
+  `String.prototype.trim` (a string field trims when cleaned), then the URL parser's stripping of leading C0 controls
+  and spaces and of every ASCII tab and newline. Tests: `writeCreate.test.js`, `writeUpdate.test.js`,
+  `placeTokens.test.js`.
 
 ## Other e2e specs drew a scene canvas they do not use
 
