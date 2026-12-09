@@ -101,12 +101,15 @@ function collection(documents) {
  * @returns {object} The actor stand-in.
  */
 function makeActor(id, { linked = false, uuid = `Actor.${id}`, pack: packId = null, compendiumSource = null } = {}) {
-   /** @type {Record<string, unknown>} The actor's prototype token data. */
+   /**
+    * @type {Record<string, unknown>} The actor's prototype token data. A new token has no delta source, so its
+    * `toObject` gives `delta: null` (Foundry `common/documents/token.mjs:952`).
+    */
    const prototype = {
       actorLink: linked,
       width: 1,
       height: 1,
-      delta: {},
+      delta: null,
    };
    return {
       documentName: 'Actor',
@@ -213,7 +216,8 @@ function makeScene(tokens = [], walls = []) {
 }
 
 /**
- * Set a value at a dot path, creating the objects on the way, as `foundry.utils.setProperty` does.
+ * Set a value at a dot path, creating each missing (undefined) object on the way and keeping a null one, as
+ * `foundry.utils.setProperty` does (Foundry `common/utils/helpers.mjs:861-864`).
  * @param {object} object - The object to change.
  * @param {string} key - The dot path.
  * @param {unknown} value - The value to set.
@@ -225,7 +229,9 @@ function setProperty(object, key, value) {
    /** @type {object} The object holding the last part. */
    let target = object;
    for (const part of parts.slice(0, -1)) {
-      target[part] ??= {};
+      if (target[part] === undefined) {
+         target[part] = {};
+      }
       target = target[part];
    }
    target[parts.at(-1)] = value;
