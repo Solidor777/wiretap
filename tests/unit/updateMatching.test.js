@@ -628,10 +628,14 @@ describe('updateMatching approval', () => {
       expect(writeCalls()).toEqual([]);
    });
 
-   it('shows control and bidirectional characters in quoted agent text as \\uXXXX escapes', async () => {
+   it('shows control, bidirectional and format characters in quoted agent text as \\uXXXX escapes', async () => {
       stored.worldChanges = 'ask';
       addItem('MOCK_item_a', 100);
-      /** @type {string} Every character the detail escapes: DEL, C1 controls, line separators and bidi marks. */
+      /**
+       * Every character the detail escapes: DEL, C1 controls, line separators, bidi marks and other Unicode format
+       * characters (the Arabic letter mark, a zero-width space, the byte order mark).
+       * @type {string}
+       */
       const hidden = String.fromCharCode(
          0x7f,
          0x80,
@@ -639,6 +643,9 @@ describe('updateMatching approval', () => {
          0x9f,
          0x2028,
          0x2029,
+         0x061c,
+         0x200b,
+         0xfeff,
          0x200e,
          0x200f,
          0x202a,
