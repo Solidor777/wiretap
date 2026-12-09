@@ -15,6 +15,7 @@ import { approveWrite, checkReason, readPermission } from '~/bridge/approvals/ca
 import { needOf } from '~/bridge/approvals/needs.js';
 import { areaOf } from '~/bridge/approvals/writeAreas.js';
 import { addToCombat, combatantsOf } from '~/bridge/scripts/combat.js';
+import { unchangedByFoundry } from '~/bridge/scripts/foundryDiff.js';
 import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -442,29 +443,6 @@ function tokenPatches(selection, skipped, { positions, level, hidden, name, valu
       }
    }
    return patches;
-}
-
-/**
- * Tell whether Foundry finds no change in a token's patches, judged as Foundry judges it: a dry-run `updateSource`
- * with cleaning returns the differences of the cleaned changes from the source, and Foundry leaves a token whose
- * differences are empty out of the update (`client/data/client-backend.mjs:246-262`). A dry run that throws is a
- * token Foundry also leaves out, for invalid changes, so it is a change not applied.
- * @param {object} token - The Token document.
- * @param {Record<string, unknown>} changes - The patched values, by dotted path below the token.
- * @returns {boolean} Whether the cleaned changes equal the token's source.
- */
-function unchangedByFoundry(token, changes) {
-   try {
-      /** @type {object} The differences of the cleaned changes from the source. */
-      const diff = token.updateSource(changes, {
-         clean: true,
-         dryRun: true,
-         fallback: false,
-      });
-      return Object.keys(diff).length === 0;
-   } catch {
-      return false;
-   }
 }
 
 /**
