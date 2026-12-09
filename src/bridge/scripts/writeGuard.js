@@ -21,7 +21,7 @@
  * removes embedded documents (`drops`, or an operator of the cleaned `targets` that lands on embedded documents,
  * judged by the schema field it lands on in `writeFields.js`). A delete is a delete. Creating is never judged.
  * 6. The category gates, judged from THIS client's world settings at call time (`requireGate`): User documents,
- * Setting documents, the module configuration setting, base64 data URIs, ownership changes and macro code
+ * Setting documents, the module configuration setting, data URIs, ownership changes and macro code
  * (`allowMacroExecution`: a Macro `command`, a Macro `type` changed to `script`, an Adventure's stored `macros` that
  * hold a macro, a region behavior of type `executeScript` at any nesting, all code that later runs).
  *
@@ -73,11 +73,13 @@ const STATS_READ_ONLY = 'STATS_READ_ONLY';
 const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; remove _stats from the data.";
 
 /**
- * Matches text that is a base64 data URI, the form the server turns into an uploaded file when it sits in a file-path
- * field.
+ * Matches text that is a data URI (RFC 2397: `data:[<media type>][;base64],<data>`) of any media type and encoding,
+ * base64 or not, in any letter case: file content an agent sends inside a value, which the server can turn into an
+ * uploaded file when it sits in a file-path field. The media type holds no comma or white space, so prose that only
+ * starts with "data:" and a space does not match.
  * @type {RegExp}
  */
-const DATA_URI = /^\s*data:[^,\s]*;base64,/i;
+const DATA_URI = /^\s*data:[^,\s]*,/i;
 
 /**
  * The normalized key of the setting that holds the module configuration.
@@ -268,7 +270,7 @@ export const WRITE_SCAN_NODES_MAX = 200_000;
  * @typedef {object} WriteScan
  * @property {boolean} password - Whether any key names a password.
  * @property {boolean} ownership - Whether any dot-separated segment of a key is `ownership`.
- * @property {boolean} dataUri - Whether any string is a base64 data URI.
+ * @property {boolean} dataUri - Whether any string is a data URI.
  * @property {boolean} wiretapFlag - Whether any key reaches the reserved `flags.wiretap` scope, dotted or nested, or
  * blanks the whole `flags` object, which would erase the scope with it.
  * @property {boolean} operator - Whether any key or value spells an update operator: a key prefix, a serialized

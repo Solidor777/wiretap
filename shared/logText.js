@@ -25,6 +25,51 @@ export const CONTROL_PATTERN = new RegExp(`[\\u0000-\\u001f\\u007f-\\u009f${LINE
 const CONTROL_PATTERN_GLOBAL = new RegExp(CONTROL_PATTERN.source, 'g');
 
 /**
+ * The characters that hide, split or reorder text a reader approves: every Unicode format character (general category
+ * Cf: soft hyphen, zero-width characters, bidirectional marks, embeddings and isolates, the byte order mark, the tag
+ * characters) and the line and paragraph separators. The approval window, the MCP approval question and the
+ * `update_matching` detail show each of them as a `\uXXXX` escape. Global, for replacement.
+ * @type {RegExp}
+ */
+export const HIDDEN_CHARACTERS = /[\p{Cf}\u2028\u2029]/gu;
+
+/**
+ * Write a character as visible escapes: a backslash, `u` and four lower-case hex digits per UTF-16 code unit, so a
+ * character outside the Basic Multilingual Plane is two escapes, as in JSON.
+ * @param {string} character - One hidden character, one or two UTF-16 code units long.
+ * @returns {string} Its escapes, for example `\u202e`.
+ */
+export function escapeCharacter(character) {
+   /** @type {string} The escapes written so far. */
+   let escaped = '';
+   for (let index = 0; index < character.length; index += 1) {
+      escaped += `\\u${character.charCodeAt(index).toString(16).padStart(4, '0')}`;
+   }
+   return escaped;
+}
+
+/**
+ * Show every hidden character of a text (`HIDDEN_CHARACTERS`) as its `\uXXXX` escape.
+ * @param {string} text - Agent text a reader is shown.
+ * @returns {string} The text with each hidden character escaped.
+ */
+export function escapeHidden(text) {
+   return text.replace(HIDDEN_CHARACTERS, escapeCharacter);
+}
+
+/**
+ * Make untrusted text safe for one line of an approval question: hidden characters shown as escapes
+ * (`escapeHidden`), then the remaining control characters replaced by spaces and the text cut to a byte bound
+ * (`cleanForLog`).
+ * @param {string} text - The untrusted text.
+ * @param {number} maxBytes - The byte bound.
+ * @returns {string} The cleaned text.
+ */
+export function cleanForApproval(text, maxBytes) {
+   return cleanForLog(escapeHidden(text), maxBytes);
+}
+
+/**
  * Default bound of a thrown value's text in a log line, in UTF-8 bytes.
  * @type {number}
  */

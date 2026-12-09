@@ -1,5 +1,27 @@
 # Closed bugs
 
+## Hidden characters in agent text were shown as is in the approval window and question
+
+- **Was:** Unicode direction controls (U+202A-202E, U+2066-2069), zero-width characters and other format characters in
+  agent text (the reason, document names, scene and pack names, the approval detail) were shown as is in the approval
+  window and the MCP approval question, and the line separators became spaces. A right-to-left override can visually
+  reorder the text after it, so the GM may read a value other than the one sent. Found by the two-reviewer check of
+  the approval detail line.
+- **Fix:** one set in `shared/logText.js`, `HIDDEN_CHARACTERS` (every Unicode format character, category Cf, plus
+  U+2028 and U+2029), shown as `\uXXXX` escapes by `escapeHidden`. `cleanForApproval` escapes then cleans: names
+  (`needOf`), containers (`containerOf`) and the sidecar's copy of an ask (`sanitizeApprovalAsk`) use it; the window
+  escapes the reason and the detail; `quote()` of `update_matching` escapes the same set plus DEL and the C1
+  controls. `cleanForLog` is unchanged. Tests: `WriteApprovalApp.test.js`, `tests/integration/approvalAsk.test.js`,
+  `updateMatching.test.js`.
+
+## The write guard let a data URI that is not base64 past allowFileUpload
+
+- **Was:** `DATA_URI` in `src/bridge/scripts/writeGuard.js` matched only base64 data URIs, so a non-base64
+  `data:image/svg+xml,...` source got past the `allowFileUpload` gate in every create and update path. Found by the
+  code review of `place_tiles`.
+- **Fix:** `DATA_URI` matches every data URI (RFC 2397 `data:[<media type>][;base64],<data>`), any media type,
+  base64 or not, any letter case. Tests: `writeCreate.test.js`, `writeUpdate.test.js`.
+
 ## Other e2e specs drew a scene canvas they do not use
 
 - **Was:** `tests/e2e/resetFog.spec.js`, `tests/e2e/viewScenes.js` (used by `viewScene.spec.js`) and

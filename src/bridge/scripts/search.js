@@ -132,10 +132,13 @@ const WORLD_ONLY = Object.freeze([
 /**
  * @typedef {object} SearchResult
  * @property {unknown[][]} rows - The rows of the page.
- * @property {number} total - The matches among the candidates examined from the cursor onward.
+ * @property {number} total - The matches among the candidates examined from the cursor onward. A sorted call scans
+ * from the first candidate, so its total counts the sorted matches that come after the cursor in sort order.
  * @property {boolean} [cut] - True when the call stopped at its scan or export cap before the end of the candidates.
  * @property {number} [scanned] - The candidates examined, present with `cut`.
- * @property {string} [nextCursor] - Resumes after the last row, or after the last candidate examined when cut.
+ * @property {string} [nextCursor] - Resumes after the last row, or after the last candidate examined when an unsorted
+ * call is cut. A cut sorted call whose matches all fit the page gets none: a sorted call scans from the first
+ * candidate again, so nothing is left to resume.
  * @property {boolean} [fieldsDropped] - True when a lone row lost its `fields` values to fit the page.
  * @property {boolean} [partial] - True when an export a filter or a row read left part of a document out at a
  * redaction bound, so a filter or field value may be missing from it.

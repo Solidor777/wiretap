@@ -10,7 +10,7 @@
  */
 
 import { getBudget } from '$shared/budgets.js';
-import { cleanForLog } from '$shared/logText.js';
+import { cleanForLog, escapeCharacter, escapeHidden } from '$shared/logText.js';
 import { DETAIL_MAX_CHARS } from '$shared/writePermissions.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { createNeedList } from '~/bridge/approvals/needs.js';
@@ -46,12 +46,11 @@ const FAILURES_MAX = getBudget('ERROR_MAX_FAILURES').value;
 const FAILURE_MESSAGE_MAX_BYTES = 120;
 
 /**
- * The characters `JSON.stringify` leaves as they are that can hide, split or reorder text the GM reads: DEL, the C1
- * controls, the line and paragraph separators and the bidirectional marks and embeddings (U+200E, U+200F, U+202A to
- * U+202E, U+2066 to U+2069). Global, for replacement by `\uXXXX` escapes.
+ * DEL and the C1 controls, which `JSON.stringify` leaves as they are and which are not format characters. Global, for
+ * replacement by `\uXXXX` escapes.
  * @type {RegExp}
  */
-const HIDDEN_CHARACTERS = /[\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
+const DEL_AND_C1 = /[\u007f-\u009f]/g;
 
 /**
  * The failure text of a match whose paths Foundry did not apply.
@@ -240,14 +239,14 @@ function valueAt(source, path) {
 }
 
 /**
- * Show an agent text in the approval detail: its JSON string form with every hidden character escaped too, so the text
- * stays one quoted piece on one line whose quotes, backslashes and invisible characters the GM sees as escapes.
+ * Show an agent text in the approval detail: its JSON string form with DEL, the C1 controls and every hidden character
+ * of `escapeHidden` (format characters and the line and paragraph separators) escaped too, so the text stays one
+ * quoted piece on one line whose quotes, backslashes and invisible characters the GM sees as escapes.
  * @param {string} text - The agent text.
  * @returns {string} The quoted, escaped text.
  */
 function quote(text) {
-   return JSON.stringify(text).replace(HIDDEN_CHARACTERS, (character) =>
-      `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+   return escapeHidden(JSON.stringify(text)).replace(DEL_AND_C1, escapeCharacter);
 }
 
 /**
