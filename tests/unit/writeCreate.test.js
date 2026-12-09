@@ -46,7 +46,9 @@ async function failure(params) {
 /**
  * Data URIs that are not base64: an SVG, plain text with a charset, no media type, any letter case, and the forms a
  * browser still reads as a data URI: spaces in or after the media type, a quoted parameter with a space, a tab or line
- * feed the URL parser strips, and a leading control character.
+ * feed the URL parser strips, a leading control character, and a leading blank that `String.prototype.trim` removes
+ * but the URL parser keeps (no-break space, byte order mark, line separator), which Foundry's string fields trim away
+ * before storing.
  * @type {string[]}
  */
 const PLAIN_DATA_URIS = [
@@ -61,6 +63,9 @@ const PLAIN_DATA_URIS = [
    'data:' + String.fromCharCode(9) + 'image/svg+xml,%3Csvg%3E',
    'data:image/svg+xml ,%3Csvg%3E',
    String.fromCharCode(1) + 'data:image/svg+xml,%3Csvg%3E',
+   String.fromCharCode(0xA0) + 'data:image/svg+xml,%3Csvg%3E',
+   String.fromCharCode(0xFEFF) + 'data:image/svg+xml,%3Csvg%3E',
+   String.fromCharCode(0x2028) + 'data:image/svg+xml,%3Csvg%3E',
 ];
 
 describe('createDocuments: world documents', () => {
