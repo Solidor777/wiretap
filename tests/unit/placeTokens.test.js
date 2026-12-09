@@ -392,6 +392,55 @@ describe('placeTokens cancel', () => {
       expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
+
+   it('imports no compendium actor when the cancel lands after the actor is fetched for the import', async () => {
+      /** @type {boolean} Whether a cancel check has passed, so the next fetch of the pack actor is the import's. */
+      let checked = false;
+      /** @type {boolean} Whether the call has been cancelled. */
+      let cancelled = false;
+      /** @type {(uuid: string) => Promise<object | null>} The fetch the setup installed. */
+      const fetch = globalThis.fromUuid;
+      // The cancel lands while the pack actor is fetched after the last check before the import, so only a check
+      // between that fetch and the import can stop it.
+      globalThis.fromUuid = vi.fn(async (uuid) => {
+         /** @type {object | null} The fetched document. */
+         const document = await fetch(uuid);
+         if (uuid === PACK_UUID && checked) {
+            cancelled = true;
+         }
+         return document;
+      });
+      /** @type {{ stopIfCancelled: () => void }} The approval of a call that is cancelled during the fetch. */
+      const approval = {
+         stopIfCancelled: () => {
+            if (cancelled) {
+               throw Object.assign(new Error('The call was cancelled; nothing more was written.'), {
+                  code: 'APPROVAL_DENIED',
+               });
+            }
+            checked = true;
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+      expect(cancelled).toBe(true);
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
 });
 
 describe('placeTokens token data', () => {

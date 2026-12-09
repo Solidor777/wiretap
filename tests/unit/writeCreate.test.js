@@ -44,7 +44,9 @@ async function failure(params) {
 }
 
 /**
- * Data URIs that are not base64: an SVG, plain text with a charset, no media type, any letter case.
+ * Data URIs that are not base64: an SVG, plain text with a charset, no media type, any letter case, and the forms a
+ * browser still reads as a data URI: spaces in or after the media type, a quoted parameter with a space, a tab or line
+ * feed the URL parser strips, and a leading control character.
  * @type {string[]}
  */
 const PLAIN_DATA_URIS = [
@@ -53,6 +55,12 @@ const PLAIN_DATA_URIS = [
    'data:,MOCK_text',
    'DATA:IMAGE/SVG+XML,%3Csvg%3E',
    '  Data:Text/Plain;Charset=UTF-8,hi',
+   'data: image/svg+xml,%3Csvg%3E',
+   'data:image/svg+xml;x="a b",%3Csvg%3E',
+   'dat' + String.fromCharCode(10) + 'a:image/svg+xml,%3Csvg%3E',
+   'data:' + String.fromCharCode(9) + 'image/svg+xml,%3Csvg%3E',
+   'data:image/svg+xml ,%3Csvg%3E',
+   String.fromCharCode(1) + 'data:image/svg+xml,%3Csvg%3E',
 ];
 
 describe('createDocuments: world documents', () => {
