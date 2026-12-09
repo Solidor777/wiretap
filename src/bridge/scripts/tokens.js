@@ -155,8 +155,8 @@ function deltaOf(values) {
  * token's data comes from `Actor#getTokenDocument` with the scene passed as parent, because the agent browser has no
  * `canvas.scene` (`client/documents/actor.mjs:332-335`). Conditions are turned on with `Actor#toggleStatusEffect`
  * (`client/documents/actor.mjs:542`) after the create, and the tokens of groups that set `combat` are added to the
- * scene combat. The call's approval is checked right before the create, each condition write and the combat write, so a
- * cancelled call writes nothing more.
+ * scene combat. The call's approval is checked right before each compendium actor import, the create, each condition
+ * write and the combat write, so a cancelled call writes nothing more.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -226,6 +226,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
    const planned = [];
    for (const entry of checked) {
       if (!worldActors.has(entry.group.actor)) {
+         // Importing a compendium actor is a write, so a cancelled call stops before it.
+         approval?.stopIfCancelled();
          worldActors.set(entry.group.actor, worldActorFor(entry.group.actor));
       }
       /** @type {object} The world actor the tokens come from. */

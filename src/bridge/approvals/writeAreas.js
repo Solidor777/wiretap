@@ -1,4 +1,4 @@
-import { cleanForLog } from '$shared/logText.js';
+import { cleanForApproval } from '$shared/logText.js';
 
 /**
  * The longest container name kept for the approval window, in UTF-8 bytes.
@@ -45,10 +45,10 @@ export function areaOf(document) {
 export function containerOf(document) {
    const area = areaOf(document);
    if (area === 'compendiums') {
-      return cleanForLog(game.packs.get(document.pack)?.title ?? document.pack, CONTAINER_MAX_BYTES);
+      return cleanForApproval(game.packs.get(document.pack)?.title ?? document.pack, CONTAINER_MAX_BYTES);
    }
    if (area === 'maps') {
-      return cleanForLog(sceneOf(document).name, CONTAINER_MAX_BYTES);
+      return cleanForApproval(sceneOf(document).name, CONTAINER_MAX_BYTES);
    }
    return null;
 }

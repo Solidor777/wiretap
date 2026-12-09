@@ -1,4 +1,6 @@
 <script>
+   import { escapeHidden } from '$shared/logText.js';
+
    /**
     * @typedef {object} WriteApprovalProps
     * @property {import('~/bridge/approvals/callApproval.js').ApprovalRequest} request - The approval the window asks
@@ -32,11 +34,11 @@
 <section class="wiretap-approval">
    <div class="wiretap-approval__body">
       {#if request.detail !== undefined}
-         <p class="wiretap-approval__detail">{request.detail}</p>
+         <p class="wiretap-approval__detail">{escapeHidden(request.detail)}</p>
       {/if}
       <h3 class="wiretap-approval__heading">{game.i18n.localize('WIRETAP.WriteApproval.Reason')}</h3>
       {#if request.reason}
-         <p class="wiretap-approval__reason">{request.reason}</p>
+         <p class="wiretap-approval__reason">{escapeHidden(request.reason)}</p>
       {:else}
          <p class="wiretap-approval__reason">{game.i18n.localize('WIRETAP.WriteApproval.NoReason')}</p>
       {/if}

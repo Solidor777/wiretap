@@ -12,7 +12,7 @@ import {
    WRITE_AREAS,
    WRITE_PERMISSIONS,
 } from './writePermissions.js';
-import { cleanForLog } from './logText.js';
+import { cleanForApproval } from './logText.js';
 
 /**
  * The most document names one summary row lists.
@@ -135,7 +135,7 @@ function isTextList(value, max) {
  * @returns {string[]} The cleaned texts.
  */
 function cleanList(list) {
-   return list.map((entry) => cleanForLog(entry, SUMMARY_TEXT_MAX_BYTES));
+   return list.map((entry) => cleanForApproval(entry, SUMMARY_TEXT_MAX_BYTES));
 }
 
 /**
@@ -243,10 +243,10 @@ export function sanitizeApprovalAsk(payload) {
       rows: cleanRows,
    };
    if (reason !== undefined) {
-      ask.reason = cleanForLog(reason, APPROVAL_REASON_MAX_BYTES);
+      ask.reason = cleanForApproval(reason, APPROVAL_REASON_MAX_BYTES);
    }
    if (detail !== undefined) {
-      ask.detail = cleanForLog(detail, APPROVAL_DETAIL_MAX_BYTES);
+      ask.detail = cleanForApproval(detail, APPROVAL_DETAIL_MAX_BYTES);
    }
    return {
       ok: true,
