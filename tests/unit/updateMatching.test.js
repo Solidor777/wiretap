@@ -194,6 +194,65 @@ function priceOf(document) {
 }
 
 /**
+ * List the leaf values of a change object as dotted paths, whether its keys are dotted or nested.
+ * @param {Record<string, unknown>} object - The changes of one document.
+ * @param {string} [prefix] - The path of the object.
+ * @returns {Array<[string, unknown]>} Each leaf path and its value.
+ */
+function leavesOf(object, prefix = '') {
+   return Object.entries(object).flatMap(([key, value]) => {
+      /** @type {string} The dotted path of this key. */
+      const path = `${prefix}${key}`;
+      return value !== null && typeof value === 'object' && !Array.isArray(value)
+         ? leavesOf(value, `${path}.`)
+         : [[path, value]];
+   });
+}
+
+/**
+ * Whether changes leave a document's source as it is: Foundry's diff of them is empty.
+ * @param {object} document - The live document.
+ * @param {Record<string, unknown>} changes - The changes sent to Foundry.
+ * @returns {boolean} True when every changed leaf already holds its value.
+ */
+function changesNothing(document, changes) {
+   return leavesOf(changes)
+      .filter(([path]) => path !== '_id')
+      .every(([path, value]) => path.split('.').reduce((node, key) => node?.[key], document._source) === value);
+}
+
+/**
+ * Make a document's update answer as Foundry's does for an empty diff: the client backend drops an update whose diff
+ * is empty (`client/data/client-backend.mjs:262`) and `Document#update` then returns `updates.shift()`, undefined
+ * (`common/abstract/document.mjs:753`).
+ * @param {object} document - The live world document.
+ * @returns {void}
+ */
+function diffUpdate(document) {
+   /** @type {Function} The mock world's update of this document. */
+   const write = document.update.getMockImplementation();
+   document.update.mockImplementation(async (changes, options) => (changesNothing(document, changes)
+      ? undefined
+      : write(changes, options)));
+}
+
+/**
+ * Make a parent's embedded update leave out of its answer each embedded document whose diff is empty, as Foundry's
+ * client backend does (`client/data/client-backend.mjs:262`).
+ * @param {object} parent - The live parent.
+ * @param {string} collection - The embedded collection name, for example `items`.
+ * @returns {void}
+ */
+function diffEmbeddedUpdate(parent, collection) {
+   /** @type {Function} The mock world's embedded update of this parent. */
+   const write = parent.updateEmbeddedDocuments.getMockImplementation();
+   parent.updateEmbeddedDocuments.mockImplementation(async (name, updates) => write(
+      name,
+      updates.filter((update) => !changesNothing(parent[collection].get(update._id), update)),
+   ));
+}
+
+/**
  * The search arguments that match the items priced 100 to 500.
  * @type {{ documentName: string, filters: string[] }}
  */
@@ -356,7 +415,7 @@ describe('updateMatching approval', () => {
       ]);
    });
 
-it('keeps the whole changes text in the detail when a 500-character query fills the bound', async () => {
+   it('keeps the whole changes text in the detail when a 500-character query fills the bound', async () => {
       stored.worldChanges = 'ask';
       /** @type {string} A 500-character name, matched by a query of the whole name. */
       const longName = `MOCK_${'x'.repeat(495)}`;
@@ -461,7 +520,7 @@ it('keeps the whole changes text in the detail when a 500-character query fills 
       expect(writeCalls()).toEqual([]);
    });
 
-it('a new embedded match under a parent that already had one is APPROVAL_STALE and writes nothing', async () => {
+   it('a new embedded match under a parent that already had one is APPROVAL_STALE and writes nothing', async () => {
       stored.worldChanges = 'ask';
       /** @type {object} The actor that holds the matches. */
       const actor = world.add('Actor', {
@@ -515,6 +574,64 @@ it('a new embedded match under a parent that already had one is APPROVAL_STALE a
       expect(writeCalls()).toEqual([]);
    });
 
+   it('shows control and bidirectional characters in quoted agent text as \\uXXXX escapes', async () => {
+      stored.worldChanges = 'ask';
+      addItem('MOCK_item_a', 100);
+      /** @type {string} Every character the detail escapes: DEL, C1 controls, line separators and bidi marks. */
+      const hidden = String.fromCharCode(
+         0x7f,
+         0x80,
+         0x85,
+         0x9f,
+         0x2028,
+         0x2029,
+         0x200e,
+         0x200f,
+         0x202a,
+         0x202b,
+         0x202c,
+         0x202d,
+         0x202e,
+         0x2066,
+         0x2067,
+         0x2068,
+         0x2069,
+      );
+      /** @type {RegExp} Matches any one of the hidden characters, everywhere it occurs. */
+      const hiddenPattern = new RegExp(`[${hidden}]`, 'g');
+      /** @type {RegExp} Matches any one of the hidden characters; not global, so a test keeps no position. */
+      const anyHidden = new RegExp(`[${hidden}]`);
+      /** @type {string} The JSON text of a value that holds every hidden character. */
+      const valueText = JSON.stringify(`MOCK_${hidden}_note`);
+      /** @type {string} A filter that matches every name and holds every hidden character. */
+      const filter = `name!=MOCK_${hidden}_none`;
+      await updateMatching({
+         documentName: 'Item',
+         query: 'MOCK_item_a',
+         filters: [filter],
+         changes: [
+            {
+               path: 'flags.world.note',
+               value: valueText,
+            },
+         ],
+         approval,
+      });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      /** @type {string} The detail the GM is shown, in lower case so the escape's hex case does not matter. */
+      const detail = service.request.mock.calls[0][0].detail.toLowerCase();
+      expect(detail).not.toMatch(anyHidden);
+      for (const piece of [
+         valueText,
+         filter,
+      ]) {
+         /** @type {string} The piece in JSON string form with each hidden character as its \\uXXXX escape. */
+         const shown = JSON.stringify(piece).replace(hiddenPattern, (character) =>
+            `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+         expect(detail, piece).toContain(shown.toLowerCase());
+      }
+   });
+
    it('Always deny refuses with GATE_DENIED before any ask', async () => {
       stored.worldChanges = 'deny';
       addItem('MOCK_item_a', 100);
@@ -551,47 +668,57 @@ it('a new embedded match under a parent that already had one is APPROVAL_STALE a
       })).rejects.toMatchObject({ code: APPROVAL_DENIED });
       expect(writeCalls()).toEqual([]);
    });
-   it('a cancel during the writes stops before the next parent and fails the call', async () => {
-      stored.worldChanges = 'ask';
-      /** @type {AbortController} The call's cancel, fired by the first parent's write. */
-      const controller = new AbortController();
-      answerWith({
-         answer: 'once',
-         route: 'window',
-      }, controller.signal);
-      /** @type {object[]} The two actors that hold the items. */
-      const actors = [
-         world.add('Actor', {
-            name: 'MOCK_actor_a',
-            type: 'npc',
-         }),
-         world.add('Actor', {
-            name: 'MOCK_actor_b',
-            type: 'npc',
-         }),
-      ];
-      addChildItem(actors[0], 'MOCK_item_a', 100);
-      addChildItem(actors[1], 'MOCK_item_b', 200);
-      for (const actor of actors) {
-         iterateValues(actor.items);
-         /** @type {Function} The mock world's embedded update of this actor. */
-         const write = actor.updateEmbeddedDocuments.getMockImplementation();
-         // Whichever parent is written first cancels the call once its write is sent.
-         actor.updateEmbeddedDocuments.mockImplementation(async (...args) => {
-            controller.abort();
-            return write(...args);
-         });
-      }
-      await expect(updateMatching({
-         ...PRICED,
-         parentType: 'Actor',
-         changes: RAISE,
-         approval,
-         signal: controller.signal,
-      })).rejects.toMatchObject({ code: APPROVAL_DENIED });
-      expect(service.request).toHaveBeenCalledTimes(1);
-      expect(writeCalls()).toEqual(['Actor.updateEmbeddedDocuments']);
-   });
+
+   it('a cancel between parents fails with WRITE_NOT_APPLIED naming what was written, and writes nothing more',
+      async () => {
+         stored.worldChanges = 'ask';
+         /** @type {AbortController} The call's cancel, fired by the first parent's write. */
+         const controller = new AbortController();
+         answerWith({
+            answer: 'once',
+            route: 'window',
+         }, controller.signal);
+         /** @type {object[]} The two actors that hold the items. */
+         const actors = [
+            world.add('Actor', {
+               name: 'MOCK_actor_a',
+               type: 'npc',
+            }),
+            world.add('Actor', {
+               name: 'MOCK_actor_b',
+               type: 'npc',
+            }),
+         ];
+         /** @type {object[]} The embedded matches, one per actor, in match order. */
+         const children = [
+            addChildItem(actors[0], 'MOCK_item_a', 100),
+            addChildItem(actors[1], 'MOCK_item_b', 200),
+         ];
+         for (const actor of actors) {
+            iterateValues(actor.items);
+            /** @type {Function} The mock world's embedded update of this actor. */
+            const write = actor.updateEmbeddedDocuments.getMockImplementation();
+            // Whichever parent is written first cancels the call once its write is sent.
+            actor.updateEmbeddedDocuments.mockImplementation(async (...args) => {
+               controller.abort();
+               return write(...args);
+            });
+         }
+         /** @type {unknown} What the call threw. */
+         const thrown = await updateMatching({
+            ...PRICED,
+            parentType: 'Actor',
+            changes: RAISE,
+            approval,
+            signal: controller.signal,
+         }).then(() => undefined, (error) => error);
+         expect(thrown).toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+         expect(thrown.message).toContain(children[0].uuid);
+         expect(thrown.message).not.toContain(actors[1].uuid);
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(writeCalls()).toEqual(['Actor.updateEmbeddedDocuments']);
+         expect(actors[1].updateEmbeddedDocuments).not.toHaveBeenCalled();
+      });
 });
 
 describe('updateMatching guard', () => {
@@ -1029,8 +1156,122 @@ describe('updateMatching changes', () => {
       });
       expect(result.rows).toEqual(children.map((child) => ({
          uuid: child.uuid,
-         changed: [expect.stringMatching(/flags\.world\.price$/)],
+         changed: ['flags.world.price'],
       })));
+   });
+it('reports a match whose write changes nothing as a row with changed [], not as a failure', async () => {
+      /** @type {object} The item that already holds the value set. */
+      const same = addItem('MOCK_item_a', 100);
+      /** @type {object} The item the set changes. */
+      const other = addItem('MOCK_item_b', 200);
+      for (const item of [
+         same,
+         other,
+      ]) {
+         diffUpdate(item);
+      }
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         ...PRICED,
+         changes: [
+            {
+               path: 'flags.world.price',
+               value: '100',
+            },
+         ],
+         approval,
+      });
+      expect(result.rows).toEqual([
+         {
+            uuid: same.uuid,
+            changed: [],
+         },
+         {
+            uuid: other.uuid,
+            changed: ['flags.world.price'],
+         },
+      ]);
+      expect(result.failed).toBe(0);
+      expect(result.failures).toBeUndefined();
+      expect(priceOf(other)).toBe(100);
+   });
+
+   it('reports *= 1 and += 0 as rows with changed [], not as failures', async () => {
+      /** @type {object[]} The two items in the price range. */
+      const items = [
+         addItem('MOCK_item_a', 100),
+         addItem('MOCK_item_b', 250),
+      ];
+      for (const item of items) {
+         diffUpdate(item);
+      }
+      for (const [op, value] of [
+         [
+            '*=',
+            '1',
+         ],
+         [
+            '+=',
+            '0',
+         ],
+      ]) {
+         /** @type {object} The result of the call. */
+         const result = await updateMatching({
+            ...PRICED,
+            changes: [
+               {
+                  path: 'flags.world.price',
+                  op,
+                  value,
+               },
+            ],
+            approval,
+         });
+         expect(result.rows, op).toEqual(items.map((item) => ({
+            uuid: item.uuid,
+            changed: [],
+         })));
+         expect(result.failed, op).toBe(0);
+         expect(result.failures, op).toBeUndefined();
+      }
+      expect(items.map(priceOf)).toEqual([
+         100,
+         250,
+      ]);
+   });
+
+   it('reports an embedded match whose write changes nothing as a row with changed [], not as a failure', async () => {
+      /** @type {object} The actor that holds the matches. */
+      const actor = world.add('Actor', {
+         name: 'MOCK_actor_a',
+         type: 'npc',
+      });
+      /** @type {object[]} The two embedded matches. */
+      const children = [
+         addChildItem(actor, 'MOCK_item_a', 100),
+         addChildItem(actor, 'MOCK_item_b', 200),
+      ];
+      iterateValues(actor.items);
+      diffEmbeddedUpdate(actor, 'items');
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         ...PRICED,
+         parentType: 'Actor',
+         changes: [
+            {
+               path: 'flags.world.price',
+               op: '*=',
+               value: '1',
+            },
+         ],
+         approval,
+      });
+      expect(result.rows).toEqual(children.map((child) => ({
+         uuid: child.uuid,
+         changed: [],
+      })));
+      expect(result.failed).toBe(0);
+      expect(result.failures).toBeUndefined();
    });
 });
 
