@@ -196,7 +196,8 @@ describe('approveWrite', () => {
       ['window', 'The documents to write changed while the GM was asked; nothing was written. Call again.'],
       [
          'client',
-         'The documents to write changed while the person in the MCP client was asked; nothing was written. Call again.',
+         'The documents to write changed while the person in the MCP client was asked; nothing was written. ' +
+            'Call again.',
       ],
    ])('names who was asked on the %s route when the re-plan differs', async (route, message) => {
       const service = fakeService({

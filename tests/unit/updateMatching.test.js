@@ -210,45 +210,99 @@ function leavesOf(object, prefix = '') {
 }
 
 /**
- * Whether changes leave a document's source as it is: Foundry's diff of them is empty.
- * @param {object} document - The live document.
- * @param {Record<string, unknown>} changes - The changes sent to Foundry.
- * @returns {boolean} True when every changed leaf already holds its value.
+ * A field cleaner that leaves every value as given, as Foundry's cleaning does for a value already of its field's type.
+ * @param {string} path - The dotted path of the value.
+ * @param {unknown} value - The value given.
+ * @returns {unknown} The same value.
  */
-function changesNothing(document, changes) {
-   return leavesOf(changes)
-      .filter(([path]) => path !== '_id')
-      .every(([path, value]) => path.split('.').reduce((node, key) => node?.[key], document._source) === value);
+function keepValue(path, value) {
+   return value;
 }
 
 /**
- * Make a document's update answer as Foundry's does for an empty diff: the client backend drops an update whose diff
- * is empty (`client/data/client-backend.mjs:262`) and `Document#update` then returns `updates.shift()`, undefined
- * (`common/abstract/document.mjs:753`).
- * @param {object} document - The live world document.
+ * Compute what Foundry's dry-run `updateSource` returns: the cleaned changes that differ from the source, nested.
+ * Foundry cleans each change against its field and diffs it with the source (`client/data/client-backend.mjs:246-262`,
+ * `common/abstract/data.mjs:684`); the mock cleans with the given cleaner and diffs leaf by leaf, so a
+ * partial object whose keys all hold their stored values has an empty diff.
+ * @param {object} document - The live document.
+ * @param {Record<string, unknown>} changes - The changes, nested or with dotted keys.
+ * @param {(path: string, value: unknown) => unknown} clean - Cleans one leaf value as its field would.
+ * @returns {Record<string, unknown>} The differences, nested; empty when nothing would change.
+ */
+function cleanedDiff(document, changes, clean) {
+   /** @type {Record<string, unknown>} The differences found so far. */
+   const diff = {};
+   for (const [path, value] of leavesOf(changes)) {
+      if (path === '_id') {
+         continue;
+      }
+      /** @type {unknown} The value after cleaning against its field. */
+      const cleaned = clean(path, value);
+      if (path.split('.').reduce((node, key) => node?.[key], document._source) !== cleaned) {
+         setPath(diff, path, cleaned);
+      }
+   }
+   return diff;
+}
+
+/**
+ * Give a document Foundry's `updateSource`, answering a dry run with the cleaned diff. A call that is not a dry run
+ * throws, since a real one would change the source.
+ * @param {object} document - The live document.
+ * @param {(path: string, value: unknown) => unknown} clean - Cleans one leaf value as its field would.
  * @returns {void}
  */
-function diffUpdate(document) {
+function giveUpdateSource(document, clean) {
+   document.updateSource = vi.fn((changes, options) => {
+      if (options?.dryRun !== true) {
+         throw new Error('MOCK updateSource is called only as a dry run.');
+      }
+      return cleanedDiff(document, changes, clean);
+   });
+}
+
+/**
+ * Make a document's update answer as Foundry's does: the client backend cleans the changes and drops an update whose
+ * cleaned diff is empty (`client/data/client-backend.mjs:246-262`), and `Document#update` then returns
+ * `updates.shift()`, undefined (`common/abstract/document.mjs:753`); otherwise the cleaned diff is written. The
+ * document also gets the dry-run `updateSource` that reports the same diff.
+ * @param {object} document - The live world document.
+ * @param {(path: string, value: unknown) => unknown} [clean] - Cleans one leaf value as its field would; by default
+ * every value is kept as given.
+ * @returns {void}
+ */
+function diffUpdate(document, clean = keepValue) {
    /** @type {Function} The mock world's update of this document. */
    const write = document.update.getMockImplementation();
-   document.update.mockImplementation(async (changes, options) => (changesNothing(document, changes)
-      ? undefined
-      : write(changes, options)));
+   giveUpdateSource(document, clean);
+   document.update.mockImplementation(async (changes, options) => {
+      /** @type {Record<string, unknown>} The cleaned changes that differ from the source. */
+      const diff = cleanedDiff(document, changes, clean);
+      return Object.keys(diff).length === 0 ? undefined : write(diff, options);
+   });
 }
 
 /**
  * Make a parent's embedded update leave out of its answer each embedded document whose diff is empty, as Foundry's
- * client backend does (`client/data/client-backend.mjs:262`).
+ * client backend does (`client/data/client-backend.mjs:262`), and give each embedded document the dry-run
+ * `updateSource` that reports the same diff.
  * @param {object} parent - The live parent.
  * @param {string} collection - The embedded collection name, for example `items`.
  * @returns {void}
  */
 function diffEmbeddedUpdate(parent, collection) {
+   for (const child of parent[collection].values()) {
+      giveUpdateSource(child, keepValue);
+   }
    /** @type {Function} The mock world's embedded update of this parent. */
    const write = parent.updateEmbeddedDocuments.getMockImplementation();
    parent.updateEmbeddedDocuments.mockImplementation(async (name, updates) => write(
       name,
-      updates.filter((update) => !changesNothing(parent[collection].get(update._id), update)),
+      updates.filter((update) => {
+         /** @type {object} The embedded document the update names. */
+         const child = parent[collection].get(update._id);
+         return Object.keys(cleanedDiff(child, update, keepValue)).length > 0;
+      }),
    ));
 }
 
@@ -1159,7 +1213,8 @@ describe('updateMatching changes', () => {
          changed: ['flags.world.price'],
       })));
    });
-it('reports a match whose write changes nothing as a row with changed [], not as a failure', async () => {
+
+   it('reports a match whose write changes nothing as a row with changed [], not as a failure', async () => {
       /** @type {object} The item that already holds the value set. */
       const same = addItem('MOCK_item_a', 100);
       /** @type {object} The item the set changes. */
@@ -1272,6 +1327,128 @@ it('reports a match whose write changes nothing as a row with changed [], not as
       })));
       expect(result.failed).toBe(0);
       expect(result.failures).toBeUndefined();
+   });
+   it('reports a match whose trimmed name Foundry cleans to the stored one as a row with changed []', async () => {
+      /** @type {object} The item whose name the trimmed value already holds. */
+      const same = addItem('MOCK_item_a', 100);
+      /** @type {object} The item whose name the change does alter, though Foundry drops its update. */
+      const dropped = addItem('MOCK_item_b', 200);
+      /**
+       * Trim a string name, as a `StringField` with `trim: true` cleans it (`common/data/fields.mjs:1765`).
+       * @param {string} path - The dotted path of the value.
+       * @param {unknown} value - The value given.
+       * @returns {unknown} The trimmed name, or the value as given.
+       */
+      const trimName = (path, value) => (path === 'name' && typeof value === 'string' ? value.trim() : value);
+      for (const item of [
+         same,
+         dropped,
+      ]) {
+         diffUpdate(item, trimName);
+      }
+      dropped.update.mockImplementation(async () => undefined);
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         ...PRICED,
+         changes: [
+            {
+               path: 'name',
+               value: JSON.stringify('MOCK_item_a  '),
+            },
+         ],
+         approval,
+      });
+      expect(result.rows).toEqual([
+         {
+            uuid: same.uuid,
+            changed: [],
+         },
+      ]);
+      expect(result.failed).toBe(1);
+      expect(result.failures).toEqual([
+         expect.objectContaining({
+            target: dropped.uuid,
+            code: 'WRITE_NOT_APPLIED',
+         }),
+      ]);
+      expect(same.name).toBe('MOCK_item_a');
+   });
+
+   it('reports a match whose partial object holds only stored values as a row with changed []', async () => {
+      /** @type {object} The item whose stored flags hold the price given and a note the change leaves out. */
+      const item = world.add('Item', {
+         name: 'MOCK_item_a',
+         type: 'weapon',
+         flags: {
+            world: {
+               price: 100,
+               note: 'MOCK_note',
+            },
+         },
+      });
+      diffUpdate(item);
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         ...PRICED,
+         changes: [
+            {
+               path: 'flags.world',
+               value: JSON.stringify({ price: 100 }),
+            },
+         ],
+         approval,
+      });
+      expect(result.rows).toEqual([
+         {
+            uuid: item.uuid,
+            changed: [],
+         },
+      ]);
+      expect(result.failed).toBe(0);
+      expect(result.failures).toBeUndefined();
+      expect(item._source.flags.world).toEqual({
+         price: 100,
+         note: 'MOCK_note',
+      });
+   });
+
+   it('reports an integer-field *= that Foundry rounds back to the stored value as a row with changed []', async () => {
+      /** @type {object} The item whose quantity, 3, times 1.1 rounds back to 3. */
+      const item = world.add('Item', {
+         name: 'MOCK_item_a',
+         type: 'weapon',
+         system: { quantity: 3 },
+      });
+      /**
+       * Round the quantity, as a `NumberField` with `integer: true` cleans it (`common/data/fields.mjs:1528`).
+       * @param {string} path - The dotted path of the value.
+       * @param {unknown} value - The value given.
+       * @returns {unknown} The rounded quantity, or the value as given.
+       */
+      const roundQuantity = (path, value) => (path === 'system.quantity' ? Math.round(value) : value);
+      diffUpdate(item, roundQuantity);
+      /** @type {object} The result of the call. */
+      const result = await updateMatching({
+         documentName: 'Item',
+         query: 'MOCK_item_a',
+         changes: [
+            {
+               path: 'system.quantity',
+               op: '*=',
+               value: '1.1',
+            },
+         ],
+         approval,
+      });
+      expect(result.rows).toEqual([
+         {
+            uuid: item.uuid,
+            changed: [],
+         },
+      ]);
+      expect(result.failed).toBe(0);
+      expect(result.failures).toBeUndefined();
+      expect(item._source.system.quantity).toBe(3);
    });
 });
 

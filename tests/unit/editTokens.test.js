@@ -1337,6 +1337,43 @@ describe('editTokens approval and writes', () => {
       expect(result).toEqual({ changed: 2 });
    });
 
+   it('a token Foundry leaves out whose dry-run updateSource throws fails with WRITE_NOT_APPLIED', async () => {
+      // Token 2 already holds the patched hidden value, but Foundry's dry run cannot clean the patch, so its absence
+      // from the rows cannot be proved to be an empty diff.
+      tokens[1].updateSource.mockImplementation(() => {
+         throw new Error('MOCK clean failure');
+      });
+      vi.mocked(runUpdates).mockImplementation(async (plans) => plans.map((plan) => ({
+         uuid: plan.entry.uuid,
+         changed: plan.entry.patches
+            .map((patch) => patch.path)
+            .filter((path) => !path.startsWith(`tokens.${tokenId(2)}.`)),
+      })));
+      /** @type {object} The tool's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         hidden: true,
+         approval,
+      });
+      expect(tokens[1].updateSource).toHaveBeenCalled();
+      expect(result).toMatchObject({
+         changed: 1,
+         failed: 1,
+      });
+      expect(result.failures).toEqual([
+         {
+            token: tokenId(2),
+            code: 'WRITE_NOT_APPLIED',
+            message: expect.any(String),
+         },
+      ]);
+   });
+
    it('a token whose patch Foundry cleans to the stored value is not a failure', async () => {
       setTokens([
          makeToken({
