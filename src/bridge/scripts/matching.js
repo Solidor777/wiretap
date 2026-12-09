@@ -5,7 +5,8 @@
  * The search runs again after the approval answer, and a different set of matched documents is `APPROVAL_STALE`.
  * The writes run one parent at a time and are not atomic: a failed parent is recorded and the rest go on, and a
  * cancelled call writes nothing more. A match counts as changed only when Foundry applied its paths; a match whose
- * changes equal its stored values is a row with no changed paths, as `update_documents` reports it.
+ * changes, once Foundry cleans them, equal its stored values is a row with no changed paths, as `update_documents`
+ * reports it.
  */
 
 import { getBudget } from '$shared/budgets.js';
@@ -13,6 +14,7 @@ import { cleanForLog } from '$shared/logText.js';
 import { DETAIL_MAX_CHARS } from '$shared/writePermissions.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { createNeedList } from '~/bridge/approvals/needs.js';
+import { unchangedByFoundry } from '~/bridge/scripts/foundryDiff.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { searchDocuments } from '~/bridge/scripts/search.js';
 import { compareSortEntries } from '~/bridge/scripts/searchFilters.js';
@@ -98,8 +100,8 @@ const PACK_DOCUMENT_UUID = /^Compendium\.([^.]+\.[^.]+)\./;
  * @property {string} uuid - The matched document.
  * @property {Array<{ written: string, path: string }>} paths - Each change's path as the update writes it (prefixed
  * by the collection and id of an embedded match) and as given (relative to the matched document).
- * @property {boolean} unchanged - Whether every change's value equals the stored value, so Foundry's diff is empty and
- * it writes nothing (`client/data/client-backend.mjs:262`).
+ * @property {object} document - The matched document, whose dry run judges a match Foundry left out of the update.
+ * @property {Record<string, unknown>} values - The value each change writes, by its path as given.
  */
 
 /**
@@ -120,8 +122,8 @@ const PACK_DOCUMENT_UUID = /^Compendium\.([^.]+\.[^.]+)\./;
 /**
  * @typedef {object} MatchRow
  * @property {string} uuid - The matched document that was written (an embedded match's own uuid).
- * @property {string[]} changed - The paths Foundry applied, relative to the matched document; empty when its changes
- * equal its stored values.
+ * @property {string[]} changed - The paths Foundry applied, relative to the matched document; empty when its cleaned
+ * changes equal its stored values.
  */
 
 /**
@@ -294,9 +296,9 @@ function detailOf(count, search, changes) {
  * embedded (`shared/docPath.js` addresses an embedded document as `<collection>.<id>.<path>`).
  * @param {Match} match - The matched document's uuid, name and sort value.
  * @param {ParsedChange[]} changes - The parsed changes.
- * @returns {Promise<{ entry: import('~/bridge/scripts/writes.js').UpdateEntry, unchanged: boolean } |
- * { failure: MatchFailure }>} The update entry and whether every value it writes equals the stored one, or the failure
- * of a `+=` or `*=` whose current value is missing or not a number.
+ * @returns {Promise<{ entry: import('~/bridge/scripts/writes.js').UpdateEntry, document: object } |
+ * { failure: MatchFailure }>} The update entry and the matched document, or the failure of a `+=` or `*=` whose
+ * current value is missing or not a number.
  * @throws {ScriptError} `DOC_NOT_FOUND` when the match is gone.
  */
 async function entryOf(match, changes) {
@@ -313,8 +315,6 @@ async function entryOf(match, changes) {
       : `${parent.constructor.metadata.embedded[document.documentName]}.${document.id}.`;
    /** @type {import('~/bridge/scripts/writes.js').UpdatePatch[]} One patch per change, in the order given. */
    const patches = [];
-   /** @type {boolean} Whether every value written so far equals the stored one. */
-   let unchanged = true;
    for (const change of changes) {
       /** @type {unknown} The value written. */
       let value = change.value;
@@ -332,11 +332,6 @@ async function entryOf(match, changes) {
          }
          value = change.op === '+=' ? current + change.value : current * change.value;
       }
-      // Foundry's client backend drops an update whose diff against the source is empty
-      // (`client/data/client-backend.mjs:262`). `foundry.utils.equals` agrees with that diff for scalars and arrays
-      // (`common/utils/helpers.mjs:372-399`); for a plain object it also needs the same keys, so an object the diff
-      // finds empty but that names fewer keys counts as a change and its dropped write as `WRITE_NOT_APPLIED`.
-      unchanged &&= foundry.utils.equals(current, value);
       patches.push({
          path: `${prefix}${change.path}`,
          value,
@@ -347,7 +342,7 @@ async function entryOf(match, changes) {
          uuid: parent === null ? document.uuid : parent.uuid,
          patches,
       },
-      unchanged,
+      document,
    };
 }
 
@@ -390,7 +385,11 @@ async function planMatches(matches, changes, needs) {
             written: patch.path,
             path: changes[index].path,
          })),
-         unchanged: built.unchanged,
+         document: built.document,
+         values: Object.fromEntries(changes.map((change, index) => [
+            change.path,
+            built.entry.patches[index].value,
+         ])),
       };
       /** @type {MatchGroup | undefined} The group of the document written. */
       const group = grouped.get(built.entry.uuid);
@@ -448,8 +447,9 @@ function stopIfCancelled(approval, rows, total) {
  * Change every document a search matches. A dry run returns the count and the first names and asks nothing. A real
  * run finds the matches, asks once with the count, the changes and the filters, searches again after the answer and
  * refuses a different set of matches, then writes one parent at a time, recording a failed parent's documents and
- * going on. A match whose paths Foundry did not apply is a `WRITE_NOT_APPLIED` failure, unless its changes equal its
- * stored values: that match is a row with no changed paths. A cancel after some matches were written fails the call.
+ * going on. A match whose paths Foundry did not apply is a `WRITE_NOT_APPLIED` failure, unless Foundry's dry run finds
+ * its cleaned changes equal to its stored values: that match is a row with no changed paths. A cancel after some
+ * matches were written fails the call.
  * @param {object} params - What to change.
  * @param {string} params.documentName - The document class.
  * @param {string} [params.type] - Only documents of this subtype.
@@ -565,7 +565,7 @@ export async function updateMatching({
       for (const target of write.targets) {
          /** @type {string[]} The target's applied paths, relative to it. */
          const changed = target.paths.filter((entry) => applied.has(entry.written)).map((entry) => entry.path);
-         if (changed.length === 0 && !target.unchanged) {
+         if (changed.length === 0 && !unchangedByFoundry(target.document, target.values)) {
             failures.push(failureOf(target.uuid, 'WRITE_NOT_APPLIED', NOT_APPLIED_TEXT));
             continue;
          }
