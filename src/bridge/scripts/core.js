@@ -130,12 +130,12 @@ export const scriptCore = Object.freeze({
 
 /**
  * Bind a call's approval into the write operations of the core table. The returned table is a frozen copy of
- * `scriptCore` whose eight approval-taking writes (`createDocuments`, `updateDocuments`, `deleteDocuments`,
- * `replaceDocument`, `batchDocuments`, `resetFog`, `editTokens` and `updateMatching`) receive `approval` with their
- * params: all but `createDocuments` ask for approval through it, and all eight check it right before each write, so a
- * cancelled call writes nothing more. The bound approval replaces any `approval` a script put in its params, so a
- * script cannot swap in an approval of its own. `placeTokens` and `placeTiles` only create and take no approval, so
- * they, like every other member, are the ones of `scriptCore`.
+ * `scriptCore` whose ten approval-taking writes (`createDocuments`, `updateDocuments`, `deleteDocuments`,
+ * `replaceDocument`, `batchDocuments`, `resetFog`, `placeTokens`, `editTokens`, `placeTiles` and `updateMatching`)
+ * receive `approval` with their params: all but the three that only create (`createDocuments`, `placeTokens` and
+ * `placeTiles`) ask for approval through it, and all ten check it right before each write, so a cancelled call writes
+ * nothing more. The bound approval replaces any `approval` a script put in its params, so a script cannot swap in an
+ * approval of its own. Every other member is the one of `scriptCore`.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of the call.
  * @returns {typeof scriptCore} The table a script of that call receives as `ctx.core`.
  */
@@ -154,7 +154,9 @@ export function bindCore(approval) {
       replaceDocument: bound(replaceDocument),
       batchDocuments: bound(batchDocuments),
       resetFog: bound(resetFog),
+      placeTokens: bound(placeTokens),
       editTokens: bound(editTokens),
+      placeTiles: bound(placeTiles),
       updateMatching: bound(updateMatching),
    });
 }
