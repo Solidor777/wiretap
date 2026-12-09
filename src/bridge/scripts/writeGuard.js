@@ -73,16 +73,16 @@ const STATS_READ_ONLY = 'STATS_READ_ONLY';
 const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; remove _stats from the data.";
 
 /**
- * Matches text, as `urlText` leaves it, that a browser reads as a data URI (RFC 2397:
- * `data:[<media type>][;base64],<data>`): the scheme in any letter case, then anything up to the first comma, which
- * the Fetch standard's data: URL processor reads as the media type with its surrounding white space stripped
- * (https://fetch.spec.whatwg.org/#data-url-processor). Foundry's server turns a base64 data URI of any lower-case
- * media type in a file-path field into an uploaded file (`sanitizeFilePathField`, `dist/database/sanitization.mjs`
- * line 1, pattern `^data:([a-z]+)\/([a-z0-9]+);base64,`); the field's file categories limit which media types it
- * accepts (`FilePathField#_validateType`, `common/data/fields.mjs:3757-3762`, through `isBase64Data`,
- * `common/data/validators.mjs:30-33`). The gate covers every other data URI too, because each puts file
- * content inline in a stored value that a browser later loads. Prose that starts like "Data: x, y" matches as
- * well and is refused while `allowFileUpload` is closed.
+ * Matches text, as `urlText` leaves it, that a browser reads as a data URI (RFC 2397: `data:[<media
+ * type>][;base64],<data>`): the scheme in any letter case, then anything up to the first comma, which the Fetch
+ * standard's data: URL processor reads as the media type with its surrounding white space stripped
+ * (https://fetch.spec.whatwg.org/#data-url-processor). Foundry's server turns a base64 data URI whose media type is
+ * lower-case letters, a slash, then lower-case letters and digits, in a file-path field, into an uploaded file
+ * (`sanitizeFilePathField`, `dist/database/sanitization.mjs` line 1, pattern `^data:([a-z]+)\/([a-z0-9]+);base64,`);
+ * the field's file categories limit which media types it accepts (`FilePathField#_validateType`,
+ * `common/data/fields.mjs:3757-3762`, through `isBase64Data`, `common/data/validators.mjs:30-33`). The gate covers
+ * every other data URI too, because each puts file content inline in a stored value that a browser later loads. Prose
+ * that starts like "Data: x, y" matches as well and is refused while `allowFileUpload` is closed.
  * @type {RegExp}
  */
 const DATA_URI = /^data:[^,]*,/i;
