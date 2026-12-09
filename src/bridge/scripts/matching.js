@@ -252,8 +252,8 @@ function quote(text) {
  * Build the approval detail on one line: the count and the changes first, then the filters. Every agent text (path,
  * value, subtype, query, filter) is quoted by `quote`, so a quote, separator or control character inside it is shown
  * escaped and cannot pass for the end of its piece or the start of another. The document class is not quoted: the
- * search has already refused one that is not in `CONST.ALL_DOCUMENT_TYPES`. `approveWrite` cuts a detail past `DETAIL_MAX_CHARS` from the end, which cuts only the filters while the
- * count and the changes take at most `DETAIL_MAX_CHARS - 1` characters (one is left for the "…" mark).
+ * search has already refused one that is not in `CONST.ALL_DOCUMENT_TYPES`. `approveWrite` cuts a detail past
+ * `DETAIL_MAX_CHARS` from the end, which cuts only the filters while the count and the changes take at most `DETAIL_MAX_CHARS - 1` characters (one is left for the "…" mark).
  * @param {number} count - How many documents match.
  * @param {import('~/bridge/scripts/search.js').SearchParams} search - The search arguments.
  * @param {ParsedChange[]} changes - The parsed changes.
