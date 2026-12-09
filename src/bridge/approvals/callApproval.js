@@ -252,13 +252,16 @@ function cutDetail(detail) {
  * @param {string | undefined} options.reason - The agent's reason, shown with the question.
  * @param {string} [options.detail] - The tool's own account of the writes, shown with the question; a detail longer
  * than `DETAIL_MAX_CHARS` UTF-16 code units is cut by `cutDetail` and ends in "…".
+ * @param {(first: T, second: T) => boolean} [options.samePlan] - Compares the plan made before the question with the
+ * plan made after it; false is `APPROVAL_STALE`. It catches a change the need signatures miss, such as an embedded
+ * document added or removed under a parent that is written either way.
  * @param {(needs: import('~/bridge/approvals/needs.js').NeedList) => Promise<T>} prepare - Plans the write and adds
  * every need to the list; runs twice when approval is asked.
  * @returns {Promise<T>} The plan to write.
  * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
  * `APPROVAL_STALE` when the re-plan differs.
  */
-export async function approveWrite(approval, { dryRun, reason, detail }, prepare) {
+export async function approveWrite(approval, { dryRun, reason, detail, samePlan }, prepare) {
    const first = createNeedList();
    const plan = await prepare(first);
    if (dryRun || first.size === 0) {
@@ -282,7 +285,11 @@ export async function approveWrite(approval, { dryRun, reason, detail }, prepare
    );
    const second = createNeedList();
    const replanned = await prepare(second);
-   if (second.signature() !== first.signature() || approval.uncovered(second.list()).length > 0) {
+   if (
+      second.signature() !== first.signature()
+      || approval.uncovered(second.list()).length > 0
+      || (samePlan !== undefined && !samePlan(plan, replanned))
+   ) {
       throw new ScriptError(
          APPROVAL_STALE,
          `The documents to write changed while ${ANSWERER[route].object} was asked; nothing was written. Call again.`,

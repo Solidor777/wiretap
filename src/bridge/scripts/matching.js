@@ -2,13 +2,14 @@
  * The core op `updateMatching`: changes every document a search matches, at most `MATCH_MAX`, with one approval for
  * the whole call. The matches come from `searchDocuments` paged to its end; each match becomes one `update_documents`
  * entry, so every gate of the write guard and the six write permissions judge it as they judge `update_documents`.
- * The matches are counted again after the approval answer, so a change while the GM is asked is `APPROVAL_STALE`.
+ * The search runs again after the approval answer, and a different set of matched documents is `APPROVAL_STALE`.
  * The writes run one parent at a time and are not atomic: a failed parent is recorded and the rest go on, and a
- * cancelled call writes nothing more.
+ * cancelled call writes nothing more. A match counts as changed only when Foundry applied its paths.
  */
 
 import { getBudget } from '$shared/budgets.js';
 import { CONTROL_PATTERN, cleanForLog } from '$shared/logText.js';
+import { DETAIL_MAX_CHARS } from '$shared/writePermissions.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { createNeedList } from '~/bridge/approvals/needs.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -49,6 +50,12 @@ const FAILURE_MESSAGE_MAX_BYTES = 120;
 const LINE_BREAKS = new RegExp(CONTROL_PATTERN.source, 'g');
 
 /**
+ * The failure text of a match whose paths Foundry did not apply.
+ * @type {string}
+ */
+const NOT_APPLIED_TEXT = 'Foundry did not apply the update; a hook or the system cancelled it.';
+
+/**
  * Matches the uuid of a compendium document and captures its pack id (`Compendium.<scope>.<name>.<rest>`).
  * @type {RegExp}
  */
@@ -85,22 +92,37 @@ const PACK_DOCUMENT_UUID = /^Compendium\.([^.]+\.[^.]+)\./;
  */
 
 /**
+ * @typedef {object} MatchTarget
+ * @property {string} uuid - The matched document.
+ * @property {Array<{ written: string, path: string }>} paths - Each change's path as the update writes it (prefixed
+ * by the collection and id of an embedded match) and as given (relative to the matched document).
+ */
+
+/**
  * @typedef {object} MatchGroup
  * @property {import('~/bridge/scripts/writes.js').UpdateEntry} entry - The update of one world or pack document, or of
  * one parent with all its embedded matches.
- * @property {string[]} targets - The matched uuids the entry writes.
+ * @property {MatchTarget[]} targets - The matches the entry writes.
  */
 
 /**
  * @typedef {object} MatchPlan
- * @property {Array<{ plan: import('~/bridge/scripts/writes.js').UpdatePlan, targets: string[] }>} writes - One
- * update plan per world or pack document, or per parent of embedded matches, with the matched uuids it writes.
+ * @property {string[]} uuids - Every matched uuid the plan was made from, failures included.
+ * @property {Array<{ plan: import('~/bridge/scripts/writes.js').UpdatePlan, targets: MatchTarget[] }>} writes - One
+ * update plan per world or pack document, or per parent of embedded matches, with the matches it writes.
  * @property {MatchFailure[]} failures - The matches that were left out, in match order.
+ */
+
+/**
+ * @typedef {object} MatchRow
+ * @property {string} uuid - The matched document that was written (an embedded match's own uuid).
+ * @property {string[]} changed - The paths Foundry applied, relative to the matched document.
  */
 
 /**
  * @typedef {object} UpdateMatchingResult
  * @property {number} [changed] - How many documents were written.
+ * @property {MatchRow[]} [rows] - The written documents, in match order; the write log names them.
  * @property {number} [failed] - How many matched documents were not changed.
  * @property {MatchFailure[]} [failures] - The first `FAILURES_MAX` failures, present when any failed.
  * @property {true} [dryRun] - Present on a dry run.
@@ -211,25 +233,43 @@ function valueAt(source, path) {
 }
 
 /**
- * Build the approval detail: the count, the filter and the changes, on one line.
+ * Build the approval detail on one line: the count and the changes first, then the filters. Every agent text (path,
+ * value, subtype, query, filter) is in JSON string form, so a quote or separator inside it cannot forge another
+ * part. `approveWrite` cuts a detail past `DETAIL_MAX_CHARS` from the end, which cuts only the filters while the
+ * count and the changes take at most `DETAIL_MAX_CHARS - 1` characters (one is left for the "…" mark).
  * @param {number} count - How many documents match.
  * @param {import('~/bridge/scripts/search.js').SearchParams} search - The search arguments.
  * @param {ParsedChange[]} changes - The parsed changes.
- * @returns {string} The detail; `approveWrite` cuts it to its bound.
+ * @returns {string} The one-line account the GM is shown, at its full length.
+ * @throws {ScriptError} `ARGS_INVALID` when the detail is too long and the count and changes alone leave no room for
+ * the cut mark, so the GM would not see the whole changes.
  */
 function detailOf(count, search, changes) {
+   /** @type {string} The changes as `"<path>" <op> "<value text>"`. */
+   const changeText = changes
+      .map((change) => `${JSON.stringify(change.path)} ${change.op} ${JSON.stringify(change.text)}`)
+      .join(' | ');
+   /** @type {string} The count and the changes, never cut. */
+   const head = `update_matching: ${count} ${search.documentName} documents; changes: ${changeText}`
+      .replace(LINE_BREAKS, ' ');
    /** @type {string[]} The filter items: the subtype, the name query, then each filter. */
    const items = [
-      ...(search.type === undefined ? [] : [`type=${search.type}`]),
-      ...(search.query === undefined ? [] : [`query=${search.query}`]),
-      ...(search.filters ?? []),
+      ...(search.type === undefined ? [] : [`type=${JSON.stringify(search.type)}`]),
+      ...(search.query === undefined ? [] : [`query=${JSON.stringify(search.query)}`]),
+      ...(search.filters ?? []).map((filter) => JSON.stringify(filter)),
    ];
-   /** @type {string} The changes as `<path> <op> <value text>`. */
-   const changeText = changes.map((change) => `${change.path} ${change.op} ${change.text}`).join(' | ');
    /** @type {string} The filter text, or `none`. */
    const filterText = items.length === 0 ? 'none' : items.join(' | ');
-   return `update_matching: ${count} ${search.documentName} documents; filters: ${filterText}; changes: ${changeText}`
-      .replace(LINE_BREAKS, ' ');
+   /** @type {string} The whole detail. */
+   const detail = `${head}; filters: ${filterText}`.replace(LINE_BREAKS, ' ');
+   if (detail.length > DETAIL_MAX_CHARS && head.length > DETAIL_MAX_CHARS - 1) {
+      throw new ScriptError(
+         'ARGS_INVALID',
+         `The count and changes need ${head.length} characters; the approval detail shows at most ` +
+            `${DETAIL_MAX_CHARS - 1} whole. Shorten the changes.`,
+      );
+   }
+   return detail;
 }
 
 /**
@@ -293,7 +333,7 @@ async function entryOf(match, changes) {
  * @param {Match[]} matches - The documents the search found, in search order.
  * @param {ParsedChange[]} changes - The parsed changes.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs approval.
- * @returns {Promise<MatchPlan>} The plans and the failures.
+ * @returns {Promise<MatchPlan>} The matched uuids, the plans and the failures.
  * @throws {ScriptError} `DOC_NOT_FOUND`, a `PATH_*` code, `STATS_READ_ONLY` or `GATE_DENIED`.
  */
 async function planMatches(matches, changes, needs) {
@@ -317,16 +357,24 @@ async function planMatches(matches, changes, needs) {
          }
          throw error;
       }
+      /** @type {MatchTarget} The match and its paths; `entryOf` makes one patch per change, in order. */
+      const target = {
+         uuid: match.uuid,
+         paths: built.entry.patches.map((patch, index) => ({
+            written: patch.path,
+            path: changes[index].path,
+         })),
+      };
       /** @type {MatchGroup | undefined} The group of the document written. */
       const group = grouped.get(built.entry.uuid);
       if (group === undefined) {
          grouped.set(built.entry.uuid, {
             entry: built.entry,
-            targets: [match.uuid],
+            targets: [target],
          });
       } else {
          group.entry.patches.push(...built.entry.patches);
-         group.targets.push(match.uuid);
+         group.targets.push(target);
       }
    }
    /** @type {MatchGroup[]} The entries to plan, in first-match order. */
@@ -334,6 +382,7 @@ async function planMatches(matches, changes, needs) {
    /** @type {import('~/bridge/scripts/writes.js').UpdatePlan[]} The plans in group order; none when no match passed. */
    const plans = groups.length === 0 ? [] : await prepareUpdates(groups.map((group) => group.entry), { needs });
    return {
+      uuids: matches.map((match) => match.uuid),
       writes: plans.map((plan, index) => ({
          plan,
          targets: groups[index].targets,
@@ -344,8 +393,9 @@ async function planMatches(matches, changes, needs) {
 
 /**
  * Change every document a search matches. A dry run returns the count and the first names and asks nothing. A real
- * run counts the matches, asks once with the count, the filter and the changes, counts again after the answer, then
- * writes one parent at a time, recording a failed parent's documents and going on.
+ * run finds the matches, asks once with the count, the changes and the filters, searches again after the answer and
+ * refuses a different set of matches, then writes one parent at a time, recording a failed parent's documents and
+ * going on. A match whose paths Foundry did not apply is a `WRITE_NOT_APPLIED` failure.
  * @param {object} params - What to change.
  * @param {string} params.documentName - The document class.
  * @param {string} [params.type] - Only documents of this subtype.
@@ -360,8 +410,8 @@ async function planMatches(matches, changes, needs) {
  * @param {string} [params.reason] - The agent's reason, shown with the approval question.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [params.approval] - The call's approval.
  * @param {AbortSignal} [params.signal] - The call's signal; an aborted search stops.
- * @returns {Promise<UpdateMatchingResult>} The dry-run count and names, or how many documents changed and the
- * failures.
+ * @returns {Promise<UpdateMatchingResult>} The dry-run count and names, or how many documents changed, their rows and
+ * the failures.
  * @throws {ScriptError} `ARGS_INVALID`, `MATCH_LIMIT`, `PACK_LOCKED`, a search error, `DOC_NOT_FOUND`, a `PATH_*`
  * code, `STATS_READ_ONLY`, `GATE_DENIED`, `APPROVAL_DENIED` or `APPROVAL_STALE`.
  */
@@ -397,6 +447,8 @@ export async function updateMatching({
    };
    /** @type {Match[]} The matches before anything is asked. */
    const matches = await findMatches(search, signal);
+   /** @type {string} The approval detail; built on a dry run too, so a preview meets its refusal. */
+   const detail = detailOf(matches.length, search, parsed);
    if (dryRun) {
       /** @type {Match[]} The matches in the order the names are listed. */
       const listed = sort === undefined
@@ -420,7 +472,12 @@ export async function updateMatching({
    const plan = await approveWrite(approval, {
       dryRun: false,
       reason: checkedReason,
-      detail: detailOf(matches.length, search, parsed),
+      detail,
+      samePlan: (before, after) => {
+         /** @type {Set<string>} The uuids matched before the question. */
+         const asked = new Set(before.uuids);
+         return asked.size === after.uuids.length && after.uuids.every((uuid) => asked.has(uuid));
+      },
    }, async (needs) => {
       /** @type {Match[]} The matches: those found, then a fresh search after the answer. */
       const current = first ? matches : await findMatches(search, signal);
@@ -429,27 +486,42 @@ export async function updateMatching({
    });
    /** @type {MatchFailure[]} Every failure, in the order it happened. */
    const failures = [...plan.failures];
-   /** @type {number} The documents written. */
-   let changed = 0;
+   /** @type {MatchRow[]} The written documents, in match order. */
+   const rows = [];
    for (const write of plan.writes) {
       approval?.stopIfCancelled();
+      /** @type {Set<string>} The paths Foundry applied, as the update wrote them. */
+      let applied;
       try {
-         await runUpdates([write.plan], { approval });
-         changed += write.targets.length;
+         applied = new Set((await runUpdates([write.plan], { approval }))[0].changed);
       } catch (error) {
          for (const target of write.targets) {
             failures.push(failureOf(
-               target,
+               target.uuid,
                error instanceof ScriptError ? error.code : 'OP_FAILED',
                String(error?.message ?? error),
             ));
          }
+         continue;
+      }
+      for (const target of write.targets) {
+         /** @type {string[]} The target's applied paths, relative to it. */
+         const changed = target.paths.filter((entry) => applied.has(entry.written)).map((entry) => entry.path);
+         if (changed.length === 0) {
+            failures.push(failureOf(target.uuid, 'WRITE_NOT_APPLIED', NOT_APPLIED_TEXT));
+            continue;
+         }
+         rows.push({
+            uuid: target.uuid,
+            changed,
+         });
       }
    }
-   /** @type {UpdateMatchingResult} The changed count, with the failures when any document failed. */
+   /** @type {UpdateMatchingResult} The changed count and rows, with the failures when any document failed. */
    const result = {
-      changed,
+      changed: rows.length,
       failed: failures.length,
+      rows,
    };
    if (failures.length > 0) {
       result.failures = failures.slice(0, FAILURES_MAX);
