@@ -445,33 +445,44 @@ function tokenPatches(selection, skipped, { positions, level, hidden, name, valu
 }
 
 /**
- * Tell whether a token's source already holds a patch's value. Foundry leaves a token whose changes all equal its
- * source out of the update (`client/data/client-backend.mjs:246-262`), so none of its paths is applied.
+ * Tell whether Foundry finds no change in a token's patches, judged as Foundry judges it: a dry-run `updateSource`
+ * with cleaning returns the differences of the cleaned changes from the source, and Foundry leaves a token whose
+ * differences are empty out of the update (`client/data/client-backend.mjs:246-262`). A dry run that throws is a
+ * token Foundry also leaves out, for invalid changes, so it is a change not applied.
  * @param {object} token - The Token document.
- * @param {string} path - The patched path below the token.
- * @param {unknown} value - The patched value.
- * @returns {boolean} Whether the source value equals the patched value.
+ * @param {Record<string, unknown>} changes - The patched values, by dotted path below the token.
+ * @returns {boolean} Whether the cleaned changes equal the token's source.
  */
-function sameAsSource(token, path, value) {
-   /** @type {unknown} The source value at the path, or undefined when the path is not set. */
-   const current = path.split('.').reduce((node, key) => node?.[key], token._source);
-   if (current === value) {
-      return true;
+function unchangedByFoundry(token, changes) {
+   try {
+      /** @type {object} The differences of the cleaned changes from the source. */
+      const diff = token.updateSource(changes, {
+         clean: true,
+         dryRun: true,
+         fallback: false,
+      });
+      return Object.keys(diff).length === 0;
+   } catch {
+      return false;
    }
-   return typeof current === 'object' && current !== null && typeof value === 'object' && value !== null
-      && foundry.utils.objectsEqual(current, value);
 }
 
 /**
- * Tell whether `Actor#toggleStatusEffect(id, { active: false })` deletes any effect of an actor: it deletes every
- * effect whose statuses are exactly the one id, enabled, disabled or suppressed alike
- * (`client/documents/actor.mjs:557-570`). `Actor#statuses` holds the statuses of active effects only, so it cannot
- * tell.
+ * Tell whether `Actor#toggleStatusEffect(id, { active: false })` deletes any effect of an actor, by its own rule
+ * (`client/documents/actor.mjs:547-570`): for a status whose configuration has a fixed `_id`, it deletes the effect
+ * with that id, whatever statuses the effect holds, and nothing else; for a status with no `_id`, it deletes every
+ * effect whose statuses are exactly the one id, enabled, disabled or suppressed alike. `Actor#statuses` holds the
+ * statuses of active effects only, so it cannot tell.
  * @param {object} actor - The Actor document.
  * @param {string} id - The status id.
  * @returns {boolean} Whether turning the status off deletes an effect.
  */
 function toggleDeletes(actor, id) {
+   /** @type {object} The status configuration, keyed by id in `CONFIG.statusEffects`. */
+   const status = CONFIG.statusEffects[id];
+   if (status._id) {
+      return actor.effects.get(status._id) !== undefined;
+   }
    return actor.effects.some((effect) => effect.statuses.size === 1 && effect.statuses.has(id));
 }
 
@@ -515,7 +526,8 @@ function failureOf(token, error) {
  * condition is turned on or off with `Actor#toggleStatusEffect` (`client/documents/actor.mjs:542`); combat adds go
  * through `addToCombat`, and removals delete the tokens' combatants from their combats. A failed condition or combat
  * write of one token is recorded and the rest go on. A token a spread finds no space for fails with `NO_SPACE`, and a
- * patched token Foundry did not update, though its source differs from the patch, fails with `WRITE_NOT_APPLIED`.
+ * patched token Foundry did not update, though its cleaned changes differ from its source, fails with
+ * `WRITE_NOT_APPLIED`.
  * The failures are keyed by `token`, not `uuid`, so the write log
  * does not list a failed token as written.
  * @param {object} params - What to change.
@@ -670,10 +682,18 @@ export async function editTokens({
       const rows = await runUpdates(plan.updates, { approval });
       /** @type {Set<string>} The ids of the tokens with a path Foundry applied. */
       const applied = new Set(rows.flatMap((row) => row.changed).map((path) => path.split('.')[1]));
+      /** @type {Map<string, Record<string, unknown>>} The patched values of each token, by path below the token. */
+      const changesById = new Map();
       for (const patch of plan.patches) {
          /** @type {string[]} The patch path: `tokens`, the token id, then the path below the token. */
          const [, id, ...rest] = patch.path.split('.');
-         if (!applied.has(id) && !sameAsSource(target.scene.tokens.get(id), rest.join('.'), patch.value)) {
+         changesById.set(id, {
+            ...changesById.get(id),
+            [rest.join('.')]: patch.value,
+         });
+      }
+      for (const [id, changes] of changesById) {
+         if (!applied.has(id) && !unchangedByFoundry(target.scene.tokens.get(id), changes)) {
             record(id, new ScriptError('WRITE_NOT_APPLIED', 'Foundry did not apply the token changes.'));
          }
       }
