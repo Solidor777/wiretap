@@ -257,6 +257,69 @@ describe('approveWrite', () => {
    });
 });
 
+describe('approveWrite samePlan', () => {
+   it('re-plans without a comparison when samePlan is absent', async () => {
+      /** @type {{ request: import('vitest').Mock, grants: object }} The service, which approves this request. */
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
+      /** @type {object} The call approval. */
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      expect(await runWrite(approval, [['a']], {
+         dryRun: false,
+         reason: undefined,
+      })).toBe('run2');
+      expect(service.request).toHaveBeenCalledTimes(1);
+   });
+
+   it('returns the re-plan when samePlan answers true, comparing the first plan with the re-plan', async () => {
+      /** @type {{ request: import('vitest').Mock, grants: object }} The service, which approves this request. */
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
+      /** @type {object} The call approval. */
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      /** @type {import('vitest').Mock} The comparison, which finds the plans the same. */
+      const samePlan = vi.fn(() => true);
+      expect(await runWrite(approval, [['a']], {
+         dryRun: false,
+         reason: undefined,
+         samePlan,
+      })).toBe('run2');
+      expect(samePlan).toHaveBeenCalledTimes(1);
+      expect(samePlan).toHaveBeenCalledWith('run1', 'run2');
+   });
+
+   it('refuses with APPROVAL_STALE and returns no plan when samePlan answers false', async () => {
+      /** @type {{ request: import('vitest').Mock, grants: object }} The service, which approves this request. */
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
+      /** @type {object} The call approval. */
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      /** @type {unknown} What the call returned or threw. */
+      const outcome = await runWrite(approval, [['a']], {
+         dryRun: false,
+         reason: undefined,
+         samePlan: () => false,
+      }).then((plan) => ({ plan }), (error) => ({ error }));
+      expect(outcome).not.toHaveProperty('plan');
+      expect(outcome.error).toMatchObject({ code: 'APPROVAL_STALE' });
+   });
+});
+
 describe('approveWrite detail', () => {
    /**
     * Run one approveWrite that asks about one need, with the given options.
