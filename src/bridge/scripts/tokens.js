@@ -284,6 +284,9 @@ export async function placeTokens({ scene, level, groups, approval }) {
          }
          /** @type {Record<string, unknown>} The data of this token, values written into its delta. */
          const tokenData = (await actor.getTokenDocument(fields, { parent: sceneDocument })).toObject();
+         // A new token has no delta source, so its data gives delta: null (common/documents/token.mjs:952), and
+         // setProperty keeps a null step instead of making an object (common/utils/helpers.mjs:861-864).
+         tokenData.delta ??= {};
          for (const value of entry.values) {
             foundry.utils.setProperty(tokenData, `delta.${value.path}`, value.value);
          }
