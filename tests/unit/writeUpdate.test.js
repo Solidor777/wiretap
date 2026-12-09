@@ -79,6 +79,18 @@ function update(document, patches) {
    };
 }
 
+/**
+ * Data URIs that are not base64: an SVG, plain text with a charset, no media type, any letter case.
+ * @type {string[]}
+ */
+const PLAIN_DATA_URIS = [
+   'data:image/svg+xml,%3Csvg%3E%3C/svg%3E',
+   'data:text/plain;charset=utf-8,hi',
+   'data:,MOCK_text',
+   'DATA:IMAGE/SVG+XML,%3Csvg%3E',
+   '  Data:Text/Plain;Charset=UTF-8,hi',
+];
+
 describe('updateDocuments: targets', () => {
    it('refuses the uuid of a compendium pack and a value that is not a document', async () => {
       const pack = await failure({
@@ -814,6 +826,31 @@ describe('updateDocuments: gates and refusals', () => {
          }])]
       });
       expect(actor.update).toHaveBeenCalledTimes(1);
+   });
+
+   it('refuses a data URI that is not base64 while allowFileUpload is closed, as it refuses a base64 one', async () => {
+      /** @type {Error} The refusal of a base64 data URI, the refusal every other data URI must match. */
+      const base64 = await failure({
+         updates: [update(actor, [{
+            path: 'img',
+            value: 'data:image/png;base64,AAAA'
+         }])]
+      });
+      for (const uri of PLAIN_DATA_URIS) {
+         /** @type {Error | null} What the update threw, or null when it wrote. */
+         const denied = await updateDocuments({
+            updates: [update(actor, [{
+               path: 'img',
+               value: uri
+            }])]
+         }).then(() => null, (error) => error);
+         expect(denied, uri).toMatchObject({
+            code: base64.code,
+            message: base64.message,
+         });
+      }
+      expect(base64.code).toBe(GATE_DENIED);
+      expect(actor.update).not.toHaveBeenCalled();
    });
 
    it('needs compendiumChanges for a document that lives in a pack', async () => {
