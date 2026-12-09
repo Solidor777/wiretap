@@ -4,11 +4,12 @@
  * entry, so every gate of the write guard and the six write permissions judge it as they judge `update_documents`.
  * The search runs again after the approval answer, and a different set of matched documents is `APPROVAL_STALE`.
  * The writes run one parent at a time and are not atomic: a failed parent is recorded and the rest go on, and a
- * cancelled call writes nothing more. A match counts as changed only when Foundry applied its paths.
+ * cancelled call writes nothing more. A match counts as changed only when Foundry applied its paths; a match whose
+ * changes equal its stored values is a row with no changed paths, as `update_documents` reports it.
  */
 
 import { getBudget } from '$shared/budgets.js';
-import { CONTROL_PATTERN, cleanForLog } from '$shared/logText.js';
+import { cleanForLog } from '$shared/logText.js';
 import { DETAIL_MAX_CHARS } from '$shared/writePermissions.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { createNeedList } from '~/bridge/approvals/needs.js';
@@ -43,11 +44,12 @@ const FAILURES_MAX = getBudget('ERROR_MAX_FAILURES').value;
 const FAILURE_MESSAGE_MAX_BYTES = 120;
 
 /**
- * Control characters and line separators, global, replaced by spaces so an agent value in the approval detail stays on
- * one line and cannot forge a line of the account.
+ * The characters `JSON.stringify` leaves as they are that can hide, split or reorder text the GM reads: DEL, the C1
+ * controls, the line and paragraph separators and the bidirectional marks and embeddings (U+200E, U+200F, U+202A to
+ * U+202E, U+2066 to U+2069). Global, for replacement by `\uXXXX` escapes.
  * @type {RegExp}
  */
-const LINE_BREAKS = new RegExp(CONTROL_PATTERN.source, 'g');
+const HIDDEN_CHARACTERS = /[\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069]/g;
 
 /**
  * The failure text of a match whose paths Foundry did not apply.
@@ -96,6 +98,8 @@ const PACK_DOCUMENT_UUID = /^Compendium\.([^.]+\.[^.]+)\./;
  * @property {string} uuid - The matched document.
  * @property {Array<{ written: string, path: string }>} paths - Each change's path as the update writes it (prefixed
  * by the collection and id of an embedded match) and as given (relative to the matched document).
+ * @property {boolean} unchanged - Whether every change's value equals the stored value, so Foundry's diff is empty and
+ * it writes nothing (`client/data/client-backend.mjs:262`).
  */
 
 /**
@@ -116,13 +120,14 @@ const PACK_DOCUMENT_UUID = /^Compendium\.([^.]+\.[^.]+)\./;
 /**
  * @typedef {object} MatchRow
  * @property {string} uuid - The matched document that was written (an embedded match's own uuid).
- * @property {string[]} changed - The paths Foundry applied, relative to the matched document.
+ * @property {string[]} changed - The paths Foundry applied, relative to the matched document; empty when its changes
+ * equal its stored values.
  */
 
 /**
  * @typedef {object} UpdateMatchingResult
- * @property {number} [changed] - How many documents were written.
- * @property {MatchRow[]} [rows] - The written documents, in match order; the write log names them.
+ * @property {number} [changed] - How many documents Foundry changed; a row with no changed paths is not counted.
+ * @property {MatchRow[]} [rows] - The written documents, in write order (grouped by parent); the write log names them.
  * @property {number} [failed] - How many matched documents were not changed.
  * @property {MatchFailure[]} [failures] - The first `FAILURES_MAX` failures, present when any failed.
  * @property {true} [dryRun] - Present on a dry run.
@@ -233,9 +238,21 @@ function valueAt(source, path) {
 }
 
 /**
+ * Show an agent text in the approval detail: its JSON string form with every hidden character escaped too, so the text
+ * stays one quoted piece on one line whose quotes, backslashes and invisible characters the GM sees as escapes.
+ * @param {string} text - The agent text.
+ * @returns {string} The quoted, escaped text.
+ */
+function quote(text) {
+   return JSON.stringify(text).replace(HIDDEN_CHARACTERS, (character) =>
+      `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+/**
  * Build the approval detail on one line: the count and the changes first, then the filters. Every agent text (path,
- * value, subtype, query, filter) is in JSON string form, so a quote or separator inside it cannot forge another
- * part. `approveWrite` cuts a detail past `DETAIL_MAX_CHARS` from the end, which cuts only the filters while the
+ * value, subtype, query, filter) is quoted by `quote`, so a quote, separator or control character inside it is shown
+ * escaped and cannot pass for the end of its piece or the start of another. The document class is not quoted: the
+ * search has already refused one that is not in `CONST.ALL_DOCUMENT_TYPES`. `approveWrite` cuts a detail past `DETAIL_MAX_CHARS` from the end, which cuts only the filters while the
  * count and the changes take at most `DETAIL_MAX_CHARS - 1` characters (one is left for the "…" mark).
  * @param {number} count - How many documents match.
  * @param {import('~/bridge/scripts/search.js').SearchParams} search - The search arguments.
@@ -247,21 +264,20 @@ function valueAt(source, path) {
 function detailOf(count, search, changes) {
    /** @type {string} The changes as `"<path>" <op> "<value text>"`. */
    const changeText = changes
-      .map((change) => `${JSON.stringify(change.path)} ${change.op} ${JSON.stringify(change.text)}`)
+      .map((change) => `${quote(change.path)} ${change.op} ${quote(change.text)}`)
       .join(' | ');
    /** @type {string} The count and the changes, never cut. */
-   const head = `update_matching: ${count} ${search.documentName} documents; changes: ${changeText}`
-      .replace(LINE_BREAKS, ' ');
+   const head = `update_matching: ${count} ${search.documentName} documents; changes: ${changeText}`;
    /** @type {string[]} The filter items: the subtype, the name query, then each filter. */
    const items = [
-      ...(search.type === undefined ? [] : [`type=${JSON.stringify(search.type)}`]),
-      ...(search.query === undefined ? [] : [`query=${JSON.stringify(search.query)}`]),
-      ...(search.filters ?? []).map((filter) => JSON.stringify(filter)),
+      ...(search.type === undefined ? [] : [`type=${quote(search.type)}`]),
+      ...(search.query === undefined ? [] : [`query=${quote(search.query)}`]),
+      ...(search.filters ?? []).map((filter) => quote(filter)),
    ];
    /** @type {string} The filter text, or `none`. */
    const filterText = items.length === 0 ? 'none' : items.join(' | ');
    /** @type {string} The whole detail. */
-   const detail = `${head}; filters: ${filterText}`.replace(LINE_BREAKS, ' ');
+   const detail = `${head}; filters: ${filterText}`;
    if (detail.length > DETAIL_MAX_CHARS && head.length > DETAIL_MAX_CHARS - 1) {
       throw new ScriptError(
          'ARGS_INVALID',
@@ -277,8 +293,9 @@ function detailOf(count, search, changes) {
  * embedded (`shared/docPath.js` addresses an embedded document as `<collection>.<id>.<path>`).
  * @param {Match} match - The matched document's uuid, name and sort value.
  * @param {ParsedChange[]} changes - The parsed changes.
- * @returns {Promise<{ entry: import('~/bridge/scripts/writes.js').UpdateEntry } | { failure: MatchFailure }>} The
- * update entry, or the failure of a `+=` or `*=` whose current value is missing or not a number.
+ * @returns {Promise<{ entry: import('~/bridge/scripts/writes.js').UpdateEntry, unchanged: boolean } |
+ * { failure: MatchFailure }>} The update entry and whether every value it writes equals the stored one, or the failure
+ * of a `+=` or `*=` whose current value is missing or not a number.
  * @throws {ScriptError} `DOC_NOT_FOUND` when the match is gone.
  */
 async function entryOf(match, changes) {
@@ -295,12 +312,14 @@ async function entryOf(match, changes) {
       : `${parent.constructor.metadata.embedded[document.documentName]}.${document.id}.`;
    /** @type {import('~/bridge/scripts/writes.js').UpdatePatch[]} One patch per change, in the order given. */
    const patches = [];
+   /** @type {boolean} Whether every value written so far equals the stored one. */
+   let unchanged = true;
    for (const change of changes) {
       /** @type {unknown} The value written. */
       let value = change.value;
+      /** @type {unknown} The current value in the document's source. */
+      const current = valueAt(document._source, change.path);
       if (change.op !== '=') {
-         /** @type {unknown} The current value in the document's source. */
-         const current = valueAt(document._source, change.path);
          if (typeof current !== 'number' || !Number.isFinite(current)) {
             return {
                failure: failureOf(
@@ -312,6 +331,11 @@ async function entryOf(match, changes) {
          }
          value = change.op === '+=' ? current + change.value : current * change.value;
       }
+      // Foundry's client backend drops an update whose diff against the source is empty
+      // (`client/data/client-backend.mjs:262`). `foundry.utils.equals` agrees with that diff for scalars and arrays
+      // (`common/utils/helpers.mjs:372-399`); for a plain object it also needs the same keys, so an object the diff
+      // finds empty but that names fewer keys counts as a change and its dropped write as `WRITE_NOT_APPLIED`.
+      unchanged &&= foundry.utils.equals(current, value);
       patches.push({
          path: `${prefix}${change.path}`,
          value,
@@ -322,6 +346,7 @@ async function entryOf(match, changes) {
          uuid: parent === null ? document.uuid : parent.uuid,
          patches,
       },
+      unchanged,
    };
 }
 
@@ -364,6 +389,7 @@ async function planMatches(matches, changes, needs) {
             written: patch.path,
             path: changes[index].path,
          })),
+         unchanged: built.unchanged,
       };
       /** @type {MatchGroup | undefined} The group of the document written. */
       const group = grouped.get(built.entry.uuid);
@@ -392,10 +418,37 @@ async function planMatches(matches, changes, needs) {
 }
 
 /**
+ * Stop the writes when the call was cancelled. Before any match was written the cancel stands as it is; after, it
+ * fails with `WRITE_NOT_APPLIED` naming the matches already written, as `runUpdates` fails a call that stops part way.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval | undefined} approval - The call's approval.
+ * @param {MatchRow[]} rows - The matches written so far.
+ * @param {number} total - How many matches the call writes.
+ * @returns {void}
+ * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled before the first write, or
+ * `WRITE_NOT_APPLIED` when it was cancelled after some matches were written.
+ */
+function stopIfCancelled(approval, rows, total) {
+   try {
+      approval?.stopIfCancelled();
+   } catch (error) {
+      if (rows.length === 0) {
+         throw error;
+      }
+      /** @type {string} The written uuids, as many as fit. */
+      const uuids = rows.map((row) => row.uuid).join(', ');
+      throw new ScriptError(
+         'WRITE_NOT_APPLIED',
+         cleanForLog(`The call was cancelled; ${rows.length} of ${total} matches were written: ${uuids}`, 256),
+      );
+   }
+}
+
+/**
  * Change every document a search matches. A dry run returns the count and the first names and asks nothing. A real
  * run finds the matches, asks once with the count, the changes and the filters, searches again after the answer and
  * refuses a different set of matches, then writes one parent at a time, recording a failed parent's documents and
- * going on. A match whose paths Foundry did not apply is a `WRITE_NOT_APPLIED` failure.
+ * going on. A match whose paths Foundry did not apply is a `WRITE_NOT_APPLIED` failure, unless its changes equal its
+ * stored values: that match is a row with no changed paths. A cancel after some matches were written fails the call.
  * @param {object} params - What to change.
  * @param {string} params.documentName - The document class.
  * @param {string} [params.type] - Only documents of this subtype.
@@ -413,7 +466,8 @@ async function planMatches(matches, changes, needs) {
  * @returns {Promise<UpdateMatchingResult>} The dry-run count and names, or how many documents changed, their rows and
  * the failures.
  * @throws {ScriptError} `ARGS_INVALID`, `MATCH_LIMIT`, `PACK_LOCKED`, a search error, `DOC_NOT_FOUND`, a `PATH_*`
- * code, `STATS_READ_ONLY`, `GATE_DENIED`, `APPROVAL_DENIED` or `APPROVAL_STALE`.
+ * code, `STATS_READ_ONLY`, `GATE_DENIED`, `APPROVAL_DENIED`, `APPROVAL_STALE` or `WRITE_NOT_APPLIED` (cancelled
+ * after some matches were written).
  */
 export async function updateMatching({
    documentName,
@@ -486,15 +540,18 @@ export async function updateMatching({
    });
    /** @type {MatchFailure[]} Every failure, in the order it happened. */
    const failures = [...plan.failures];
-   /** @type {MatchRow[]} The written documents, in match order. */
+   /** @type {MatchRow[]} The written documents, in write order (grouped by parent). */
    const rows = [];
+   /** @type {number} How many matches the writes carry. */
+   const total = plan.writes.reduce((sum, write) => sum + write.targets.length, 0);
    for (const write of plan.writes) {
-      approval?.stopIfCancelled();
+      stopIfCancelled(approval, rows, total);
       /** @type {Set<string>} The paths Foundry applied, as the update wrote them. */
       let applied;
       try {
          applied = new Set((await runUpdates([write.plan], { approval }))[0].changed);
       } catch (error) {
+         stopIfCancelled(approval, rows, total);
          for (const target of write.targets) {
             failures.push(failureOf(
                target.uuid,
@@ -507,7 +564,7 @@ export async function updateMatching({
       for (const target of write.targets) {
          /** @type {string[]} The target's applied paths, relative to it. */
          const changed = target.paths.filter((entry) => applied.has(entry.written)).map((entry) => entry.path);
-         if (changed.length === 0) {
+         if (changed.length === 0 && !target.unchanged) {
             failures.push(failureOf(target.uuid, 'WRITE_NOT_APPLIED', NOT_APPLIED_TEXT));
             continue;
          }
@@ -519,7 +576,7 @@ export async function updateMatching({
    }
    /** @type {UpdateMatchingResult} The changed count and rows, with the failures when any document failed. */
    const result = {
-      changed: rows.length,
+      changed: rows.filter((row) => row.changed.length > 0).length,
       failed: failures.length,
       rows,
    };
