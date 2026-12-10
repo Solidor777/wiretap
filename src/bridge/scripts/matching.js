@@ -261,7 +261,8 @@ function quote(text) {
  * @param {ParsedChange[]} changes - The parsed changes.
  * @returns {string} The one-line account the GM is shown, at its full length.
  * @throws {ScriptError} `ARGS_INVALID` when the detail is too long and the count and changes alone leave no room for
- * the cut mark, so the GM would not see the whole changes.
+ * the cut mark, so the GM would not see the whole changes. `approveWrite` builds the detail only when a question is
+ * asked, so a dry run, Always allow and a turn grant never meet this refusal.
  */
 function detailOf(count, search, changes) {
    /** @type {string} The changes as `"<path>" <op> "<value text>"`. */
@@ -444,11 +445,12 @@ function stopIfCancelled(approval, rows, total) {
 
 /**
  * Change every document a search matches. A dry run returns the count and the first names and asks nothing. A real
- * run finds the matches, asks once with the count, the changes and the filters, searches again after the answer and
- * refuses a different set of matches, then writes one parent at a time, recording a failed parent's documents and
- * going on. A match whose paths Foundry did not apply is a `WRITE_NOT_APPLIED` failure, unless Foundry's dry run finds
- * its cleaned changes equal to its stored values: that match is a row with no changed paths. A cancel after some
- * matches were written fails the call.
+ * run finds the matches, asks once with the count, the changes and the filters (refusing, before the question,
+ * changes too long for the GM to see whole), searches again after the answer and refuses a different set of matches,
+ * then writes one parent at a time, recording a failed parent's documents and going on. A match whose paths
+ * Foundry did not apply is a `WRITE_NOT_APPLIED` failure, unless Foundry's dry run finds its cleaned changes equal to
+ * its stored values: that match is a row with no changed paths. A cancel after some matches were written fails the
+ * call.
  * @param {object} params - What to change.
  * @param {string} params.documentName - The document class.
  * @param {string} [params.type] - Only documents of this subtype.
@@ -501,8 +503,6 @@ export async function updateMatching({
    };
    /** @type {Match[]} The matches before anything is asked. */
    const matches = await findMatches(search, signal);
-   /** @type {string} The approval detail; built on a dry run too, so a preview meets its refusal. */
-   const detail = detailOf(matches.length, search, parsed);
    if (dryRun) {
       /** @type {Match[]} The matches in the order the names are listed. */
       const listed = sort === undefined
@@ -526,7 +526,7 @@ export async function updateMatching({
    const plan = await approveWrite(approval, {
       dryRun: false,
       reason: checkedReason,
-      detail,
+      detail: () => detailOf(matches.length, search, parsed),
       samePlan: (before, after) => {
          /** @type {Set<string>} The uuids matched before the question. */
          const asked = new Set(before.uuids);

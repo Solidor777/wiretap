@@ -250,8 +250,10 @@ function cutDetail(detail) {
  * @param {object} options - The write's approval inputs.
  * @param {boolean} options.dryRun - True for a preview, which never asks.
  * @param {string | undefined} options.reason - The agent's reason, shown with the question.
- * @param {string} [options.detail] - The tool's own account of the writes, shown with the question; a detail longer
- * than `DETAIL_MAX_CHARS` UTF-16 code units is cut by `cutDetail` and ends in "…".
+ * @param {string | (() => string)} [options.detail] - The tool's own account of the writes, shown with the question,
+ * or a function that builds it and is called only when a question is asked, before the question, so it can refuse a
+ * write the GM could not see whole; a detail longer than `DETAIL_MAX_CHARS` UTF-16 code units is cut by `cutDetail`
+ * and ends in "…".
  * @param {(first: T, second: T) => boolean} [options.samePlan] - Compares the plan made before the question with the
  * plan made after it; false is `APPROVAL_STALE`. It catches a change the need signatures miss, such as an embedded
  * document added or removed under a parent that is written either way.
@@ -259,7 +261,7 @@ function cutDetail(detail) {
  * every need to the list; runs twice when approval is asked.
  * @returns {Promise<T>} The plan to write.
  * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
- * `APPROVAL_STALE` when the re-plan differs.
+ * `APPROVAL_STALE` when the re-plan differs, and any error the detail function throws.
  */
 export async function approveWrite(approval, { dryRun, reason, detail, samePlan }, prepare) {
    const first = createNeedList();
@@ -277,11 +279,13 @@ export async function approveWrite(approval, { dryRun, reason, detail, samePlan 
    if (missing.length === 0) {
       return plan;
    }
+   /** @type {string | undefined} The detail shown with the question, built now that a question is asked. */
+   const shown = typeof detail === 'function' ? detail() : detail;
    /** @type {ApprovalRoute} Who answered the question, named in the stale text. */
    const route = await approval.ask(
       missing,
       reason,
-      detail === undefined ? undefined : cutDetail(detail),
+      shown === undefined ? undefined : cutDetail(shown),
    );
    const second = createNeedList();
    const replanned = await prepare(second);
