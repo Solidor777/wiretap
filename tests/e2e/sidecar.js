@@ -98,37 +98,98 @@ function waitForPortFree(port, timeoutMs) {
 }
 
 /**
+ * @typedef {object} Launch
+ * @property {import('node:child_process').ChildProcess | null} child - The spawned sidecar; null before the spawn.
+ * @property {boolean} stopped - True once `stopSidecar` has taken the launch over.
+ * @property {() => void} wake - Settles `stopping`, so a launch still waiting on a port gives up at once.
+ * @property {Promise<never>} stopping - Rejects when `stopSidecar` takes the launch over.
+ */
+
+/**
+ * Every launch whose sidecar `stopSidecar` has not stopped yet, the ones still starting included. A spec's
+ * `beforeAll` that times out or throws while `startGateSidecar` (or another starter) is still waiting never assigns
+ * the sidecar it started, and Playwright then runs the spec's `afterAll` in the same worker, where `stopSidecar`
+ * finds and stops it through this set.
+ * @type {Set<Launch>}
+ */
+const launches = new Set();
+
+/**
+ * Await a launch step unless `stopSidecar` takes the launch over first.
+ * @template T
+ * @param {Launch} entry - The launch.
+ * @param {Promise<T>} step - The step awaited.
+ * @returns {Promise<T>} The step's result.
+ * @throws {Error} When the launch was stopped before or while the step ran.
+ */
+async function unlessStopped(entry, step) {
+   /** @type {T} The step's result. */
+   const result = await Promise.race([
+      step,
+      entry.stopping,
+   ]);
+   if (entry.stopped) {
+      throw new Error('e2e sidecar: stopped while starting');
+   }
+   return result;
+}
+
+/**
  * Spawn a sidecar process and wait until its ports listen. Waits for every port to be free first so a crashed prior
- * run cannot block the spawn; kills a child that never binds so it cannot orphan.
+ * run cannot block the spawn; kills a child that never binds so it cannot orphan. The launch is recorded in
+ * `launches` from its start, so a `stopSidecar` that runs before it returns stops its child, or prevents the spawn.
  * @param {string} command - The shell command that starts the sidecar.
  * @param {number[]} ports - The ports that must accept connections before the sidecar counts as started.
  * @returns {Promise<import('node:child_process').ChildProcess>} The spawned sidecar process.
+ * @throws {Error} When a port stays occupied or unreachable, or when `stopSidecar` ran before the launch returned.
  */
-async function launch(command, ports) {
-   for (const port of ports) {
-      await waitForPortFree(port, 10_000);
-   }
-   const child = spawn(command, [], {
-      cwd: repoRoot,
-      stdio: 'ignore',
-      shell: true,
-      detached: process.platform !== 'win32',
+export async function launch(command, ports) {
+   /** @type {() => void} Rejects `stopping`; the promise executor below assigns it synchronously. */
+   let wake;
+   /** @type {Promise<never>} Rejects when `stopSidecar` takes this launch over. */
+   const stopping = new Promise((resolve, reject) => {
+      wake = () => reject(new Error('e2e sidecar: stopped while starting'));
    });
-   launchedPorts.set(child, ports);
+   /** @type {Launch} This launch. */
+   const entry = {
+      child: null,
+      stopped: false,
+      wake,
+      stopping,
+   };
+   // The race in unlessStopped observes the rejection; this handler keeps a launch that ends first from leaving it
+   // unhandled.
+   entry.stopping.catch(() => {});
+   launches.add(entry);
    try {
       for (const port of ports) {
-         await probePort(port, 30_000);
+         await unlessStopped(entry, waitForPortFree(port, 10_000));
+      }
+      entry.child = spawn(command, [], {
+         cwd: repoRoot,
+         stdio: 'ignore',
+         shell: true,
+         detached: process.platform !== 'win32',
+      });
+      launchedPorts.set(entry.child, ports);
+      for (const port of ports) {
+         await unlessStopped(entry, probePort(port, 30_000));
       }
    } catch (error) {
-      try {
-         await stopSidecar(child);
-      } catch (stopError) {
-         // The launch error stays the thrown error; the failed stop rides along as its cause.
-         error.cause = stopError;
+      if (!entry.stopped) {
+         launches.delete(entry);
+         if (entry.child) {
+            try {
+               await stopChild(entry.child);
+            } catch (stopError) {
+               // The launch error stays the thrown error; the failed stop rides along as its cause.
+               error.cause = stopError;
+            }
+         }
       }
       throw error;
    }
-   return child;
+   return entry.child;
 }
 
 /**
@@ -340,20 +401,16 @@ function killTree(pid) {
 }
 
 /**
- * Stop a sidecar started by `startSidecar`, `startGateSidecar` or `startAgentSidecar` and wait until every port it
- * listened on is released, so the next file's sidecar can bind them. On Windows it also waits until every process of
- * the sidecar's tree has ended: `taskkill /T /F` returns while processes it ended still run (MEASURED: the agent
- * sidecar's Chrome processes, 3.2 to 26.3 s after it returned), and Foundry closes the agent user's connection only
- * when the agent's Chrome has ended (`killAndAwaitTree`; a sidecar that has already exited is not killed).
- * @param {import('node:child_process').ChildProcess | null} child - The sidecar process, or null.
+ * Stop one sidecar process and wait until every port it listened on is released. On Windows it also waits until every
+ * process of the sidecar's tree has ended: `taskkill /T /F` returns while processes it ended still run (MEASURED: the
+ * agent sidecar's Chrome processes, 3.2 to 26.3 s after it returned), and Foundry closes the agent user's connection
+ * only when the agent's Chrome has ended (`killAndAwaitTree`; a sidecar that has already exited is not killed).
+ * @param {import('node:child_process').ChildProcess} child - The sidecar process.
  * @returns {Promise<void>} Resolves once the sidecar is gone and its ports are free.
  * @throws {Error} On Windows, when the process table could not be read before the kill, or naming each process of the
  * sidecar's tree still alive `PROCESS_END_MS` after the kill.
  */
-export async function stopSidecar(child) {
-   if (!child) {
-      return;
-   }
+async function stopChild(child) {
    if (process.platform === 'win32') {
       await killAndAwaitTree(child);
    } else {
@@ -365,5 +422,44 @@ export async function stopSidecar(child) {
    }
    for (const port of launchedPorts.get(child)) {
       await waitForPortFree(port, 10_000);
+   }
+}
+
+/**
+ * Stop every sidecar started by `startSidecar`, `startGateSidecar` or `startAgentSidecar` and not stopped yet, so the
+ * next file's sidecar can bind its ports. A launch that has not returned is stopped too: its child, when spawned, is
+ * stopped, and it spawns none after this call; it then rejects. So a spec whose `beforeAll` timed out or threw while
+ * its sidecar was starting, and which therefore holds no sidecar, still leaves none running.
+ * @param {import('node:child_process').ChildProcess | null | undefined} child - The sidecar the spec holds, or nothing
+ * when its start did not return; stopped as well when it is no longer among the launches (stopped once already).
+ * @returns {Promise<void>} Resolves once every stopped sidecar is gone and its ports are free.
+ * @throws {Error} The first stop error, after every sidecar has been stopped; on Windows, when a process table could
+ * not be read before a kill, or naming each process of a sidecar's tree still alive `PROCESS_END_MS` after the kill.
+ */
+export async function stopSidecar(child) {
+   /** @type {Set<import('node:child_process').ChildProcess>} The spawned sidecars to stop. */
+   const children = new Set();
+   for (const entry of launches) {
+      launches.delete(entry);
+      entry.stopped = true;
+      entry.wake();
+      if (entry.child) {
+         children.add(entry.child);
+      }
+   }
+   if (child) {
+      children.add(child);
+   }
+   /** @type {unknown} The first stop error; thrown once every sidecar has been stopped. */
+   let firstError = null;
+   for (const spawned of children) {
+      try {
+         await stopChild(spawned);
+      } catch (error) {
+         firstError ??= error;
+      }
+   }
+   if (firstError !== null) {
+      throw firstError;
    }
 }

@@ -1,5 +1,18 @@
 # Closed bugs
 
+## An e2e sidecar was left running after a spec's beforeAll timed out
+
+- **Was:** when a spec's `beforeAll` hook passed Playwright's 60 s hook limit after it had started its e2e sidecar
+  (`tests/e2e/gateSidecar.mjs`), the sidecar was left running on ports 31416, 31418 and 31419, and every later spec
+  failed with "port 31416 still occupied". The hook's `sidecar = await startGateSidecar()` never assigned the
+  sidecar, so the spec's `afterAll` called `stopSidecar` with nothing to stop. One slow spec under CPU load
+  (`macroTools.spec.js`, `packTools.spec.js`) turned into 15 more failures. Found by the M24 full e2e run.
+- **Fix:** `tests/e2e/sidecar.js` records every launch in `launches` from its start. `stopSidecar` stops every
+  recorded sidecar not stopped yet, whatever the spec holds: a spawned child is stopped and its ports awaited, and a
+  launch still waiting on a port spawns nothing and rejects with "e2e sidecar: stopped while starting". Playwright
+  runs a file's `afterAll` in the same worker after its `beforeAll` fails, so no spec changes. Tests:
+  `tests/unit/e2eSidecarStop.test.js` (a stop during a launch's port probe, and before its spawn).
+
 ## Hidden characters in agent text were shown as is in the approval window and question
 
 - **Was:** Unicode direction controls (U+202A-202E, U+2066-2069), zero-width characters and other format characters in
