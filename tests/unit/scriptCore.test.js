@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import { APPROVAL_STALE } from '$shared/writePermissions.js';
 import { bindCore, ERROR_MESSAGE_MAX_BYTES, scriptCore } from '~/bridge/scripts/core.js';
 import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
@@ -65,8 +66,9 @@ describe('scriptCore', () => {
       expect(Object.isFrozen(scriptCore)).toBe(true);
    });
 
-   it('holds exactly the read, write, view, fog, scene building and bulk edit operations', () => {
+   it('holds exactly the read, write, view, fog, scene building, bulk edit and change approval operations', () => {
       expect(Object.keys(scriptCore).sort()).toEqual([
+         'approveChange',
          'batchDocuments',
          'createDocuments',
          'deleteDocuments',
@@ -79,6 +81,7 @@ describe('scriptCore', () => {
          'replaceDocument',
          'resetFog',
          'searchDocuments',
+         'stopIfCancelled',
          'updateDocuments',
          'updateMatching',
          'viewNumbers',
@@ -241,5 +244,50 @@ describe('bindCore', () => {
          tiles: [],
          approval,
       });
+   });
+
+   it('bindCore binds approveChange and stopIfCancelled to the call approval and owner', async () => {
+      /** @type {unknown} The `game` global before the test, put back afterwards. */
+      const savedGame = globalThis.game;
+      // The World changes permission is Ask, so the change shows its needs to the call approval.
+      globalThis.game = {
+         settings: {
+            get: vi.fn((module, key) => (key === 'worldChanges' ? 'ask' : undefined)),
+         },
+      };
+      try {
+         /**
+          * A call approval that records the needs it is shown and leaves them uncovered, so the change ends stale.
+          * @type {{ uncovered: import('vitest').Mock, ask: import('vitest').Mock,
+          * stopIfCancelled: import('vitest').Mock }}
+          */
+         const fake = {
+            uncovered: vi.fn((needs) => needs),
+            ask: vi.fn(async () => 'window'),
+            stopIfCancelled: vi.fn(),
+         };
+         /** @type {{ label: string, type: string }[]} The one item the change names. */
+         const items = [{
+            label: 'blue glow',
+            type: 'Light preset',
+         }];
+         await expect(bindCore(fake, 'MOCK-module').approveChange({
+            area: 'world',
+            action: 'change',
+            items,
+         })).rejects.toMatchObject({ code: APPROVAL_STALE });
+         expect(fake.uncovered.mock.calls[0][0][0].uuid).toBe('MOCK-module:blue glow');
+         bindCore(fake, 'MOCK-module').stopIfCancelled();
+         expect(fake.stopIfCancelled).toHaveBeenCalledTimes(1);
+         fake.uncovered.mockClear();
+         await expect(bindCore(fake).approveChange({
+            area: 'world',
+            action: 'change',
+            items,
+         })).rejects.toMatchObject({ code: APPROVAL_STALE });
+         expect(fake.uncovered.mock.calls[0][0][0].uuid).toBe('wiretap:blue glow');
+      } finally {
+         globalThis.game = savedGame;
+      }
    });
 });

@@ -1,6 +1,6 @@
 {
    "name": "wiretap",
-   "version": "0.0.1",
+   "version": "0.0.2",
    "description": "Adds a tab and bridge for AI agents inside Foundry VTT.",
    "license": "MIT",
    "private": true,
