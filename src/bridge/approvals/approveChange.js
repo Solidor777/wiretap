@@ -55,7 +55,8 @@ function cleanText(text) {
  * @param {object} binding - What the call binds; a script cannot pass these through its params.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval | undefined} binding.approval - The call's
  * approval, or undefined when the caller cannot ask.
- * @param {string} binding.owner - The module id that owns the items; each need's uuid is `<owner>:<label>`.
+ * @param {string} binding.owner - The module id that owns the items; each need's uuid is `<owner>:<label>`, so
+ * items of one owner that share a label count as one item in the question.
  * @returns {Promise<undefined>} Resolves once the change is allowed or approved.
  * @throws {ScriptError} `ARGS_INVALID` for bad params, `GATE_DENIED` under Always deny or when Ask meets a caller
  * that cannot ask, `APPROVAL_DENIED` on a deny or a cancel, `APPROVAL_STALE` when the needs changed while asked.

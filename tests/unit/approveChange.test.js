@@ -364,7 +364,8 @@ describe('ctx.core.approveChange', () => {
     * @param {import('$shared/scripts.js').ScriptDefinition} definition - The called tool, whose `moduleId` owns the
     * needs.
     * @param {object} approval - The fake approval state of the call, bound into `ctx.core`.
-    * @returns {Readonly<import('~/bridge/scripts/ctx.js').ScriptContext>} The frozen `ctx` a handler of that call receives.
+    * @returns {Readonly<import('~/bridge/scripts/ctx.js').ScriptContext>} The frozen `ctx` a handler of that call
+    * receives.
     */
    function contextOf(definition, approval) {
       return buildContext(definition, new AbortController().signal, () => undefined, approval);
