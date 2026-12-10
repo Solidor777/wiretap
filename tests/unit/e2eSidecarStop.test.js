@@ -268,12 +268,37 @@ function isListening(port) {
 }
 
 /**
- * Build the shell command of a stand-in sidecar that listens on one loopback port until it is ended.
+ * Build the shell command of a stand-in sidecar that listens on one loopback port until it is ended. It also exits
+ * when a connection sends it any byte, so a test whose stop failed can still end it (`endStandIn`).
  * @param {number} port - The port it listens on.
  * @returns {string} A `node -e` command line that `launch` runs through the shell.
  */
 function listenCommand(port) {
-   return `node -e "require('node:net').createServer().listen(${port}, '127.0.0.1')"`;
+   return `node -e "require('node:net').createServer((s) => s.on('data', () => process.exit()))` +
+      `.listen(${port}, '127.0.0.1')"`;
+}
+
+/**
+ * End a stand-in sidecar that still listens, by sending it one byte, and wait until its port no longer accepts.
+ * @param {number} port - The port the stand-in listens on.
+ * @returns {Promise<void>} Resolves once nothing listens on the port.
+ */
+async function endStandIn(port) {
+   if (!(await isListening(port))) {
+      return;
+   }
+   await new Promise((resolve) => {
+      /** @type {net.Socket} The connection that tells the stand-in to exit. */
+      const socket = net.connect(port, '127.0.0.1', () => {
+         socket.end('x');
+      });
+      socket.once('close', resolve);
+      socket.once('error', resolve);
+   });
+   await expect.poll(() => isListening(port), {
+      timeout: 10_000,
+      interval: 50,
+   }).toBe(false);
 }
 
 describe('stopSidecar while a launch is in progress', () => {
@@ -288,13 +313,18 @@ describe('stopSidecar while a launch is in progress', () => {
          unbound,
       ]);
       launching.catch(() => {});
-      await expect.poll(() => isListening(bound), {
-         timeout: 10_000,
-         interval: 50,
-      }).toBe(true);
-      await stopSidecar(undefined);
-      expect(await isListening(bound)).toBe(false);
-      await expect(launching).rejects.toThrow('e2e sidecar: stopped while starting');
+      try {
+         await expect.poll(() => isListening(bound), {
+            timeout: 10_000,
+            interval: 50,
+         }).toBe(true);
+         await stopSidecar(undefined);
+         expect(await isListening(bound)).toBe(false);
+         await expect(launching).rejects.toThrow('e2e sidecar: stopped while starting');
+      } finally {
+         // A stop that failed leaves the stand-in running; ending it here keeps a failing run from orphaning it.
+         await endStandIn(bound);
+      }
    }, PROCESS_TEST_LIMIT_MS);
 
    it('never spawns a sidecar whose launch is stopped while it waits for a port to be freed', async () => {
