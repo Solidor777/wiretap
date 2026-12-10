@@ -5,7 +5,7 @@ import { login } from './fixtures.js';
 import { idOf } from './writeHelpers.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { recordGateSettings, restoreGateSettings } from './gates.js';
+import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
 import { e2eLog } from './log.js';
 import {
@@ -18,6 +18,18 @@ import { FIXTURE_MODULE_ID, fixtureInstallDir } from './pluginFixtureInstall.js'
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
+
+/** @type {string} The fixture's approval tool as the MCP client lists it. */
+const FIXTURE_APPROVE_TOOL_NAME = 'wiretap-e2e-plugin__approve';
+
+/** @type {string} The selector of the approval window's root element. */
+const WINDOW = '.wiretap-write-approval';
+
+/** @type {number} The index of the approval window's "Approve this request" button. */
+const APPROVE_ONCE = 0;
+
+/** @type {number} The index of the approval window's "Deny" button. */
+const DENY = 2;
 
 /** @type {import('node:child_process').ChildProcess | undefined} The e2e sidecar of this spec file. */
 let sidecar;
@@ -82,6 +94,40 @@ async function callText(name, args) {
    };
 }
 
+/**
+ * Allow the fixture module, set World changes to the given permission and wait until the session lists the fixture's
+ * approval tool. The permission is one of the recorded settings, so the afterEach restore puts it back.
+ * @param {import('@playwright/test').Page} page - The Foundry page.
+ * @param {'ask' | 'deny'} permission - The World changes permission to store.
+ * @returns {Promise<void>} Resolves once the approval tool is listed.
+ */
+async function prepareApproveCall(page, permission) {
+   await page.evaluate((id) => game.settings.set('wiretap', 'allowedPluginModules', id), FIXTURE_MODULE_ID);
+   await setPermissions(page, ['worldChanges'], permission);
+   await expect.poll(toolNames, { timeout: POLL_MS }).toContain(FIXTURE_APPROVE_TOOL_NAME);
+}
+
+/**
+ * Wait for the approval window and return its text. Fails when it does not show within the poll limit.
+ * @param {import('@playwright/test').Page} page - The Foundry page.
+ * @returns {Promise<string>} The window's visible text.
+ */
+async function windowText(page) {
+   await expect(page.locator(WINDOW)).toHaveCount(1, { timeout: POLL_MS });
+   return page.locator(WINDOW).innerText({ timeout: POLL_MS });
+}
+
+/**
+ * Click one of the approval window's buttons and wait until the window is gone.
+ * @param {import('@playwright/test').Page} page - The Foundry page.
+ * @param {number} index - `APPROVE_ONCE` or `DENY`.
+ * @returns {Promise<void>} Resolves once the window is gone.
+ */
+async function clickButton(page, index) {
+   await page.locator(`${WINDOW} .wiretap-approval__buttons button`).nth(index).click({ timeout: POLL_MS });
+   await expect(page.locator(WINDOW)).toHaveCount(0, { timeout: POLL_MS });
+}
+
 test.describe('wiretap plugin tools', () => {
    test.beforeEach(async ({ page }) => {
       await login(page);
@@ -118,6 +164,15 @@ test.describe('wiretap plugin tools', () => {
       /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
       let settled;
       try {
+         // A failed approval test can leave a window open with its call waiting; closing it answers Deny and frees
+         // the call.
+         await page.evaluate(() => {
+            for (const app of Object.values(foundry.applications.instances)) {
+               if (app.options.classes.includes('wiretap-write-approval')) {
+                  void app.close();
+               }
+            }
+         });
          await client?.close();
          client = undefined;
          // Anything the flow created and did not record is swept and fails the test, as does any leftover.
@@ -170,6 +225,10 @@ test.describe('wiretap plugin tools', () => {
                ok: true,
                name: FIXTURE_IMAGE_TOOL_NAME,
             },
+            approveOutcome: {
+               ok: true,
+               name: FIXTURE_APPROVE_TOOL_NAME,
+            },
          });
          expect(await shippedListing()).not.toContain(FIXTURE_TOOL_NAME);
 
@@ -218,4 +277,42 @@ test.describe('wiretap plugin tools', () => {
          expect(await shippedListing()).not.toContain(FIXTURE_TOOL_NAME);
       },
    );
+   test('approveChange asks the GM under World changes and returns after Approve this request', async ({ page }) => {
+      await prepareApproveCall(page, 'ask');
+
+      const pending = callText(FIXTURE_APPROVE_TOOL_NAME, { label: 'MOCK label' });
+      const text = await windowText(page);
+      await expect(page.locator(`${WINDOW} [data-row="world.change"] .wiretap-approval__count`)).toHaveText('1', {
+         timeout: POLL_MS,
+      });
+      expect(text).toContain('MOCK label');
+      expect(text).toContain('Fixture item');
+      expect(text).toContain('MOCK_REASON');
+
+      await clickButton(page, APPROVE_ONCE);
+      const call = await pending;
+      expect(call.isError, call.text).toBe(false);
+      expect(JSON.parse(call.text)).toEqual({ approved: 'MOCK label' });
+   });
+
+   test('approveChange denied by the GM is APPROVAL_DENIED', async ({ page }) => {
+      await prepareApproveCall(page, 'ask');
+
+      const pending = callText(FIXTURE_APPROVE_TOOL_NAME, { label: 'MOCK label' });
+      await windowText(page);
+      await clickButton(page, DENY);
+      const call = await pending;
+      expect(call.isError).toBe(true);
+      expect(call.text, call.text).toContain('APPROVAL_DENIED');
+   });
+
+   test('approveChange under Always deny is GATE_DENIED naming worldChanges, with no window', async ({ page }) => {
+      await prepareApproveCall(page, 'deny');
+
+      const call = await callText(FIXTURE_APPROVE_TOOL_NAME, { label: 'MOCK label' });
+      expect(call.isError).toBe(true);
+      expect(call.text, call.text).toContain('GATE_DENIED');
+      expect(call.text, call.text).toContain('worldChanges');
+      await expect(page.locator(WINDOW)).toHaveCount(0, { timeout: POLL_MS });
+   });
 });
