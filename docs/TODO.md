@@ -144,10 +144,9 @@ Accepted by the owner; each needs a design walkthrough when picked up. The surve
 Every item stays system agnostic; game-system support goes in separate add-on modules that depend on Wiretap, after
 Wiretap is done.
 
-- [ ] Range comparisons and a sort path in `search_documents` filters, over any document path (system agnostic), within
-      the 800 B definition guideline (past it the listing warns).
-- [ ] A condition toggle script through Foundry core `Actor#toggleStatusEffect` (`client/documents/actor.mjs:547`).
-      Item use is not in Foundry core, so it belongs in a system add-on, not Wiretap.
+- [ ] A condition toggle script for actors that have no token on a scene, through Foundry core
+      `Actor#toggleStatusEffect` (`client/documents/actor.mjs:547`); tokens' conditions are toggled by `edit_tokens` and
+      `place_tokens`. Item use is not in Foundry core, so it belongs in a system add-on, not Wiretap.
 - [ ] Low priority: a player roll-request chat card, chat spoken as a token with whispers that fail on an ambiguous
       name, installers, and a Foundry hosted over HTTPS (external access dropped, D38).
 

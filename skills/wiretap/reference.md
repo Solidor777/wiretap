@@ -21,7 +21,8 @@ operator before it means `=`.
 - **`sort`.** `{ "path": "system.details.level", "direction": "desc" }` (`direction` `asc` by default) orders the
 rows by the value at `path`: numbers as numbers, any other value as text, numbers first, documents missing the value
 last, ties by uuid. Paging with `nextCursor` stays in the same order. When the scan cap is hit, the page is sorted over
-the documents scanned and says `cut`.
+the documents scanned and says `cut`; if those matches fit the page there is no `nextCursor`, so narrow the filters to
+reach the rest.
 - **`parentType`.** An embedded `documentName` with `parentType` (for example `documentName: "Item"`,
 `parentType: "Actor"`) searches the embedded documents of every world document of that class; each row has the embedded
 uuid. It cannot be combined with `parentUuid` or `pack`.
@@ -38,8 +39,8 @@ the matches up with `mcp__wiretap__backup_documents` before the real run, and pa
 
 ## Placing tokens
 
-- **`mcp__wiretap__place_tokens`.** `scene` is a world scene id (default: the viewed scene) and `level` a level id
-(default: the scene's initial level). Each `groups` entry places `count` tokens (default 1) of one `actor`, a world
+- **`mcp__wiretap__place_tokens`.** `scene` is a world scene id (required) and `level` a level id (default: the
+scene's initial level). Each `groups` entry places `count` tokens (default 1) of one `actor`, a world
 or compendium uuid; a compendium actor is imported into the world once and reused.
 - **Spread.** `at` (a point in scene pixels) places the tokens on free grid spaces in rings around it, nearest first,
 on square, hex and gridless scenes. A space is free when no token, nor one placed earlier in the call, covers it. It is
