@@ -330,6 +330,18 @@ const RAISE = [
    },
 ];
 
+/**
+ * A change whose quoted value alone passes the 500-character approval detail, so the count and the changes cannot be
+ * shown whole.
+ * @type {Array<{ path: string, value: string }>}
+ */
+const LONG_CHANGES = [
+   {
+      path: 'flags.world.note',
+      value: JSON.stringify('x'.repeat(600)),
+   },
+];
+
 beforeEach(() => {
    world = installWriteWorld(vi.fn, { userId: 'MOCKGM0000000001' });
    /** @type {Function} The world collection lookup of the mock world. */
@@ -515,21 +527,59 @@ describe('updateMatching approval', () => {
       expect(outsideQuotes.split('changes:')).toHaveLength(2);
    });
 
-   it('refuses changes that cannot fit the 500-character detail with ARGS_INVALID before any ask', async () => {
+   it('under Ask, refuses changes that cannot fit the 500-character detail with ARGS_INVALID before any ask',
+      async () => {
+         stored.worldChanges = 'ask';
+         addItem('MOCK_item_a', 100);
+         await expect(updateMatching({
+            documentName: 'Item',
+            changes: LONG_CHANGES,
+            approval,
+         })).rejects.toMatchObject({
+            code: 'ARGS_INVALID',
+            message: expect.stringContaining('Shorten the changes'),
+         });
+         expect(service.request).not.toHaveBeenCalled();
+         expect(writeCalls()).toEqual([]);
+      });
+
+   it('a dry run of changes too long for the detail returns its count and names, with no refusal', async () => {
       stored.worldChanges = 'ask';
       addItem('MOCK_item_a', 100);
-      await expect(updateMatching({
+      expect(await updateMatching({
          documentName: 'Item',
-         changes: [
-            {
-               path: 'flags.world.note',
-               value: JSON.stringify('x'.repeat(600)),
-            },
-         ],
+         changes: LONG_CHANGES,
+         dryRun: true,
          approval,
-      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      })).toEqual({
+         dryRun: true,
+         count: 1,
+         names: ['MOCK_item_a'],
+      });
       expect(service.request).not.toHaveBeenCalled();
       expect(writeCalls()).toEqual([]);
+   });
+
+   it('under Always allow, writes changes too long for the detail with no refusal and no question', async () => {
+      stored.worldChanges = 'allow';
+      /** @type {object} The one match. */
+      const item = addItem('MOCK_item_a', 100);
+      expect(await updateMatching({
+         documentName: 'Item',
+         changes: LONG_CHANGES,
+         approval,
+      })).toEqual({
+         changed: 1,
+         failed: 0,
+         rows: [
+            {
+               uuid: item.uuid,
+               changed: ['flags.world.note'],
+            },
+         ],
+      });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(item._source.flags.world.note).toBe('x'.repeat(600));
    });
 
    it('the real run searches again and asks with the count it finds', async () => {
