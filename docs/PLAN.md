@@ -1051,11 +1051,11 @@ GM's approval; the GM edits the presets in a settings window. Lumen works withou
 **In (Wiretap):** `ctx.core.approveChange({ area, action, items, reason?, detail?, dryRun? })`, a public ask-the-GM call
 for a change that is not a document (an add-on's own stored data), judged under the write permission of its area and
 action like a document write: Always deny refuses with `GATE_DENIED`, Always allow passes, Ask puts one row per item
-(its label and type) to the GM with the reason and detail, and Approve for this turn grants that area and action to the
-connection, as for every write. The call writes nothing; the caller makes its own write after it and calls
-`ctx.core.stopIfCancelled()` right before that write, so a call cancelled after the answer writes nothing. Each item is
-owned by the calling tool's module id, never a parameter. A dry run asks nothing and still meets Always deny. Wiretap's
-version becomes 0.0.2, which lumen requires.
+(its label and type; items of one owner that share a label count as one item) to the GM with the reason and detail, and
+Approve for this turn grants that area and action to the connection, as for every write. The call writes nothing; the
+caller makes its own write after it and calls `ctx.core.stopIfCancelled()` right before that write, so a call cancelled
+after the answer writes nothing. Each item is owned by the calling tool's module id, never a parameter. A dry run asks
+nothing and still meets Always deny. Wiretap's version becomes 0.0.2, which lumen requires.
 
 **In (lumen):** `place_lights`, `find_lights`, `edit_lights`, `set_mood` and `save_preset`; nine light presets and five
 moods in a world setting with a GM editor; the guide skill. Lights and the mood are written through `ctx.core` (creates
