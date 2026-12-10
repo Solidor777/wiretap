@@ -1,6 +1,7 @@
 /**
- * The Wiretap e2e fixture module: a separate Foundry module that registers two plugin tools,
- * `wiretap-e2e-plugin__echo` and an image tool `wiretap-e2e-plugin__pixel`, and two skills, `guide` (plain) and
+ * The Wiretap e2e fixture module: a separate Foundry module that registers three plugin tools,
+ * `wiretap-e2e-plugin__echo`, an image tool `wiretap-e2e-plugin__pixel` and an approval tool
+ * `wiretap-e2e-plugin__approve`, and two skills, `guide` (plain) and
  * `risky` (frontmatter `allowed-tools`, which the GM must allow), through Wiretap's `wiretap.registerTools` hook.
  * The e2e run installs it into the Foundry data folder and enables it only for the spec that uses it. Plain browser
  * module, no imports.
@@ -15,6 +16,8 @@
  * before the hook fires.
  * @property {{ ok: boolean, name?: string, reason?: string } | null} pixelOutcome - What `registerTool` returned for
  * the image tool; null before the hook fires.
+ * @property {{ ok: boolean, name?: string, reason?: string } | null} approveOutcome - What `registerTool` returned
+ * for the approval tool; null before the hook fires.
  */
 
 /**
@@ -38,6 +41,7 @@ const state = {
    apiVersion: null,
    outcome: null,
    pixelOutcome: null,
+   approveOutcome: null,
 };
 
 /** @type {FixtureSkillState} What the spec reads back about the two skill registrations. */
@@ -63,6 +67,30 @@ function pixelHandler(args, ctx) {
          mimeType: 'image/png',
       },
    ]);
+}
+
+/**
+ * Ask the GM to approve a change to one fixture item named by the call's label through Wiretap's core call, stop when
+ * the call was cancelled meanwhile, and return the label.
+ * @param {{ label: string }} args - The validated arguments.
+ * @param {{ core: { approveChange: Function, stopIfCancelled: Function } }} ctx - The Wiretap call context.
+ * @returns {Promise<{ approved: string }>} The approved label.
+ * @throws {Error} `APPROVAL_DENIED` when the GM denies or the call is cancelled, `GATE_DENIED` under Always deny.
+ */
+async function approveHandler(args, ctx) {
+   await ctx.core.approveChange({
+      area: 'world',
+      action: 'change',
+      items: [
+         {
+            label: args.label,
+            type: 'Fixture item',
+         },
+      ],
+      reason: 'MOCK_REASON',
+   });
+   ctx.core.stopIfCancelled();
+   return { approved: args.label };
 }
 
 /**
@@ -140,6 +168,23 @@ Hooks.on('wiretap.registerTools', (api) => {
       mutates: false,
       requires: 'api',
       handler: pixelHandler,
+   });
+   state.approveOutcome = api.registerTool({
+      moduleId: MODULE_ID,
+      name: 'approve',
+      version: '1.0.0',
+      description: 'Asks the GM to approve a change to a named fixture item, then returns the label.',
+      inputSchema: {
+         type: 'object',
+         properties: {
+            label: { type: 'string' },
+         },
+         required: ['label'],
+         additionalProperties: false,
+      },
+      mutates: true,
+      requires: 'api',
+      handler: approveHandler,
    });
    api.registerSkill({
       moduleId: MODULE_ID,

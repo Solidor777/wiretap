@@ -5,6 +5,7 @@
 
 import { getBudget } from '$shared/budgets.js';
 import { utf8Bytes } from '$shared/utf8.js';
+import { approveChange } from '~/bridge/approvals/approveChange.js';
 import { exportDocument, resolveDocument } from '~/bridge/scripts/canonical.js';
 import { resetFog } from '~/bridge/scripts/fog.js';
 import { updateMatching } from '~/bridge/scripts/matching.js';
@@ -99,15 +100,39 @@ async function readDocument(reference, options) {
 }
 
 /**
+ * Make no check: an unbound call has no approval, so there is nothing to cancel.
+ * @returns {undefined} Nothing.
+ */
+function stopIfCancelledUnbound() {
+   return undefined;
+}
+
+/**
+ * Ask for approval of a change that is not a document with no call approval bound: Always allow and a dry run pass,
+ * Always deny refuses, and Ask is `GATE_DENIED` because this caller cannot ask. The items are owned by `wiretap`.
+ * @param {import('~/bridge/approvals/approveChange.js').ChangeParams} params - The change to approve.
+ * @returns {Promise<undefined>} Resolves once the change is allowed.
+ * @throws {ScriptError} `ARGS_INVALID` or `GATE_DENIED`.
+ */
+function approveChangeUnbound(params) {
+   return approveChange(params, {
+      approval: undefined,
+      owner: 'wiretap',
+   });
+}
+
+/**
  * The frozen core operation table a script receives as `ctx.core`: the reads, the writes, the scene view and its
- * numbering, the fog reset, the token and tile placement, the token edits and the edit of every search match.
+ * numbering, the fog reset, the token and tile placement, the token edits, the edit of every search match, and the
+ * approval of a change that is not a document with its cancel check.
  * @type {Readonly<{ documentTypes: typeof documentTypes, readDocument: typeof readDocument,
  * searchDocuments: typeof searchDocuments, describeSchema: typeof describeSchema,
  * createDocuments: typeof createDocuments, updateDocuments: typeof updateDocuments,
  * deleteDocuments: typeof deleteDocuments, replaceDocument: typeof replaceDocument,
  * batchDocuments: typeof batchDocuments, viewScene: typeof viewScene, viewNumbers: typeof viewNumbers,
  * resetFog: typeof resetFog, placeTokens: typeof placeTokens, editTokens: typeof editTokens,
- * placeTiles: typeof placeTiles, updateMatching: typeof updateMatching }>}
+ * placeTiles: typeof placeTiles, updateMatching: typeof updateMatching, approveChange: typeof approveChangeUnbound,
+ * stopIfCancelled: typeof stopIfCancelledUnbound }>}
  */
 export const scriptCore = Object.freeze({
    documentTypes,
@@ -126,6 +151,8 @@ export const scriptCore = Object.freeze({
    editTokens,
    placeTiles,
    updateMatching,
+   approveChange: approveChangeUnbound,
+   stopIfCancelled: stopIfCancelledUnbound,
 });
 
 /**
@@ -135,11 +162,14 @@ export const scriptCore = Object.freeze({
  * receive `approval` with their params: all but the three that only create (`createDocuments`, `placeTokens` and
  * `placeTiles`) ask for approval through it, and all ten check it right before each write, so a cancelled call writes
  * nothing more. The bound approval replaces any `approval` a script put in its params, so a script cannot swap in an
- * approval of its own. Every other member is the one of `scriptCore`.
+ * approval of its own. `approveChange` asks through the same approval with `owner` as the owner of its items, and
+ * the params' own `approval` and `owner` are never read; `stopIfCancelled` is the approval's own check, which a
+ * caller of `approveChange` runs right before its write. Every other member is the one of `scriptCore`.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of the call.
+ * @param {string} [owner] - The module id that owns the items `approveChange` names (default `wiretap`).
  * @returns {typeof scriptCore} The table a script of that call receives as `ctx.core`.
  */
-export function bindCore(approval) {
+export function bindCore(approval, owner = 'wiretap') {
    /**
     * Wrap a write operation so it always receives the call's approval.
     * @param {(params: object) => Promise<unknown>} operation - The original operation.
@@ -158,5 +188,10 @@ export function bindCore(approval) {
       editTokens: bound(editTokens),
       placeTiles: bound(placeTiles),
       updateMatching: bound(updateMatching),
+      approveChange: (params) => approveChange(params, {
+         approval,
+         owner,
+      }),
+      stopIfCancelled: () => approval.stopIfCancelled(),
    });
 }

@@ -1041,7 +1041,32 @@ existed. No Wiretap code changes.
 
 ### M26 — Lighting add-on wiretap-lumen
 
-Planned.
+**Goal:** in the add-on wiretap-lumen, an agent lights a scene level: it places lights from presets or its own fields,
+adds window daylight from a window wall or a window it reads in the map art, finds the lights of a scene and changes
+them by id, view number or filter, sets the scene's mood and global light, and saves light and mood presets with the
+GM's approval; the GM edits the presets in a settings window. Lumen works without wiretap-markup. Design:
+`docs/specs/2026-12-05-wiretap-lumen-m1-lighting-design.md`; plan: `docs/plans/2026-12-10-wiretap-lumen-m1-lighting.md`
+(paths in the add-on's own repository, `Data/modules/wiretap-lumen`).
+
+**In (Wiretap):** `ctx.core.approveChange({ area, action, items, reason?, detail?, dryRun? })`, a public ask-the-GM call
+for a change that is not a document (an add-on's own stored data), judged under the write permission of its area and
+action like a document write: Always deny refuses with `GATE_DENIED`, Always allow passes, Ask puts one row per item
+(its label and type; items of one owner that share a label count as one item) to the GM with the reason and detail, and
+Approve for this turn grants that area and action to the connection, as for every write. The call writes nothing; the
+caller makes its own write after it and calls `ctx.core.stopIfCancelled()` right before that write, so a call cancelled
+after the answer writes nothing. Each item is owned by the calling tool's module id, never a parameter. A dry run asks
+nothing and still meets Always deny. Wiretap's version becomes 0.0.2, which lumen requires.
+
+**In (lumen):** `place_lights`, `find_lights`, `edit_lights`, `set_mood` and `save_preset`; nine light presets and five
+moods in a world setting with a GM editor; the guide skill. Lights and the mood are written through `ctx.core` (creates
+never ask; changes and deletes ask under Map changes and Map deletes); a preset save asks under World changes through
+`approveChange`. Every placed light is plain Foundry light data carrying the name of its preset; a light the GM placed
+by hand changes only by a call that names it; changing a preset never changes a placed light. Radii are grid spaces in
+arguments, presets and the editor. Fields and filters are `key=value` strings, so every definition stays under the
+800-byte listing guideline; results are at most 4,000 bytes and `find_lights` pages with a cursor.
+
+**Out:** an automatic light finder (the agent reads the map art); light fields beyond the preset fields and rotation;
+ordering preset saves made in two GM browsers at once; any change to a placed light when its preset changes.
 
 ### M12 — Live e2e matrix and documentation
 

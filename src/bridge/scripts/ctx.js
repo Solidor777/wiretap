@@ -18,12 +18,13 @@ import { shape } from '~/bridge/scripts/shape.js';
  * @param {AbortSignal} signal - The call's abort signal.
  * @param {(line: string) => void} log - The registry's log sink.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; when
- * given, `core` is the core table bound to it, else the plain `scriptCore`.
+ * given, `core` is the core table bound to it and to the tool's module (`wiretap` for a tool with no `moduleId`),
+ * else the plain `scriptCore`.
  * @returns {Readonly<ScriptContext>} The context; `dom` exists only when the script requires the DOM.
  */
 export function buildContext(definition, signal, log, approval) {
    return Object.freeze({
-      core: approval === undefined ? scriptCore : bindCore(approval),
+      core: approval === undefined ? scriptCore : bindCore(approval, definition.moduleId ?? 'wiretap'),
       shape,
       signal,
       log,

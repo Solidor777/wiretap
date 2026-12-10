@@ -143,10 +143,11 @@ entry says which files its skill covers.
   - Scope: `guardWrite` and its gates, the one reader of Foundry update operators, the cleaned-changes backstop, the
     `_id` and `flags.wiretap` rules, the macro and region script code gate
 - `wiretap:wiretap-write-approval`
-  - Owns: `src/bridge/approvals/**`, `src/settings/writePermissions.js`, `src/apps/WriteApprovalApp.js`,
-    `src/components/WriteApproval.svelte`, their tests, `tests/e2e/writeApproval.spec.js`
-  - Scope: The six write-permission settings, the area and need rules, `approveWrite`, the call approval, the grants,
-    the queue and the approval window
+  - Owns: `src/bridge/approvals/**` (`src/bridge/approvals/approveChange.js` included),
+    `src/settings/writePermissions.js`, `src/apps/WriteApprovalApp.js`, `src/components/WriteApproval.svelte`, their
+    tests, `tests/e2e/writeApproval.spec.js`
+  - Scope: The six write-permission settings, the area and need rules, `approveWrite`, `ctx.core.approveChange`, the
+    call approval, the grants, the queue and the approval window
 - `wiretap:wiretap-gameplay`
   - Owns: `src/bridge/sheetQuery.js`,
     `src/bridge/scripts/{sheets,sheetDefinitions,openSheet,closeSheet}.js`,
@@ -207,6 +208,11 @@ entry says which files its skill covers.
     `skills/**`, `tests/**`, `scripts/**` and its config files
   - Scope: `map_view`, `map_edit`, `map_check`, `map_commit`, `map_auto_walls`, the auto walls button and macro, the
     wall detector, the draft model, the commit walls, its guide skill and e2e harness
+- `wiretap:wiretap-lumen`
+  - Owns: the add-on module wiretap-lumen (separate repository at `Data/modules/wiretap-lumen`): `src/**`,
+    `skills/**`, `tests/**`, `scripts/**`, `lang/**` and its config files
+  - Scope: `place_lights`, `find_lights`, `edit_lights`, `set_mood`, `save_preset`, the light and mood presets and their
+    setting, the preset editor, window daylight, its guide skill and e2e harness
 - `wiretap:wiretap-build-test`
   - Owns: `tests/**`, build/lint configs
   - Scope: Build, vitest, Playwright e2e
