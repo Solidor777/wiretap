@@ -6,8 +6,8 @@ Facts the main guide leaves out, by tool.
 
 These apply to `mcp__wiretap__search_documents` and to the search arguments of `mcp__wiretap__update_matching`.
 
-- **Filter operators.** Each `filters` entry is `path<operator>value`, and every filter must match. A value with no
-operator before it means `=`.
+- **Filter operators.** Each `filters` entry is `path<operator>value`, and every filter must match. A filter with no
+operator is refused.
   - `=` equal, compared as text: `type=npc`.
   - `!=` not equal, compared as text: `type!=character`.
   - `<` less than a number: `system.attributes.hp.value<10`.
