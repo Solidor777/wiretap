@@ -67,7 +67,7 @@ add-on"), which also lists the controller calls and what is open for the owner.
   presets and five moods in a world setting with a GM editor, and the guide skill `wiretap-lumen__lumen`; it requires
   Wiretap 0.0.2 and uses `approveChange` for preset saves under World changes.
 - **Tests (the full run of 2026-12-10):** Wiretap `npm test` 223 test files, 4,290 passed and 3 skipped; Wiretap
-  headless e2e 137 passed and 1 skipped; lumen `npm test` 28 test files, 243 passed; lumen e2e 11 passed. New in
+  headless e2e 137 passed and 1 skipped; lumen `npm test` 28 test files, 244 passed; lumen e2e 11 passed. New in
   Wiretap: `tests/unit/approveChange.test.js`, `tests/integration/approveChange.test.js`, the approval tool
   `wiretap-e2e-plugin__approve` of the e2e fixture module and three `pluginTools.spec.js` tests (Approve this request,
   Deny, Always deny).
