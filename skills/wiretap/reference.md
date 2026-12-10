@@ -30,12 +30,13 @@ uuid. It cannot be combined with `parentUuid` or `pack`.
 ## Changing every match
 
 - **`mcp__wiretap__update_matching`.** Each `changes` entry has a `path` (the `update_documents` path rules), a
-`value` as JSON text and an `op`: `=` sets it (default), `+=` adds a number, `*=` multiplies by a number. `+=` or
-`*=` on a missing or non-number value fails that document; the others go on. More than 1,000 matches is refused with
-the count: narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run
-searches again and asks one approval for the count it found, then writes through the same checks as
-`update_documents`. Embedded matches are written one parent at a time, not all at once; a locked pack is refused. Back
-the matches up with `mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit.
+`value` as JSON text and an `op`: `=` sets it (default), `+=` adds a number, `*=` multiplies by a number. `+=` or `*=`
+on a missing or non-number value fails that document; the others go on. More than 1,000 matches is refused with the
+count: narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run searches
+again and asks one approval for the count it found, then writes through the same checks as `update_documents`. Embedded
+matches are written one parent at a time, not all at once; a locked pack is refused. Back the matches up with
+`mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit. A real run whose count and
+changes cannot fit the 500-character approval detail whole is refused before the GM is asked: shorten the changes.
 
 ## Placing tokens
 
@@ -104,3 +105,4 @@ writes nothing. Embedded documents below the first level (an effect on an item i
 run), `USER_OFFLINE`, `SHEET_DENIED` (no OBSERVER), `SHEET_UNAVAILABLE`, `SHEET_QUERY_FAILED`, `DELETE_REFUSED` (the
 signed-in user or last GM), `BACKUP_NOT_FOUND`, `BACKUP_BUSY` (one at a time; retry), `FILE_NOT_FOUND`,
 `IMAGE_UNREADABLE`, `PATTERN_TIMEOUT`, `MATCH_LIMIT` (over 1,000 matches), `PACK_LOCKED`.
+

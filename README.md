@@ -471,17 +471,19 @@ method `405`.
   default, `radial`, `vision` or `none`). The image's size is read by loading it: a missing file is `FILE_NOT_FOUND`,
   one that does not load `IMAGE_UNREADABLE`. It returns each tile's `id` and `label`. Placing only creates, so neither
   placing tool asks.
-- **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`, `type`,
-  `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path` with
-  the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and `*=`
-  need a finite number), `dryRun`, `reason` and `timeoutMs`. More than 1,000 matches is `MATCH_LIMIT` with the count, in
-  a dry run too: narrow the filters. A dry run returns `count` and the first 10 `names` and asks nothing. A real run
-  asks once with the count, the changes and the filters, searches again after the answer and refuses a different set of
-  matches with `APPROVAL_STALE`, then writes every match through the `update_documents` checks, one parent at a time and
-  not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied) and, when any failed,
-  `failed` and the first 10 `failures`; `+=` or `*=` on a missing or non-number value fails that document only. A match
-  in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents` before a real run, and pass `timeoutMs`
-  for a large edit (8 s by default).
+- **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`,
+  `type`, `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path`
+  with the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and
+  `*=` need a finite number), `dryRun`, `reason` and `timeoutMs`. More than 1,000 matches is `MATCH_LIMIT` with the
+  count, in a dry run too: narrow the filters. A dry run returns `count` and the first 10 `names` and asks nothing. A
+  real run asks once with the count, the changes and the filters, searches again after the answer and refuses a
+  different set of matches with `APPROVAL_STALE`, then writes every match through the `update_documents` checks, one
+  parent at a time and not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied)
+  and, when any failed, `failed` and the first 10 `failures`; `+=` or `*=` on a missing or non-number value fails that
+  document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents` before a real
+  run, and pass `timeoutMs` for a large edit (8 s by default). When the GM must be asked and the count and changes
+  cannot fit the 500-character approval detail whole, the call is `ARGS_INVALID` before anything is asked: shorten the
+  changes.
 - **Expiry.** A session expires after 30 minutes without a request that carries its id (an open event stream alone does
   not count); the idle sweep runs once per minute. There is no cap on sessions: past 32 open sessions each new one
   writes the sidecar log line `MCP session <id> opened: <n> sessions are open, more than the 32 recommended`. Ending a
@@ -1389,3 +1391,4 @@ earlier builds; there, retry once the scene has finished drawing.
 See [`docs/README.md`](docs/README.md) for the index. Key files: [`docs/PLAN.md`](docs/PLAN.md) (plan and design),
 [`docs/PROGRESS.md`](docs/PROGRESS.md) (milestone history), [`docs/TODO.md`](docs/TODO.md) (deferred work),
 [`docs/OPEN_BUGS.md`](docs/OPEN_BUGS.md) and [`docs/CLOSED_BUGS.md`](docs/CLOSED_BUGS.md) (bugs).
+
