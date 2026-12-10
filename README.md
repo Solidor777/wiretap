@@ -254,7 +254,7 @@ method `405`.
   `path<operator>value` on the scalar at a dotted path, and every filter must match: `=` and `!=` compare as text; `<`,
   `<=`, `>` and `>=` compare a number value with a number; `~/pattern/` and `!~/pattern/` test a JavaScript regular
   expression of at most 100 characters, `i` the only flag, and a bad pattern is `ARGS_INVALID`; a filter with no
-  operator means `=`; a missing or non-scalar value matches no comparison, `!=` included; pattern tests run in a
+  operator is `ARGS_INVALID`; a missing or non-scalar value matches no comparison, `!=` included; pattern tests run in a
   background worker and the tests of one call share 5,000 ms, past which the call fails with `PATTERN_TIMEOUT`, so no
   pattern can freeze the GM's tab), and `fields` adds scalar values to each row. A page is at most 4,000 bytes of
   `[uuid, name, type]` rows (20 by default, any larger `limit`; a lone row whose fields overflow the page is shortened
