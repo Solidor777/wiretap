@@ -1,17 +1,27 @@
 /**
  * The document search behind `search_documents`. Candidates come from the world collection, the embedded collection of
- * a parent, or a compendium index; a world or embedded document is judged readable and exported by the canonical
+ * a parent, the embedded collections of every readable world document of a parent class (`parentType`), or a
+ * compendium index; a world or embedded document is judged readable and exported by the canonical
  * functions of `canonical.js`, so the exclusions hold here too: a Setting in the `wiretap.` namespace never appears in
  * a row, a total or a match, and a filter or field on a User password path is refused. Matches are ordered by name and
- * uuid, so a page is deterministic and an opaque cursor names a position, not an offset.
+ * uuid, or with `sort` by the scalar at the sort path and then the uuid (`compareSortEntries` of `searchFilters.js`),
+ * so a page is deterministic and an opaque cursor names a position, not an offset.
+ *
+ * Filters. The grammar and the comparisons are in `searchFilters.js`. A `~` or `!~` pattern can run for a very long
+ * time on some values, so the candidates that pass every other filter wait in a batch of `SEARCH_BATCH_SIZE` and each
+ * pattern filter tests the batch in its own pattern worker (`patternMatcher.js`); the pattern tests of one call share
+ * `FILTER_PATTERN_TIME_MAX_MS`, and a test past it refuses the call with `PATTERN_TIMEOUT`. The workers are closed when
+ * the call ends and when it is aborted.
  *
  * Cost per call. Every readable document of the class gets an ordering key from its live name and the keys are sorted,
  * which is O(N log N) in the size of the collection on every call, with a yield every `SEARCH_BATCH_SIZE` documents;
  * no cap applies to that step. The scan that follows is bounded: name, subtype and folder tests read the live document
- * and cost no export, a document is exported only to test another filter or to build a row with `fields`, and a call
- * examines at most `SEARCH_SCAN_MAX` candidates after its cursor and exports at most `SEARCH_EXPORT_MAX` of them, then
- * reports `cut` and a cursor that resumes. The scan goes on past `limit` matches until a cap or the end, because
- * `total` counts the matches it examined.
+ * and cost no export, a document is exported only to test another filter, to read a sort value or to build a row with
+ * `fields`, and a call examines at most `SEARCH_SCAN_MAX` candidates after its cursor and exports at most
+ * `SEARCH_EXPORT_MAX` of them, then reports `cut` and a cursor that resumes. The scan goes on past `limit` matches
+ * until a cap or the end, because `total` counts the matches it examined. A sorted call scans from the first
+ * candidate in name order under the same caps, orders the matches it found and returns those after its cursor; when a
+ * cap cuts it, the order covers only the candidates examined.
  *
  * Abort: the loop checks its signal at each yield and stops with `SEARCH_ABORTED`. A compendium `getIndex` call is not
  * abortable, and one batch of candidates may finish after the call timed out.
@@ -26,7 +36,14 @@ import { cleanForLog } from '$shared/logText.js';
 import { parsePath, resolvePath } from '$shared/docPath.js';
 import { truncateUtf8, utf8Bytes } from '$shared/utf8.js';
 import { SECRET_KEY, USER_EXCLUDED_FIELDS, exportDocument, unreadable } from '~/bridge/scripts/canonical.js';
+import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
+import {
+   FILTER_PATTERN_TIME_MAX_MS,
+   compareSortEntries,
+   matchesValue,
+   parseFilterOp,
+} from '~/bridge/scripts/searchFilters.js';
 
 /**
  * Longest name kept in a row and in the ordering key, in UTF-8 bytes.
@@ -86,9 +103,14 @@ const WORLD_ONLY = Object.freeze([
  * @property {string} documentName - The document class.
  * @property {string} [type] - Only documents of this subtype.
  * @property {string} [query] - Only documents whose name contains this text, ignoring case.
- * @property {string[]} [filters] - `path=value` equality filters on scalar values, all of which must match.
+ * @property {string[]} [filters] - `<path><operator><value>` filters on scalar values (`=` `!=` `<` `<=` `>` `>=` `~`
+ * `!~`), all of which must match.
  * @property {string} [pack] - The compendium to search.
  * @property {string} [parentUuid] - The parent whose embedded documents to search.
+ * @property {string} [parentType] - The parent class whose every readable world document's embedded documents to
+ * search; excludes `pack` and `parentUuid`.
+ * @property {{ path: string, direction?: 'asc' | 'desc' }} [sort] - Orders the matches by the scalar at `path`;
+ * ascending by default.
  * @property {string[]} [fields] - Dotted paths whose scalar values are added to each row.
  * @property {number} [limit] - Rows per page; defaults to `SEARCH_DEFAULT_LIMIT`.
  * @property {string} [cursor] - The `nextCursor` of the previous page.
@@ -104,15 +126,19 @@ const WORLD_ONLY = Object.freeze([
  * @property {string} key - The ordering key.
  * @property {Record<string, unknown> | null} [data] - The canonical export, once a filter or a row has needed it.
  * @property {boolean} [partial] - True when that export left part of the document out at a redaction bound.
+ * @property {string | number} [sortValue] - The scalar at the sort path, once a sorted call has matched the candidate.
  */
 
 /**
  * @typedef {object} SearchResult
  * @property {unknown[][]} rows - The rows of the page.
- * @property {number} total - The matches among the candidates examined from the cursor onward.
+ * @property {number} total - The matches among the candidates examined from the cursor onward. A sorted call scans
+ * from the first candidate, so its total counts the sorted matches that come after the cursor in sort order.
  * @property {boolean} [cut] - True when the call stopped at its scan or export cap before the end of the candidates.
  * @property {number} [scanned] - The candidates examined, present with `cut`.
- * @property {string} [nextCursor] - Resumes after the last row, or after the last candidate examined when cut.
+ * @property {string} [nextCursor] - Resumes after the last row, or after the last candidate examined when an unsorted
+ * call is cut. A cut sorted call whose matches all fit the page gets none: a sorted call scans from the first
+ * candidate again, so nothing is left to resume.
  * @property {boolean} [fieldsDropped] - True when a lone row lost its `fields` values to fit the page.
  * @property {boolean} [partial] - True when an export a filter or a row read left part of a document out at a
  * redaction bound, so a filter or field value may be missing from it.
@@ -120,6 +146,15 @@ const WORLD_ONLY = Object.freeze([
 
 /**
  * @typedef {{ segments: object[], path: string }} ParsedPath
+ */
+
+/**
+ * @typedef {import('~/bridge/scripts/searchFilters.js').FilterOp & { parsed: ParsedPath }} SearchFilter
+ */
+
+/**
+ * @typedef {object} SearchDeps
+ * @property {typeof createPatternMatcher} createPatternMatcher - Makes the pattern matcher of a pattern filter.
  */
 
 /**
@@ -159,22 +194,28 @@ function parseSearchPath(path, documentName) {
 }
 
 /**
- * Split a `path=value` filter.
+ * Split a filter into its path, operator and value and check its path.
  * @param {string} filter - The filter text.
  * @param {string} documentName - The searched class.
- * @returns {{ parsed: ParsedPath, value: string }} The path and the text a value must equal.
- * @throws {ScriptError} `ARGS_INVALID` for a filter without a path or an equals sign, or a `PATH_*` code.
+ * @returns {SearchFilter} The parsed filter with its parsed path.
+ * @throws {ScriptError} `ARGS_INVALID` from `parseFilterOp`, or a `PATH_*` code.
  */
 function parseFilter(filter, documentName) {
-   /** @type {number} Where the path ends. */
-   const split = filter.indexOf('=');
-   if (split <= 0) {
-      throw fail('ARGS_INVALID', `The filter '${cleanForLog(filter, ECHO_MAX_BYTES)}' is not path=value.`);
-   }
+   /** @type {import('~/bridge/scripts/searchFilters.js').FilterOp} The path, operator and value. */
+   const op = parseFilterOp(filter);
    return {
-      parsed: parseSearchPath(filter.slice(0, split), documentName),
-      value: filter.slice(split + 1),
+      ...op,
+      parsed: parseSearchPath(op.path, documentName),
    };
+}
+
+/**
+ * Whether a path is one a live document answers without an export: a top-level name, type or folder.
+ * @param {ParsedPath} parsed - A filter or sort path.
+ * @returns {boolean} True for a cheap path.
+ */
+function isCheapPath(parsed) {
+   return parsed.segments.length === 1 && CHEAP_FIELDS.includes(parsed.segments[0].name);
 }
 
 /**
@@ -208,37 +249,109 @@ function keyOf(name, uuid) {
 }
 
 /**
+ * Encode text as unpadded base64url of its UTF-8 bytes.
+ * @param {string} text - The cursor text to encode.
+ * @returns {string} The base64url text.
+ */
+function toBase64Url(text) {
+   /** @type {Uint8Array} The text's bytes. */
+   const bytes = new TextEncoder().encode(text);
+   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+}
+
+/**
+ * Decode base64url text made by `toBase64Url`.
+ * @param {string} cursor - The base64url text.
+ * @returns {string} The decoded text.
+ * @throws {Error} When the text is not base64 or its bytes are not UTF-8.
+ */
+function fromBase64Url(cursor) {
+   /** @type {Uint8Array} The decoded bytes. */
+   const bytes = Uint8Array.from(atob(cursor.replaceAll('-', '+').replaceAll('_', '/')), (character) =>
+      character.charCodeAt(0),
+   );
+   return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+}
+
+/**
+ * The refusal of a cursor this search did not issue for these arguments.
+ * @returns {ScriptError} The `CURSOR_INVALID` error.
+ */
+function invalidCursor() {
+   return fail('CURSOR_INVALID', 'The cursor is not valid; search again without it.');
+}
+
+/**
  * Encode the position after a candidate as an opaque cursor.
  * @param {string} key - The ordering key of the last row of the page.
  * @returns {string} A base64url cursor.
  */
 function encodeCursor(key) {
-   /** @type {Uint8Array} The key's bytes. */
-   const bytes = new TextEncoder().encode(key);
-   return btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+   return toBase64Url(key);
 }
 
 /**
  * Decode a cursor into an ordering key.
- * @param {string} cursor - A `nextCursor` value from an earlier page.
+ * @param {string} cursor - A `nextCursor` value from an earlier unsorted page.
  * @returns {string} The key it names.
- * @throws {ScriptError} `CURSOR_INVALID` when the cursor is not one this search issued.
+ * @throws {ScriptError} `CURSOR_INVALID` when the cursor is not one an unsorted search issued.
  */
 function decodeCursor(cursor) {
    try {
-      /** @type {string} The standard base64 text. */
-      const text = cursor.replaceAll('-', '+').replaceAll('_', '/');
-      /** @type {Uint8Array} The decoded bytes. */
-      const bytes = Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
       /** @type {string} The decoded key: the name, one NUL and the uuid. */
-      const key = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+      const key = fromBase64Url(cursor);
       if (key.indexOf('\u0000') > 0) {
          return key;
       }
    } catch {
       // A malformed cursor is reported below.
    }
-   throw fail('CURSOR_INVALID', 'The cursor is not valid; search again without it.');
+   throw invalidCursor();
+}
+
+/**
+ * Encode the position after a candidate of a sorted page as an opaque cursor: base64url JSON of the sort it was made
+ * for, the candidate's sort value and its uuid.
+ * @param {string} sortName - The sort path and direction, separated by one space.
+ * @param {Candidate} candidate - The last row of the page.
+ * @returns {string} A base64url cursor.
+ */
+function encodeSortCursor(sortName, candidate) {
+   return toBase64Url(JSON.stringify({
+      s: sortName,
+      v: candidate.sortValue,
+      u: candidate.uuid,
+   }));
+}
+
+/**
+ * Decode a sorted cursor into the sort entry it names.
+ * @param {string} cursor - A `nextCursor` value from an earlier sorted page.
+ * @param {string} sortName - The sort path and direction of this call, separated by one space.
+ * @returns {import('~/bridge/scripts/searchFilters.js').SortEntry} The position the next page starts after.
+ * @throws {ScriptError} `CURSOR_INVALID` when the cursor is not one a search with this sort issued.
+ */
+function decodeSortCursor(cursor, sortName) {
+   /** @type {any} The decoded position. */
+   let position;
+   try {
+      position = JSON.parse(fromBase64Url(cursor));
+   } catch {
+      throw invalidCursor();
+   }
+   /** @type {unknown} The sort value of the position. */
+   const value = position?.v;
+   if (
+      position?.s !== sortName ||
+      typeof position.u !== 'string' ||
+      !(value === undefined || typeof value === 'number' || typeof value === 'string')
+   ) {
+      throw invalidCursor();
+   }
+   return {
+      value,
+      uuid: position.u,
+   };
 }
 
 /**
@@ -278,6 +391,47 @@ function indexPathsOf(paths) {
 }
 
 /**
+ * Collect the embedded documents of one class in every readable world document of a parent class. A parent class
+ * embeds a class when its document class's `metadata.embedded` names it (`common/documents/actor.mjs:31`:
+ * `embedded: {ActiveEffect: "effects", Item: "items"}`).
+ * @param {string} documentName - The embedded class searched.
+ * @param {SearchParams} params - The search, with `parentType` set.
+ * @returns {{ items: object[], live: boolean }} The embedded documents, which are live documents.
+ * @throws {ScriptError} `ARGS_INVALID` when `parentType` comes with `parentUuid` or `pack`, does not embed the class,
+ * or is not a world collection.
+ */
+function parentTypeSource(documentName, params) {
+   /** @type {SearchParams} The scope fields of the search. */
+   const { pack, parentUuid, parentType } = params;
+   if (parentUuid !== undefined || pack !== undefined) {
+      throw fail('ARGS_INVALID', 'parentType excludes parentUuid and pack.');
+   }
+   /** @type {string} The parent class as echoed in a refusal. */
+   const echo = cleanForLog(parentType, ECHO_MAX_BYTES);
+   /** @type {Record<string, string> | undefined} The embedded classes of the parent class by name. */
+   const embedded = CONFIG[parentType]?.documentClass?.metadata?.embedded;
+   if (embedded === undefined || !Object.hasOwn(embedded, documentName)) {
+      throw fail('ARGS_INVALID', `'${echo}' documents do not embed ${documentName} documents.`);
+   }
+   /** @type {Iterable<object> | undefined} The world collection of the parent class. */
+   const parents = game.collections.get(parentType);
+   if (parents === undefined) {
+      throw fail('ARGS_INVALID', `'${echo}' documents are not a world collection.`);
+   }
+   /** @type {object[]} The embedded documents of every readable parent. */
+   const items = [];
+   for (const parent of parents) {
+      if (unreadable(parent) === null) {
+         items.push(...parent.getEmbeddedCollection(documentName));
+      }
+   }
+   return {
+      items,
+      live: true,
+   };
+}
+
+/**
  * Collect the live documents or index entries to search.
  * @param {SearchParams} params - The search.
  * @param {ParsedPath[]} paths - The parsed filter and field paths an index entry must carry.
@@ -286,9 +440,12 @@ function indexPathsOf(paths) {
  */
 async function sourceOf(params, paths) {
    /** @type {SearchParams} The scope fields of the search. */
-   const { documentName, pack, parentUuid } = params;
+   const { documentName, pack, parentUuid, parentType } = params;
    if (!CONST.ALL_DOCUMENT_TYPES.includes(documentName)) {
       throw fail('ARGS_INVALID', `Unknown documentName '${cleanForLog(documentName, ECHO_MAX_BYTES)}'.`);
+   }
+   if (parentType !== undefined) {
+      return parentTypeSource(documentName, params);
    }
    if (pack !== undefined && parentUuid !== undefined) {
       throw fail('ARGS_INVALID', 'pack and parentUuid exclude each other.');
@@ -405,31 +562,20 @@ export function yieldToEventLoop() {
 }
 
 /**
- * Judge a candidate against the filters, exporting its document only for a filter the live document cannot answer.
- * @param {Candidate} candidate - The document or index entry under test, with its ordering key.
- * @param {Array<{ parsed: ParsedPath, value: string }>} filters - The filters, each parsed with its expected text.
+ * Read the scalar at a path of a candidate, exporting its document only when the live document cannot answer.
+ * @param {Candidate} candidate - The document or index entry under test.
+ * @param {ParsedPath} parsed - The path.
  * @param {{ exported: number, exportMax: number }} used - The exports used and allowed in this call.
- * @returns {boolean | null} Whether every filter holds, or null when the export cap stops the judgement.
+ * @returns {{ value: string | number | boolean | undefined } | null} The scalar, undefined when missing, not a scalar
+ * or not exportable; null when the export cap stops the read.
  */
-function passesFilters(candidate, filters, used) {
-   /** @type {Array<{ parsed: ParsedPath, value: string }>} The filters the live document could not answer. */
-   const open = [];
-   for (const filter of filters) {
-      /** @type {string} The top-level name of the filter path. */
-      const head = filter.parsed.segments[0].name;
-      /** @type {string | undefined} The cheap value, for a top-level name, type or folder filter. */
-      const cheap =
-         candidate.live && filter.parsed.segments.length === 1 && CHEAP_FIELDS.includes(head)
-            ? liveValue(candidate.source, head)
-            : undefined;
-      if (cheap === undefined) {
-         open.push(filter);
-      } else if (cheap !== filter.value) {
-         return false;
+function readValue(candidate, parsed, used) {
+   if (candidate.live && isCheapPath(parsed)) {
+      /** @type {string | undefined} The value the live document shows as text. */
+      const cheap = liveValue(candidate.source, parsed.segments[0].name);
+      if (cheap !== undefined) {
+         return { value: cheap };
       }
-   }
-   if (open.length === 0) {
-      return true;
    }
    if (candidate.live && candidate.data === undefined) {
       if (used.exported >= used.exportMax) {
@@ -437,34 +583,98 @@ function passesFilters(candidate, filters, used) {
       }
       used.exported += 1;
    }
-   /** @type {unknown} The data the open filters read. */
+   /** @type {unknown} The data the path is read from. */
    const data = candidate.live ? exportOf(candidate) : candidate.source;
-   if (data === null) {
-      return false;
+   return { value: data === null ? undefined : scalarAt(data, parsed) };
+}
+
+/**
+ * Judge a candidate against the comparison filters and read what its pattern filters and its sort need. The
+ * comparison filters on cheap paths come first, so a candidate they refuse costs no export.
+ * @param {Candidate} candidate - The document or index entry under test, with its ordering key.
+ * @param {SearchFilter[]} compare - The filters with `=` `!=` `<` `<=` `>` `>=`, cheap paths first.
+ * @param {SearchFilter[]} patterns - The filters with `~` or `!~`.
+ * @param {ParsedPath | undefined} sortPath - The sort path, when the call sorts.
+ * @param {{ exported: number, exportMax: number }} used - The exports used and allowed in this call.
+ * @returns {{ patternValues: Array<string | number | boolean>, sortValue: string | number | undefined } | false |
+ * null} The values the pattern filters test, in their order, and the sort value; false when a filter refuses the
+ * candidate (a pattern filter refuses a missing value); null when the export cap stops the judgement.
+ */
+function judge(candidate, compare, patterns, sortPath, used) {
+   for (const filter of compare) {
+      /** @type {ReturnType<typeof readValue>} The value at the filter path. */
+      const read = readValue(candidate, filter.parsed, used);
+      if (read === null) {
+         return null;
+      }
+      if (!matchesValue(read.value, filter)) {
+         return false;
+      }
    }
-   return open.every((filter) => {
-      /** @type {string | number | boolean | undefined} The scalar at the filter's path. */
-      const actual = scalarAt(data, filter.parsed);
-      return actual !== undefined && String(actual) === filter.value;
-   });
+   /** @type {Array<string | number | boolean>} The values the pattern filters test. */
+   const patternValues = [];
+   for (const filter of patterns) {
+      /** @type {ReturnType<typeof readValue>} The value at the filter path. */
+      const read = readValue(candidate, filter.parsed, used);
+      if (read === null) {
+         return null;
+      }
+      if (read.value === undefined) {
+         return false;
+      }
+      patternValues.push(read.value);
+   }
+   /** @type {string | number | undefined} The sort value: numbers as numbers, other scalars as text. */
+   let sortValue;
+   if (sortPath !== undefined) {
+      /** @type {ReturnType<typeof readValue>} The value at the sort path. */
+      const read = readValue(candidate, sortPath, used);
+      if (read === null) {
+         return null;
+      }
+      sortValue = read.value === undefined || typeof read.value === 'number' ? read.value : String(read.value);
+   }
+   return {
+      patternValues,
+      sortValue,
+   };
 }
 
 /**
  * Search documents and return one page.
  * @param {SearchParams} params - The validated search.
- * @param {AbortSignal} [signal] - Aborts when the call times out; the search stops at its next batch.
+ * @param {AbortSignal} [signal] - Aborts when the call times out; the search stops at its next batch and a running
+ * pattern test ends.
+ * @param {SearchDeps} [deps] - The pattern matcher factory.
  * @returns {Promise<SearchResult>} The page, within `SEARCH_PAGE_MAX_BYTES`.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_*`, `CURSOR_INVALID` or `SEARCH_ABORTED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_*`, `CURSOR_INVALID`, `PATTERN_TIMEOUT` or
+ * `SEARCH_ABORTED`.
  */
-export async function searchDocuments(params, signal) {
-   /** @type {SearchParams} The class, subtype and name query of the search. */
-   const { documentName, type, query } = params;
-   /** @type {Array<{ parsed: ParsedPath, value: string }>} The parsed filters. */
+export async function searchDocuments(params, signal, deps = { createPatternMatcher }) {
+   /** @type {SearchParams} The class, subtype, name query and sort of the search. */
+   const { documentName, type, query, sort } = params;
+   /** @type {SearchFilter[]} The parsed filters. */
    const filters = (params.filters ?? []).map((filter) => parseFilter(filter, documentName));
+   /** @type {SearchFilter[]} The comparison filters, cheap paths first so a refusal there costs no export. */
+   const compare = [
+      ...filters.filter((filter) => !filter.pattern && isCheapPath(filter.parsed)),
+      ...filters.filter((filter) => !filter.pattern && !isCheapPath(filter.parsed)),
+   ];
+   /** @type {SearchFilter[]} The pattern filters. */
+   const patterns = filters.filter((filter) => filter.pattern !== undefined);
    /** @type {ParsedPath[]} The parsed field paths. */
    const fields = (params.fields ?? []).map((field) => parseSearchPath(field, documentName));
-   /** @type {string} The key a page must start after, or an empty string. */
-   const after = params.cursor === undefined ? '' : decodeCursor(params.cursor);
+   /** @type {ParsedPath | undefined} The parsed sort path. */
+   const sortPath = sort === undefined ? undefined : parseSearchPath(sort.path, documentName);
+   /** @type {'asc' | 'desc'} The sort direction. */
+   const direction = sort?.direction ?? 'asc';
+   /** @type {string} The sort a sorted cursor is made for: the path and direction, separated by one space. */
+   const sortName = sort === undefined ? '' : `${sort.path} ${direction}`;
+   /** @type {import('~/bridge/scripts/searchFilters.js').SortEntry | undefined} A sorted page starts after this. */
+   const position =
+      sort === undefined || params.cursor === undefined ? undefined : decodeSortCursor(params.cursor, sortName);
+   /** @type {string} The key an unsorted page must start after, or an empty string. */
+   const after = sort !== undefined || params.cursor === undefined ? '' : decodeCursor(params.cursor);
    /** @type {number} The rows per page; the page still stops at `SEARCH_PAGE_MAX_BYTES`. */
    const limit = Math.max(Math.trunc(params.limit ?? getBudget('SEARCH_DEFAULT_LIMIT').value), 1);
    /** @type {string} The lower-cased query. */
@@ -473,8 +683,9 @@ export async function searchDocuments(params, signal) {
    const { items, live } = await sourceOf(params, [
       ...filters.map((filter) => filter.parsed),
       ...fields,
+      ...(sortPath === undefined ? [] : [sortPath]),
    ]);
-   /** @type {number} Candidates examined between yields. */
+   /** @type {number} Candidates examined between yields, and candidates in one batch of pattern tests. */
    const batchSize = getBudget('SEARCH_BATCH_SIZE').value;
    /** @type {number} Candidates one call examines. */
    const scanMax = getBudget('SEARCH_SCAN_MAX').value;
@@ -485,6 +696,12 @@ export async function searchDocuments(params, signal) {
    };
 
    /**
+    * The refusal of an aborted call.
+    * @returns {ScriptError} The `SEARCH_ABORTED` error.
+    */
+   const aborted = () => fail('SEARCH_ABORTED', 'The search was aborted; search again with the cursor to continue.');
+
+   /**
     * Yield to the event loop and stop when the call was aborted.
     * @returns {Promise<void>} Resolves when the search may go on.
     * @throws {ScriptError} `SEARCH_ABORTED`.
@@ -492,7 +709,7 @@ export async function searchDocuments(params, signal) {
    const pause = async () => {
       await yieldToEventLoop();
       if (signal?.aborted === true) {
-         throw fail('SEARCH_ABORTED', 'The search was aborted; search again with the cursor to continue.');
+         throw aborted();
       }
    };
 
@@ -518,7 +735,7 @@ export async function searchDocuments(params, signal) {
    }
    ordered.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
-   /** @type {Candidate[]} The matches among the candidates examined. */
+   /** @type {Candidate[]} The matches among the candidates examined, in name order. */
    const matches = [];
    /** @type {number} The candidates examined. */
    let scanned = 0;
@@ -526,37 +743,130 @@ export async function searchDocuments(params, signal) {
    let cut = false;
    /** @type {string} The key of the last candidate examined. */
    let lastKey = after;
-   for (const candidate of ordered) {
-      if (candidate.key <= after) {
-         continue;
+   /** @type {Array<{ candidate: Candidate, values: Array<string | number | boolean> }>} Candidates awaiting tests. */
+   let pending = [];
+   /** @type {number} The time the pattern tests of this call took, in milliseconds. */
+   let patternMs = 0;
+   /** @type {import('~/bridge/scripts/patternMatcher.js').PatternMatcher[]} One matcher per pattern filter. */
+   const matchers = [];
+
+   /**
+    * Close every pattern matcher, which settles a running pattern test with `null`.
+    * @returns {void}
+    */
+   const closeMatchers = () => {
+      for (const matcher of matchers) {
+         matcher.close();
       }
-      if (scanned >= scanMax) {
-         cut = true;
-         break;
+   };
+
+   /**
+    * Test the waiting candidates against each pattern filter in turn and add those that pass every one to the
+    * matches, in order.
+    * @returns {Promise<void>} Resolves when the batch is judged.
+    * @throws {ScriptError} `SEARCH_ABORTED`, or `PATTERN_TIMEOUT` when the tests pass `FILTER_PATTERN_TIME_MAX_MS`.
+    */
+   const flush = async () => {
+      for (let index = 0; index < patterns.length && pending.length > 0; index++) {
+         /** @type {number} The clock reading before the test. */
+         const started = performance.now();
+         /** @type {boolean[] | null} Whether each waiting value matches the pattern; null when the test did not end. */
+         const answers = await matchers[index].test(
+            pending.map((entry) => String(entry.values[index])),
+            FILTER_PATTERN_TIME_MAX_MS - patternMs,
+         );
+         patternMs += performance.now() - started;
+         if (answers === null) {
+            if (signal?.aborted === true) {
+               throw aborted();
+            }
+            throw fail(
+               'PATTERN_TIMEOUT',
+               `A filter pattern ran past ${FILTER_PATTERN_TIME_MAX_MS} ms; nothing was returned. ` +
+                  'Use a simpler pattern.',
+               {
+                  budget: 'FILTER_PATTERN_TIME_MAX_MS',
+                  value: Math.round(patternMs),
+                  limit: FILTER_PATTERN_TIME_MAX_MS,
+               },
+            );
+         }
+         /** @type {boolean} Whether the filter keeps the values that do not match. */
+         const negated = patterns[index].op === '!~';
+         pending = pending.filter((_, at) => answers[at] !== negated);
       }
-      /** @type {boolean | null} Whether the candidate matches; null when the export cap stops the call. */
-      let passes = false;
-      if (
-         (type === undefined || candidate.type === type) &&
-         (needle === '' || candidate.name.toLowerCase().includes(needle))
-      ) {
-         passes = passesFilters(candidate, filters, used);
+      matches.push(...pending.map((entry) => entry.candidate));
+      pending = [];
+   };
+
+   signal?.addEventListener('abort', closeMatchers);
+   try {
+      for (const filter of patterns) {
+         matchers.push(
+            deps.createPatternMatcher(filter.pattern.body, { Worker: globalThis.Worker }, filter.pattern.flags),
+         );
       }
-      if (passes === null) {
-         cut = true;
-         break;
+      for (const candidate of ordered) {
+         if (sort === undefined && candidate.key <= after) {
+            continue;
+         }
+         if (scanned >= scanMax) {
+            cut = true;
+            break;
+         }
+         /** @type {ReturnType<typeof judge>} The judgement; null when the export cap stops the call. */
+         let judged = false;
+         if (
+            (type === undefined || candidate.type === type) &&
+            (needle === '' || candidate.name.toLowerCase().includes(needle))
+         ) {
+            judged = judge(candidate, compare, patterns, sortPath, used);
+         }
+         if (judged === null) {
+            cut = true;
+            break;
+         }
+         scanned += 1;
+         lastKey = candidate.key;
+         if (judged !== false) {
+            candidate.sortValue = judged.sortValue;
+            pending.push({
+               candidate,
+               values: judged.patternValues,
+            });
+            if (pending.length >= batchSize) {
+               await flush();
+            }
+         }
+         if (scanned % batchSize === 0) {
+            await pause();
+         }
       }
-      scanned += 1;
-      lastKey = candidate.key;
-      if (passes) {
-         matches.push(candidate);
-      }
-      if (scanned % batchSize === 0) {
-         await pause();
+      await flush();
+   } finally {
+      signal?.removeEventListener('abort', closeMatchers);
+      closeMatchers();
+   }
+
+   /**
+    * The sort entry of a matched candidate.
+    * @param {Candidate} candidate - A match of a sorted call.
+    * @returns {import('~/bridge/scripts/searchFilters.js').SortEntry} Its sort value and uuid.
+    */
+   const entryOf = (candidate) => ({
+      value: candidate.sortValue,
+      uuid: candidate.uuid,
+   });
+   /** @type {Candidate[]} The matches a page is cut from, in page order: name order, or sort order after the cursor. */
+   let listed = matches;
+   if (sort !== undefined) {
+      listed = [...matches].sort((a, b) => compareSortEntries(entryOf(a), entryOf(b), direction));
+      if (position !== undefined) {
+         listed = listed.filter((candidate) => compareSortEntries(entryOf(candidate), position, direction) > 0);
       }
    }
    /** @type {Candidate[]} The candidates of this page. */
-   const page = matches.slice(0, limit);
+   const page = listed.slice(0, limit);
    /** @type {number} The largest page. */
    const pageMax = getBudget('SEARCH_PAGE_MAX_BYTES').value;
    /**
@@ -595,15 +905,17 @@ export async function searchDocuments(params, signal) {
       /** @type {SearchResult} The result without a cursor. */
       const result = {
          rows: rows.slice(0, count),
-         total: matches.length,
+         total: listed.length,
       };
       if (cut) {
          result.cut = true;
          result.scanned = scanned;
       }
-      if (count < matches.length) {
-         result.nextCursor = encodeCursor(page[count - 1].key);
-      } else if (cut) {
+      if (count < listed.length) {
+         result.nextCursor =
+            sort === undefined ? encodeCursor(page[count - 1].key) : encodeSortCursor(sortName, page[count - 1]);
+      } else if (cut && sort === undefined) {
+         // A sorted call scans from the first candidate again, so past its last match there is nothing to resume.
          result.nextCursor = encodeCursor(lastKey);
       }
       if (fieldsDropped) {

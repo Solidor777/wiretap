@@ -71,6 +71,17 @@ function makeShape(fields, descriptionChars) {
    );
 }
 
+/**
+ * The warning lines of one tool, so a test of a test-local tool is not affected by warnings of the shipped tools
+ * (a shipped definition past a size guideline warns and still lists).
+ * @param {{ warnings: string[] }} report - The context budget report.
+ * @param {string} name - The tool name.
+ * @returns {string[]} The warning lines that name the tool.
+ */
+function warningsOf(report, name) {
+   return report.warnings.filter((warning) => warning.startsWith(`tool "${name}"`));
+}
+
 describe('context budgets of the real MCP server', () => {
    /** @type {Awaited<ReturnType<typeof startHarness>> | undefined} The running harness. */
    let harness;
@@ -139,6 +150,10 @@ describe('context budgets of the real MCP server', () => {
             'find_files',
             'view_scene',
             'reset_fog',
+            'place_tokens',
+            'edit_tokens',
+            'place_tiles',
+            'update_matching',
             'read_handle',
             'read_skill',
             'replace_document',
@@ -272,6 +287,31 @@ describe('context budgets of the real MCP server', () => {
       }
    });
 
+   it('reports the listed size of place_tokens, edit_tokens, place_tiles and update_matching', async () => {
+      const report = await reportWith([], {}, NO_SKILLS_ROOT);
+      /** @type {string[]} The four tools whose listed sizes are reported. */
+      const names = [
+         'place_tokens',
+         'edit_tokens',
+         'place_tiles',
+         'update_matching',
+      ];
+      /** @type {string[]} One size line per tool, in the order of `names`. */
+      const lines = names.map((name) => {
+         /** @type {{ name: string, definitionBytes: number } | undefined} The tool's listing entry. */
+         const listed = report.listing.find((tool) => tool.name === name);
+         return listed === undefined
+            ? `tool "${name}": not listed`
+            : `tool "${name}": listed definition is ${listed.definitionBytes} bytes`;
+      });
+      for (const line of lines) {
+         console.info(`context budget size | ${line}`);
+      }
+      for (const [index, name] of names.entries()) {
+         expect(lines[index]).toMatch(new RegExp(`^tool "${name}": listed definition is \\d+ bytes$`));
+      }
+   });
+
    describe('reports a deliberately oversized test-local registry', () => {
       it('reports a description over 240 characters as a warning line and passes', async () => {
          const report = await reportWith(
@@ -279,7 +319,7 @@ describe('context budgets of the real MCP server', () => {
             { test_long_description: trivialFixture('test_long_description') },
          );
          expect(report.failures).toEqual([]);
-         expect(report.warnings).toEqual([
+         expect(warningsOf(report, 'test_long_description')).toEqual([
             'tool "test_long_description": description is 241 chars, at most 240 chars (DESCRIPTION_MAX_CHARS)',
             'tool "test_long_description": description is 241 chars, at most 160 chars (DESCRIPTION_TARGET_CHARS)',
          ]);
@@ -291,7 +331,7 @@ describe('context budgets of the real MCP server', () => {
             { test_warn_description: trivialFixture('test_warn_description') },
          );
          expect(report.failures).toEqual([]);
-         expect(report.warnings).toEqual([
+         expect(warningsOf(report, 'test_warn_description')).toEqual([
             'tool "test_warn_description": description is 161 chars, at most 160 chars (DESCRIPTION_TARGET_CHARS)',
          ]);
       });
@@ -300,7 +340,7 @@ describe('context budgets of the real MCP server', () => {
          const name = 'n'.repeat(33);
          const report = await reportWith([makeTool(name, 'Short.')], { [name]: trivialFixture(name) });
          expect(report.failures).toEqual([]);
-         expect(report.warnings).toEqual([
+         expect(warningsOf(report, name)).toEqual([
             `tool "${name}": name is 33 chars, at most 32 chars (CORE_TOOL_NAME_MAX_CHARS)`,
          ]);
       });
@@ -311,8 +351,8 @@ describe('context budgets of the real MCP server', () => {
             { test_big_schema: trivialFixture('test_big_schema') },
          );
          expect(report.failures).toEqual([]);
-         expect(report.warnings).toHaveLength(1);
-         expect(report.warnings[0]).toMatch(
+         expect(warningsOf(report, 'test_big_schema')).toHaveLength(1);
+         expect(warningsOf(report, 'test_big_schema')[0]).toMatch(
             /^tool "test_big_schema": definition is \d+ bytes, at most 800 bytes \(DEFINITION_MAX_BYTES\)$/,
          );
       });

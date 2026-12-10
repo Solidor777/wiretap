@@ -43,14 +43,19 @@ function askSidecar(getSocket, request, onAnswer) {
    if (socket?.connected !== true) {
       onAnswer('deny', 'cancelled');
    } else {
+      /** @type {import('$shared/protocol.js').BridgeApprovalAsk} The ask, with a `detail` only when given. */
+      const payload = {
+         requestId: request.requestId,
+         connection: request.connection,
+         rows: request.rows,
+         reason: request.reason,
+      };
+      if (request.detail !== undefined) {
+         payload.detail = request.detail;
+      }
       socket.emit(
          BRIDGE_APPROVAL_ASK,
-         {
-            requestId: request.requestId,
-            connection: request.connection,
-            rows: request.rows,
-            reason: request.reason,
-         },
+         payload,
          (ack) => {
             if (APPROVAL_ANSWERS.includes(ack?.answer)) {
                onAnswer(ack.answer, ack.cause);

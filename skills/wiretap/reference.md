@@ -2,7 +2,107 @@
 
 Facts the main guide leaves out, by tool.
 
-- **`mcp__wiretap__delete_pack`.** Deletes the pack and every document in it for good: there is no undo, so back the
-pack up first. Its `dryRun` preview lists how many documents the pack holds.
+## Search filters, sort and cross-parent search
+
+These apply to `mcp__wiretap__search_documents` and to the search arguments of `mcp__wiretap__update_matching`.
+
+- **Filter operators.** Each `filters` entry is `path<operator>value`, and every filter must match. A filter with no
+operator is refused.
+  - `=` equal, compared as text: `type=npc`.
+  - `!=` not equal, compared as text: `type!=character`.
+  - `<` less than a number: `system.attributes.hp.value<10`.
+  - `<=` at most a number: `system.details.level<=3`.
+  - `>` more than a number: `system.attributes.ac.value>15`.
+  - `>=` at least a number: `system.details.cr>=5`.
+  - `~/pattern/` matches a JavaScript regular expression, `i` the only flag (ignore case): `name~/^goblin/i`.
+  - `!~/pattern/` does not match the pattern: `name!~/boss/i`.
+  - A number operator never matches a value that is not a number. A pattern body holds at most 100 characters; a bad
+  pattern is `ARGS_INVALID`, and pattern tests that run past 5 s in one call stop it with `PATTERN_TIMEOUT`.
+- **`sort`.** `{ "path": "system.details.level", "direction": "desc" }` (`direction` `asc` by default) orders the
+rows by the value at `path`: numbers as numbers, any other value as text, numbers first, documents missing the value
+last, ties by uuid. Paging with `nextCursor` stays in the same order. When the scan cap is hit, the page is sorted over
+the documents scanned and says `cut`; if those matches fit the page there is no `nextCursor`, so narrow the filters to
+reach the rest.
+- **`parentType`.** An embedded `documentName` with `parentType` (for example `documentName: "Item"`,
+`parentType: "Actor"`) searches the embedded documents of every world document of that class; each row has the embedded
+uuid. It cannot be combined with `parentUuid` or `pack`.
+
+## Changing every match
+
+- **`mcp__wiretap__update_matching`.** Each `changes` entry has a `path` (the `update_documents` path rules), a
+`value` as JSON text and an `op`: `=` sets it (default), `+=` adds a number, `*=` multiplies by a number. `+=` or `*=`
+on a missing or non-number value fails that document; the others go on. More than 1,000 matches is refused with the
+count: narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run searches
+again and asks one approval for the count it found, then writes through the same checks as `update_documents`. Embedded
+matches are written one parent at a time, not all at once; a locked pack is refused. Back the matches up with
+`mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit. A real run whose count and
+changes cannot fit the 500-character approval detail whole is refused before the GM is asked: shorten the changes.
+
+## Placing tokens
+
+- **`mcp__wiretap__place_tokens`.** `scene` is a world scene id (required) and `level` a level id (default: the
+scene's initial level). Each `groups` entry places `count` tokens (default 1) of one `actor`, a world
+or compendium uuid; a compendium actor is imported into the world once and reused.
+- **Spread.** `at` (a point in scene pixels) places the tokens on free grid spaces in rings around it, nearest first,
+on square, hex and gridless scenes. A space is free when no token, nor one placed earlier in the call, covers it. It is
+reachable when the straight line from `at` to its centre crosses no wall on that level that blocks movement: closed,
+locked and secret doors block; open doors do not; a one-way wall blocks only from its blocking side. A token behind a
+corner can be skipped even when a path exists. Tokens that find no space are reported as skipped; the rest are placed.
+- **Exact points.** `positions` sets each token's top-left point, one per token; `at` and `positions` together are
+`ARGS_INVALID`.
+- **Levels.** The tokens go on `level`; only walls on that level (or on no level) block the spread.
+- **Each group.** `hidden`, `conditions` (status ids from `CONFIG.statusEffects`), `values` (`path` and a JSON
+text `value` for the token's own actor data; unlinked tokens only, a linked token is refused: use `update_documents`),
+`name` (a pattern such as `Goblin {n}`) and `combat: true`, which adds the tokens to the scene's combat (its active
+one, else the first linked to the scene, else a new one), never rolling or starting it. The result lists, per group,
+the token ids and the view numbers `mcp__wiretap__view_scene` shows.
+- **`mcp__wiretap__edit_tokens`.** `move` takes `at` (spread, with the same reach rule) or `positions`, and
+`level` to change the level; `combat` is `add` or `remove`. Removing from combat or turning a condition off asks as a
+delete. One approval covers the whole call, naming the count and the kinds of change.
+
+## Placing tiles
+
+- **`mcp__wiretap__place_tiles`.** Each `tiles` entry has `src`, a user-data image path, read for its natural size
+(`FILE_NOT_FOUND` or `IMAGE_UNREADABLE` if it cannot be).
+- **Size, one form at most.** `spaces`: the width in grid spaces, the aspect kept. `pixelsPerSpace`: the art's own
+pixels per space, so one space in the image is one space on the map. `width` and / or `height` in pixels (one alone
+keeps the aspect). With none, the image's natural size.
+- **Anchors.** `at` with `anchor` `center` (default) or `topLeft` puts that point of the tile on `at`.
+- **`next`.** `{ "tile": "i2", "side": "right" }` (a tile id or view number; side `left`, `right`, `top` or
+`bottom`) places the tile edge to edge with that tile, top edges aligned for left and right, left edges for top and
+bottom, for map sections. It names a tile already on the level before the call, and it must be unrotated; `at` and
+`next` together are `ARGS_INVALID`.
+- **Layers.** `layer` is `ground` (default) or `overhead`; an overhead tile takes `occlusion` `fade` (default),
+`radial`, `vision` or `none`. `rotation` and `hidden` work as on any tile. The result lists the tile ids and
+view numbers.
+
+## Other tools
+
+- **`mcp__wiretap__create_documents`.** With `idempotencyKey` (up to 64 letters, digits, `._:-`) a retry after a
+timeout gets the first ack; the same key with other data is `IDEMPOTENCY_CONFLICT`. A copy made with `fromUuids` gets
+a new `_id` (unless `keepId`), no `folder`, `sort` or `flags.wiretap`, and not its source's ownership: Foundry makes
+the creating user OWNER. A `User` cannot be copied; rename or adjust a copy with `update_documents`.
+- **`mcp__wiretap__batch`.** Each `creates` entry has `documentName`, `data` and `parentUuid`; an unlisted key
+(`parent` for `parentUuid`) is refused. Foundry checks every operation first; the rows follow the entries.
+- **`mcp__wiretap__read_handle`.** To write a stored full read, give `"handle:<handle>"` as a `data` text of
+`create_documents` or `replace_document`; the gates still judge it (`HANDLE_TOO_LARGE` past 64,000,000 bytes in all;
+`HANDLE_NOT_DOCUMENT` if it is not one document).
+- **`mcp__wiretap__open_sheet`.** With `userId`, that user needs OBSERVER, and the first answer is reported. With no
+human connected no one sees a sheet: read the data instead.
+- **`mcp__wiretap__execute_macro`.** A null chat `value`: no message of its own, or its command failed; a `/macro` or
+a module may have. `tooLarge: true` (with `bytes`): it ran and its value was dropped, which alone does not show it
+worked.
+- **`mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`.** `create_pack` takes an optional `name`. `delete_pack`
+removes an unlocked world pack and every document in it for good: there is no undo, so back the pack up first. Claude
+Code prompts on every call (per its docs; untested here). `dryRun` works with every gate closed and lists how many
+documents the pack holds. `PACK_LOCKED`: the GM unlocks it; `PACK_NOT_FOUND`; system and module packs are refused.
 - **`mcp__wiretap__restore_backup`.** `dryRun` checks the real gates and write permissions, as a real run would, and
 writes nothing. Embedded documents below the first level (an effect on an item inside an actor) get default ownership.
+
+## Codes of one tool
+
+`TABLE_EMPTY` (nothing left to draw), `MACRO_FAILED` (did not compile, so nothing ran; or threw, so it may have partly
+run), `USER_OFFLINE`, `SHEET_DENIED` (no OBSERVER), `SHEET_UNAVAILABLE`, `SHEET_QUERY_FAILED`, `DELETE_REFUSED` (the
+signed-in user or last GM), `BACKUP_NOT_FOUND`, `BACKUP_BUSY` (one at a time; retry), `FILE_NOT_FOUND`,
+`IMAGE_UNREADABLE`, `PATTERN_TIMEOUT`, `MATCH_LIMIT` (over 1,000 matches), `PACK_LOCKED`.
+

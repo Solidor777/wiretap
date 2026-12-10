@@ -976,8 +976,11 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
       if (pending.signal.aborted) {
          return REFUSED_QUESTION;
       }
-      // The question put to the person: the cleaned rows and reason.
+      // The question put to the person: the cleaned rows, detail and reason.
       const question: ApprovalQuestion = { rows: outcome.ask.rows };
+      if (outcome.ask.detail !== undefined) {
+         question.detail = outcome.ask.detail;
+      }
       if (outcome.ask.reason !== undefined) {
          question.reason = outcome.ask.reason;
       }

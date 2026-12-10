@@ -1,6 +1,6 @@
 # Milestone 2 — Build scenes and query: design
 
-Date: 2026-12-05. Status: draft for owner approval. Second of four milestones agreed in the 2026-12-05 brainstorm.
+Date: 2026-12-05. Status: approved by the owner (2026-12-05; calls of §8 confirmed 2026-12-08). Second of four milestones agreed in the 2026-12-05 brainstorm.
 Depends on milestone 1 (`view_scene` and its numbers, `find_files`, the write log). Execution method: parallel
 (`parallel-subagent-development`) in two phases. Phase 1: agents write every failing test of the milestone (unit,
 integration and e2e), and each test is run and shown to fail. Phase 2: agents do all the work. Then every test runs
@@ -165,9 +165,9 @@ Anti-goals:
 
 - Search radius and ring step for spreading; failure caps in results; pattern length cap.
 - How `edit_tokens` and `update_matching` reuse the approval and guard paths without a second approval.
-- Session calls the owner should check: a filter without an operator keeps the `=` meaning; reach is checked on the
+- Owner-confirmed calls (2026-12-08): a filter without an operator keeps the `=` meaning; reach is checked on the
   straight line from the point (a token behind a corner may be skipped even when a path exists); overhead occlusion
-  modes offered as fade, radial, vision or none.
+  modes offered as fade, radial, vision or none, default fade.
 
 ## 9. Settled after the builder check
 

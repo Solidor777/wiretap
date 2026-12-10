@@ -19,6 +19,51 @@ import {
 import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { createHarness, entry } from './mcpHarness.js';
 
+/**
+ * The hidden characters agent text may hold: every Unicode format character (category Cf) in U+00AD, U+061C,
+ * U+200B-U+200F, U+202A-U+202E, U+2060-U+2069 (U+2065 is unassigned, so not Cf) and U+FEFF, and the line and
+ * paragraph separators U+2028 and U+2029.
+ * @type {number[]}
+ */
+const HIDDEN_CODES = [
+   0x00ad,
+   0x061c,
+   0x200b,
+   0x200c,
+   0x200d,
+   0x200e,
+   0x200f,
+   0x202a,
+   0x202b,
+   0x202c,
+   0x202d,
+   0x202e,
+   0x2060,
+   0x2061,
+   0x2062,
+   0x2063,
+   0x2064,
+   0x2066,
+   0x2067,
+   0x2068,
+   0x2069,
+   0xfeff,
+   0x2028,
+   0x2029,
+];
+
+/** @type {RegExp} Matches any one of the hidden characters; not global, so a test keeps no position. */
+const ANY_HIDDEN = new RegExp(`[${String.fromCharCode(...HIDDEN_CODES)}]`);
+
+/**
+ * Write a character as the visible escape the reader is shown: a backslash, `u` and four lower-case hex digits.
+ * @param {number} code - The character's code.
+ * @returns {string} The escape, for example `\u202e`.
+ */
+function escapeOf(code) {
+   return `\\u${code.toString(16).padStart(4, '0')}`;
+}
+
 /** @typedef {Awaited<ReturnType<ReturnType<typeof createHarness>['connectGm']>>} Gm */
 
 // One summary row of the shape the Wiretap client sends.
@@ -61,9 +106,12 @@ describe('the approval question of a call in an agent GM client', () => {
     * @param {object} [options] - Settings.
     * @param {'agent' | 'human'} [options.kind] - The endpoint kind.
     * @param {string} [options.connection] - The connection key to ask with; default the invocation's own.
+    * @param {string} [options.detail] - The tool's detail line to ask with; the question has none when not given.
+    * @param {object[]} [options.rows] - The summary rows to ask with; default one row of `ROW`.
+    * @param {string} [options.reason] - The agent's reason to ask with; default `MOCK_REASON`.
     * @returns {Promise<{ gm: Gm, replies: object[] }>} The GM and the answers it received, in order.
     */
-   async function askingGm({ kind = 'agent', connection } = {}) {
+   async function askingGm({ kind = 'agent', connection, detail, rows = [ROW], reason = 'MOCK_REASON' } = {}) {
       /** @type {object[]} The answers to the GM's questions. */
       const replies = [];
       /** @type {Gm} The GM client, set once it is connected. */
@@ -75,8 +123,9 @@ describe('the approval question of a call in an agent GM client', () => {
             const reply = await gm.socket.emitWithAck(BRIDGE_APPROVAL_ASK, {
                requestId: request.requestId,
                connection: connection ?? request.connection,
-               rows: [ROW],
-               reason: 'MOCK_REASON',
+               rows,
+               reason,
+               ...(detail === undefined ? {} : { detail }),
             });
             replies.push(reply);
             return {
@@ -130,6 +179,71 @@ describe('the approval question of a call in an agent GM client', () => {
       expect(asked).toHaveLength(1);
       expect(asked[0]).toContain('MOCK_REASON');
       expect(other).toHaveLength(0);
+   });
+
+   it('the detail reaches the question the MCP client is asked', async () => {
+      harness = createHarness();
+      await harness.start();
+      await askingGm({ detail: 'update_matching: 3 Item documents' });
+      /** @type {string[]} The messages of the questions the calling session received. */
+      const asked = [];
+      const { client } = await harness.connectClient('', {
+         onElicit: (request) => {
+            asked.push(request.params.message);
+            return APPROVE_ONCE;
+         },
+      });
+      expect(await callWrite(client)).toEqual({ answer: 'once' });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('update_matching: 3 Item documents');
+      expect(asked[0].indexOf('MOCK_REASON')).toBeGreaterThan(asked[0].indexOf('update_matching: 3 Item documents'));
+   });
+
+   it('shows each hidden character of the reason, detail, names and scenes as its \\uXXXX escape', async () => {
+      /** @type {string} Every hidden character, in order. */
+      const all = String.fromCharCode(...HIDDEN_CODES);
+      /** @type {string} Every hidden character as its escape, in order. */
+      const allShown = HIDDEN_CODES.map(escapeOf).join('');
+      /** @type {number[][]} The hidden characters in five runs, one per document name, each under the name bound. */
+      const nameRuns = [0, 5, 10, 15, 20].map((start) => HIDDEN_CODES.slice(start, start + 5));
+      /** @type {number[][]} The hidden characters in three runs, one per scene name, each under the name bound. */
+      const sceneRuns = [0, 8, 16].map((start) => HIDDEN_CODES.slice(start, start + 8));
+      harness = createHarness();
+      await harness.start();
+      await askingGm({
+         rows: [
+            {
+               ...ROW,
+               area: 'maps',
+               action: 'delete',
+               count: 5,
+               types: ['Wall'],
+               names: nameRuns.map((run) => `N${String.fromCharCode(...run)}`),
+               containers: sceneRuns.map((run) => `S${String.fromCharCode(...run)}`),
+            },
+         ],
+         reason: `MOCK_REASON_${all}_end`,
+         detail: `MOCK_DETAIL_${all}_end`,
+      });
+      /** @type {string[]} The messages of the questions the calling session received. */
+      const asked = [];
+      const { client } = await harness.connectClient('', {
+         onElicit: (request) => {
+            asked.push(request.params.message);
+            return APPROVE_ONCE;
+         },
+      });
+      expect(await callWrite(client)).toEqual({ answer: 'once' });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).not.toMatch(ANY_HIDDEN);
+      for (const piece of [
+         `MOCK_REASON_${allShown}_end`,
+         `MOCK_DETAIL_${allShown}_end`,
+         ...nameRuns.map((run) => `N${run.map(escapeOf).join('')}`),
+         ...sceneRuns.map((run) => `S${run.map(escapeOf).join('')}`),
+      ]) {
+         expect(asked[0]).toContain(piece);
+      }
    });
 
    it('passes Approve for this turn back as turn', async () => {

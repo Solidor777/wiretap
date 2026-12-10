@@ -91,7 +91,7 @@
             },
             "AllowFileUpload": {
                "Name": "Risk gate: file upload",
-               "Hint": "Lets agents send base64 data in file-path fields and use the file upload tool."
+               "Hint": "Lets agents write data URIs (inline file data) in any field and use the file upload tool."
             },
             "AllowOwnershipWrites": {
                "Name": "Risk gate: write ownership",

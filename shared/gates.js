@@ -18,7 +18,7 @@ import { GATE_DENIED } from './protocol.js';
  * @property {boolean} allowMacroExecution - Macro execution (arbitrary code).
  * @property {boolean} allowUserWrites - Create/update/delete of User documents.
  * @property {boolean} allowSettingWrites - Setting documents and world/user settings.
- * @property {boolean} allowFileUpload - Base64 data in file-path fields and the file upload tool.
+ * @property {boolean} allowFileUpload - Data URIs (inline file data) in any written value and the file upload tool.
  * @property {boolean} allowOwnershipWrites - Writes to the ownership of documents.
  * @property {boolean} allowModuleConfigWrites - Writes to the module configuration setting.
  * @property {boolean} allowPackDeletion - Deleting a world compendium pack and every document in it (delete_pack).
@@ -74,7 +74,11 @@ export const GATES = Object.freeze({
    ),
    allowUserWrites: entry('boolean', false, 'Creating, updating and deleting User documents, roles included.'),
    allowSettingWrites: entry('boolean', false, 'Writing Setting documents and world or user settings.'),
-   allowFileUpload: entry('boolean', false, 'Base64 data in file-path fields and the file upload tool.'),
+   allowFileUpload: entry(
+      'boolean',
+      false,
+      'Data URIs (inline file data) in any written value and the file upload tool.',
+   ),
    allowOwnershipWrites: entry('boolean', false, 'Changing the ownership of documents.'),
    allowModuleConfigWrites: entry('boolean', false, 'Writing the module configuration (enables and disables modules).'),
    allowPackDeletion: entry(

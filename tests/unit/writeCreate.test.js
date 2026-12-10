@@ -43,6 +43,31 @@ async function failure(params) {
    throw new Error('createDocuments did not throw');
 }
 
+/**
+ * Data URIs that are not base64: an SVG, plain text with a charset, no media type, any letter case, and the forms a
+ * browser still reads as a data URI: spaces in or after the media type, a quoted parameter with a space, a tab or line
+ * feed the URL parser strips, a leading control character, and a leading blank that `String.prototype.trim` removes
+ * but the URL parser keeps (no-break space, byte order mark, line separator), which Foundry's string fields trim away
+ * before storing.
+ * @type {string[]}
+ */
+const PLAIN_DATA_URIS = [
+   'data:image/svg+xml,%3Csvg%3E%3C/svg%3E',
+   'data:text/plain;charset=utf-8,hi',
+   'data:,MOCK_text',
+   'DATA:IMAGE/SVG+XML,%3Csvg%3E',
+   '  Data:Text/Plain;Charset=UTF-8,hi',
+   'data: image/svg+xml,%3Csvg%3E',
+   'data:image/svg+xml;x="a b",%3Csvg%3E',
+   'dat' + String.fromCharCode(10) + 'a:image/svg+xml,%3Csvg%3E',
+   'data:' + String.fromCharCode(9) + 'image/svg+xml,%3Csvg%3E',
+   'data:image/svg+xml ,%3Csvg%3E',
+   String.fromCharCode(1) + 'data:image/svg+xml,%3Csvg%3E',
+   String.fromCharCode(0xA0) + 'data:image/svg+xml,%3Csvg%3E',
+   String.fromCharCode(0xFEFF) + 'data:image/svg+xml,%3Csvg%3E',
+   String.fromCharCode(0x2028) + 'data:image/svg+xml,%3Csvg%3E',
+];
+
 describe('createDocuments: world documents', () => {
    it('creates through the document class so system pre-create logic runs, and returns plain rows', async () => {
       const data = [{
@@ -695,6 +720,33 @@ describe('createDocuments: gates and refusals', () => {
          }],
       });
       expect(ownership.message).toContain('allowOwnershipWrites');
+      expect(world.calls).toEqual([]);
+   });
+
+   it('refuses a data URI that is not base64 while allowFileUpload is closed, as it refuses a base64 one', async () => {
+      /** @type {ScriptError} The refusal of a base64 data URI, the refusal every other data URI must match. */
+      const base64 = await failure({
+         documentName: 'Actor',
+         data: [{
+            name: 'MOCK_actor',
+            img: 'data:image/png;base64,AAAA'
+         }],
+      });
+      for (const uri of PLAIN_DATA_URIS) {
+         /** @type {Error | null} What the create threw, or null when it wrote. */
+         const denied = await createDocuments({
+            documentName: 'Actor',
+            data: [{
+               name: 'MOCK_actor',
+               img: uri
+            }],
+         }).then(() => null, (error) => error);
+         expect(denied, uri).toMatchObject({
+            code: base64.code,
+            message: base64.message,
+         });
+      }
+      expect(base64.code).toBe(GATE_DENIED);
       expect(world.calls).toEqual([]);
    });
 });

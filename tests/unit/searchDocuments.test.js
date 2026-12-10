@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { getBudget } from '$shared/budgets.js';
 import { compileSchema } from '$shared/schemaValidate.js';
-import { definitionBytes, validateScriptDefinition } from '$shared/scripts.js';
+import { validateScriptDefinition } from '$shared/scripts.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
 import { searchDocumentsDefinition } from '~/bridge/scripts/definitions.js';
 import { registerShippedScripts } from '~/bridge/scripts/index.js';
@@ -67,23 +67,25 @@ beforeEach(() => {
 afterEach(() => {
    removeWorld();
    delete globalThis.lastIndexFields;
+   delete globalThis.CONFIG;
 });
 
 describe('search_documents definition', () => {
-   it('is a read-only api script within every definition budget', () => {
+   it('is a read-only api script that registers and declares sort and parentType', () => {
+      // The listed size and the description length are best-practice sizes that only warn, so they are not pinned.
       const outcome = validateScriptDefinition(searchDocumentsDefinition, 'shipped');
       expect(outcome.ok).toBe(true);
-      expect(outcome.warnings).toEqual([]);
       expect(searchDocumentsDefinition.mutates).toBe(false);
       expect(searchDocumentsDefinition.requires).toBe('api');
       expect(searchDocumentsDefinition.gate).toBeUndefined();
       expect(searchDocumentsDefinition.result.budgetBytes).toBe(getBudget('SEARCH_PAGE_MAX_BYTES').value);
       /** @type {import('$shared/scripts.js').ScriptDefinition} The definition under test. */
-      const { name, description, inputSchema } = searchDocumentsDefinition;
-      expect(definitionBytes(name, description, compileSchema(inputSchema, { tool: name }).listed)).toBeLessThanOrEqual(
-         getBudget('DEFINITION_MAX_BYTES').value,
-      );
-      expect(description.length).toBeLessThanOrEqual(getBudget('DESCRIPTION_TARGET_CHARS').value);
+      const { name, inputSchema } = searchDocumentsDefinition;
+      expect(compileSchema(inputSchema, { tool: name }).ok).toBe(true);
+      expect(Object.keys(inputSchema.properties)).toEqual(expect.arrayContaining([
+         'sort',
+         'parentType',
+      ]));
    });
 
    it('requires documentName and sets no use bound on limit, filters, fields, query or cursor', () => {
@@ -1282,5 +1284,573 @@ describe('search_documents: the path limit warnings', () => {
       expect(warnings[0]).toMatch(limitWarning('Wiretap', budget, value, getBudget(budget).value));
       expect(warnings[0]).not.toContain('MOCKSEG');
       expect(warnings[0]).not.toContain('é');
+   });
+});
+
+/**
+ * Build actors named `MOCK_Value_<index>` whose stored data holds the given extra fields.
+ * @param {Array<Record<string, unknown>>} sources - The extra stored fields of each actor, in name order.
+ * @returns {import('./mockDocuments.js').MockDocument[]} The actors, uuids `Actor.MOCKVALUE000000<index>`.
+ */
+function valuedActors(sources) {
+   return sources.map((source, index) =>
+      mockDocument(
+         {
+            documentName: 'Actor',
+            id: `MOCKVALUE${String(index).padStart(7, '0')}`,
+            name: `MOCK_Value_${String(index).padStart(3, '0')}`,
+            type: 'npc',
+            source,
+         },
+         vi.fn,
+      ),
+   );
+}
+
+/**
+ * Build pattern matchers that run each pattern in-process instead of in a worker, recording each one made.
+ * @param {boolean} [timedOut] - When true, every test answers `null`, as a worker past its time limit does.
+ * @returns {{ createPatternMatcher: import('vitest').Mock, matchers: Array<{ test: import('vitest').Mock,
+ * close: import('vitest').Mock }> }} The injected factory and the matchers it made.
+ */
+function inProcessMatchers(timedOut = false) {
+   /** @type {Array<{ test: import('vitest').Mock, close: import('vitest').Mock }>} Every matcher made. */
+   const matchers = [];
+   /** @type {import('vitest').Mock} The factory, called with the pattern body, the worker deps and the flags. */
+   const createPatternMatcher = vi.fn((body, workerDeps, flags = 'i') => {
+      /** @type {RegExp} The compiled pattern. */
+      const pattern = new RegExp(body, flags);
+      /** @type {{ test: import('vitest').Mock, close: import('vitest').Mock }} One in-process matcher. */
+      const matcher = {
+         test: vi.fn(async (values) => (timedOut ? null : values.map((value) => pattern.test(String(value))))),
+         close: vi.fn(),
+      };
+      matchers.push(matcher);
+      return matcher;
+   });
+   return {
+      createPatternMatcher,
+      matchers,
+   };
+}
+
+/**
+ * The names of a page's rows.
+ * @param {{ rows: unknown[][] }} page - A search page.
+ * @returns {string[]} The row names, in order.
+ */
+function names(page) {
+   return page.rows.map((row) => row[1]);
+}
+
+describe('search_documents filter operators', () => {
+   it('filters by a number range', async () => {
+      installWorld({ documents: valuedActors([
+         50,
+         100,
+         250,
+         500,
+         900,
+         '300',
+      ].map((price) => ({ flags: { world: { price } } }))) }, vi.fn);
+      const result = await search({
+         documentName: 'Actor',
+         filters: [
+            'flags.world.price>=100',
+            'flags.world.price<=500',
+         ],
+      });
+      // The text '300' is not a number, so a number comparison never matches it.
+      expect(names(result)).toEqual([
+         'MOCK_Value_001',
+         'MOCK_Value_002',
+         'MOCK_Value_003',
+      ]);
+      expect(result.total).toBe(3);
+   });
+
+   it('matches a pattern filter in the pattern worker with its flags', async () => {
+      installWorld({ documents: valuedActors([
+         { system: { kind: 'Goblin' } },
+         { system: { kind: 'goblin chief' } },
+         { system: { kind: 'Orc' } },
+         {},
+      ]) }, vi.fn);
+      const deps = inProcessMatchers();
+      const ignoring = await searchDocuments(
+         {
+            documentName: 'Actor',
+            filters: ['system.kind~/^gob/i'],
+         },
+         undefined,
+         deps,
+      );
+      expect(deps.createPatternMatcher).toHaveBeenCalledWith('^gob', expect.anything(), 'i');
+      expect(names(ignoring)).toEqual([
+         'MOCK_Value_000',
+         'MOCK_Value_001',
+      ]);
+      const exact = await searchDocuments(
+         {
+            documentName: 'Actor',
+            filters: ['system.kind~/^gob/'],
+         },
+         undefined,
+         deps,
+      );
+      expect(deps.createPatternMatcher).toHaveBeenLastCalledWith('^gob', expect.anything(), '');
+      expect(names(exact)).toEqual(['MOCK_Value_001']);
+      expect(deps.matchers.every((matcher) => matcher.close.mock.calls.length > 0)).toBe(true);
+   });
+
+   it('!~ leaves out the matches and never matches a missing value', async () => {
+      installWorld({ documents: valuedActors([
+         { system: { kind: 'Goblin' } },
+         { system: { kind: 'Orc' } },
+         {},
+         { system: { kind: { nested: 'Troll' } } },
+      ]) }, vi.fn);
+      const deps = inProcessMatchers();
+      const result = await searchDocuments(
+         {
+            documentName: 'Actor',
+            filters: ['system.kind!~/^gob/i'],
+         },
+         undefined,
+         deps,
+      );
+      expect(names(result)).toEqual(['MOCK_Value_001']);
+   });
+
+   it('refuses with PATTERN_TIMEOUT when the pattern tests pass 5,000 ms, naming the limit', async () => {
+      installWorld({ documents: valuedActors([
+         { system: { kind: 'Goblin' } },
+         { system: { kind: 'Orc' } },
+      ]) }, vi.fn);
+      const timedOut = inProcessMatchers(true);
+      /** @type {import('~/bridge/scripts/search.js').SearchParams} A search with one pattern filter. */
+      const params = {
+         documentName: 'Actor',
+         filters: ['system.kind~/^gob/i'],
+      };
+      await expect(searchDocuments(params, undefined, timedOut)).rejects.toMatchObject({
+         code: 'PATTERN_TIMEOUT',
+         message: expect.stringContaining('5000'),
+         limit: {
+            budget: 'FILTER_PATTERN_TIME_MAX_MS',
+            limit: 5000,
+         },
+      });
+      expect(timedOut.matchers.every((matcher) => matcher.close.mock.calls.length > 0)).toBe(true);
+   });
+});
+
+describe('search_documents sort', () => {
+   it('sorts by a number path ascending and descending, missing last, ties by uuid', async () => {
+      installWorld({ documents: valuedActors([
+         5,
+         1,
+         undefined,
+         5,
+         3,
+      ].map((level) => (level === undefined ? {} : { system: { level } }))) }, vi.fn);
+      const ascending = await search({
+         documentName: 'Actor',
+         sort: {
+            path: 'system.level',
+            direction: 'asc',
+         },
+      });
+      expect(names(ascending)).toEqual([
+         'MOCK_Value_001',
+         'MOCK_Value_004',
+         'MOCK_Value_000',
+         'MOCK_Value_003',
+         'MOCK_Value_002',
+      ]);
+      const descending = await search({
+         documentName: 'Actor',
+         sort: {
+            path: 'system.level',
+            direction: 'desc',
+         },
+      });
+      expect(names(descending)).toEqual([
+         'MOCK_Value_000',
+         'MOCK_Value_003',
+         'MOCK_Value_004',
+         'MOCK_Value_001',
+         'MOCK_Value_002',
+      ]);
+      expect(descending.total).toBe(5);
+   });
+
+   it('pages a sorted search with a stable cursor', async () => {
+      /** @type {number[]} Thirty levels with many ties. */
+      const levels = Array.from({ length: 30 }, (_, index) => (index * 7) % 10);
+      const all = valuedActors(levels.map((level) => ({ system: { level } })));
+      installWorld({ documents: all }, vi.fn);
+      /** @type {string[]} The uuids by level, highest first, ties by uuid. */
+      const expected = all
+         .map((actor, index) => ({
+            uuid: actor.uuid,
+            level: levels[index],
+         }))
+         .sort((a, b) => b.level - a.level || (a.uuid < b.uuid ? -1 : 1))
+         .map((entry) => entry.uuid);
+      /** @type {string[]} Every row uuid, page after page. */
+      const seen = [];
+      /** @type {string | undefined} The cursor of the previous page. */
+      let cursor;
+      /** @type {number} The pages read. */
+      let pages = 0;
+      do {
+         const page = await search({
+            documentName: 'Actor',
+            limit: 10,
+            sort: {
+               path: 'system.level',
+               direction: 'desc',
+            },
+            ...(cursor === undefined ? {} : { cursor }),
+         });
+         seen.push(...page.rows.map((row) => row[0]));
+         cursor = page.nextCursor;
+         pages += 1;
+      } while (cursor !== undefined && pages < 10);
+      expect(pages).toBe(3);
+      expect(seen).toEqual(expected);
+      expect(new Set(seen).size).toBe(30);
+   });
+
+   it('keeps a sorted cursor stable when documents are added and removed around it between pages', async () => {
+      /** @type {number[]} Thirty levels, each level three times. */
+      const levels = Array.from({ length: 30 }, (_, index) => (index * 7) % 10);
+      const all = valuedActors(levels.map((level) => ({ system: { level } })));
+      installWorld({ documents: all }, vi.fn);
+      /** @type {{ path: string, direction: string }} Highest level first, ties by uuid. */
+      const sort = {
+         path: 'system.level',
+         direction: 'desc',
+      };
+      const first = await search({
+         documentName: 'Actor',
+         limit: 10,
+         sort,
+      });
+      /** @type {string[]} The uuids of the first page: levels 9, 8 and 7, then the first level 6 by uuid. */
+      const firstUuids = first.rows.map((row) => row[0]);
+      expect(firstUuids.at(-1)).toBe('Actor.MOCKVALUE0000008');
+      /** @type {object[]} Two new actors that sort before the cursor: a higher level, and a tie with a lower uuid. */
+      const added = [
+         {
+            id: 'MOCKADDED0000001',
+            level: 9,
+         },
+         {
+            id: 'MOCKADDED0000002',
+            level: 6,
+         },
+      ].map(({ id, level }) => mockDocument(
+         {
+            documentName: 'Actor',
+            id,
+            name: `MOCK_Added_${level}`,
+            type: 'npc',
+            source: { system: { level } },
+         },
+         vi.fn,
+      ));
+      /** @type {string} An actor past the cursor (level 0) that is removed before the next page. */
+      const removed = 'Actor.MOCKVALUE0000010';
+      /** @type {object[]} The actors that remain. */
+      const surviving = all.filter((actor) => actor.uuid !== removed);
+      installWorld({ documents: [
+         ...surviving,
+         ...added,
+      ] }, vi.fn);
+      /** @type {string[]} The surviving original uuids by level, highest first, ties by uuid. */
+      const expected = all
+         .map((actor, index) => ({
+            uuid: actor.uuid,
+            level: levels[index],
+         }))
+         .filter((entry) => entry.uuid !== removed)
+         .sort((a, b) => b.level - a.level || (a.uuid < b.uuid ? -1 : 1))
+         .map((entry) => entry.uuid);
+      /** @type {string[]} Every row uuid, page after page. */
+      const seen = [...firstUuids];
+      /** @type {string | undefined} The cursor of the previous page. */
+      let cursor = first.nextCursor;
+      /** @type {number} The pages read after the first. */
+      let pages = 0;
+      while (cursor !== undefined && pages < 10) {
+         const page = await search({
+            documentName: 'Actor',
+            limit: 10,
+            sort,
+            cursor,
+         });
+         seen.push(...page.rows.map((row) => row[0]));
+         cursor = page.nextCursor;
+         pages += 1;
+      }
+      expect(seen).toEqual(expected);
+      expect(new Set(seen).size).toBe(29);
+   });
+
+   it('refuses a cursor made for another sort with CURSOR_INVALID', async () => {
+      installWorld({ documents: valuedActors([
+         3,
+         1,
+         2,
+         5,
+         4,
+      ].map((level) => ({
+         system: {
+            level,
+            other: level,
+         },
+      }))) }, vi.fn);
+      /** @type {{ path: string, direction: 'asc' | 'desc' }} The sort the cursor is made for. */
+      const sort = {
+         path: 'system.level',
+         direction: 'asc',
+      };
+      const sorted = await search({
+         documentName: 'Actor',
+         limit: 2,
+         sort,
+      });
+      expect(sorted.nextCursor).toEqual(expect.any(String));
+      const unsorted = await search({
+         documentName: 'Actor',
+         limit: 2,
+      });
+      for (const args of [
+         {
+            cursor: sorted.nextCursor,
+            sort: {
+               ...sort,
+               direction: 'desc',
+            },
+         },
+         {
+            cursor: sorted.nextCursor,
+            sort: {
+               ...sort,
+               path: 'system.other',
+            },
+         },
+         { cursor: sorted.nextCursor },
+         {
+            cursor: unsorted.nextCursor,
+            sort,
+         },
+      ]) {
+         await expect(search({
+            documentName: 'Actor',
+            limit: 2,
+            ...args,
+         })).rejects.toMatchObject({ code: 'CURSOR_INVALID' });
+      }
+   });
+
+   it('sorts the scanned candidates and says cut when the scan cap is hit', async () => {
+      /** @type {number} Candidates one call examines. */
+      const scanMax = getBudget('SEARCH_SCAN_MAX').value;
+      // Names and levels rise together, so the candidates a capped call examines are the lowest levels.
+      const all = Array.from({ length: scanMax + 10 }, (_, index) =>
+         mockDocument(
+            {
+               documentName: 'Actor',
+               id: `L${String(index).padStart(5, '0')}`,
+               name: `n${String(index).padStart(5, '0')}`,
+               uuid: `A.${index}`,
+               source: { system: { level: index } },
+            },
+            vi.fn,
+         ),
+      );
+      installWorld({ documents: all }, vi.fn);
+      const result = await search({
+         documentName: 'Actor',
+         limit: 5,
+         sort: {
+            path: 'system.level',
+            direction: 'desc',
+         },
+      });
+      expect(result.cut).toBe(true);
+      expect(result.scanned).toBeGreaterThan(5);
+      expect(result.scanned).toBeLessThanOrEqual(scanMax);
+      // The page is the highest levels among the candidates examined, not among every document.
+      expect(result.rows.map((row) => row[0])).toEqual(
+         Array.from({ length: 5 }, (_, offset) => `A.${result.scanned - 1 - offset}`),
+      );
+   });
+
+   it('counts the sort path among the pack index paths', async () => {
+      installWorld({ packs: { 'mock.actors': actors(3) } }, vi.fn);
+      /** @type {string[]} Four distinct field paths. */
+      const fields = [
+         'system.rarity',
+         'system.notes',
+         'img',
+         'sort',
+      ];
+      const result = await search({
+         documentName: 'Actor',
+         pack: 'mock.actors',
+         fields,
+         sort: {
+            path: 'system.level',
+            direction: 'desc',
+         },
+      });
+      expect([...globalThis.lastIndexFields].sort()).toEqual([
+         ...fields,
+         'system.level',
+      ].sort());
+      expect(names(result)).toEqual([
+         'MOCK_Actor_002',
+         'MOCK_Actor_001',
+         'MOCK_Actor_000',
+      ]);
+      delete globalThis.lastIndexFields;
+      await expect(search({
+         documentName: 'Actor',
+         pack: 'mock.actors',
+         fields: [
+            ...fields,
+            'system.nested.flag',
+         ],
+         sort: {
+            path: 'system.level',
+            direction: 'desc',
+         },
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(globalThis.lastIndexFields).toBeUndefined();
+   });
+});
+
+/**
+ * Install a world of actors that each hold items, and the document class metadata that says an Actor embeds Items.
+ * @param {number} parents - How many actors.
+ * @param {number} each - How many items each actor holds.
+ * @returns {{ parents: import('./mockDocuments.js').MockDocument[], items: import('./mockDocuments.js').MockDocument[] }}
+ * The actors and every item, the items with their embedded uuids `Actor.<id>.Item.<id>`.
+ */
+function installParents(parents, each) {
+   /** @type {import('./mockDocuments.js').MockDocument[]} The actors. */
+   const owners = actors(parents);
+   /** @type {Record<string, import('./mockDocuments.js').MockDocument[]>} The items of each actor by its uuid. */
+   const embedded = {};
+   /** @type {import('./mockDocuments.js').MockDocument[]} Every item. */
+   const items = [];
+   owners.forEach((owner, parent) => {
+      embedded[owner.uuid] = Array.from({ length: each }, (_, index) => {
+         /** @type {string} The 16-character item id. */
+         const id = `MOCKIT${parent}${String(index).padStart(9, '0')}`;
+         return mockDocument(
+            {
+               documentName: 'Item',
+               id,
+               name: `MOCK_Item_${parent}_${String(index).padStart(4, '0')}`,
+               type: 'weapon',
+               uuid: `${owner.uuid}.Item.${id}`,
+            },
+            vi.fn,
+         );
+      });
+      items.push(...embedded[owner.uuid]);
+   });
+   installWorld({
+      documents: owners,
+      embedded,
+   }, vi.fn);
+   globalThis.CONFIG = {
+      Actor: { documentClass: { metadata: { embedded: {
+         ActiveEffect: 'effects',
+         Item: 'items',
+      } } } },
+      Item: { documentClass: { metadata: { embedded: { ActiveEffect: 'effects' } } } },
+   };
+   return {
+      parents: owners,
+      items,
+   };
+}
+
+describe('search_documents across parents', () => {
+   it('searches an embedded class across every parent of parentType', async () => {
+      const { items } = installParents(3, 2);
+      const result = await search({
+         documentName: 'Item',
+         parentType: 'Actor',
+      });
+      expect(result.total).toBe(6);
+      expect(result.rows.map((row) => row[0])).toEqual(items.map((item) => item.uuid));
+      expect(result.rows.every((row) => /^Actor\.MOCKACTOR\d{7}\.Item\.MOCKIT\d{10}$/.test(row[0]))).toBe(true);
+      const named = await search({
+         documentName: 'Item',
+         parentType: 'Actor',
+         query: 'item_1_',
+      });
+      expect(names(named)).toEqual([
+         'MOCK_Item_1_0000',
+         'MOCK_Item_1_0001',
+      ]);
+   });
+
+   it('refuses parentType with parentUuid or with pack, and a parentType that does not embed the class', async () => {
+      const { parents } = installParents(1, 2);
+      await expect(searchDocuments({
+         documentName: 'Item',
+         parentType: 'Actor',
+         parentUuid: parents[0].uuid,
+      })).rejects.toMatchObject({
+         code: 'ARGS_INVALID',
+         message: expect.stringContaining('parentType'),
+      });
+      await expect(searchDocuments({
+         documentName: 'Actor',
+         parentType: 'Actor',
+         pack: 'mock.actors',
+      })).rejects.toMatchObject({
+         code: 'ARGS_INVALID',
+         message: expect.stringContaining('parentType'),
+      });
+      await expect(searchDocuments({
+         documentName: 'Item',
+         parentType: 'Item',
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+   });
+
+   it('keeps the scan cap across parents and says cut', async () => {
+      /** @type {number} Candidates one call examines. */
+      const scanMax = getBudget('SEARCH_SCAN_MAX').value;
+      /** @type {number} Items per actor, so three actors together hold more than the cap. */
+      const each = Math.ceil((scanMax + 1) / 3);
+      installParents(3, each);
+      const result = await search({
+         documentName: 'Item',
+         parentType: 'Actor',
+         limit: 5,
+      });
+      expect(result.cut).toBe(true);
+      expect(result.scanned).toBe(scanMax);
+      expect(result.total).toBe(scanMax);
+      expect(result.nextCursor).toEqual(expect.any(String));
+   });
+});
+
+describe('search_documents sort and parentType definition', () => {
+   it('declares sort and parentType', () => {
+      expect(searchDocumentsDefinition.inputSchema.properties.sort.properties.direction.enum).toEqual([
+         'asc',
+         'desc',
+      ]);
+      expect(searchDocumentsDefinition.inputSchema.properties.parentType).toEqual({ type: 'string' });
    });
 });

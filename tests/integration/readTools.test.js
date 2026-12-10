@@ -69,12 +69,15 @@ describe('the core read tools over the bridge', () => {
          'describe_schema',
          'disable_script',
          'draw_table',
+         'edit_tokens',
          'execute_macro',
          'find_files',
          'get_document',
          'list_backups',
          'list_document_types',
          'open_sheet',
+         'place_tiles',
+         'place_tokens',
          'read_handle',
          'read_skill',
          'replace_document',
@@ -84,6 +87,7 @@ describe('the core read tools over the bridge', () => {
          'save_script',
          'search_documents',
          'update_documents',
+         'update_matching',
          'view_scene',
       ]);
       /** @type {{ tools: Array<{ name: string }> }} The tools the session lists. */
@@ -108,11 +112,15 @@ describe('the core read tools over the bridge', () => {
          'delete_documents',
          'delete_pack',
          'draw_table',
+         'edit_tokens',
          'execute_macro',
+         'place_tiles',
+         'place_tokens',
          'replace_document',
          'reset_fog',
          'roll',
          'update_documents',
+         'update_matching',
       ]) {
          expect(tools.find((tool) => tool.name === name).annotations).toMatchObject({ readOnlyHint: false });
       }

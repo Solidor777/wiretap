@@ -49,6 +49,10 @@ describe('GATES registry', () => {
       }
    });
 
+   it('describes allowFileUpload as covering any data URI, not only base64 data', () => {
+      expect(GATES.allowFileUpload.unlocks).toMatch(/data URI/i);
+   });
+
    it('is frozen at every level', () => {
       expect(Object.isFrozen(GATES)).toBe(true);
       for (const entry of Object.values(GATES)) {

@@ -1315,7 +1315,7 @@ describe('the guidelines warn for every source', () => {
       expect(argumentSchema(sidecar).safeParse(many).success).toBe(true);
    });
 
-   it('names the write and read tools whose list arguments have no item cap', () => {
+   it('names the write, read, scene building and bulk edit tools whose list arguments have no item cap', () => {
       expect([...UNCAPPED_LIST_TOOLS]).toEqual([
          'create_documents',
          'update_documents',
@@ -1324,6 +1324,10 @@ describe('the guidelines warn for every source', () => {
          'batch',
          'get_document',
          'search_documents',
+         'place_tokens',
+         'edit_tokens',
+         'place_tiles',
+         'update_matching',
       ]);
    });
 

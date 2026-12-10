@@ -13,10 +13,11 @@ import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownReco
 const POLL_MS = 1000;
 
 /**
- * @type {number} The longest wait for Foundry to draw a scene's canvas, in milliseconds. A draw takes 770 to 1,430 ms
- * in the e2e client; the 1,000 ms in-page wait rule exempts waits on a canvas draw, which wait on Foundry, not Wiretap.
+ * @type {number} The longest wait for Foundry to draw a scene's canvas, in milliseconds. A draw takes from under 2 s to
+ * about 12 s in the e2e client, most of it the software-rendered browser compiling the canvas shaders; the 1,000 ms
+ * in-page wait rule exempts waits on a canvas draw, which wait on Foundry, not Wiretap.
  */
-const CANVAS_DRAW_MS = 5000;
+const CANVAS_DRAW_MS = 20000;
 
 /** @type {string} The selector of the approval window's root element. */
 const WINDOW = '.wiretap-write-approval';

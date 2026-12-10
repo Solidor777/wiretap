@@ -1,0 +1,1098 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { placeTokens } from '~/bridge/scripts/tokens.js';
+import { spreadPositions } from '~/bridge/scripts/placement.js';
+import { addToCombat } from '~/bridge/scripts/combat.js';
+import { viewNumbers } from '~/bridge/view/viewCore.js';
+import { installWriteWorld } from './mockWriteWorld.js';
+
+vi.mock('~/bridge/scripts/placement.js', () => ({
+   SPREAD_RINGS_MAX: 12,
+   spreadPositions: vi.fn(),
+}));
+
+vi.mock('~/bridge/scripts/combat.js', () => ({
+   sceneCombat: vi.fn(),
+   addToCombat: vi.fn(async (scene, tokens) => tokens.length),
+   combatantsOf: vi.fn(() => []),
+}));
+
+vi.mock('~/bridge/view/viewCore.js', () => ({
+   viewNumbers: vi.fn(),
+}));
+
+/** @type {string} The id of the mock world scene. */
+const SCENE_ID = 'SCENE00000000001';
+
+/** @type {string} The id of the scene's first level. */
+const L1 = 'LEVEL00000000001';
+
+/** @type {string} The id of the scene's second level. */
+const L2 = 'LEVEL00000000002';
+
+/** @type {string} The collection id of the mock actor compendium. */
+const PACK_ID = 'world.mock-actors';
+
+/** @type {string} The id of the actor in the mock compendium. */
+const PACK_ACTOR_ID = 'ACTOR0000000PACK';
+
+/** @type {string} The uuid of the actor in the mock compendium. */
+const PACK_UUID = `Compendium.${PACK_ID}.Actor.${PACK_ACTOR_ID}`;
+
+/** @type {object | undefined} The `game` global the setup file made, restored after each test. */
+let savedGame;
+
+/** @type {object | undefined} The `foundry` global the setup file made, restored after each test. */
+let savedFoundry;
+
+/** @type {object} The mock write world: the document classes and globals the write guard's create path reads. */
+let world;
+
+/** @type {object} The mock world scene. */
+let scene;
+
+/** @type {object[]} The token documents the mock scene created, in creation order. */
+let created;
+
+/** @type {Map<string, object>} The documents `fromUuid` resolves, by uuid. */
+let byUuid;
+
+/** @type {object} An unlinked world actor. */
+let goblin;
+
+/** @type {object} A linked world actor. */
+let hero;
+
+/** @type {object} The mock actor compendium. */
+let pack;
+
+/** @type {object} The actor of the mock compendium. */
+let packActor;
+
+/** @type {object} The world actor an import of the compendium actor creates. */
+let imported;
+
+/**
+ * Build a stand-in for a Foundry collection: iterable over its documents, with the lookups the code may use.
+ * @param {object[]} documents - The stubs the collection holds, in creation order.
+ * @returns {object} The collection stand-in.
+ */
+function collection(documents) {
+   return {
+      get: (id) => documents.find((entry) => entry.id === id),
+      get contents() {
+         return [...documents];
+      },
+      get size() {
+         return documents.length;
+      },
+      find: (test) => documents.find(test),
+      filter: (test) => documents.filter(test),
+      some: (test) => documents.some(test),
+      map: (change) => documents.map(change),
+      [Symbol.iterator]: () => documents[Symbol.iterator](),
+   };
+}
+
+/**
+ * Build a mock world or compendium actor whose `getTokenDocument` merges the given data over its prototype token.
+ * @param {string} id - The id the actor document carries; its name is `MOCK_` plus this id.
+ * @param {{ linked?: boolean, uuid?: string, pack?: string | null, compendiumSource?: string | null }} [options] -
+ * Whether the prototype token is linked, the uuid, the pack it lives in and the compendium entry it came from.
+ * @returns {object} The actor stand-in.
+ */
+function makeActor(id, { linked = false, uuid = `Actor.${id}`, pack: packId = null, compendiumSource = null } = {}) {
+   /**
+    * @type {Record<string, unknown>} The actor's prototype token data. A new token has no delta source, so its
+    * `toObject` gives `delta: null` (Foundry `common/documents/token.mjs:952`).
+    */
+   const prototype = {
+      actorLink: linked,
+      width: 1,
+      height: 1,
+      delta: null,
+   };
+   return {
+      documentName: 'Actor',
+      id,
+      uuid,
+      name: `MOCK_${id}`,
+      pack: packId,
+      prototypeToken: prototype,
+      _stats: { compendiumSource },
+      getTokenDocument: vi.fn(async (data) => ({
+         toObject: () => structuredClone({
+            ...prototype,
+            ...data,
+         }),
+      })),
+   };
+}
+
+/**
+ * Build a placed token of the mock scene.
+ * @param {string} id - The document id the placed token carries.
+ * @param {string} level - The level id the token is on.
+ * @param {number} x - The token's left edge in scene pixels.
+ * @param {number} y - The token's top edge in scene pixels.
+ * @returns {object} The token stand-in.
+ */
+function sceneToken(id, level, x, y) {
+   return {
+      id,
+      level,
+      x,
+      y,
+      width: 1,
+      height: 1,
+   };
+}
+
+/**
+ * Build a wall of the mock scene as Foundry stores it.
+ * @param {string} id - The document id the wall carries.
+ * @param {number[]} c - The wall's end points `[x1, y1, x2, y2]`.
+ * @returns {object} The wall stand-in.
+ */
+function sceneWall(id, c) {
+   return {
+      id,
+      c,
+      move: 20,
+      door: 0,
+      ds: 0,
+      dir: 0,
+      levels: new Set(),
+   };
+}
+
+/**
+ * Build the mock scene with the given placed tokens and walls.
+ * @param {object[]} [tokens] - The tokens already on the scene.
+ * @param {object[]} [walls] - The wall documents the scene holds.
+ * @returns {object} The scene stand-in.
+ */
+function makeScene(tokens = [], walls = []) {
+   /** @type {object[]} The scene's levels. */
+   const levels = [
+      { id: L1 },
+      { id: L2 },
+   ];
+   return {
+      // The create path reads the embedded classes of the parent from its class metadata.
+      constructor: world.classes.Scene,
+      id: SCENE_ID,
+      uuid: `Scene.${SCENE_ID}`,
+      documentName: 'Scene',
+      dimensions: {
+         sceneX: 0,
+         sceneY: 0,
+         sceneWidth: 1000,
+         sceneHeight: 1000,
+         width: 1000,
+         height: 1000,
+         size: 100,
+      },
+      grid: {
+         type: 1,
+         size: 100,
+         sizeX: 100,
+         sizeY: 100,
+      },
+      levels: collection(levels),
+      initialLevel: levels[0],
+      walls: collection(walls),
+      tokens: collection(tokens),
+      createEmbeddedDocuments: vi.fn(async (name, data) => {
+         /** @type {object[]} The documents this call creates. */
+         const made = data.map((entry, index) => ({
+            ...entry,
+            id: `TOKEN${String(created.length + index + 1).padStart(11, '0')}`,
+            actor: { toggleStatusEffect: vi.fn(async () => true) },
+         }));
+         created.push(...made);
+         return made;
+      }),
+   };
+}
+
+/**
+ * Set a value at a dot path, creating each missing (undefined) object on the way and keeping a null one, as
+ * `foundry.utils.setProperty` does (Foundry `common/utils/helpers.mjs:861-864`).
+ * @param {object} object - The object to change.
+ * @param {string} key - The dot path.
+ * @param {unknown} value - The value to set.
+ * @returns {boolean} Whether the value changed.
+ */
+function setProperty(object, key, value) {
+   /** @type {string[]} The path parts. */
+   const parts = key.split('.');
+   /** @type {object} The object holding the last part. */
+   let target = object;
+   for (const part of parts.slice(0, -1)) {
+      if (target[part] === undefined) {
+         target[part] = {};
+      }
+      target = target[part];
+   }
+   target[parts.at(-1)] = value;
+   return true;
+}
+
+/**
+ * Get the value at a dot path, as `foundry.utils.getProperty` does.
+ * @param {object} object - The object to read.
+ * @param {string} key - The dot path.
+ * @returns {unknown} The value, or undefined.
+ */
+function getProperty(object, key) {
+   return key.split('.').reduce((value, part) => value?.[part], object);
+}
+
+/**
+ * Build one group of an exact-position call.
+ * @param {object} actor - The actor whose uuid the group places.
+ * @param {number} count - How many tokens the group places.
+ * @param {Record<string, unknown>} [more] - More group arguments.
+ * @returns {Record<string, unknown>} The group argument.
+ */
+function exactGroup(actor, count, more = {}) {
+   return {
+      actor: actor.uuid,
+      count,
+      positions: Array.from({ length: count }, (unused, index) => ({
+         x: 100 * index,
+         y: 200,
+      })),
+      ...more,
+   };
+}
+
+beforeEach(() => {
+   savedGame = globalThis.game;
+   savedFoundry = globalThis.foundry;
+   world = installWriteWorld(vi.fn);
+   created = [];
+   scene = makeScene();
+   goblin = makeActor('MOCK_Goblin');
+   hero = makeActor('MOCK_Hero', { linked: true });
+   packActor = makeActor(PACK_ACTOR_ID, {
+      uuid: PACK_UUID,
+      pack: PACK_ID,
+   });
+   imported = makeActor('ACTOR00IMPORTED1', { compendiumSource: PACK_UUID });
+   pack = {
+      collection: PACK_ID,
+      documentName: 'Actor',
+   };
+   byUuid = new Map([
+      [
+         goblin.uuid,
+         goblin,
+      ],
+      [
+         hero.uuid,
+         hero,
+      ],
+      [
+         PACK_UUID,
+         packActor,
+      ],
+      [
+         'Item.ITEM000000MOCK1',
+         {
+            documentName: 'Item',
+            id: 'ITEM000000MOCK1',
+            uuid: 'Item.ITEM000000MOCK1',
+         },
+      ],
+   ]);
+   /** @type {object} The world actors collection with its compendium import. */
+   const actors = collection([
+      goblin,
+      hero,
+   ]);
+   actors.importFromCompendium = vi.fn(async () => imported);
+   globalThis.game = {
+      ...savedGame,
+      scenes: { get: vi.fn((id) => (id === SCENE_ID ? scene : undefined)) },
+      actors,
+      packs: { get: vi.fn((id) => (id === PACK_ID ? pack : undefined)) },
+   };
+   globalThis.foundry = {
+      ...globalThis.foundry,
+      utils: {
+         ...globalThis.foundry.utils,
+         setProperty,
+         getProperty,
+      },
+   };
+   globalThis.fromUuid = vi.fn(async (uuid) => (uuid === scene.uuid ? scene : (byUuid.get(uuid) ?? null)));
+   globalThis.CONFIG = {
+      ...globalThis.CONFIG,
+      statusEffects: [
+         { id: 'poisoned' },
+         { id: 'prone' },
+      ],
+   };
+   vi.mocked(spreadPositions).mockReset();
+   vi.mocked(addToCombat).mockClear();
+   vi.mocked(viewNumbers).mockReset();
+   vi.mocked(viewNumbers).mockImplementation(() => created.map((token, index) => ({
+      label: `t${index + 1}`,
+      id: token.id,
+   })));
+});
+
+afterEach(() => {
+   globalThis.game = savedGame;
+   globalThis.foundry = savedFoundry;
+   delete globalThis.fromUuid;
+   delete globalThis.CONFIG;
+   delete globalThis.CONST;
+});
+
+describe('placeTokens cancel', () => {
+   it('creates nothing when the call is cancelled before the write', async () => {
+      /** @type {{ stopIfCancelled: () => never }} The approval of a call that has been cancelled. */
+      const approval = {
+         stopIfCancelled: () => {
+            throw Object.assign(new Error('The call was cancelled; nothing more was written.'), {
+               code: 'APPROVAL_DENIED',
+            });
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [exactGroup(goblin, 1)],
+         approval,
+      })).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('imports no compendium actor when the call is cancelled before the import', async () => {
+      /** @type {{ stopIfCancelled: () => never }} The approval of a call that has been cancelled. */
+      const approval = {
+         stopIfCancelled: () => {
+            throw Object.assign(new Error('The call was cancelled; nothing more was written.'), {
+               code: 'APPROVAL_DENIED',
+            });
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('imports no compendium actor when the cancel lands after the actor is fetched for the import', async () => {
+      /** @type {boolean} Whether a cancel check has passed, so the next fetch of the pack actor is the import's. */
+      let checked = false;
+      /** @type {boolean} Whether the call has been cancelled. */
+      let cancelled = false;
+      /** @type {(uuid: string) => Promise<object | null>} The fetch the setup installed. */
+      const fetch = globalThis.fromUuid;
+      // The cancel lands while the pack actor is fetched after the last check before the import, so only a check
+      // between that fetch and the import can stop it.
+      globalThis.fromUuid = vi.fn(async (uuid) => {
+         /** @type {object | null} The fetched document. */
+         const document = await fetch(uuid);
+         if (uuid === PACK_UUID && checked) {
+            cancelled = true;
+         }
+         return document;
+      });
+      /** @type {{ stopIfCancelled: () => void }} The approval of a call that is cancelled during the fetch. */
+      const approval = {
+         stopIfCancelled: () => {
+            if (cancelled) {
+               throw Object.assign(new Error('The call was cancelled; nothing more was written.'), {
+                  code: 'APPROVAL_DENIED',
+               });
+            }
+            checked = true;
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
+      expect(cancelled).toBe(true);
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+});
+
+describe('placeTokens token data', () => {
+   it('builds each token from getTokenDocument with x, y, level, hidden and name, the scene as parent', async () => {
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: goblin.uuid,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+               hidden: true,
+               name: 'MOCK_Goblin {n}',
+            },
+         ],
+      });
+      expect(goblin.getTokenDocument).toHaveBeenCalledWith(
+         {
+            x: 100,
+            y: 200,
+            level: L1,
+            hidden: true,
+            name: 'MOCK_Goblin 1',
+         },
+         { parent: scene },
+      );
+   });
+
+   it('creates every token of the call in one createEmbeddedDocuments call', async () => {
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 3),
+            exactGroup(hero, 2),
+         ],
+      });
+      expect(scene.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
+      expect(scene.createEmbeddedDocuments.mock.calls[0][0]).toBe('Token');
+      expect(scene.createEmbeddedDocuments.mock.calls[0][1]).toHaveLength(5);
+   });
+
+   it('numbers names from the pattern within each group', async () => {
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 3, { name: 'MOCK_Goblin {n}' }),
+            exactGroup(hero, 2, { name: 'MOCK_Hero {n}' }),
+         ],
+      });
+      expect(scene.createEmbeddedDocuments.mock.calls[0][1].map((data) => data.name)).toEqual([
+         'MOCK_Goblin 1',
+         'MOCK_Goblin 2',
+         'MOCK_Goblin 3',
+         'MOCK_Hero 1',
+         'MOCK_Hero 2',
+      ]);
+   });
+
+   it('writes values into the delta of an unlinked token', async () => {
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               values: [
+                  {
+                     path: 'system.hp.value',
+                     value: '7',
+                  },
+               ],
+            }),
+         ],
+      });
+      /** @type {Record<string, unknown>} The data of the one created token. */
+      const data = scene.createEmbeddedDocuments.mock.calls[0][1][0];
+      expect(data.delta.system.hp.value).toBe(7);
+   });
+});
+
+describe('placeTokens refusals', () => {
+   it('refuses values on a linked actor, naming update_documents, and creates nothing', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(hero, 1, {
+               values: [
+                  {
+                     path: 'system.hp.value',
+                     value: '7',
+                  },
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({
+         code: 'ARGS_INVALID',
+         message: expect.stringContaining('update_documents'),
+      });
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(hero, 1, {
+               values: [
+                  {
+                     path: 'system.hp.value',
+                     value: '7',
+                  },
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({ message: expect.stringContaining(hero.uuid) });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a value at a reserved path with the write guard\'s code and creates nothing', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               values: [
+                  {
+                     path: 'flags.wiretap.x',
+                     value: '1',
+                  },
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({
+         code: 'GATE_DENIED',
+         message: expect.stringContaining('flags.wiretap'),
+      });
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               values: [
+                  {
+                     path: '_id',
+                     value: '"ACTOR0000FORGED1"',
+                  },
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({ code: 'PATH_UNSAFE_SEGMENT' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a data URI behind a leading no-break space while allowFileUpload is closed, and creates nothing',
+      async () => {
+         /** @type {string} A base64 data URI after a blank that Foundry's string fields trim before storing. */
+         const uri = String.fromCharCode(0xA0) + 'data:image/png;base64,iVBORw0KGgo=';
+         await expect(placeTokens({
+            scene: SCENE_ID,
+            level: L1,
+            groups: [
+               exactGroup(goblin, 1, {
+                  values: [
+                     {
+                        path: 'img',
+                        value: JSON.stringify(uri),
+                     },
+                  ],
+               }),
+            ],
+         })).rejects.toMatchObject({
+            code: 'GATE_DENIED',
+            message: expect.stringContaining('allowFileUpload'),
+         });
+         expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+      });
+
+   it('refuses a call before importing the compendium actor it names', async () => {
+      /** @type {object} A compendium actor whose prototype token is linked. */
+      const linkedPackActor = makeActor(PACK_ACTOR_ID, {
+         uuid: PACK_UUID,
+         pack: PACK_ID,
+         linked: true,
+      });
+      byUuid.set(PACK_UUID, linkedPackActor);
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+               values: [
+                  {
+                     path: 'system.hp.value',
+                     value: '7',
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      byUuid.set(PACK_UUID, packActor);
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+               values: [
+                  {
+                     path: 'flags.wiretap.x',
+                     value: '1',
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'GATE_DENIED' });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a value that is not JSON with ARGS_INVALID', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               values: [
+                  {
+                     path: 'system.hp.value',
+                     value: 'seven',
+                  },
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses at with positions', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               at: {
+                  x: 550,
+                  y: 550,
+               },
+            }),
+         ],
+      })).rejects.toMatchObject({
+         code: 'ARGS_INVALID',
+         message: 'at and positions exclude each other.',
+      });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a group with neither at nor positions, and positions whose length is not count', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: goblin.uuid,
+               count: 2,
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: goblin.uuid,
+               count: 2,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses an unknown condition id before creating anything', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               conditions: [
+                  'poisoned',
+                  'MOCK_unknown',
+               ],
+            }),
+         ],
+      })).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses an unknown scene with SCENE_NOT_FOUND and an unknown level with LEVEL_NOT_FOUND', async () => {
+      await expect(placeTokens({
+         scene: 'SCENE0000000NONE',
+         level: L1,
+         groups: [exactGroup(goblin, 1)],
+      })).rejects.toMatchObject({ code: 'SCENE_NOT_FOUND' });
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: 'LEVEL0000000NONE',
+         groups: [exactGroup(goblin, 1)],
+      })).rejects.toMatchObject({ code: 'LEVEL_NOT_FOUND' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses an actor uuid that names no Actor with DOC_NOT_FOUND', async () => {
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: 'Actor.ACTOR000000NONE',
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'DOC_NOT_FOUND' });
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: 'Item.ITEM000000MOCK1',
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({ code: 'DOC_NOT_FOUND' });
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+});
+
+describe('placeTokens spread', () => {
+   it('passes the spread inputs: the point, the count, the token size, the tokens already there and the level walls',
+      async () => {
+         scene = makeScene(
+            [
+               sceneToken('TOKEN0000000OLD1', L1, 0, 0),
+               sceneToken('TOKEN0000000OLD2', L2, 300, 300),
+            ],
+            [sceneWall('WALL000000000001', [
+               700,
+               0,
+               700,
+               1000,
+            ])],
+         );
+         vi.mocked(spreadPositions).mockReturnValue({
+            positions: Array.from({ length: 6 }, (unused, index) => ({
+               x: 100 * index,
+               y: 500,
+            })),
+            skipped: 0,
+         });
+         await placeTokens({
+            scene: SCENE_ID,
+            level: L1,
+            groups: [
+               {
+                  actor: goblin.uuid,
+                  count: 6,
+                  at: {
+                     x: 550,
+                     y: 550,
+                  },
+               },
+            ],
+         });
+         expect(spreadPositions).toHaveBeenCalledWith(expect.objectContaining({
+            grid: scene.grid,
+            sceneRect: {
+               x: 0,
+               y: 0,
+               width: 1000,
+               height: 1000,
+            },
+            at: {
+               x: 550,
+               y: 550,
+            },
+            count: 6,
+            size: {
+               width: 1,
+               height: 1,
+            },
+            levelId: L1,
+         }));
+         /** @type {Record<string, unknown>} The spread inputs of the one call. */
+         const input = vi.mocked(spreadPositions).mock.calls[0][0];
+         expect(input.occupied).toContainEqual({
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+         });
+         expect(input.occupied).not.toContainEqual(expect.objectContaining({
+            x: 300,
+            y: 300,
+         }));
+         expect(input.walls).toContainEqual(expect.objectContaining({
+            c: [
+               700,
+               0,
+               700,
+               1000,
+            ],
+         }));
+      });
+
+   it('counts the tokens an earlier group of the call placed as occupied for a later spread', async () => {
+      vi.mocked(spreadPositions)
+         .mockReturnValueOnce({
+            positions: [
+               {
+                  x: 500,
+                  y: 500,
+               },
+            ],
+            skipped: 0,
+         })
+         .mockReturnValueOnce({
+            positions: [
+               {
+                  x: 600,
+                  y: 500,
+               },
+            ],
+            skipped: 0,
+         });
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: goblin.uuid,
+               at: {
+                  x: 550,
+                  y: 550,
+               },
+            },
+            {
+               actor: hero.uuid,
+               at: {
+                  x: 550,
+                  y: 550,
+               },
+            },
+         ],
+      });
+      expect(vi.mocked(spreadPositions).mock.calls[1][0].occupied).toContainEqual({
+         x: 500,
+         y: 500,
+         width: 100,
+         height: 100,
+      });
+   });
+
+   it('reports tokens that found no space as skipped and places the rest', async () => {
+      vi.mocked(spreadPositions).mockReturnValue({
+         positions: [
+            {
+               x: 500,
+               y: 500,
+            },
+            {
+               x: 600,
+               y: 500,
+            },
+            {
+               x: 400,
+               y: 500,
+            },
+         ],
+         skipped: 2,
+      });
+      /** @type {{ groups: object[] }} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: goblin.uuid,
+               count: 5,
+               at: {
+                  x: 550,
+                  y: 550,
+               },
+            },
+         ],
+      });
+      expect(scene.createEmbeddedDocuments.mock.calls[0][1]).toHaveLength(3);
+      expect(result.groups[0]).toMatchObject({
+         placed: 3,
+         skipped: 2,
+         reason: expect.any(String),
+      });
+   });
+});
+
+describe('placeTokens result, actors, conditions and combat', () => {
+   it('lists token ids and view numbers', async () => {
+      /** @type {{ groups: object[] }} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [exactGroup(goblin, 1)],
+      });
+      expect(viewNumbers).toHaveBeenCalledWith(SCENE_ID, L1, 'tokens');
+      expect(result.groups[0].placed).toBe(1);
+      expect(result.groups[0].tokens).toEqual([
+         {
+            id: 'TOKEN00000000001',
+            label: 't1',
+         },
+      ]);
+      expect(result.groups[0]).not.toHaveProperty('skipped');
+   });
+
+   it('reuses a world actor imported from the same compendium entry', async () => {
+      game.actors = collection([
+         goblin,
+         imported,
+      ]);
+      game.actors.importFromCompendium = vi.fn(async () => makeActor('ACTOR00IMPORTED2'));
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(imported.getTokenDocument).toHaveBeenCalled();
+      expect(packActor.getTokenDocument).not.toHaveBeenCalled();
+   });
+
+   it('imports a compendium actor once, at the world root, for two groups of it', async () => {
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 300,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      });
+      expect(game.actors.importFromCompendium).toHaveBeenCalledTimes(1);
+      expect(game.actors.importFromCompendium).toHaveBeenCalledWith(pack, PACK_ACTOR_ID, {}, { clearFolder: true });
+      expect(imported.getTokenDocument).toHaveBeenCalledTimes(2);
+      expect(packActor.getTokenDocument).not.toHaveBeenCalled();
+   });
+
+   it('turns each condition on for every placed token', async () => {
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 2, {
+               conditions: [
+                  'poisoned',
+                  'prone',
+               ],
+            }),
+         ],
+      });
+      expect(created).toHaveLength(2);
+      for (const createdToken of created) {
+         expect(createdToken.actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: true });
+         expect(createdToken.actor.toggleStatusEffect).toHaveBeenCalledWith('prone', { active: true });
+      }
+   });
+
+   it('adds the tokens of combat groups to the scene combat', async () => {
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 2, { combat: true }),
+            exactGroup(hero, 1),
+         ],
+      });
+      /** @type {object[]} The two tokens of the combat group. */
+      const [createdA, createdB] = created;
+      expect(addToCombat).toHaveBeenCalledTimes(1);
+      expect(addToCombat).toHaveBeenCalledWith(scene, [
+         createdA,
+         createdB,
+      ]);
+   });
+});

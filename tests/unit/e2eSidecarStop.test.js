@@ -1,5 +1,8 @@
+// @vitest-environment node
+import net from 'node:net';
 import { describe, it, expect } from 'vitest';
-import { killAndAwaitTree, processTree, waitForProcessesGone } from '../e2e/sidecar.js';
+import { killAndAwaitTree, launch, processTree, stopSidecar, waitForProcessesGone } from '../e2e/sidecar.js';
+import { reservePort } from '../portPool.js';
 
 /**
  * @typedef {import('../e2e/sidecar.js').ProcessRow} ProcessRow
@@ -239,4 +242,107 @@ describe('killAndAwaitTree', () => {
          'kill 100',
       ]);
    });
+});
+
+/** @type {number} The per-test limit of a test that starts and stops a real process: table reads and a kill. */
+const PROCESS_TEST_LIMIT_MS = 60_000;
+
+/**
+ * Report whether a loopback port accepts a connection now.
+ * @param {number} port - The port to try.
+ * @returns {Promise<boolean>} True when a connection was accepted.
+ */
+function isListening(port) {
+   return new Promise((resolve) => {
+      /** @type {net.Socket} The probe connection. */
+      const socket = net.connect(port, '127.0.0.1');
+      socket.once('connect', () => {
+         socket.destroy();
+         resolve(true);
+      });
+      socket.once('error', () => {
+         socket.destroy();
+         resolve(false);
+      });
+   });
+}
+
+/**
+ * Build the shell command of a stand-in sidecar that listens on one loopback port until it is ended. It also exits
+ * when a connection sends it any byte, so a test whose stop failed can still end it (`endStandIn`).
+ * @param {number} port - The port it listens on.
+ * @returns {string} A `node -e` command line that `launch` runs through the shell.
+ */
+function listenCommand(port) {
+   return `node -e "require('node:net').createServer((s) => s.on('data', () => process.exit()))` +
+      `.listen(${port}, '127.0.0.1')"`;
+}
+
+/**
+ * End a stand-in sidecar that still listens, by sending it one byte, and wait until its port no longer accepts.
+ * @param {number} port - The port the stand-in listens on.
+ * @returns {Promise<void>} Resolves once nothing listens on the port.
+ */
+async function endStandIn(port) {
+   if (!(await isListening(port))) {
+      return;
+   }
+   await new Promise((resolve) => {
+      /** @type {net.Socket} The connection that tells the stand-in to exit. */
+      const socket = net.connect(port, '127.0.0.1', () => {
+         socket.end('x');
+      });
+      socket.once('close', resolve);
+      socket.once('error', resolve);
+   });
+   await expect.poll(() => isListening(port), {
+      timeout: 10_000,
+      interval: 50,
+   }).toBe(false);
+}
+
+describe('stopSidecar while a launch is in progress', () => {
+   it('stops a sidecar whose launch has not returned yet, so a timed-out start leaves nothing running', async () => {
+      /** @type {number} The port the stand-in sidecar binds. */
+      const bound = await reservePort();
+      /** @type {number} A second awaited port that nothing binds, so the launch never returns by itself. */
+      const unbound = await reservePort();
+      /** @type {Promise<unknown>} The launch, still awaiting its second port when the stop runs. */
+      const launching = launch(listenCommand(bound), [
+         bound,
+         unbound,
+      ]);
+      launching.catch(() => {});
+      try {
+         await expect.poll(() => isListening(bound), {
+            timeout: 10_000,
+            interval: 50,
+         }).toBe(true);
+         await stopSidecar(undefined);
+         expect(await isListening(bound)).toBe(false);
+         await expect(launching).rejects.toThrow('e2e sidecar: stopped while starting');
+      } finally {
+         // A stop that failed leaves the stand-in running; ending it here keeps a failing run from orphaning it.
+         await endStandIn(bound);
+      }
+   }, PROCESS_TEST_LIMIT_MS);
+
+   it('never spawns a sidecar whose launch is stopped while it waits for a port to be freed', async () => {
+      /** @type {number} The port the stand-in sidecar would bind; held by this test while the launch waits. */
+      const port = await reservePort();
+      /** @type {net.Server} The server holding the port. */
+      const holder = net.createServer();
+      await new Promise((resolve) => holder.listen(port, '127.0.0.1', resolve));
+      try {
+         /** @type {Promise<unknown>} The launch, waiting for the held port. */
+         const launching = launch(listenCommand(port), [port]);
+         launching.catch(() => {});
+         await stopSidecar(undefined);
+         // The port is still held, so the rejection comes before any spawn could have happened.
+         await expect(launching).rejects.toThrow('e2e sidecar: stopped while starting');
+      } finally {
+         await new Promise((resolve) => holder.close(resolve));
+      }
+      expect(await isListening(port)).toBe(false);
+   }, PROCESS_TEST_LIMIT_MS);
 });

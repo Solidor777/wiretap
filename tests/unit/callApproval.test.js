@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
 import { createCallApproval, approveWrite, checkReason, readPermission } from '~/bridge/approvals/callApproval.js';
 import { utf8Bytes } from '$shared/utf8.js';
-import { WRITE_PERMISSIONS } from '$shared/writePermissions.js';
+import { DETAIL_MAX_CHARS, WRITE_PERMISSIONS } from '$shared/writePermissions.js';
 
 /** @type {number} The injected clock. */
 let clock;
@@ -196,7 +196,8 @@ describe('approveWrite', () => {
       ['window', 'The documents to write changed while the GM was asked; nothing was written. Call again.'],
       [
          'client',
-         'The documents to write changed while the person in the MCP client was asked; nothing was written. Call again.',
+         'The documents to write changed while the person in the MCP client was asked; nothing was written. ' +
+            'Call again.',
       ],
    ])('names who was asked on the %s route when the re-plan differs', async (route, message) => {
       const service = fakeService({
@@ -254,6 +255,137 @@ describe('approveWrite', () => {
       const approval = createCallApproval({ connection: 'A'.repeat(22), service, wait });
       await expect(runWrite(approval, [['a']])).rejects.toThrow('boom');
       expect(wait.resume).toHaveBeenCalledTimes(1);
+   });
+});
+
+describe('approveWrite samePlan', () => {
+   it('re-plans without a comparison when samePlan is absent', async () => {
+      /** @type {{ request: import('vitest').Mock, grants: object }} The service, which approves this request. */
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
+      /** @type {object} The call approval. */
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      expect(await runWrite(approval, [['a']], {
+         dryRun: false,
+         reason: undefined,
+      })).toBe('run2');
+      expect(service.request).toHaveBeenCalledTimes(1);
+   });
+
+   it('returns the re-plan when samePlan answers true, comparing the first plan with the re-plan', async () => {
+      /** @type {{ request: import('vitest').Mock, grants: object }} The service, which approves this request. */
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
+      /** @type {object} The call approval. */
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      /** @type {import('vitest').Mock} The comparison, which finds the plans the same. */
+      const samePlan = vi.fn(() => true);
+      expect(await runWrite(approval, [['a']], {
+         dryRun: false,
+         reason: undefined,
+         samePlan,
+      })).toBe('run2');
+      expect(samePlan).toHaveBeenCalledTimes(1);
+      expect(samePlan).toHaveBeenCalledWith('run1', 'run2');
+   });
+
+   it('refuses with APPROVAL_STALE and returns no plan when samePlan answers false', async () => {
+      /** @type {{ request: import('vitest').Mock, grants: object }} The service, which approves this request. */
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
+      /** @type {object} The call approval. */
+      const approval = createCallApproval({
+         connection: 'A'.repeat(22),
+         service,
+      });
+      /** @type {unknown} What the call returned or threw. */
+      const outcome = await runWrite(approval, [['a']], {
+         dryRun: false,
+         reason: undefined,
+         samePlan: () => false,
+      }).then((plan) => ({ plan }), (error) => ({ error }));
+      expect(outcome).not.toHaveProperty('plan');
+      expect(outcome.error).toMatchObject({ code: 'APPROVAL_STALE' });
+   });
+});
+
+describe('approveWrite detail', () => {
+   /**
+    * Run one approveWrite that asks about one need, with the given options.
+    * @param {object} options - The approveWrite options.
+    * @returns {Promise<import('vitest').Mock>} The service's request spy, after the call.
+    */
+   async function askWith(options) {
+      const service = fakeService({ answer: 'once' });
+      const approval = createCallApproval({ connection: 'A'.repeat(22), service });
+      await runWrite(approval, [['a']], options);
+      return service.request;
+   }
+
+   it('passes the detail to the question', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: 'edit_tokens: 3 tokens; changes: move',
+      });
+      expect(request.mock.calls[0][0].detail).toBe('edit_tokens: 3 tokens; changes: move');
+   });
+
+   it('cuts a detail to 500 characters, marking the cut with an ellipsis', async () => {
+      expect(DETAIL_MAX_CHARS).toBe(500);
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: 'd'.repeat(600),
+      });
+      expect(request.mock.calls[0][0].detail).toBe(`${'d'.repeat(499)}…`);
+   });
+
+   it('keeps a detail of exactly 500 characters whole', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: 'd'.repeat(500),
+      });
+      expect(request.mock.calls[0][0].detail).toBe('d'.repeat(500));
+   });
+
+   it('never cuts a two-unit character in half', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+         detail: `${'d'.repeat(498)}${'😀'.repeat(10)}`,
+      });
+      /** @type {string} The detail sent with the question. */
+      const sent = request.mock.calls[0][0].detail;
+      expect(sent.length).toBeLessThanOrEqual(500);
+      expect(sent.endsWith('…')).toBe(true);
+      expect(sent).toBe(`${'d'.repeat(498)}…`);
+   });
+
+   it('sends no detail when none is given', async () => {
+      /** @type {import('vitest').Mock} The service's request spy. */
+      const request = await askWith({
+         dryRun: false,
+         reason: 'r',
+      });
+      expect(request.mock.calls[0][0]).not.toHaveProperty('detail');
    });
 });
 

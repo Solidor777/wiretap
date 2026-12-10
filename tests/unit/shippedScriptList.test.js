@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { SHIPPED_SCRIPTS } from '~/bridge/scripts/index.js';
 
 describe('SHIPPED_SCRIPTS', () => {
-   it('ships the four new tools with their route and mutation flags', () => {
+   it('ships the file, view and fog tools with their route and mutation flags', () => {
       /** @type {Record<string, import('$shared/scripts.js').ScriptDefinition>} Each shipped definition by tool name. */
       const byName = Object.fromEntries(SHIPPED_SCRIPTS.map((entry) => [
          entry.definition.name,
@@ -24,5 +24,24 @@ describe('SHIPPED_SCRIPTS', () => {
          requires: 'api',
          mutates: true,
       });
+   });
+
+   it('ships place_tokens, edit_tokens, place_tiles and update_matching as mutating api scripts', () => {
+      /** @type {Record<string, import('$shared/scripts.js').ScriptDefinition>} Each shipped definition by tool name. */
+      const byName = Object.fromEntries(SHIPPED_SCRIPTS.map((entry) => [
+         entry.definition.name,
+         entry.definition,
+      ]));
+      for (const name of [
+         'place_tokens',
+         'edit_tokens',
+         'place_tiles',
+         'update_matching',
+      ]) {
+         expect(byName[name], name).toMatchObject({
+            requires: 'api',
+            mutates: true,
+         });
+      }
    });
 });
