@@ -143,6 +143,10 @@ describe('shipped scripts', () => {
          'find_files',
          'view_scene',
          'reset_fog',
+         'place_tokens',
+         'edit_tokens',
+         'place_tiles',
+         'update_matching',
       ]);
    });
 });

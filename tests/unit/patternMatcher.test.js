@@ -117,3 +117,87 @@ describe('createPatternMatcher', () => {
       expect(terminations()).toBe(1);
    });
 });
+
+/**
+ * A stand-in for the browser `Worker` that runs the matcher's real worker code in-process: it decodes the `data:` URL
+ * it is given, runs that code against a scope of its own, and records every message the matcher sends.
+ */
+class InProcessWorker {
+   /** @type {InProcessWorker[]} Every worker made since the test began. */
+   static made = [];
+
+   /**
+    * Run the worker code from the `data:` URL against a private scope.
+    * @param {string} url - The `data:` URL the matcher loads.
+    */
+   constructor(url) {
+      /** @type {unknown[]} Every message the matcher sent. */
+      this.sent = [];
+      /** @type {import('vitest').Mock} The stop spy. */
+      this.terminate = vi.fn();
+      /** @type {((event: { data: unknown }) => void) | null} The answer handler the matcher sets. */
+      this.onmessage = null;
+      /**
+       * The worker's own global scope: the handler the worker code sets and the answer channel back to the matcher.
+       * @type {{ onmessage: ((event: { data: unknown }) => void) | null, postMessage: (data: unknown) => void }}
+       */
+      this.scope = {
+         onmessage: null,
+         postMessage: (data) => {
+            queueMicrotask(() => this.onmessage?.({ data }));
+         },
+      };
+      /** @type {string} The worker code carried by the URL. */
+      const code = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+      // The worker code reads and sets `globalThis`; the parameter of that name gives it this worker's scope instead.
+      new Function('globalThis', code)(this.scope);
+      InProcessWorker.made.push(this);
+   }
+
+   /**
+    * Hand a message to the worker code.
+    * @param {unknown} data - What the matcher sends: the pattern body, its flags and the values to test.
+    * @returns {void}
+    */
+   postMessage(data) {
+      this.sent.push(data);
+      this.scope.onmessage({ data });
+   }
+}
+
+describe('createPatternMatcher flags', () => {
+   beforeEach(() => {
+      InProcessWorker.made = [];
+   });
+
+   it('compiles with the flags given, i by default', async () => {
+      /** @type {ReturnType<typeof createPatternMatcher>} A matcher with the default flags. */
+      const ignoring = createPatternMatcher('gob', { Worker: InProcessWorker });
+      await expect(ignoring.test([
+         'Gob',
+         'orc',
+      ], 1000)).resolves.toEqual([
+         true,
+         false,
+      ]);
+      expect(InProcessWorker.made[0].sent[0]).toMatchObject({
+         body: 'gob',
+         flags: 'i',
+      });
+      ignoring.close();
+      /** @type {ReturnType<typeof createPatternMatcher>} A case-sensitive matcher. */
+      const exact = createPatternMatcher('gob', { Worker: InProcessWorker }, '');
+      await expect(exact.test([
+         'Gob',
+         'gob',
+      ], 1000)).resolves.toEqual([
+         false,
+         true,
+      ]);
+      expect(InProcessWorker.made[1].sent[0]).toMatchObject({
+         body: 'gob',
+         flags: '',
+      });
+      exact.close();
+   });
+});

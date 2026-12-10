@@ -1,5 +1,5 @@
 import { SUMMARY_CONTAINERS_MAX, SUMMARY_NAMES_MAX, SUMMARY_TEXT_MAX_BYTES } from '$shared/approvalAsk.js';
-import { cleanForLog } from '$shared/logText.js';
+import { cleanForApproval } from '$shared/logText.js';
 import { WRITE_ACTIONS, WRITE_AREAS } from '$shared/writePermissions.js';
 import { containerOf } from '~/bridge/approvals/writeAreas.js';
 
@@ -43,7 +43,7 @@ export function needOf(document, area, action) {
    /** @type {unknown} The document's own name, or its key (a Setting has a key and no name). */
    const raw = document.name ?? document.key;
    /** @type {string} The cleaned name, empty when the document has none. */
-   const cleaned = typeof raw === 'string' ? cleanForLog(raw, SUMMARY_TEXT_MAX_BYTES).trim() : '';
+   const cleaned = typeof raw === 'string' ? cleanForApproval(raw, SUMMARY_TEXT_MAX_BYTES).trim() : '';
    return {
       area,
       action,

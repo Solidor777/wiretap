@@ -593,6 +593,8 @@ describe('batch arguments', () => {
       /** @type {ReturnType<typeof createScriptRegistry>} A registry whose log is recorded. */
       const logged = createScriptRegistry({ log: (line) => lines.push(line) });
       registerShippedScripts(logged);
+      // Registration warns for shipped definitions past the 800-byte guideline; only the call's lines are judged.
+      lines.length = 0;
       /** @type {string} A data text of about 90,000 bytes. */
       const big = `{"name":"${'a'.repeat(89_980)}","type":"npc"}`;
       /** @type {string} An update value of about 90,000 bytes. */

@@ -26,16 +26,22 @@ function need(area, action, name, container = null) {
  * Build an approval request over needs.
  * @param {object[]} needs - The needs to summarize.
  * @param {string | undefined} reason - The agent's reason.
+ * @param {string} [detail] - The tool's detail line; the request has no `detail` field when it is not given.
  * @returns {object} The request the window renders.
  */
-function makeRequest(needs, reason) {
-   return {
+function makeRequest(needs, reason, detail) {
+   /** @type {object} The request the window renders. */
+   const request = {
       connection: undefined,
       keys: [],
       rows: summarizeNeeds(needs),
       reason,
       signal: undefined,
    };
+   if (detail !== undefined) {
+      request.detail = detail;
+   }
+   return request;
 }
 
 describe('WriteApproval.svelte', () => {
@@ -98,6 +104,33 @@ describe('WriteApproval.svelte', () => {
          await fireEvent.click(button);
       }
       expect(onanswer.mock.calls).toEqual([['once'], ['turn'], ['deny']]);
+   });
+
+   it('shows the detail as plain text, never as markup', () => {
+      render(WriteApproval, {
+         props: {
+            request: makeRequest([need('world', 'change', 'A')], 'why', 'edit_tokens: 3 tokens; changes: <b>move</b>'),
+            onanswer: vi.fn(),
+         },
+      });
+      /** @type {HTMLElement} The detail paragraph. */
+      const detail = document.querySelector('.wiretap-approval__detail');
+      expect(detail.tagName).toBe('P');
+      expect(detail.textContent).toBe('edit_tokens: 3 tokens; changes: <b>move</b>');
+      expect(document.querySelector('.wiretap-approval__detail b')).toBeNull();
+      /** @type {HTMLElement} The reason paragraph. */
+      const reason = document.querySelector('.wiretap-approval__reason');
+      expect(detail.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+   });
+
+   it('shows no detail paragraph when the request has none', () => {
+      render(WriteApproval, {
+         props: {
+            request: makeRequest([need('world', 'change', 'A')], 'why'),
+            onanswer: vi.fn(),
+         },
+      });
+      expect(document.querySelector('.wiretap-approval__detail')).toBeNull();
    });
 
    it('says when the agent gave no reason', () => {

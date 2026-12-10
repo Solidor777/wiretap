@@ -21,7 +21,7 @@
  * removes embedded documents (`drops`, or an operator of the cleaned `targets` that lands on embedded documents,
  * judged by the schema field it lands on in `writeFields.js`). A delete is a delete. Creating is never judged.
  * 6. The category gates, judged from THIS client's world settings at call time (`requireGate`): User documents,
- * Setting documents, the module configuration setting, base64 data URIs, ownership changes and macro code
+ * Setting documents, the module configuration setting, data URIs, ownership changes and macro code
  * (`allowMacroExecution`: a Macro `command`, a Macro `type` changed to `script`, an Adventure's stored `macros` that
  * hold a macro, a region behavior of type `executeScript` at any nesting, all code that later runs).
  *
@@ -73,11 +73,53 @@ const STATS_READ_ONLY = 'STATS_READ_ONLY';
 const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; remove _stats from the data.";
 
 /**
- * Matches text that is a base64 data URI, the form the server turns into an uploaded file when it sits in a file-path
- * field.
+ * Matches text, as `urlText` leaves it, that a browser reads as a data URI (RFC 2397: `data:[<media
+ * type>][;base64],<data>`): the scheme in any letter case, then anything up to the first comma, which the Fetch
+ * standard's data: URL processor reads as the media type with its surrounding white space stripped
+ * (https://fetch.spec.whatwg.org/#data-url-processor). Foundry's server turns a base64 data URI whose media type is
+ * lower-case letters, a slash, then lower-case letters and digits, in a file-path field, into an uploaded file
+ * (`sanitizeFilePathField`, `dist/database/sanitization.mjs` line 1, pattern `^data:([a-z]+)\/([a-z0-9]+);base64,`);
+ * the field's file categories limit which media types it accepts (`FilePathField#_validateType`,
+ * `common/data/fields.mjs:3757-3762`, through `isBase64Data`, `common/data/validators.mjs:30-33`). The gate covers
+ * every other data URI too, because each puts file content inline in a stored value that a browser later loads. Prose
+ * that starts like "Data: x, y" matches as well and is refused while `allowFileUpload` is closed.
  * @type {RegExp}
  */
-const DATA_URI = /^\s*data:[^,\s]*;base64,/i;
+const DATA_URI = /^data:[^,]*,/i;
+
+/**
+ * Matches an ASCII tab or newline, which the URL parser removes from anywhere in a URL
+ * (https://url.spec.whatwg.org/#concept-basic-url-parser).
+ * @type {RegExp}
+ */
+const URL_TAB_OR_NEWLINE = /[\t\n\r]/g;
+
+/**
+ * The highest code of a C0 control or space (U+0000 to U+0020), which the URL parser strips from the start of a URL.
+ * @type {number}
+ */
+const C0_CONTROL_OR_SPACE_MAX = 0x20;
+
+/**
+ * Read text as Foundry stores it and a browser then reads it as a URL. A string field trims its value with
+ * `String.prototype.trim` when it is cleaned (`StringField#clean` with the default `trim: true`,
+ * `common/data/fields.mjs:1732` and `:1765`), which removes blanks the URL parser keeps, such as a no-break space,
+ * a byte order mark or a line separator. The URL parser then strips leading C0 controls and spaces and removes every
+ * ASCII tab and newline before it reads the scheme (https://url.spec.whatwg.org/#concept-basic-url-parser). Trimming
+ * first loses no match: the URL parser alone reads a data URI in no text that this reading does not.
+ * @param {string} text - A written string value.
+ * @returns {string} The text as a URL parser reads it once Foundry has stored it.
+ */
+function urlText(text) {
+   /** @type {string} The text as a string field stores it. */
+   const stored = text.trim();
+   /** @type {number} The index of the first character that is not a C0 control or space. */
+   let start = 0;
+   while (start < stored.length && stored.charCodeAt(start) <= C0_CONTROL_OR_SPACE_MAX) {
+      start += 1;
+   }
+   return stored.slice(start).replace(URL_TAB_OR_NEWLINE, '');
+}
 
 /**
  * The normalized key of the setting that holds the module configuration.
@@ -268,7 +310,7 @@ export const WRITE_SCAN_NODES_MAX = 200_000;
  * @typedef {object} WriteScan
  * @property {boolean} password - Whether any key names a password.
  * @property {boolean} ownership - Whether any dot-separated segment of a key is `ownership`.
- * @property {boolean} dataUri - Whether any string is a base64 data URI.
+ * @property {boolean} dataUri - Whether any string is a data URI.
  * @property {boolean} wiretapFlag - Whether any key reaches the reserved `flags.wiretap` scope, dotted or nested, or
  * blanks the whole `flags` object, which would erase the scope with it.
  * @property {boolean} operator - Whether any key or value spells an update operator: a key prefix, a serialized
@@ -349,7 +391,7 @@ export function scanWriteValues(values, { operators = 'refuse' } = {}) {
             found.operator = true;
          }
       } else if (typeof node === 'string') {
-         if (DATA_URI.test(node)) {
+         if (DATA_URI.test(urlText(node))) {
             found.dataUri = true;
          }
       } else if (Array.isArray(node)) {

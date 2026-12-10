@@ -26,26 +26,75 @@ const fog = vi.hoisted(() => ({ resetFog: vi.fn(async () => 'reset') }));
 // The fog reset is replaced by a spy, so a test sees the params the bound core passes it.
 vi.mock('~/bridge/scripts/fog.js', () => ({ resetFog: fog.resetFog }));
 
+/**
+ * The spies that stand in for the scene building and bulk edit operations, made before the mocks run.
+ * @type {{ placeTokens: import('vitest').Mock, editTokens: import('vitest').Mock, placeTiles: import('vitest').Mock,
+ * updateMatching: import('vitest').Mock }}
+ */
+const build = vi.hoisted(() => ({
+   placeTokens: vi.fn(async () => 'placed'),
+   editTokens: vi.fn(async () => 'edited'),
+   placeTiles: vi.fn(async () => 'tiled'),
+   updateMatching: vi.fn(async () => 'matched'),
+}));
+
+// The scene building and bulk edit operations are replaced by spies, so a test sees the params the bound core passes;
+// the modules' other exports stay real, so core.js may import them.
+vi.mock('~/bridge/scripts/tokens.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   placeTokens: build.placeTokens,
+}));
+
+vi.mock('~/bridge/scripts/tokenEdits.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   editTokens: build.editTokens,
+}));
+
+vi.mock('~/bridge/scripts/tiles.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   placeTiles: build.placeTiles,
+}));
+
+vi.mock('~/bridge/scripts/matching.js', async (importOriginal) => ({
+   ...await importOriginal(),
+   updateMatching: build.updateMatching,
+}));
+
 describe('scriptCore', () => {
    it('is a frozen table, so a script cannot replace an operation', () => {
       expect(Object.isFrozen(scriptCore)).toBe(true);
    });
 
-   it('holds exactly the read, write, view and fog operations', () => {
+   it('holds exactly the read, write, view, fog, scene building and bulk edit operations', () => {
       expect(Object.keys(scriptCore).sort()).toEqual([
          'batchDocuments',
          'createDocuments',
          'deleteDocuments',
          'describeSchema',
          'documentTypes',
+         'editTokens',
+         'placeTiles',
+         'placeTokens',
          'readDocument',
          'replaceDocument',
          'resetFog',
          'searchDocuments',
          'updateDocuments',
+         'updateMatching',
          'viewNumbers',
          'viewScene',
       ]);
+   });
+
+   it('offers placeTokens, editTokens, placeTiles and updateMatching', async () => {
+      expect(scriptCore.placeTokens).toBeTypeOf('function');
+      expect(scriptCore.editTokens).toBeTypeOf('function');
+      expect(scriptCore.placeTiles).toBeTypeOf('function');
+      expect(scriptCore.updateMatching).toBeTypeOf('function');
+      await expect(scriptCore.placeTokens({ scene: 'MOCKSCENE0000001' })).resolves.toBe('placed');
+      await expect(scriptCore.placeTiles({ scene: 'MOCKSCENE0000001' })).resolves.toBe('tiled');
+      expect(build.placeTokens).toHaveBeenCalledWith({ scene: 'MOCKSCENE0000001' });
+      expect(build.placeTiles).toHaveBeenCalledWith({ scene: 'MOCKSCENE0000001' });
    });
 
    it('offers viewScene, viewNumbers and resetFog', () => {
@@ -141,6 +190,55 @@ describe('bindCore', () => {
       })).resolves.toBe('reset');
       expect(fog.resetFog).toHaveBeenCalledWith({
          sceneId: 'MOCKSCENE0000001',
+         approval,
+      });
+   });
+
+   it('bindCore passes the call approval into editTokens and updateMatching', async () => {
+      const bound = bindCore(approval);
+      /** @type {{ uncovered: () => never[], ask: () => Promise<void> }} An approval a script tries to pass in. */
+      const foreign = {
+         uncovered: () => [],
+         ask: async () => undefined,
+      };
+      await expect(bound.editTokens({
+         scene: 'MOCKSCENE0000001',
+         hidden: true,
+         approval: foreign,
+      })).resolves.toBe('edited');
+      await expect(bound.updateMatching({
+         documentName: 'Actor',
+         approval: foreign,
+      })).resolves.toBe('matched');
+      expect(build.editTokens).toHaveBeenCalledWith({
+         scene: 'MOCKSCENE0000001',
+         hidden: true,
+         approval,
+      });
+      expect(build.updateMatching).toHaveBeenCalledWith({
+         documentName: 'Actor',
+         approval,
+      });
+   });
+
+   it('bindCore passes the call approval into placeTokens and placeTiles, so a cancelled call stops them', async () => {
+      const bound = bindCore(approval);
+      await bound.placeTokens({
+         scene: 'MOCKSCENE0000001',
+         groups: [],
+      });
+      await bound.placeTiles({
+         scene: 'MOCKSCENE0000001',
+         tiles: [],
+      });
+      expect(build.placeTokens).toHaveBeenCalledWith({
+         scene: 'MOCKSCENE0000001',
+         groups: [],
+         approval,
+      });
+      expect(build.placeTiles).toHaveBeenCalledWith({
+         scene: 'MOCKSCENE0000001',
+         tiles: [],
          approval,
       });
    });

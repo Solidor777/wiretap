@@ -1,6 +1,7 @@
 import {
    APPROVAL_DENIED,
    APPROVAL_STALE,
+   DETAIL_MAX_CHARS,
    REASON_MAX_CHARS,
    TURN_GRANT_MS,
    permissionSetting,
@@ -18,6 +19,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @property {string[]} keys - The need keys the question asks about.
  * @property {import('$shared/approvalAsk.js').SummaryRow[]} rows - The summary rows the question shows.
  * @property {string | undefined} reason - The agent's reason, shown as plain text.
+ * @property {string} [detail] - The tool's own account of the writes, at most `DETAIL_MAX_CHARS` characters, shown as
+ * plain text; absent when the tool gave none.
  * @property {AbortSignal | undefined} signal - Aborts the request, which counts as a deny.
  */
 
@@ -51,8 +54,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @typedef {object} CallApproval
  * @property {Function} uncovered - Takes needs and returns those not approved for this call and not covered by a
  * turn grant.
- * @property {Function} ask - Takes needs and an optional reason, asks the GM or the person in the MCP client about
- * them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
+ * @property {Function} ask - Takes needs, an optional reason and an optional detail, asks the GM or the person in
+ * the MCP client about them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
  * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
  * call runs it right before it writes, whatever the permission of its area.
  */
@@ -169,21 +172,26 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
             return !approved.has(key) && !service.grants.covers(connection, key);
          });
       },
-      async ask(needs, reason) {
+      async ask(needs, reason, detail) {
          /** @type {string[]} The distinct keys asked about, sorted. */
          const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))].sort();
+         /** @type {ApprovalRequest} The question to ask. */
+         const request = {
+            requestId,
+            connection,
+            keys,
+            rows: summarizeNeeds(needs),
+            reason,
+            signal,
+         };
+         if (detail !== undefined) {
+            request.detail = detail;
+         }
          wait?.pause();
          /** @type {ApprovalAnswer} */
          let result;
          try {
-            result = await service.request({
-               requestId,
-               connection,
-               keys,
-               rows: summarizeNeeds(needs),
-               reason,
-               signal,
-            });
+            result = await service.request(request);
          } finally {
             wait?.resume();
          }
@@ -211,6 +219,27 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
 }
 
 /**
+ * Cut an approval detail to `DETAIL_MAX_CHARS` UTF-16 code units. A longer detail keeps at most one unit fewer than
+ * the bound, drops one more when the last kept unit is the first half of a surrogate pair (a two-unit character), and
+ * ends in "…", so the GM sees that the list goes on.
+ * @param {string} detail - The tool's own account of the writes.
+ * @returns {string} The detail unchanged when it fits, else the cut detail ending in "…".
+ */
+function cutDetail(detail) {
+   if (detail.length <= DETAIL_MAX_CHARS) {
+      return detail;
+   }
+   /** @type {number} The number of code units kept before the marker. */
+   let end = DETAIL_MAX_CHARS - 1;
+   /** @type {number} The last kept code unit. */
+   const last = detail.charCodeAt(end - 1);
+   if (last >= 0xd800 && last <= 0xdbff) {
+      end -= 1;
+   }
+   return `${detail.slice(0, end)}…`;
+}
+
+/**
  * Run a write's planning around its approval (the GM's window, or the question in the MCP client of an agent client).
  * The order is the safety property: plan and collect needs, return at once for a dry run or when nothing needs asking,
  * ask for what is not yet approved, then plan again and refuse when the documents to write are no longer the ones
@@ -221,13 +250,20 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
  * @param {object} options - The write's approval inputs.
  * @param {boolean} options.dryRun - True for a preview, which never asks.
  * @param {string | undefined} options.reason - The agent's reason, shown with the question.
+ * @param {string | (() => string)} [options.detail] - The tool's own account of the writes, shown with the question,
+ * or a function that builds it and is called only when a question is asked, before the question, so it can refuse a
+ * write the GM could not see whole; a detail longer than `DETAIL_MAX_CHARS` UTF-16 code units is cut by `cutDetail`
+ * and ends in "…".
+ * @param {(first: T, second: T) => boolean} [options.samePlan] - Compares the plan made before the question with the
+ * plan made after it; false is `APPROVAL_STALE`. It catches a change the need signatures miss, such as an embedded
+ * document added or removed under a parent that is written either way.
  * @param {(needs: import('~/bridge/approvals/needs.js').NeedList) => Promise<T>} prepare - Plans the write and adds
  * every need to the list; runs twice when approval is asked.
  * @returns {Promise<T>} The plan to write.
  * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
- * `APPROVAL_STALE` when the re-plan differs.
+ * `APPROVAL_STALE` when the re-plan differs, and any error the detail function throws.
  */
-export async function approveWrite(approval, { dryRun, reason }, prepare) {
+export async function approveWrite(approval, { dryRun, reason, detail, samePlan }, prepare) {
    const first = createNeedList();
    const plan = await prepare(first);
    if (dryRun || first.size === 0) {
@@ -243,11 +279,21 @@ export async function approveWrite(approval, { dryRun, reason }, prepare) {
    if (missing.length === 0) {
       return plan;
    }
+   /** @type {string | undefined} The detail shown with the question, built now that a question is asked. */
+   const shown = typeof detail === 'function' ? detail() : detail;
    /** @type {ApprovalRoute} Who answered the question, named in the stale text. */
-   const route = await approval.ask(missing, reason);
+   const route = await approval.ask(
+      missing,
+      reason,
+      shown === undefined ? undefined : cutDetail(shown),
+   );
    const second = createNeedList();
    const replanned = await prepare(second);
-   if (second.signature() !== first.signature() || approval.uncovered(second.list()).length > 0) {
+   if (
+      second.signature() !== first.signature()
+      || approval.uncovered(second.list()).length > 0
+      || (samePlan !== undefined && !samePlan(plan, replanned))
+   ) {
       throw new ScriptError(
          APPROVAL_STALE,
          `The documents to write changed while ${ANSWERER[route].object} was asked; nothing was written. Call again.`,

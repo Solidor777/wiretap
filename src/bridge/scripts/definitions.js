@@ -74,14 +74,16 @@ export const getDocumentDefinition = {
 };
 
 /**
- * The `search_documents` definition.
+ * The `search_documents` definition. `sort` orders the matches by a field path and `parentType` names the parent
+ * class of an embedded search across parents; both are typed nested fields, checked with `strictNested`.
  * @type {import('$shared/scripts.js').ScriptDefinition}
  */
 export const searchDocumentsDefinition = {
    name: 'search_documents',
    version: '1.0.0',
    description:
-      'Search Foundry documents of one class by name, type or field values. Pages of [uuid, name, type] rows.',
+      'Search documents of one class by name, type or filters (= != < <= > >= ~/re/ !~/re/); sort; pages of ' +
+      '[uuid, name, type] rows.',
    inputSchema: {
       type: 'object',
       properties: {
@@ -103,6 +105,22 @@ export const searchDocumentsDefinition = {
             minimum: 1,
          },
          cursor: { type: 'string' },
+         sort: {
+            type: 'object',
+            properties: {
+               path: { type: 'string' },
+               direction: {
+                  type: 'string',
+                  enum: [
+                     'asc',
+                     'desc',
+                  ],
+               },
+            },
+            required: ['path'],
+            additionalProperties: false,
+         },
+         parentType: { type: 'string' },
       },
       required: ['documentName'],
       additionalProperties: false,
@@ -110,6 +128,7 @@ export const searchDocumentsDefinition = {
    result: { budgetBytes: getBudget('SEARCH_PAGE_MAX_BYTES').value },
    requires: 'api',
    mutates: false,
+   strictNested: true,
 };
 
 /**

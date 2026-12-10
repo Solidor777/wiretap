@@ -1,5 +1,43 @@
 # Closed bugs
 
+## An e2e sidecar was left running after a spec's beforeAll timed out
+
+- **Was:** when a spec's `beforeAll` hook passed Playwright's 60 s hook limit after it had started its e2e sidecar
+  (`tests/e2e/gateSidecar.mjs`), the sidecar was left running on ports 31416, 31418 and 31419, and every later spec
+  failed with "port 31416 still occupied". The hook's `sidecar = await startGateSidecar()` never assigned the
+  sidecar, so the spec's `afterAll` called `stopSidecar` with nothing to stop. One slow spec under CPU load
+  (`macroTools.spec.js`, `packTools.spec.js`) turned into 15 more failures. Found by the M24 full e2e run.
+- **Fix:** `tests/e2e/sidecar.js` records every launch in `launches` from its start. `stopSidecar` stops every
+  recorded sidecar not stopped yet, whatever the spec holds: a spawned child is stopped and its ports awaited, and a
+  launch still waiting on a port spawns nothing and rejects with "e2e sidecar: stopped while starting". Playwright
+  runs a file's `afterAll` in the same worker after its `beforeAll` fails, so no spec changes. Tests:
+  `tests/unit/e2eSidecarStop.test.js` (a stop during a launch's port probe, and before its spawn).
+
+## Hidden characters in agent text were shown as is in the approval window and question
+
+- **Was:** Unicode direction controls (U+202A-202E, U+2066-2069), zero-width characters and other format characters in
+  agent text (the reason, document names, scene and pack names, the approval detail) were shown as is in the approval
+  window and the MCP approval question, and the line separators became spaces. A right-to-left override can visually
+  reorder the text after it, so the GM may read a value other than the one sent. Found by the two-reviewer check of
+  the approval detail line.
+- **Fix:** one set in `shared/logText.js`, `HIDDEN_CHARACTERS` (every Unicode format character, category Cf, plus
+  U+2028 and U+2029), shown as `\uXXXX` escapes by `escapeHidden`. `cleanForApproval` escapes then cleans: names
+  (`needOf`), containers (`containerOf`) and the sidecar's copy of an ask (`sanitizeApprovalAsk`) use it; the window
+  escapes the reason and the detail; `quote()` of `update_matching` escapes the same set plus DEL and the C1
+  controls. `cleanForLog` is unchanged. Tests: `WriteApprovalApp.test.js`, `tests/integration/approvalAsk.test.js`,
+  `updateMatching.test.js`.
+
+## The write guard let a data URI that is not base64 past allowFileUpload
+
+- **Was:** `DATA_URI` in `src/bridge/scripts/writeGuard.js` matched only base64 data URIs, so a non-base64
+  `data:image/svg+xml,...` source got past the `allowFileUpload` gate in every create and update path. Found by the
+  code review of `place_tiles`.
+- **Fix:** `DATA_URI` matches every data URI (RFC 2397 `data:[<media type>][;base64],<data>`), any media type,
+  base64 or not, any letter case. `urlText` reads each written string as Foundry stores it and a browser reads it:
+  `String.prototype.trim` (a string field trims when cleaned), then the URL parser's stripping of leading C0 controls
+  and spaces and of every ASCII tab and newline. Tests: `writeCreate.test.js`, `writeUpdate.test.js`,
+  `placeTokens.test.js`.
+
 ## Other e2e specs drew a scene canvas they do not use
 
 - **Was:** `tests/e2e/resetFog.spec.js`, `tests/e2e/viewScenes.js` (used by `viewScene.spec.js`) and
