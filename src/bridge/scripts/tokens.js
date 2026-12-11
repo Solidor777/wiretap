@@ -231,6 +231,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
          y: token.y,
          width: token.width,
          height: token.height,
+         shape: token.shape,
       }));
    /** @type {object[]} The scene's walls, as the spread reads them. */
    const walls = sceneDocument.walls.map((wall) => ({
@@ -254,10 +255,15 @@ export async function placeTokens({ scene, level, groups, approval }) {
       }
       /** @type {object} The world actor the tokens come from. */
       const actor = await worldActors.get(entry.group.actor);
-      /** @type {{ width: number, height: number }} The token size in grid spaces. */
+      /**
+       * The token size in grid spaces and its shape. A prototype token has no shape
+       * (`common/data/data.mjs:614-616`), so a new token takes the token schema's initial shape.
+       * @type {import('~/bridge/scripts/placement.js').TokenSize}
+       */
       const size = {
          width: actor.prototypeToken.width,
          height: actor.prototypeToken.height,
+         shape: foundry.documents.BaseToken.schema.fields.shape.initial,
       };
       /** @type {{ positions: Array<{ x: number, y: number }>, skipped: number }} The token positions. */
       const spread = entry.group.positions === undefined
@@ -309,8 +315,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
          occupied.push({
             x: position.x,
             y: position.y,
-            width: size.width,
-            height: size.height,
+            ...size,
          });
       }
       planned.push({

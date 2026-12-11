@@ -24,8 +24,9 @@
   linked actor, Map changes for an unlinked one), not as a delete; removing a token from combat is still asked as a
   World delete.
 - place_tokens and edit_tokens read every token's size by Foundry's own token size rule (TokenDocument#getSize) when
-  they spread tokens, so a large token on a hex grid covers exactly its rows (a 6-space tall token covers 6 rows, not 7)
-  and a new token's rectangle uses the grid's hex width and height.
+  they spread tokens, and on a hex grid take a token's spaces from Foundry's own hex token shape for its size and shape,
+  so a large hex token covers exactly the spaces it covers in Foundry; a new token's rectangle uses the grid's hex width
+  and height.
 - search_documents refuses a sorted call that its scan or export cap would cut (SORT_INCOMPLETE) instead of ordering
   only the documents it read; the refusal says why and names fullSort and timeoutMs. fullSort: true lifts both caps for
   a sorted call, so the order is exact, and its result starts with a warning naming how many documents it read.

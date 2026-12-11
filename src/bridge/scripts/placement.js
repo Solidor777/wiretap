@@ -27,6 +27,22 @@ export const SPREAD_RINGS_MAX = 12;
  * @property {number} y - The token's top edge in scene pixels.
  * @property {number} width - The token's width in grid spaces, the token document's own `width`.
  * @property {number} height - The token's height in grid spaces, the token document's own `height`.
+ * @property {number} shape - The token's shape, a `CONST.TOKEN_SHAPES` value, the token document's own `shape`.
+ */
+
+/**
+ * @typedef {object} TokenSize
+ * @property {number} width - The token's width in grid spaces.
+ * @property {number} height - The token's height in grid spaces.
+ * @property {number} shape - The token's shape, a `CONST.TOKEN_SHAPES` value.
+ */
+
+/**
+ * @typedef {object} HexOffsets
+ * @property {Offset[]} even - The spaces covered, relative to the first space, when the first space's row (column on a
+ * column grid) has the grid's even parity.
+ * @property {Offset[]} odd - The spaces covered, relative to the first space, otherwise.
+ * @property {Point} anchor - The point of the token, in grid spaces from its top-left, that lies in its first space.
  */
 
 /**
@@ -145,6 +161,44 @@ function offsetKey({ i, j }) {
 }
 
 /**
+ * The spaces a hex token covers, from Foundry's own `BaseToken._getHexagonalOffsets(width, height, shape, columns)`
+ * (`common/documents/token.mjs:587`), with the width and height rounded to the nearest half space, at least a half, as
+ * `TokenDocument#getOccupiedGridSpaceOffsets` rounds them first (`client/documents/token.mjs:1466-1467`). The method is
+ * static and marked internal; `tests/unit/placement.test.js` pins its output for known sizes against the installed
+ * Foundry, so a change to it fails that test.
+ * @param {object} grid - The scene's hex grid.
+ * @param {TokenSize} size - The token's size in grid spaces and its shape.
+ * @returns {HexOffsets} The covered spaces for each parity and the anchor.
+ */
+function hexOffsets(grid, size) {
+   return foundry.documents.BaseToken._getHexagonalOffsets(
+      Math.max(Math.round(size.width * 2) / 2, 0.5),
+      Math.max(Math.round(size.height * 2) / 2, 0.5),
+      size.shape,
+      grid.columns,
+   );
+}
+
+/**
+ * The offset keys of the spaces a hex token covers when its first space is a given one, as
+ * `TokenDocument#getOccupiedGridSpaceOffsets` takes them (`client/documents/token.mjs:1486-1497`): the even set when
+ * the parity of the first space's row (column on a column grid) matches the grid's `even`, else the odd set, each
+ * offset added to the first space.
+ * @param {object} grid - The scene's hex grid.
+ * @param {HexOffsets} offsets - The token's hex offsets.
+ * @param {Offset} first - The token's first space.
+ * @returns {string[]} The keys of the covered spaces.
+ */
+function hexKeys(grid, offsets, first) {
+   /** @type {boolean} Whether the first space takes the even set. */
+   const isEven = ((grid.columns ? first.j : first.i) % 2 === 0) === grid.even;
+   return (isEven ? offsets.even : offsets.odd).map(({ i, j }) => offsetKey({
+      i: first.i + i,
+      j: first.j + j,
+   }));
+}
+
+/**
  * The offset keys of a block of spaces starting at one space.
  * @param {Offset} first - The block's first (top-left) space.
  * @param {number} rows - The block's height in spaces.
@@ -206,20 +260,30 @@ function spannedSpaces(spaces) {
 }
 
 /**
- * The offset keys of the spaces a token covers on a square or hex grid: its block of spaces, read from the token's own
- * size in spaces, starting from the space that holds the centre of its first space. The centre is used, never the
- * token's corner, because on a hex grid the corner of a space's bounding rectangle lies in a neighbouring space.
+ * The offset keys of the spaces a token covers on a square or hex grid. On a square grid it is the block of spaces read
+ * from the token's size in spaces, starting from the space that holds the centre of its first space. On a hex grid the
+ * first space is the one holding the token's anchor, as `TokenDocument#_positionToGridOffset` finds it
+ * (`common/documents/token.mjs:398-425`: the position rounded, plus the anchor scaled by `grid.sizeX` and
+ * `grid.sizeY`), and the spaces are Foundry's hex offsets from it (`hexKeys`).
  * @param {object} grid - The scene's grid.
- * @param {TokenBox} box - The token's top-left point and size in spaces.
+ * @param {TokenBox} box - The token's top-left point, size in spaces and shape.
  * @returns {string[]} The keys of the covered spaces.
  */
 function coveredKeys(grid, box) {
-   /** @type {Offset} The space holding the centre of the token's first space. */
-   const first = grid.getOffset({
-      x: box.x + grid.sizeX / 2,
-      y: box.y + grid.sizeY / 2,
-   });
-   return blockKeys(first, spannedSpaces(box.height), spannedSpaces(box.width));
+   if (grid.type === CONST.GRID_TYPES.SQUARE) {
+      /** @type {Offset} The space holding the centre of the token's first space. */
+      const first = grid.getOffset({
+         x: box.x + grid.sizeX / 2,
+         y: box.y + grid.sizeY / 2,
+      });
+      return blockKeys(first, spannedSpaces(box.height), spannedSpaces(box.width));
+   }
+   /** @type {HexOffsets} The token's hex offsets. */
+   const offsets = hexOffsets(grid, box);
+   return hexKeys(grid, offsets, grid.getOffset({
+      x: Math.round(box.x) + grid.sizeX * offsets.anchor.x,
+      y: Math.round(box.y) + grid.sizeY * offsets.anchor.y,
+   }));
 }
 
 /**
@@ -232,15 +296,20 @@ function coveredKeys(grid, box) {
  * it is free, and the segment from the point to its centre crosses no wall that blocks movement on the level. On square
  * and hex grids, free means none of the grid spaces it covers is covered by an occupied token or an earlier position:
  * hex spaces interlock, so the bounding rectangles of neighbouring hex tokens overlap and a rectangle test would refuse
- * every neighbour. On a gridless scene, free means its rectangle overlaps none of them. Every token's spaces and
- * rectangle come from its size in spaces by Foundry's own rules (`tokenPixelSize`, `spannedSpaces`).
+ * every neighbour. On a gridless scene, free means its rectangle overlaps none of them. Every token's rectangle comes
+ * from its size in spaces by Foundry's own rule (`tokenPixelSize`); its spaces are a block on a square grid
+ * (`spannedSpaces`) and Foundry's own hex offsets for its size and shape on a hex grid (`hexOffsets`). On a hex grid
+ * a candidate's space is the token's first space and its top-left point is placed as
+ * `TokenDocument#_gridOffsetToPosition` places it (`common/documents/token.mjs:462-467`): the space's centre less the
+ * anchor scaled by `grid.sizeX` and `grid.sizeY`.
  * @param {object} params - The spread's inputs.
  * @param {object} params.grid - The scene's grid (`scene.grid`).
  * @param {Rect} params.sceneRect - The scene's playable rectangle.
  * @param {Point} params.at - The spread point.
  * @param {number} params.count - The number of positions wanted.
- * @param {{ width: number, height: number }} params.size - The token's size in grid spaces.
- * @param {TokenBox[]} params.occupied - The top-left points and sizes in spaces of the tokens already on the scene.
+ * @param {TokenSize} params.size - The token's size in grid spaces and its shape.
+ * @param {TokenBox[]} params.occupied - The top-left points, sizes in spaces and shapes of the tokens already on the
+ * scene.
  * @param {WallData[]} params.walls - The scene's walls.
  * @param {string} params.levelId - The id of the level the tokens are placed on.
  * @returns {{ positions: Point[], skipped: number }} The top-left points found, nearest first, and the number of tokens
@@ -249,9 +318,11 @@ function coveredKeys(grid, box) {
 export function spreadPositions({ grid, sceneRect, at, count, size, occupied, walls, levelId }) {
    /** @type {boolean} Whether the scene is gridless and uses the square lattice of its grid size. */
    const gridless = grid.type === CONST.GRID_TYPES.GRIDLESS;
+   /** @type {HexOffsets | null} The token's hex offsets on a hex grid, else null. */
+   const hex = gridless || grid.type === CONST.GRID_TYPES.SQUARE ? null : hexOffsets(grid, size);
    /** @type {{ width: number, height: number }} The token's size in pixels. */
    const { width, height } = tokenPixelSize(grid, size);
-   /** @type {{ rows: number, columns: number }} The token's size in whole spaces, for grid occupancy. */
+   /** @type {{ rows: number, columns: number }} The token's size in whole spaces, for square grid occupancy. */
    const spaces = {
       rows: spannedSpaces(size.height),
       columns: spannedSpaces(size.width),
@@ -302,13 +373,25 @@ export function spreadPositions({ grid, sceneRect, at, count, size, occupied, wa
     * @returns {Candidate} Its placement rectangle and centre.
     */
    const candidateOf = (offset) => {
-      /** @type {Point} The top-left point of the space. */
-      const topLeft = gridless
-         ? {
+      /** @type {Point} The top-left point of the token placed with its first space here. */
+      let topLeft;
+      if (gridless) {
+         topLeft = {
             x: origin.x + offset.j * grid.size,
             y: origin.y + offset.i * grid.size,
-         }
-         : grid.getTopLeftPoint(offset);
+         };
+      }
+      else if (hex) {
+         /** @type {Point} The centre of the space. */
+         const centre = grid.getCenterPoint(offset);
+         topLeft = {
+            x: centre.x - hex.anchor.x * grid.sizeX,
+            y: centre.y - hex.anchor.y * grid.sizeY,
+         };
+      }
+      else {
+         topLeft = grid.getTopLeftPoint(offset);
+      }
       return {
          offset,
          topLeft: {
@@ -329,6 +412,15 @@ export function spreadPositions({ grid, sceneRect, at, count, size, occupied, wa
    };
 
    /**
+    * The offset keys of the spaces a candidate covers on a gridded scene.
+    * @param {Candidate} candidate - A lattice space's placement, whose offset is the token's first space.
+    * @returns {string[]} The keys of its spaces.
+    */
+   const candidateKeys = (candidate) => (hex
+      ? hexKeys(grid, hex, candidate.offset)
+      : blockKeys(candidate.offset, spaces.rows, spaces.columns));
+
+   /**
     * Whether a candidate is free of the tokens already there and the positions chosen.
     * @param {Candidate} candidate - The candidate tested.
     * @returns {boolean} True when nothing covers any of its space.
@@ -337,7 +429,7 @@ export function spreadPositions({ grid, sceneRect, at, count, size, occupied, wa
       if (gridless) {
          return !takenRects.some((rect) => overlaps(rect, candidate.rect));
       }
-      return blockKeys(candidate.offset, spaces.rows, spaces.columns).every((k) => !takenKeys.has(k));
+      return candidateKeys(candidate).every((k) => !takenKeys.has(k));
    };
 
    /**
@@ -350,7 +442,7 @@ export function spreadPositions({ grid, sceneRect, at, count, size, occupied, wa
          takenRects.push(candidate.rect);
          return;
       }
-      for (const k of blockKeys(candidate.offset, spaces.rows, spaces.columns)) {
+      for (const k of candidateKeys(candidate)) {
          takenKeys.add(k);
       }
    };
