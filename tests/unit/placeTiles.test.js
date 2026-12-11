@@ -853,6 +853,34 @@ describe('placeTiles image addresses', () => {
       ]);
    });
 
+   it('refuses a path-style S3 address whose dot segments leave the bucket, before any fetch', async () => {
+      for (const src of [
+         `https://s3.example.com/${BUCKET}/../other-bucket/x.png`,
+         `https://s3.example.com/${BUCKET}/%2e%2e/other-bucket/x.png`,
+         `https://s3.example.com/${BUCKET}/%2E%2E/other-bucket/x.png`,
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(imageSpy).not.toHaveBeenCalled();
+   });
+
+   it('refuses an S3 address in either form whose dot segments leave the endpoint path, before any fetch', async () => {
+      globalThis.game.data.files.s3.endpoint.pathname = '/store/';
+      for (const src of [
+         `https://${BUCKET}.s3.example.com/store/../x.png`,
+         `https://${BUCKET}.s3.example.com/store/%2e%2e/x.png`,
+         `https://${BUCKET}.s3.example.com/store/%2E%2E/x.png`,
+         `https://s3.example.com/${BUCKET}/store/../../other-bucket/store/x.png`,
+         `https://s3.example.com/${BUCKET}/store/%2e%2e/%2e%2e/other-bucket/store/x.png`,
+         `https://s3.example.com/${BUCKET}/store/%2E%2E/%2E%2E/other-bucket/store/x.png`,
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(imageSpy).not.toHaveBeenCalled();
+   });
+
    it('refuses an S3-like address when the world has no S3 storage', async () => {
       globalThis.game.data.files.s3 = null;
       await expect(place([roomTile({ src: S3_HOSTED })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
