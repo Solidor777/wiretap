@@ -790,6 +790,62 @@ describe('placeTokens refusals', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
+   it('imports no compendium actor of the call when a later group\'s compendium actor is refused', async () => {
+      /** @type {string} The id of a second actor in the mock compendium. */
+      const refusedId = 'ACTOR000000PACK2';
+      /** @type {object} A second compendium actor, whose stored image is a data URI. */
+      const refusedActor = world.add('Actor', {
+         _id: refusedId,
+         name: `MOCK_${refusedId}`,
+         type: 'npc',
+         img: 'data:image/png;base64,AAAA',
+      }, { pack: PACK_ID });
+      Object.defineProperty(refusedActor, 'uuid', { value: `Compendium.${PACK_ID}.Actor.${refusedId}` });
+      /** @type {object} The token members of a stand-in actor with the same id. */
+      const members = makeActor(refusedId);
+      refusedActor.prototypeToken = members.prototypeToken;
+      refusedActor.getTokenDocument = members.getTokenDocument;
+      byUuid.set(refusedActor.uuid, refusedActor);
+      /** @type {(module: string, key: string) => unknown} The setup's setting reader. */
+      const read = globalThis.game.settings.get;
+      globalThis.game = {
+         ...globalThis.game,
+         settings: {
+            ...globalThis.game.settings,
+            get: (module, key) => (key === 'allowFileUpload' ? false : read(module, key)),
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+            {
+               actor: refusedActor.uuid,
+               positions: [
+                  {
+                     x: 300,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({
+         code: 'GATE_DENIED',
+         message: expect.stringContaining('allowFileUpload'),
+      });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
    it('imports a compendium actor the copy check passes and places its token', async () => {
       /** @type {import('~/bridge/scripts/tokens.js').PlaceTokensResult} The call's result. */
       const result = await placeTokens({

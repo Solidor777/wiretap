@@ -2,10 +2,11 @@
  * The core op `placeTokens`: groups of actor tokens placed on a scene level, spread around a point to reachable free
  * spaces or set at exact points, hidden or not, with conditions, starting values on unlinked tokens, a name pattern and
  * the scene combat. Every argument of a call is checked and the agent's values judged by the write guard before any
- * write; a compendium actor with no world copy is judged as a `create_documents` `fromUuids` copy and imported only
- * after that, and the token data built from it is judged by the write guard's create path before one
- * `createEmbeddedDocuments` call writes every token. A create is never judged by the write permissions, so nothing is
- * asked, but a cancelled call stops right before each write. No call rolls initiative or starts a combat.
+ * write; every compendium actor of the call with no world copy is judged as a `create_documents` `fromUuids` copy
+ * before any of them is imported, and the token data built from the world actors is judged by the write guard's create
+ * path before one `createEmbeddedDocuments` call writes every token. A create is never judged by the write
+ * permissions, so nothing is asked, but a cancelled call stops right before each write. No call rolls initiative or
+ * starts a combat.
  */
 
 import { groupWrites } from '$shared/docPath.js';
@@ -75,34 +76,24 @@ async function sourceActor(uuid) {
 }
 
 /**
- * Resolve an actor uuid to a world actor. A world actor is itself. A compendium actor is the first world actor imported
- * from it, found by `_stats.compendiumSource`, which `WorldCollection#fromCompendium` sets on an import
- * (`client/documents/abstract/world-collection.mjs:115`), else a new import at the world root
- * (`client/documents/abstract/world-collection.mjs:80`). Before the import, the compendium actor is judged exactly as
- * `create_documents` judges a `fromUuids` copy of it: `copyDataFromUuids` builds the copy and a dry run of
- * `createDocuments` runs the write guard and Foundry validation on it, so a refusal imports nothing. The import is a
- * write, so the call's approval is checked for a cancel after the actor is fetched and judged, right before
- * `importFromCompendium`: a cancel that lands during the fetch or the judgement imports nothing.
- * @param {string} uuid - The uuid of a world or compendium actor.
- * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, checked for a
- * cancel before an import.
- * @param {string[]} [written] - Receives the uuid of the world actor when this call imports it.
- * @returns {Promise<object>} The world Actor document.
- * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor, the code of the copy check (GATE_DENIED,
- * VALIDATION_FAILED and the others `create_documents` gives a `fromUuids` copy) when it refuses the compendium
- * actor, or APPROVAL_DENIED when the call is cancelled before an import.
+ * Find the world actor imported from a compendium actor: the first whose `_stats.compendiumSource` names it, which
+ * `WorldCollection#fromCompendium` sets on an import (`client/documents/abstract/world-collection.mjs:115`).
+ * @param {object} actor - The compendium Actor document.
+ * @returns {object | undefined} The imported world actor, or undefined when there is none.
  */
-export async function worldActorFor(uuid, approval, written) {
-   /** @type {object} The actor the uuid names. */
-   const actor = await sourceActor(uuid);
-   if (!actor.pack) {
-      return actor;
-   }
-   /** @type {object | undefined} The world actor already imported from the compendium actor. */
-   const imported = game.actors.find((candidate) => candidate._stats?.compendiumSource === actor.uuid);
-   if (imported) {
-      return imported;
-   }
+function importedCopyOf(actor) {
+   return game.actors.find((candidate) => candidate._stats?.compendiumSource === actor.uuid);
+}
+
+/**
+ * Judge a compendium actor exactly as `create_documents` judges a `fromUuids` copy of it: `copyDataFromUuids` builds
+ * the copy and a dry run of `createDocuments` runs the write guard and Foundry validation on it. Nothing is written.
+ * @param {object} actor - The compendium Actor document.
+ * @returns {Promise<void>}
+ * @throws {ScriptError} The code of the copy check (GATE_DENIED, VALIDATION_FAILED and the others `create_documents`
+ * gives a `fromUuids` copy) when it refuses the actor.
+ */
+async function judgeImport(actor) {
    await createDocuments({
       documentName: 'Actor',
       data: await copyDataFromUuids({
@@ -111,6 +102,33 @@ export async function worldActorFor(uuid, approval, written) {
       }),
       dryRun: true,
    });
+}
+
+/**
+ * Resolve an actor uuid to a world actor. A world actor is itself. A compendium actor is the world actor imported from
+ * it (`importedCopyOf`), else a new import at the world root (`client/documents/abstract/world-collection.mjs:80`).
+ * The caller judges every compendium actor of its call with `judgeImport` before it calls this for any of them, so a
+ * refusal imports nothing. The import is a write, so the call's approval is checked for a cancel after the actor is
+ * fetched, right before `importFromCompendium`: a cancel that lands during the fetch imports nothing.
+ * @param {string} uuid - The uuid of a world or compendium actor.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, checked for a
+ * cancel before an import.
+ * @param {string[]} [written] - Receives the uuid of the world actor when this call imports it.
+ * @returns {Promise<object>} The world Actor document.
+ * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor, or APPROVAL_DENIED when the call is cancelled
+ * before an import.
+ */
+export async function worldActorFor(uuid, approval, written) {
+   /** @type {object} The actor the uuid names. */
+   const actor = await sourceActor(uuid);
+   if (!actor.pack) {
+      return actor;
+   }
+   /** @type {object | undefined} The world actor already imported from the compendium actor. */
+   const imported = importedCopyOf(actor);
+   if (imported) {
+      return imported;
+   }
    approval?.stopIfCancelled();
    /** @type {object} The world actor the import creates. */
    const created = await game.actors.importFromCompendium(
@@ -213,10 +231,15 @@ export async function placeTokens({ scene, level, groups, approval }) {
    });
    /** @type {CheckedGroup[]} The checked groups, in argument order. */
    const checked = groups.map(checkGroup);
+   /** @type {Map<string, object>} The compendium actors of the call with no world copy, by uuid. */
+   const toImport = new Map();
    for (const entry of checked) {
       /** @type {object} The actor the group names, before any import. */
       const actor = await sourceActor(entry.group.actor);
       entry.fromPack = Boolean(actor.pack);
+      if (actor.pack && !importedCopyOf(actor)) {
+         toImport.set(actor.uuid, actor);
+      }
       if (entry.values.length === 0) {
          continue;
       }
@@ -233,6 +256,10 @@ export async function placeTokens({ scene, level, groups, approval }) {
          values: [{ delta: deltaOf(entry.values) }],
          agentData: true,
       });
+   }
+   // Every compendium actor of the call is judged before any is imported, so a refusal of one copies none.
+   for (const actor of toImport.values()) {
+      await judgeImport(actor);
    }
    /** @type {Map<string, Promise<object>>} The world actor of each actor uuid, resolved once per call. */
    const worldActors = new Map();
