@@ -274,7 +274,8 @@ entry says which files its skill covers.
 - Svelte components with more than 1 property are multi-line, with `>` or `/>` on a new line.
 
 ### Typing & Documentation
-- Variables: typed, with a single-line descriptive comment.
+- Variables: typed, with a single-line descriptive comment. Exception: locals inside test bodies may be untyped and
+  uncommented; test helpers and product code follow the rule.
 - Functions: multi-line comment detailing purpose, typed parameters (`{Type} [optionalParam] - description`), and typed
   return values (including async operations).
 - Classes and objects: strictly typed using `@extends`, `@typedef`, and `@typeof` where applicable.
