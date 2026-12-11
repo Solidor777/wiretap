@@ -99,6 +99,11 @@ Only one task at a time may use each of these. Tasks run in parallel only when t
   waits on Foundry drawing a scene's canvas (770-1,430 ms in the e2e client), which wait on Foundry, not on Wiretap
   code.
 
+### Phase Test Runs
+- The test run at the end of a phase covers the phase's own tests plus the earlier tests that read what it changed, and
+  finishes within 10 minutes. Trim or combine tests to fit.
+- The 10-minute limit is an estimate. Once real phase runs are timed, calibrate it to them.
+
 ## Planning
 - Ensure the `foundry-vtt:foundry-vtt` and `wiretap:wiretap-codebase-core` skills are loaded, plus the
   `wiretap:wiretap-*` subsystem skill for every area the spec touches. If the spec touches Svelte files, also load
