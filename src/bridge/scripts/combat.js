@@ -28,7 +28,7 @@ export async function sceneCombat(scene) {
  * (`client/documents/token.mjs:1563-1573`).
  * @param {{ id: string }} scene - The Scene document the tokens are on.
  * @param {Array<{ id: string }>} tokens - The Token documents to add.
- * @returns {Promise<number>} How many combatants were added.
+ * @returns {Promise<object[]>} The Combatant documents created; none when every token already had one.
  */
 export async function addToCombat(scene, tokens) {
    /** @type {object} The combat the tokens join. */
@@ -36,11 +36,9 @@ export async function addToCombat(scene, tokens) {
    /** @type {Array<{ id: string }>} The tokens with no combatant in that combat. */
    const newTokens = tokens.filter((token) => !combat.combatants.some((combatant) => combatant.tokenId === token.id));
    if (newTokens.length === 0) {
-      return 0;
+      return [];
    }
-   /** @type {object[]} The combatants created. */
-   const added = await CONFIG.Token.documentClass.createCombatants(newTokens, { combat });
-   return added.length;
+   return CONFIG.Token.documentClass.createCombatants(newTokens, { combat });
 }
 
 /**

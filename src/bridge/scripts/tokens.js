@@ -9,6 +9,7 @@
  */
 
 import { groupWrites } from '$shared/docPath.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -45,6 +46,9 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
 /**
  * @typedef {object} PlaceTokensResult
  * @property {PlacedGroup[]} groups - One entry per group, in argument order.
+ * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
+ * order (an imported actor, the tokens, the condition effects created, the combatants added). Only the write log reads
+ * it; the sidecar removes it before the agent sees the result.
  */
 
 /**
@@ -82,12 +86,13 @@ async function sourceActor(uuid) {
  * @param {string} uuid - The uuid of a world or compendium actor.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, checked for a
  * cancel before an import.
+ * @param {string[]} [written] - Receives the uuid of the world actor when this call imports it.
  * @returns {Promise<object>} The world Actor document.
  * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor, the code of the copy check (GATE_DENIED,
  * VALIDATION_FAILED and the others `create_documents` gives a `fromUuids` copy) when it refuses the compendium
  * actor, or APPROVAL_DENIED when the call is cancelled before an import.
  */
-export async function worldActorFor(uuid, approval) {
+export async function worldActorFor(uuid, approval, written) {
    /** @type {object} The actor the uuid names. */
    const actor = await sourceActor(uuid);
    if (!actor.pack) {
@@ -107,7 +112,15 @@ export async function worldActorFor(uuid, approval) {
       dryRun: true,
    });
    approval?.stopIfCancelled();
-   return game.actors.importFromCompendium(game.packs.get(actor.pack), actor.id, {}, { clearFolder: true });
+   /** @type {object} The world actor the import creates. */
+   const created = await game.actors.importFromCompendium(
+      game.packs.get(actor.pack),
+      actor.id,
+      {},
+      { clearFolder: true },
+   );
+   written?.push(created.uuid);
+   return created;
 }
 
 /**
@@ -179,7 +192,9 @@ function deltaOf(values) {
  * `canvas.scene` (`client/documents/actor.mjs:332-335`). Conditions are turned on with `Actor#toggleStatusEffect`
  * (`client/documents/actor.mjs:542`) after the create, and the tokens of groups that set `combat` are added to the
  * scene combat. The call's approval is checked right before each compendium actor import, the create, each condition
- * write and the combat write, so a cancelled call writes nothing more.
+ * write and the combat write, so a cancelled call writes nothing more. The uuid of every document written goes into
+ * the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log: `Actor#toggleStatusEffect` returns the
+ * created effect when it creates one (`client/documents/actor.mjs:573`) and `true` when the status was already on.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -221,6 +236,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
    }
    /** @type {Map<string, Promise<object>>} The world actor of each actor uuid, resolved once per call. */
    const worldActors = new Map();
+   /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
+   const written = [];
    /** @type {object} The Scene document the tokens are created in. */
    const sceneDocument = target.scene;
    /** @type {import('~/bridge/scripts/placement.js').TokenBox[]} The level's tokens, sized in grid spaces. */
@@ -251,7 +268,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
          // A cancelled call stops before the actor is resolved; `worldActorFor` checks again after the fetch, right
          // before an import, because the cancel can land while the actor is fetched.
          approval?.stopIfCancelled();
-         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor, approval));
+         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor, approval, written));
       }
       /** @type {object} The world actor the tokens come from. */
       const actor = await worldActors.get(entry.group.actor);
@@ -342,6 +359,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
    approval?.stopIfCancelled();
    /** @type {object[]} The created tokens. */
    const created = await sceneDocument.createEmbeddedDocuments('Token', data, { keepId: true });
+   written.push(...created.map((token) => token.uuid));
    /** @type {Map<string, object>} The created tokens by the id they were sent with. */
    const byId = new Map(created.map((token) => [
       token._id,
@@ -355,7 +373,11 @@ export async function placeTokens({ scene, level, groups, approval }) {
       for (const token of tokens) {
          for (const id of entry.group.conditions ?? []) {
             approval?.stopIfCancelled();
-            await token.actor.toggleStatusEffect(id, { active: true });
+            /** @type {object | boolean | undefined} The effect created, or `true` when the status was already on. */
+            const effect = await token.actor.toggleStatusEffect(id, { active: true });
+            if (typeof effect === 'object') {
+               written.push(effect.uuid);
+            }
          }
       }
       if (entry.group.combat === true) {
@@ -365,7 +387,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
    }
    if (combatTokens.length > 0) {
       approval?.stopIfCancelled();
-      await addToCombat(sceneDocument, combatTokens);
+      written.push(...(await addToCombat(sceneDocument, combatTokens)).map((combatant) => combatant.uuid));
    }
    /** @type {Map<string, string>} The view number of each token on the level after the create. */
    const labels = new Map(viewNumbers(sceneDocument.id, target.level.id, 'tokens').map((entry) => [
@@ -386,5 +408,6 @@ export async function placeTokens({ scene, level, groups, approval }) {
             }
             : {}),
       })),
+      [WRITTEN_UUIDS_KEY]: written,
    };
 }

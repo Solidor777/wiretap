@@ -7,6 +7,7 @@
  * asked, but a cancelled call stops right before the write.
  */
 
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
 import { resolveTarget } from '~/bridge/view/target.js';
@@ -300,15 +301,16 @@ function layerData(tile, level) {
  * call judged by the write guard's create path before any write; then every tile is created in one
  * `createEmbeddedDocuments` call, each tile under its own new id, and the result lists them in argument order. `next`
  * names a tile, by view number or id, that is on the level before the call. The call's approval is checked right
- * before the create, so a cancelled call writes nothing.
+ * before the create, so a cancelled call writes nothing. The created tiles' uuids go into the result's written-uuids
+ * list (`WRITTEN_UUIDS_KEY`), which only the write log reads; the sidecar removes it before the agent sees the result.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
  * @param {TileArgs[]} params.tiles - The tiles to place.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [params.approval] - The call's approval, checked
  * for a cancel before the write.
- * @returns {Promise<{ tiles: Array<{ id: string, label: string }> }>} The created tiles' ids and view numbers, in
- * argument order.
+ * @returns {Promise<{ tiles: Array<{ id: string, label: string }>, writtenUuids: string[] }>} The created tiles' ids
+ * and view numbers, in argument order, and their uuids under `WRITTEN_UUIDS_KEY`.
  * @throws {ScriptError} SCENE_NOT_FOUND, LEVEL_NOT_FOUND, ARGS_INVALID, FILE_NOT_FOUND, IMAGE_UNREADABLE,
  * GATE_DENIED, WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked, or APPROVAL_DENIED when the call is
  * cancelled.
@@ -375,7 +377,7 @@ export async function placeTiles({ scene, level, tiles, approval }) {
       values: data,
    });
    approval?.stopIfCancelled();
-   /** @type {{ id: string }[]} The created tiles, in the order Foundry answered. */
+   /** @type {{ id: string, uuid: string }[]} The created tiles, in the order Foundry answered. */
    const created = await target.scene.createEmbeddedDocuments('Tile', data, { keepId: true });
    if (created.length !== data.length) {
       throw new ScriptError(
@@ -383,7 +385,7 @@ export async function placeTiles({ scene, level, tiles, approval }) {
          `${created.length} of ${data.length} tiles were created; a hook or the system cancelled the rest.`,
       );
    }
-   /** @type {Map<string, { id: string }>} The created tiles by id. */
+   /** @type {Map<string, { id: string, uuid: string }>} The created tiles by id. */
    const byId = new Map(created.map((document) => [
       document.id,
       document,
@@ -393,10 +395,13 @@ export async function placeTiles({ scene, level, tiles, approval }) {
       entry.id,
       entry.label,
    ]));
+   /** @type {{ id: string, uuid: string }[]} The created tiles, in argument order. */
+   const ordered = data.map((tile) => byId.get(tile._id));
    return {
-      tiles: data.map((tile) => byId.get(tile._id)).map((document) => ({
+      tiles: ordered.map((document) => ({
          id: document.id,
          label: labels.get(document.id),
       })),
+      [WRITTEN_UUIDS_KEY]: ordered.map((document) => document.uuid),
    };
 }

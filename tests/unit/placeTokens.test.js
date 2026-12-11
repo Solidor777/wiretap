@@ -4,6 +4,7 @@ import { spreadPositions } from '~/bridge/scripts/placement.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
 vi.mock('~/bridge/scripts/placement.js', () => ({
    SPREAD_RINGS_MAX: 12,
@@ -12,7 +13,9 @@ vi.mock('~/bridge/scripts/placement.js', () => ({
 
 vi.mock('~/bridge/scripts/combat.js', () => ({
    sceneCombat: vi.fn(),
-   addToCombat: vi.fn(async (scene, tokens) => tokens.length),
+   addToCombat: vi.fn(async (scene, tokens) => tokens.map((token) => ({
+      uuid: `Combat.MOCKCOMBAT000001.Combatant.${token.id}`,
+   }))),
    combatantsOf: vi.fn(() => []),
 }));
 
@@ -229,11 +232,16 @@ function makeScene(tokens = [], walls = []) {
       tokens: collection(tokens),
       createEmbeddedDocuments: vi.fn(async (name, data) => {
          /** @type {object[]} The documents this call creates. */
-         const made = data.map((entry, index) => ({
-            ...entry,
-            id: `TOKEN${String(created.length + index + 1).padStart(11, '0')}`,
-            actor: { toggleStatusEffect: vi.fn(async () => true) },
-         }));
+         const made = data.map((entry, index) => {
+            /** @type {string} The id the created token carries. */
+            const id = `TOKEN${String(created.length + index + 1).padStart(11, '0')}`;
+            return {
+               ...entry,
+               id,
+               uuid: `Scene.${SCENE_ID}.Token.${id}`,
+               actor: { toggleStatusEffect: vi.fn(async () => true) },
+            };
+         });
          created.push(...made);
          return made;
       }),
@@ -1162,6 +1170,65 @@ describe('placeTokens result, actors, conditions and combat', () => {
          expect(createdToken.actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: true });
          expect(createdToken.actor.toggleStatusEffect).toHaveBeenCalledWith('prone', { active: true });
       }
+   });
+
+   it('lists the uuid of every document it writes under the write log key', async () => {
+      /** @type {Function} The mock scene's own create. */
+      const make = scene.createEmbeddedDocuments.getMockImplementation();
+      scene.createEmbeddedDocuments.mockImplementationOnce(async (name, data) => {
+         /** @type {object[]} The created tokens, whose conditions answer with the effect Foundry creates. */
+         const made = await make(name, data);
+         for (const token of made) {
+            token.actor.toggleStatusEffect = vi.fn(async (id) => ({
+               uuid: `${token.uuid}.Actor.X.ActiveEffect.${id}`,
+            }));
+         }
+         return made;
+      });
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 2, {
+               conditions: ['poisoned'],
+               combat: true,
+            }),
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 500,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      });
+      /** @type {string[]} The uuids of the three created tokens. */
+      const tokenUuids = created.map((token) => token.uuid);
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([
+         imported.uuid,
+         ...tokenUuids,
+         `${tokenUuids[0]}.Actor.X.ActiveEffect.poisoned`,
+         `${tokenUuids[1]}.Actor.X.ActiveEffect.poisoned`,
+         `Combat.MOCKCOMBAT000001.Combatant.${created[0].id}`,
+         `Combat.MOCKCOMBAT000001.Combatant.${created[1].id}`,
+      ]);
+   });
+
+   it('names no actor under the write log key when it reuses one already imported', async () => {
+      game.actors = collection([
+         goblin,
+         imported,
+      ]);
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [exactGroup({ uuid: PACK_UUID }, 1)],
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([created[0].uuid]);
    });
 
    it('adds the tokens of combat groups to the scene combat', async () => {

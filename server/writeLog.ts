@@ -1,16 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import trash from 'trash';
+import { WRITTEN_UUIDS_KEY } from '../shared/protocol.js';
 import { describeCause } from './logText.ts';
 import { defaultConfigRoot, ensureWiretapDir } from './mcpConfigFile.ts';
 
 /*
  * The write log: one JSON line per mutating tool call in `<root>/.wiretap/write-log.jsonl`, naming the tool, the
  * endpoint kind, the MCP session key, the document uuids and changed paths the tool's ack names, and the result code.
- * It never holds document values: only strings under a `uuid` key, the first item of each `rows` entry and the
- * strings of a `changed` array are read from an ack. A full file is moved to the recycle bin with `trash` and a new
- * one starts; this module is one of the three importers of `trash` (with `server/backups.ts` and
- * `server/skillFolder.ts`).
+ * It never holds document values: only strings under a `uuid` key, the first item of each `rows` entry, the strings of
+ * a `changed` array and the strings of the written-uuids list (`WRITTEN_UUIDS_KEY`) are read from an ack. A full file
+ * is moved to the recycle bin with `trash` and a new one starts; this module is one of the three importers of `trash`
+ * (with `server/backups.ts` and `server/skillFolder.ts`).
  */
 
 // The log file's name inside `<root>/.wiretap/`.
@@ -117,8 +118,9 @@ export interface WriteLogCall {
 
 /**
  * Collect the uuids and changed paths an ack names: every string under a key `uuid`, the first item of each array
- * row under a key `rows` (the delete preview) and every string in an array under a key `changed`. The walk uses an
- * explicit stack, so a deeply nested ack from a client cannot exhaust the call stack.
+ * row under a key `rows` (the delete preview), every string in an array under the written-uuids key
+ * (`WRITTEN_UUIDS_KEY`) and every string in an array under a key `changed`. The walk uses an explicit stack, so a
+ * deeply nested ack from a client cannot exhaust the call stack.
  * @param {unknown} result - The ack.
  * @returns {{ uuids: Set<string>, paths: Set<string> }} The distinct uuids and paths in the order found.
  */
@@ -152,6 +154,12 @@ function collect(result: unknown): { uuids: Set<string>; paths: Set<string> } {
                   uuids.add(row[0]);
                }
             }
+         } else if (key === WRITTEN_UUIDS_KEY && Array.isArray(child)) {
+            for (const item of child) {
+               if (typeof item === 'string') {
+                  uuids.add(item);
+               }
+            }
          } else if (key === 'changed' && Array.isArray(child)) {
             for (const item of child) {
                if (typeof item === 'string') {
@@ -168,6 +176,20 @@ function collect(result: unknown): { uuids: Set<string>; paths: Set<string> } {
       uuids,
       paths,
    };
+}
+
+/**
+ * Remove the written-uuids list (`WRITTEN_UUIDS_KEY`) from a tool result before the agent sees it; the write log line
+ * has already read it. Every other key stays, in order. A result that is not an object, or has no such key, is returned
+ * as it is.
+ * @param {unknown} result - The tool's result, as its GM client acked it.
+ * @returns {unknown} The result the agent is shown.
+ */
+export function withoutWrittenUuids(result: unknown): unknown {
+   if (typeof result !== 'object' || result === null || !Object.hasOwn(result, WRITTEN_UUIDS_KEY)) {
+      return result;
+   }
+   return Object.fromEntries(Object.entries(result).filter(([key]) => key !== WRITTEN_UUIDS_KEY));
 }
 
 /**

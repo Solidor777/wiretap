@@ -111,6 +111,12 @@ export const BRIDGE_GATE_STATE = 'bridge:gateState';
 // payload that is not an object or a field of the wrong type.
 export const BRIDGE_WRITE_LOG = 'bridge:writeLog';
 
+// The top-level key of a tool result object that lists, for the write log only, the uuids of the documents the call
+// wrote: an array of uuid strings. The sidecar records them in the call's write log line and removes the key before
+// the agent sees the result (`entryOf` and `withoutWrittenUuids` of `server/writeLog.ts`). The scene building tools
+// set it, because their results name tokens and tiles by id and view number only.
+export const WRITTEN_UUIDS_KEY = 'writtenUuids';
+
 // Client → server, with an optional ack callback: the registered GM endpoint's complete script and skill lists, a
 // `ScriptRegistryPayload` `{ apiVersion, scripts, skills }` (see `shared/scripts.js`). Each event replaces the
 // endpoint's previous lists; an empty array clears its list. A socket that is not a registered endpoint is refused and
