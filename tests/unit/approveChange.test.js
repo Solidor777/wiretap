@@ -4,7 +4,7 @@ import { APPROVAL_DENIED, APPROVAL_STALE, permissionDenial } from '$shared/write
 import { cleanForApproval } from '$shared/logText.js';
 import { SUMMARY_TEXT_MAX_BYTES } from '$shared/approvalAsk.js';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
-import { createCallApproval } from '~/bridge/approvals/callApproval.js';
+import { approveWrite, createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { approveChange } from '~/bridge/approvals/approveChange.js';
 import { buildContext } from '~/bridge/scripts/ctx.js';
 import { scriptCore } from '~/bridge/scripts/core.js';
@@ -151,7 +151,7 @@ describe('approveChange', () => {
       expect(request).toHaveBeenCalledTimes(1);
       /** @type {import('~/bridge/approvals/callApproval.js').ApprovalRequest} The one question asked. */
       const asked = request.mock.calls[0][0];
-      expect(asked.keys).toEqual(['world.change']);
+      expect(asked.keys).toEqual(['world.change@wiretap-lumen']);
       expect(asked.reason).toBe('MOCK_REASON');
       expect(asked.detail).toBe('New preset: bright=2');
       expect(asked.rows).toEqual([expect.objectContaining({
@@ -181,6 +181,7 @@ describe('approveChange', () => {
          documentName: 'Light preset',
          name: 'blue glow',
          container: null,
+         owner: 'wiretap-lumen',
       }]);
    });
 
@@ -239,6 +240,116 @@ describe('approveChange', () => {
          await expect(changeItems(approval)).resolves.toBeUndefined();
       }
       expect(shared).toHaveBeenCalledTimes(1);
+   });
+
+   describe('turn grants are kept per add-on', () => {
+      /** @type {import('~/bridge/approvals/grants.js').GrantStore} The turn grants every call of a test shares. */
+      let grants;
+
+      /** @type {import('vitest').Mock} The one request every call of a test shares; it grants for the turn. */
+      let shared;
+
+      /**
+       * Make the approval of one call of the shared connection.
+       * @returns {import('~/bridge/approvals/callApproval.js').CallApproval} The call approval.
+       */
+      function nextCall() {
+         return createCallApproval({
+            connection: CONNECTION,
+            service: {
+               request: shared,
+               grants,
+            },
+            now: () => 1000,
+         });
+      }
+
+      /**
+       * Run a document write's approval of one world actor change in a new call.
+       * @returns {Promise<undefined>} Resolves once the write is allowed or approved.
+       */
+      function documentWrite() {
+         return approveWrite(nextCall(), {
+            dryRun: false,
+            reason: undefined,
+         }, async (needs) => {
+            needs.add({
+               area: 'world',
+               action: 'change',
+               uuid: 'Actor.MOCKACTOR0000001',
+               documentName: 'Actor',
+               name: 'MOCK_ACTOR',
+               container: null,
+            });
+            return undefined;
+         });
+      }
+
+      /**
+       * Ask about the default items for a module in a new call.
+       * @param {string} owner - The module that owns the items.
+       * @returns {Promise<undefined>} Resolves once the change is allowed or approved.
+       */
+      function moduleChange(owner) {
+         return approveChange({
+            area: 'world',
+            action: 'change',
+            items: ITEMS,
+         }, {
+            approval: nextCall(),
+            owner,
+         });
+      }
+
+      beforeEach(() => {
+         stored.worldChanges = 'ask';
+         grants = createGrantStore({ now: () => 1000 });
+         shared = vi.fn(async () => ({
+            answer: 'turn',
+            route: 'window',
+         }));
+      });
+
+      it('a grant from an add-on question is keyed <area>.<action>@<moduleId>', async () => {
+         await moduleChange(OWNER);
+         expect(grants.covers(CONNECTION, 'world.change@wiretap-lumen')).toBe(true);
+         expect(grants.covers(CONNECTION, 'world.change')).toBe(false);
+      });
+
+      it('a grant from an add-on question does not cover a document write', async () => {
+         await moduleChange(OWNER);
+         await documentWrite();
+         expect(shared).toHaveBeenCalledTimes(2);
+         expect(shared.mock.calls[1][0].keys).toEqual(['world.change']);
+      });
+
+      it('a grant from a document write does not cover an add-on question', async () => {
+         await documentWrite();
+         await moduleChange(OWNER);
+         expect(shared).toHaveBeenCalledTimes(2);
+         expect(shared.mock.calls[1][0].keys).toEqual(['world.change@wiretap-lumen']);
+      });
+
+      it('two add-ons do not share a grant', async () => {
+         await moduleChange(OWNER);
+         await moduleChange('wiretap-markup');
+         expect(shared).toHaveBeenCalledTimes(2);
+         expect(shared.mock.calls[1][0].keys).toEqual(['world.change@wiretap-markup']);
+      });
+
+      it('the same add-on\'s next question is covered', async () => {
+         await moduleChange(OWNER);
+         await moduleChange(OWNER);
+         expect(shared).toHaveBeenCalledTimes(1);
+      });
+
+      it('the question looks the same as a document question: one row of the area and action', async () => {
+         await moduleChange(OWNER);
+         expect(shared.mock.calls[0][0].rows).toEqual([expect.objectContaining({
+            area: 'world',
+            action: 'change',
+         })]);
+      });
    });
 
    it('a dry run asks nothing', async () => {
@@ -307,6 +418,24 @@ describe('approveChange', () => {
             items: [{
                label: '',
                type: 'Light preset',
+            }],
+         },
+      ],
+      [
+         'a label blank after cleaning',
+         {
+            items: [{
+               label: ' \u0007\t ',
+               type: 'Light preset',
+            }],
+         },
+      ],
+      [
+         'a type blank after cleaning',
+         {
+            items: [{
+               label: 'blue glow',
+               type: '\u0000 \n',
             }],
          },
       ],

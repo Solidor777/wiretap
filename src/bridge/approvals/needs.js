@@ -11,6 +11,9 @@ import { containerOf } from '~/bridge/approvals/writeAreas.js';
  * @property {string} documentName - The document class name.
  * @property {string} name - The cleaned display name of the document.
  * @property {string | null} container - The Scene or pack holding the document, or null in the world.
+ * @property {string} [owner] - The module id that owns an `approveChange` item; absent on a document need. It puts the
+ * need under its own key, so a turn grant from one module's question covers neither document writes nor another
+ * module's questions.
  */
 
 /**
@@ -23,13 +26,14 @@ import { containerOf } from '~/bridge/approvals/writeAreas.js';
  */
 
 /**
- * Name the key of an area and action pair.
+ * Name the key of an area and action pair, kept per module for an `approveChange` need.
  * @param {import('$shared/writePermissions.js').WriteArea} area - The area of the write.
  * @param {import('$shared/writePermissions.js').WriteAction} action - The action of the write.
- * @returns {string} `<area>.<action>`.
+ * @param {string} [owner] - The module id that owns an `approveChange` item; undefined for a document.
+ * @returns {string} `<area>.<action>`, or `<area>.<action>@<owner>` when an owner is given.
  */
-export function needKey(area, action) {
-   return `${area}.${action}`;
+export function needKey(area, action, owner) {
+   return owner === undefined ? `${area}.${action}` : `${area}.${action}@${owner}`;
 }
 
 /**
@@ -63,7 +67,7 @@ export function createNeedList() {
    const needs = new Map();
    return {
       add(need) {
-         const id = `${needKey(need.area, need.action)}|${need.uuid}`;
+         const id = `${needKey(need.area, need.action, need.owner)}|${need.uuid}`;
          if (!needs.has(id)) {
             needs.set(id, need);
          }
@@ -72,7 +76,7 @@ export function createNeedList() {
          return [...needs.values()];
       },
       keys() {
-         return [...new Set([...needs.values()].map((need) => needKey(need.area, need.action)))].sort();
+         return [...new Set([...needs.values()].map((need) => needKey(need.area, need.action, need.owner)))].sort();
       },
       signature() {
          return [...needs.keys()].sort().join('\n');
