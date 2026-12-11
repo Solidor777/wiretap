@@ -1288,8 +1288,9 @@ allow**, **Ask** or **Always deny**, and the default is **Ask**. A stored value 
 - Compendium changes, Compendium deletes: Documents inside a compendium pack
 
 `update_documents`, `replace_document` and `update_matching` are changes, `delete_documents` is a delete, and a `batch`
-is judged by what its steps do; `reset_fog` is a map delete. `edit_tokens` changes tokens (a map change), and removing a
-token from combat or turning a condition off deletes a document, so it is a delete in that document's area. An update or
+is judged by what its steps do; `reset_fog` is a map delete. `edit_tokens` changes tokens (a map change); turning a
+condition off is a change of the token's actor in the actor's area (Foundry deletes the condition's effect, but the
+actor is what changes), and removing a token from combat deletes its combatant, so it is a world delete. An update or
 replace that removes embedded documents is both a change and a delete. **Creating never asks**, and a `dryRun` never
 asks and is never refused by a permission (the restore of a backup prepares as a real run even for its dry run, so a
 restore preview meets Always deny but never asks).

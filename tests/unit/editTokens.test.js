@@ -938,7 +938,7 @@ describe('editTokens approval and writes', () => {
       expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: true });
    });
 
-   it('turning a condition off asks under worldDeletes for a linked actor and mapDeletes for an unlinked one',
+   it('turning a condition off asks under worldChanges for a linked actor and mapChanges for an unlinked one',
       async () => {
          await editTokens({
             scene: SCENE_ID,
@@ -952,11 +952,79 @@ describe('editTokens approval and writes', () => {
          });
          expect(service.request).toHaveBeenCalledTimes(1);
          expect(service.request.mock.calls[0][0].keys).toEqual([
-            'maps.delete',
-            'world.delete',
+            'maps.change',
+            'world.change',
          ]);
          expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
          expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+      });
+
+   it('turning a condition off writes with every delete set to Always deny and changes allowed', async () => {
+      for (const setting of [
+         'worldDeletes',
+         'mapDeletes',
+         'compendiumDeletes',
+      ]) {
+         stored[setting] = 'deny';
+      }
+      for (const setting of [
+         'worldChanges',
+         'mapChanges',
+      ]) {
+         stored[setting] = 'allow';
+      }
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't3',
+         ],
+         conditions: { off: ['poisoned'] },
+         approval,
+      });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+      expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+   });
+
+   it('with changes set to Ask, a condition off is asked once as a change; a combat removal is a world delete',
+      async () => {
+         for (const setting of [
+            'worldDeletes',
+            'mapDeletes',
+         ]) {
+            stored[setting] = 'deny';
+         }
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't3',
+            ],
+            conditions: { off: ['poisoned'] },
+            approval,
+         });
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(service.request.mock.calls[0][0].keys).toEqual([
+            'maps.change',
+            'world.change',
+         ]);
+         stored.worldDeletes = 'ask';
+         service.request.mockClear();
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't2',
+            ],
+            combat: 'remove',
+            approval,
+         });
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(service.request.mock.calls[0][0].keys).toEqual(['world.delete']);
       });
 
    it('adding to combat asks nothing and uses addToCombat', async () => {
@@ -1037,7 +1105,7 @@ describe('editTokens approval and writes', () => {
          message: permissionDenial('world', 'delete'),
       });
       stored.worldDeletes = 'ask';
-      stored.mapDeletes = 'deny';
+      stored.mapChanges = 'deny';
       await expect(editTokens({
          scene: SCENE_ID,
          level: L1,
@@ -1046,7 +1114,7 @@ describe('editTokens approval and writes', () => {
          approval,
       })).rejects.toMatchObject({
          code: GATE_DENIED,
-         message: permissionDenial('maps', 'delete'),
+         message: permissionDenial('maps', 'change'),
       });
       expect(service.request).not.toHaveBeenCalled();
       expect(runUpdates).not.toHaveBeenCalled();
@@ -1112,7 +1180,7 @@ describe('editTokens approval and writes', () => {
       });
    });
 
-   it('turning a condition off asks a delete for a disabled or suppressed effect the toggle deletes', async () => {
+   it('turning a condition off asks a change for a disabled or suppressed effect the toggle deletes', async () => {
       setTokens([
          tokens[0],
          makeToken({
@@ -1141,8 +1209,8 @@ describe('editTokens approval and writes', () => {
       });
       expect(service.request).toHaveBeenCalledTimes(1);
       expect(service.request.mock.calls[0][0].keys).toEqual([
-         'maps.delete',
-         'world.delete',
+         'maps.change',
+         'world.change',
       ]);
       expect(tokens[1].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
       expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
@@ -1163,17 +1231,16 @@ describe('editTokens approval and writes', () => {
          }),
          tokens[2],
       ]);
-      stored.mapDeletes = 'deny';
+      stored.mapChanges = 'deny';
       await expect(editTokens({
          scene: SCENE_ID,
          level: L1,
          tokens: ['t2'],
-         hidden: false,
          conditions: { off: ['poisoned'] },
          approval,
       })).rejects.toMatchObject({
          code: GATE_DENIED,
-         message: permissionDenial('maps', 'delete'),
+         message: permissionDenial('maps', 'change'),
       });
       expect(service.request).not.toHaveBeenCalled();
       expect(runUpdates).not.toHaveBeenCalled();
@@ -1424,7 +1491,7 @@ describe('editTokens approval and writes', () => {
       expect(result).toEqual({ changed: 2 });
    });
 
-   it('turning off a status with a fixed _id asks a delete for the effect at that id, whatever statuses it holds',
+   it('turning off a status with a fixed _id asks a change for the effect at that id, whatever statuses it holds',
       async () => {
          /** @type {object} The effect Foundry makes for the stunned status: its fixed id and two statuses. */
          const stunnedEffect = {
@@ -1461,21 +1528,20 @@ describe('editTokens approval and writes', () => {
             approval,
          });
          expect(service.request).toHaveBeenCalledTimes(1);
-         expect(service.request.mock.calls[0][0].keys).toEqual(['maps.delete']);
+         expect(service.request.mock.calls[0][0].keys).toEqual(['maps.change']);
          expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith(STUNNED, { active: false });
 
          tokens[0].actor.toggleStatusEffect.mockClear();
-         stored.mapDeletes = 'deny';
+         stored.mapChanges = 'deny';
          await expect(editTokens({
             scene: SCENE_ID,
             level: L1,
             tokens: ['t1'],
-            hidden: true,
             conditions: { off: [STUNNED] },
             approval,
          })).rejects.toMatchObject({
             code: GATE_DENIED,
-            message: permissionDenial('maps', 'delete'),
+            message: permissionDenial('maps', 'change'),
          });
          expect(service.request).toHaveBeenCalledTimes(1);
          expect(runUpdates).not.toHaveBeenCalled();
