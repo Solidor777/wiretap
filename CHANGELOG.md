@@ -26,7 +26,7 @@
 - place_tokens and edit_tokens read every token's size by Foundry's own token size rule (TokenDocument#getSize) when
   they spread tokens, and on a hex grid take a token's spaces from Foundry's own hex token shape for its size and shape,
   so a large hex token covers exactly the spaces it covers in Foundry; a new token's rectangle uses the grid's hex width
-  and height.
+  and height. place_tokens plans a new token with the shape Foundry gives it on that scene (an ellipse on a hex grid).
 - search_documents refuses a sorted call that its scan or export cap would cut (SORT_INCOMPLETE) instead of ordering
   only the documents it read; the refusal says which cap stopped it and how to go on: at the scan cap, narrow the scope
   (parentUuid, parentType or pack), since filters do not shorten the scan; at the export cap, narrow type or query; or

@@ -236,6 +236,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
    }
    /** @type {Map<string, Promise<object>>} The world actor of each actor uuid, resolved once per call. */
    const worldActors = new Map();
+   /** @type {Map<string, number>} The shape Foundry gives a new token of each actor uuid on this scene. */
+   const shapes = new Map();
    /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
    const written = [];
    /** @type {object} The Scene document the tokens are created in. */
@@ -272,15 +274,21 @@ export async function placeTokens({ scene, level, groups, approval }) {
       }
       /** @type {object} The world actor the tokens come from. */
       const actor = await worldActors.get(entry.group.actor);
-      /**
-       * The token size in grid spaces and its shape. A prototype token has no shape
-       * (`common/data/data.mjs:614-616`), so a new token takes the token schema's initial shape.
-       * @type {import('~/bridge/scripts/placement.js').TokenSize}
-       */
+      if (!shapes.has(entry.group.actor)) {
+         // A prototype token has no shape (`common/data/data.mjs:614-616`), so Foundry gives a new token one when it
+         // builds the document: an ellipse on a hex grid, else a rectangle (`BaseToken#_initializeSource`,
+         // `common/documents/token.mjs:231-233`). A token document built with the scene as parent reads that shape
+         // from Foundry itself, so the planned spaces match the spaces the created token covers.
+         shapes.set(
+            entry.group.actor,
+            (await actor.getTokenDocument({ level: target.level.id }, { parent: sceneDocument })).shape,
+         );
+      }
+      /** @type {import('~/bridge/scripts/placement.js').TokenSize} The token size in grid spaces and its shape. */
       const size = {
          width: actor.prototypeToken.width,
          height: actor.prototypeToken.height,
-         shape: foundry.documents.BaseToken.schema.fields.shape.initial,
+         shape: shapes.get(entry.group.actor),
       };
       /** @type {{ positions: Array<{ x: number, y: number }>, skipped: number }} The token positions. */
       const spread = entry.group.positions === undefined
