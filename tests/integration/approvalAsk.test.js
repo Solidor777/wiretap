@@ -199,6 +199,25 @@ describe('the approval question of a call in an agent GM client', () => {
       expect(asked[0].indexOf('MOCK_REASON')).toBeGreaterThan(asked[0].indexOf('update_matching: 3 Item documents'));
    });
 
+   it('a detail longer than the question bound reaches the MCP client whole', async () => {
+      harness = createHarness();
+      await harness.start();
+      /** @type {string} A detail of 5,000 characters. */
+      const long = `update_matching: 9 Item documents; changes: ${'x'.repeat(4955)}`;
+      await askingGm({ detail: long });
+      /** @type {string[]} The messages of the questions the calling session received. */
+      const asked = [];
+      const { client } = await harness.connectClient('', {
+         onElicit: (request) => {
+            asked.push(request.params.message);
+            return APPROVE_ONCE;
+         },
+      });
+      expect(await callWrite(client)).toEqual({ answer: 'once' });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain(`\n\n${long}\n\nReason: MOCK_REASON`);
+   });
+
    it('shows each hidden character of the reason, detail, names and scenes as its \\uXXXX escape', async () => {
       /** @type {string} Every hidden character, in order. */
       const all = String.fromCharCode(...HIDDEN_CODES);

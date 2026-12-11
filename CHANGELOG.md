@@ -7,6 +7,10 @@
 - ctx.core.approveChange: Approve for this turn is kept per add-on (`<area>.<action>@<moduleId>`); it covers neither
   document writes nor another add-on's questions, and a document write's turn grant does not cover it.
 - ctx.core.approveChange refuses with ARGS_INVALID a label or type that is blank once cleaned for the question.
+- The approval detail line is never cut or refused for its length: the approval window scrolls a long detail in its
+  own box while the buttons stay in view, and the agent client's question carries it whole. update_matching no longer
+  refuses long changes; when its detail passes 500 characters, its result (and a dry run's, in advance) starts with
+  `warnings` telling the agent the GM was shown a long change.
 
 ## 0.0.1
 
