@@ -211,14 +211,14 @@ method `405`.
   longer): a call that sets it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's
   reply instead of its usual 10 s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond
   that fails at once with `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in
-  it, and one push for
-  everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at most 2
-  `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the latest is
-  applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on
-  the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack`,
-  `delete_pack`, `reset_fog`, `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are listed with
-  `readOnlyHint` false; `open_sheet`, `close_sheet`, `browse_files`, `find_files` and `view_scene` with true. A tool
-  added during a `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
+  it, and one push for everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at
+  most 2 `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the
+  latest is applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is
+  no cap on the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`,
+  `create_pack`, `delete_pack`, `reset_fog`, `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are
+  listed with `readOnlyHint` false; `open_sheet`, `close_sheet`, `browse_files`, `find_files` and `view_scene` with
+  true. A tool added during a `claude` session was deferred (found through `ToolSearch`) and callable in the same
+  session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -268,29 +268,32 @@ method `405`.
   on another path), yields to the event loop every 25 candidates and stops with `SEARCH_ABORTED` when the call times
   out. A call that stops at a cap reports `cut: true` and `scanned` and returns a `nextCursor` that resumes. A sorted
   call scans from the first candidate every time and can order only what it reads, so a sorted call that a cap would cut
-  is refused with `SORT_INCOMPLETE` and returns nothing; the refusal says why and how to go on: narrow the filters, or
-  call again with `fullSort: true`, which lifts both caps so the order covers every candidate. A `fullSort` call can be
-  slow on a large collection; its result starts with `warnings` naming how many documents it read, and `timeoutMs` (1 to
-  2,147,481,647 ms, default 8 s, as for `update_matching`) gives it more time. `fullSort` does nothing without `sort`.
-  `total` counts the matches among the candidates examined from the cursor on. A compendium search asks the pack index
-  for at most 5 distinct paths of at most 3 segments, never a whole `system`, `items`, `effects` or `flags` subtree; the
-  index is shared state, so the fields a search asks for stay in the pack's index for the session (Foundry's
-  `getIndex`), and a path with a segment named like a secret is refused with `PATH_EXCLUDED` because an index entry is
-  raw source data.
-  The work of a search is not free: ordering keys for the whole class are built and sorted on every call (O(N log N)),
-  and a compendium `getIndex` cannot be aborted, so one batch can finish after the call timed out. `Setting` documents
-  in the `wiretap.` namespace never appear, and a filter or field on a `User` password path is refused with
-  `PATH_EXCLUDED`. `describe_schema` takes `documentName`, an optional `subtype` and an optional `path`. Without a path
-  it returns a blank example (the canonical export of a document built in memory) and a one-level outline of the schema;
-  with one it returns the example subtree and the field's constraints (choices, min, max, integer, required, nullable,
-  blank). Free-form fields are marked and embedded collections are named by document class instead of expanded. A result
-  is at most 8,000 bytes; a list it shortens is counted (`exampleKeysMore`, `categoriesMore`, `typesMore`) and an
-  outline stopped at its bound says `outlineCut: true`. No read or write tool refuses a call for its size: past a
-  best-practice size (50 documents, 200 update entries, 200,000 bytes of data, 100,000 characters in one text or value,
-  20 paths or fields, 100 search results, 5 filters, a 64-byte field path, and the lengths of a query, filter, cursor,
-  `ifChanged` or uuid) the call runs and the GM's browser writes one line `Wiretap | <tool>: <n> <measure>, over the
-  <size> best-practice size`. The protections still refuse: the 1,048,576-byte MCP request body, a path over 512 bytes,
-  data nested past 32 levels.
+  is refused with `SORT_INCOMPLETE` and returns nothing; the refusal says which cap stopped it and how to go on. The
+  scan cap counts every candidate in scope, filtered or not, so for it the refusal says to narrow the scope
+  (`parentUuid`, `parentType` or `pack`); the export cap counts only the candidates `type` and `query` let through, so
+  for it the refusal says to narrow `type` or `query`. Either way, calling again with `fullSort: true` lifts both caps
+  so the order covers every candidate. A `fullSort` call can be slow on a large collection; its result starts with
+  `warnings` naming how many documents it read, and `timeoutMs` (1 to 2,147,481,647 ms, default 8 s, as for
+  `update_matching`) gives it more time. Pattern filters (`~` and `!~`) keep their own shared 5,000 ms limit under
+  `fullSort`, whatever `timeoutMs` is, so a pattern that never ends still stops (`PATTERN_TIMEOUT`). `fullSort` does
+  nothing without `sort`. `total` counts the matches among the candidates examined from the cursor on. A compendium
+  search asks the pack index for at most 5 distinct paths of at most 3 segments, never a whole `system`, `items`,
+  `effects` or `flags` subtree; the index is shared state, so the fields a search asks for stay in the pack's index for
+  the session (Foundry's `getIndex`), and a path with a segment named like a secret is refused with `PATH_EXCLUDED`
+  because an index entry is raw source data. The work of a search is not free: ordering keys for the whole class are
+  built and sorted on every call (O(N log N)), and a compendium `getIndex` cannot be aborted, so one batch can finish
+  after the call timed out. `Setting` documents in the `wiretap.` namespace never appear, and a filter or field on a
+  `User` password path is refused with `PATH_EXCLUDED`. `describe_schema` takes `documentName`, an optional `subtype`
+  and an optional `path`. Without a path it returns a blank example (the canonical export of a document built in memory)
+  and a one-level outline of the schema; with one it returns the example subtree and the field's constraints (choices,
+  min, max, integer, required, nullable, blank). Free-form fields are marked and embedded collections are named by
+  document class instead of expanded. A result is at most 8,000 bytes; a list it shortens is counted (`exampleKeysMore`,
+  `categoriesMore`, `typesMore`) and an outline stopped at its bound says `outlineCut: true`. No read or write tool
+  refuses a call for its size: past a best-practice size (50 documents, 200 update entries, 200,000 bytes of data,
+  100,000 characters in one text or value, 20 paths or fields, 100 search results, 5 filters, a 64-byte field path, and
+  the lengths of a query, filter, cursor, `ifChanged` or uuid) the call runs and the GM's browser writes one line
+  `Wiretap | <tool>: <n> <measure>, over the <size> best-practice size`. The protections still refuse: the
+  1,048,576-byte MCP request body, a path over 512 bytes, data nested past 32 levels.
 - **Writing documents.** `create_documents`, `update_documents` and `delete_documents` write the live world through
   Foundry's document calls (`createDocuments`, `createEmbeddedDocuments`, `update`, `updateEmbeddedDocuments`,
   `deleteDocuments`, `deleteEmbeddedDocuments`), so system and module pre-write logic and hooks run as for a write made

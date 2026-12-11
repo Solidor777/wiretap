@@ -857,11 +857,18 @@ export async function searchDocuments(params, signal, deps = { createPatternMatc
       closeMatchers();
    }
    if (cut && sort !== undefined) {
+      // The scan cap counts every candidate of the scope, filtered or not, so only a narrower scope shortens it; the
+      // export cap counts only the candidates `type` and `query` let through. The scan check runs before the export,
+      // so a call the export cap stopped has scanned fewer than the scan cap.
       throw fail(
          'SORT_INCOMPLETE',
-         `A sorted search orders only the documents it reads, and this one stopped at its cap after ${scanned} ` +
-            'documents; nothing was returned. Narrow the filters, or call again with fullSort: true to read every ' +
-            'document (slow on a large collection; add timeoutMs).',
+         scanned >= scanMax
+            ? `A sorted search orders only what it reads; this one hit its scan cap after ${scanned} documents, so ` +
+               'nothing was returned. Filters do not shorten the scan: set parentUuid, parentType or pack, or retry ' +
+               'with fullSort: true (slow; add timeoutMs).'
+            : `A sorted search orders only what it reads; this one hit its export cap after ${scanned} documents, ` +
+               'so nothing was returned. Narrow type or query (they pick what is exported), or retry with fullSort: ' +
+               'true (slow; add timeoutMs).',
       );
    }
 
