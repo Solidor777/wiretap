@@ -15,8 +15,8 @@
   like an inline file ("data:" followed later by a comma), that this counts as a file upload, and that the agent can
   reword the start of the text or ask the GM to allow file uploads.
 - place_tiles accepts only an image path in the Foundry data or an address of a bucket on the world's S3 storage; any
-  other address (another website, a local-network address, a protocol-relative address, a data URI) is refused with
-  ARGS_INVALID before any image loads.
+  other address (another website, a local-network address, a protocol-relative address, a data URI, or an S3 address
+  whose `..` or `%2e%2e` path segments leave the bucket) is refused with ARGS_INVALID before any image loads.
 - place_tokens judges every compendium actor of the call with no world copy exactly as a create_documents fromUuids copy
   of it is judged (the write guard and Foundry validation) before it imports any of them; a refusal imports nothing and
   places no token, with the guard's own code and text.

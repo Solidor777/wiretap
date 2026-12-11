@@ -191,22 +191,31 @@ export function tilePosition(placement, size, neighbour) {
  * with the bucket in the host name or in the path. These are the two address forms Foundry's S3 storage gives the
  * client (`toClientPath` in `dist/files/s3.mjs`); the endpoint and bucket list reach the client as
  * `game.data.files.s3`, null when the world has no S3 storage (`dist/files/files.mjs`, the client data of the
- * file storages), and the endpoint is unset when Foundry could not reach a bucket.
+ * file storages), and the endpoint is unset when Foundry could not reach a bucket. The address is compared as the
+ * browser loads it: parsed by the WHATWG URL rules, which resolve `..` and its percent-encoded forms (`%2e%2e`) in
+ * the path, so an address whose text starts with a bucket's address but whose path leaves it is not the bucket's.
  * @param {string} src - The image address.
- * @returns {boolean} True when the address starts with a listed bucket's address on the endpoint.
+ * @returns {boolean} True when the parsed address has a listed bucket's origin and its path starts with that bucket's
+ * path on the endpoint.
  */
 function onWorldS3(src) {
    /** @type {{ endpoint?: S3Endpoint, buckets?: string[] | null } | null} The world's S3 storage, if any. */
    const s3 = game.data.files.s3;
    /** @type {S3Endpoint | undefined} The S3 endpoint Foundry found. */
    const endpoint = s3?.endpoint;
-   if (endpoint === undefined) {
+   if (endpoint === undefined || !URL.canParse(src)) {
       return false;
    }
+   /** @type {URL} The address as the browser reads it, its dot segments resolved. */
+   const address = new URL(src);
    return (s3.buckets ?? []).some((bucket) => [
       `${endpoint.protocol}//${bucket}.${endpoint.host}${endpoint.pathname}`,
       `${endpoint.protocol}//${endpoint.host}/${bucket}${endpoint.pathname}`,
-   ].some((prefix) => src.startsWith(prefix)));
+   ].some((prefix) => {
+      /** @type {URL} The bucket's address in this form. */
+      const bucketAddress = new URL(prefix);
+      return address.origin === bucketAddress.origin && address.pathname.startsWith(bucketAddress.pathname);
+   }));
 }
 
 /**
