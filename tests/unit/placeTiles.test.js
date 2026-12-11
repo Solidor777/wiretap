@@ -367,6 +367,12 @@ beforeEach(() => {
          VISION: 8,
       },
    };
+   globalThis.game.data = {
+      files: {
+         storages: ['data'],
+         s3: null,
+      },
+   };
    vi.stubGlobal('fetch', vi.fn(fakeFetch));
    vi.stubGlobal('Image', FakeImage);
    vi.mocked(viewNumbers).mockReset();
@@ -713,6 +719,123 @@ describe('placeTiles creation and result', () => {
    });
 });
 
+describe('placeTiles image addresses', () => {
+   /** @type {string} A bucket the mock world's S3 storage lists. */
+   const BUCKET = 'mock-bucket';
+
+   /** @type {string} The image of the mock room art in the bucket, addressed with the bucket in the host name. */
+   const S3_HOSTED = `https://${BUCKET}.s3.example.com/maps/room.webp`;
+
+   /** @type {string} The same image addressed with the bucket in the path. */
+   const S3_PATH = `https://s3.example.com/${BUCKET}/maps/room.webp`;
+
+   /** @type {Function} The fetch stand-in, watched for calls. */
+   let fetchSpy;
+
+   /** @type {Function} The image class stand-in, watched for loads. */
+   let imageSpy;
+
+   beforeEach(() => {
+      fetchSpy = vi.fn(fakeFetch);
+      vi.stubGlobal('fetch', fetchSpy);
+      imageSpy = vi.fn(function makeImage() {
+         return new FakeImage();
+      });
+      vi.stubGlobal('Image', imageSpy);
+      globalThis.game.data = {
+         files: {
+            storages: [
+               'data',
+               's3',
+            ],
+            s3: {
+               endpoint: {
+                  host: 's3.example.com',
+                  hostname: 's3.example.com',
+                  protocol: 'https:',
+                  pathname: '/',
+               },
+               buckets: [BUCKET],
+            },
+         },
+      };
+      for (const src of [
+         S3_HOSTED,
+         S3_PATH,
+      ]) {
+         FILES.add(src);
+         IMAGES.set(src, nat);
+      }
+   });
+
+   afterEach(() => {
+      for (const src of [
+         S3_HOSTED,
+         S3_PATH,
+      ]) {
+         FILES.delete(src);
+         IMAGES.delete(src);
+      }
+   });
+
+   it('refuses an outside address and a local-network address before any fetch or image load', async () => {
+      for (const src of [
+         'https://images.example.com/room.webp',
+         'http://192.168.1.20/room.webp',
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({
+            code: 'ARGS_INVALID',
+            message: expect.stringContaining("a file in the Foundry data or the world's S3 storage"),
+         });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(imageSpy).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a protocol-relative address, another scheme and a bucket the storage does not list', async () => {
+      for (const src of [
+         '//images.example.com/room.webp',
+         '\\\\images.example.com/room.webp',
+         'ftp://images.example.com/room.webp',
+         'https://other-bucket.s3.example.com/maps/room.webp',
+         'http://mock-bucket.s3.example.com/maps/room.webp',
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+   });
+
+   it('refuses a later tile with an outside address before the first tile is read', async () => {
+      await expect(place([
+         roomTile(),
+         roomTile({ src: 'https://images.example.com/room.webp' }),
+      ])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+   });
+
+   it('places a user-data path and an image of a configured S3 bucket in either address form', async () => {
+      /** @type {{ tiles: Array<{ id: string, label: string }> }} The placed tiles' ids and view numbers. */
+      const result = await place([
+         roomTile(),
+         roomTile({ src: S3_HOSTED }),
+         roomTile({ src: S3_PATH }),
+      ]);
+      expect(result.tiles).toHaveLength(3);
+      expect(created.map((tile) => tile.texture.src)).toEqual([
+         ROOM,
+         S3_HOSTED,
+         S3_PATH,
+      ]);
+   });
+
+   it('refuses an S3-like address when the world has no S3 storage', async () => {
+      globalThis.game.data.files.s3 = null;
+      await expect(place([roomTile({ src: S3_HOSTED })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+   });
+});
+
 describe('naturalSize', () => {
    it('reads the natural size by loading the image', async () => {
       /** @type {{ fetch: Function, Image: typeof FakeImage }} The injected browser dependencies. */
@@ -748,30 +871,14 @@ describe('naturalSize', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
-   it('judges the tile data with the write guard: a data URI is refused while allowFileUpload is closed', async () => {
-      /** @type {string} A tile image sent inline as a data URI, which needs the upload gate open. */
-      const inline = 'data:image/png;base64,AAAA';
-      vi.stubGlobal('fetch', vi.fn(async () => ({
-         ok: true,
-         status: 200,
-      })));
-      IMAGES.set(inline, {
-         width: 100,
-         height: 100,
+   it('refuses a data URI as a tile image before any fetch or image load', async () => {
+      /** @type {Function} The fetch stand-in, watched for calls. */
+      const fetchSpy = vi.fn(fakeFetch);
+      vi.stubGlobal('fetch', fetchSpy);
+      await expect(place([roomTile({ src: 'data:image/png;base64,AAAA' })])).rejects.toMatchObject({
+         code: 'ARGS_INVALID',
       });
-      globalThis.game = {
-         ...globalThis.game,
-         settings: {
-            ...savedGame.settings,
-            get: (module, key) => (key === 'allowFileUpload' ? false : savedGame.settings.get(module, key)),
-         },
-      };
-      try {
-         await expect(place([roomTile({ src: inline })])).rejects.toMatchObject({ code: 'GATE_DENIED' });
-         expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
-      }
-      finally {
-         IMAGES.delete(inline);
-      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 });

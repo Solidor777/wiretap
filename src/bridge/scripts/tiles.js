@@ -1,9 +1,10 @@
 /**
- * The core op `placeTiles` and its tile sizing and placement math: tiles from user-data images placed on a scene
- * level, sized by spaces, by the art's pixels per space or in pixels, at a point or edge to edge against a tile, on the
- * ground or overhead. Every tile of a call is checked, its image read and its data judged by the write guard before
- * one `createEmbeddedDocuments` call writes them all. A create is never judged by the write permissions, so nothing
- * is asked, but a cancelled call stops right before the write.
+ * The core op `placeTiles` and its tile sizing and placement math: tiles from images in the Foundry data or the
+ * world's S3 storage placed on a scene level, sized by spaces, by the art's pixels per space or in pixels, at a point
+ * or edge to edge against a tile, on the ground or overhead. Every image address of a call is checked before any image
+ * loads; then every tile is checked, its image read and its data judged by the write guard before one
+ * `createEmbeddedDocuments` call writes them all. A create is never judged by the write permissions, so nothing is
+ * asked, but a cancelled call stops right before the write.
  */
 
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -44,7 +45,7 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
 
 /**
  * @typedef {object} TileArgs
- * @property {string} src - The user-data image path.
+ * @property {string} src - The image: a path in the Foundry data or an address on the world's S3 storage.
  * @property {{ x: number, y: number }} [at] - The anchor point.
  * @property {'center' | 'topLeft'} [anchor] - The anchor of `at`.
  * @property {{ tile: string, side: 'left' | 'right' | 'top' | 'bottom' }} [next] - The neighbour tile, by view
@@ -65,6 +66,16 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
  * @property {typeof globalThis.fetch} fetch - The browser `fetch`, used for a HEAD request.
  * @property {typeof globalThis.Image} Image - The browser image class.
  */
+
+/**
+ * @typedef {object} S3Endpoint
+ * @property {string} protocol - The endpoint's URL scheme with its colon, such as `https:`.
+ * @property {string} host - The endpoint's host name, with its port when it has one.
+ * @property {string} pathname - The path the endpoint puts before a bucket's keys, starting with `/`.
+ */
+
+/** @type {string} A base that a path with no scheme and no host of its own resolves against, and nothing else does. */
+const PATH_BASE = 'http://wiretap-path.invalid/';
 
 /** @type {Readonly<Record<string, string>>} The occlusion argument mapped to its `CONST.OCCLUSION_MODES` key. */
 const OCCLUSION_KEYS = Object.freeze({
@@ -175,6 +186,50 @@ export function tilePosition(placement, size, neighbour) {
 }
 
 /**
+ * Whether a tile image address names an image of the world's S3 storage: one of its listed buckets on its endpoint,
+ * with the bucket in the host name or in the path. These are the two address forms Foundry's S3 storage gives the
+ * client (`toClientPath` in `dist/files/s3.mjs`); the endpoint and bucket list reach the client as
+ * `game.data.files.s3`, null when the world has no S3 storage (`dist/files/files.mjs`, the client data of the
+ * file storages), and the endpoint is unset when Foundry could not reach a bucket.
+ * @param {string} src - The image address.
+ * @returns {boolean} True when the address starts with a listed bucket's address on the endpoint.
+ */
+function onWorldS3(src) {
+   /** @type {{ endpoint?: S3Endpoint, buckets?: string[] | null } | null} The world's S3 storage, if any. */
+   const s3 = game.data.files.s3;
+   /** @type {S3Endpoint | undefined} The S3 endpoint Foundry found. */
+   const endpoint = s3?.endpoint;
+   if (endpoint === undefined) {
+      return false;
+   }
+   return (s3.buckets ?? []).some((bucket) => [
+      `${endpoint.protocol}//${bucket}.${endpoint.host}${endpoint.pathname}`,
+      `${endpoint.protocol}//${endpoint.host}/${bucket}${endpoint.pathname}`,
+   ].some((prefix) => src.startsWith(prefix)));
+}
+
+/**
+ * Refuse a tile image address that is neither a path in the Foundry data nor an image of the world's S3 storage,
+ * before anything loads it. A path is text that resolves with no scheme and no host of its own: it stays on the
+ * placeholder base, so an address with a scheme, a protocol-relative address (`//host`) and one that browsers read
+ * as one (`\\host`) are all refused.
+ * @param {string} src - The image address.
+ * @returns {void}
+ * @throws {ScriptError} ARGS_INVALID for any other address.
+ */
+function checkImageSource(src) {
+   /** @type {URL | null} The address resolved against the placeholder base, or null when it does not parse. */
+   const resolved = URL.canParse(src, PATH_BASE) ? new URL(src, PATH_BASE) : null;
+   if (resolved?.origin === new URL(PATH_BASE).origin || onWorldS3(src)) {
+      return;
+   }
+   throw new ScriptError(
+      'ARGS_INVALID',
+      `The tile image must be a file in the Foundry data or the world's S3 storage, not ${src}.`,
+   );
+}
+
+/**
  * Read an image's natural size with a plain image load, which needs no canvas. A HEAD request first tells a missing
  * file from one that does not decode.
  * @param {string} src - The image path.
@@ -264,6 +319,10 @@ export async function placeTiles({ scene, level, tiles, approval }) {
    });
    /** @type {{ label: string, id: string }[]} The tiles on the level before the call, in view number order. */
    const before = viewNumbers(target.scene.id, target.level.id, 'tiles');
+   // Every address is checked before the first image is read, so a call with an outside address loads nothing.
+   for (const tile of tiles) {
+      checkImageSource(tile.src);
+   }
    /** @type {Record<string, unknown>[]} The data of each tile, in argument order. */
    const data = [];
    for (const tile of tiles) {

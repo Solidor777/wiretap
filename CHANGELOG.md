@@ -14,6 +14,9 @@
 - The refusal of a value that starts like a data URI while allowFileUpload is closed now says that the value starts
   like an inline file ("data:" followed later by a comma), that this counts as a file upload, and that the agent can
   reword the start of the text or ask the GM to allow file uploads.
+- place_tiles accepts only an image path in the Foundry data or an address of a bucket on the world's S3 storage; any
+  other address (another website, a local-network address, a protocol-relative address, a data URI) is refused with
+  ARGS_INVALID before any image loads.
 
 ## 0.0.1
 
