@@ -481,9 +481,10 @@ method `405`.
   parent at a time and not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied)
   and, when any failed, `failed` and the first 10 `failures`; `+=` or `*=` on a missing or non-number value fails that
   document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents` before a real
-  run, and pass `timeoutMs` for a large edit (8 s by default). When the GM must be asked and the count and changes
-  cannot fit the 500-character approval detail whole, the call is `ARGS_INVALID` before anything is asked: shorten the
-  changes.
+  run, and pass `timeoutMs` for a large edit (8 s by default). The approval detail (the count, the changes and the
+  filters) is shown whole, however long. When it is longer than 500 characters and the GM was asked, the result starts
+  with `warnings`: the GM was shown a long change, so ask the GM whether to make such changes in smaller batches. A dry
+  run of the same call gives that warning in advance.
 - **Expiry.** A session expires after 30 minutes without a request that carries its id (an open event stream alone does
   not count); the idle sweep runs once per minute. There is no cap on sessions: past 32 open sessions each new one
   writes the sidecar log line `MCP session <id> opened: <n> sessions are open, more than the 32 recommended`. Ending a
@@ -899,7 +900,7 @@ preset, under the write permission settings, the way a document write is asked. 
 is blank once hidden characters and control characters are cleaned out for the question is refused with `ARGS_INVALID`,
 and nothing is asked): `label` is what changes as the GM reads it, `type` the kind of thing (shown where a write shows
 the document class); items of your module that share a label count once. `reason` (at most 500 characters) and `detail`
-(one line describing the change, cut to 500 characters) are shown with the question. Under **Always allow** the call
+(one line describing the change, shown whole however long) are shown with the question. Under **Always allow** the call
 resolves at once; under **Always deny** it throws `GATE_DENIED` naming the setting; under **Ask** the GM gets the
 approval window (on an agent browser, the person in the MCP client gets the same question), listing the items. **Approve
 this request** resolves the call; **Approve for this turn** also grants that area and action to the agent's connection
@@ -1292,10 +1293,11 @@ restore preview meets Always deny but never asks).
 
 **The window.** When a write meets an Ask, a window opens on the GM client that runs the write. It lists each area and
 action with a count and sample names, shows the tool's detail line when it sends one (`edit_tokens` and
-`update_matching` name the count and the changes; `update_matching` adds the filters; at most 500 characters, cut with
-"…"), and shows the agent's `reason` as plain text. Hidden characters in either (format characters such as zero-width
-and direction marks, and the line and paragraph separators) are shown as `\uXXXX` escapes. The GM answers with one of
-three buttons:
+`update_matching` name the count and the changes; `update_matching` adds the filters), and shows the agent's `reason` as
+plain text. Hidden characters in either (format characters such as zero-width and direction marks, and the line and
+paragraph separators) are shown as `\uXXXX` escapes. The detail is never cut: a long one scrolls inside its own box of
+fixed height, and the three buttons stay in view. When it is longer than 500 characters, `update_matching`'s result
+starts with a warning telling the agent the GM was shown a long change. The GM answers with one of three buttons:
 
 - **Approve this request** lets the rest of that one call write.
 - **Approve for this turn** lets every area and action the window lists through for 5 minutes, for that agent
@@ -1314,8 +1316,8 @@ seconds); the client then cancels the request, the window closes as a Deny and n
 
 **Who is asked.** It depends on the GM client that runs the write. A human GM tab opens the window. The agent browser
 (see [Headless agent](#headless-agent)) asks the MCP session that made the call, as a form question in the MCP client
-(the summary rows, then the detail line, then the reason); a client that cannot show form questions is refused at once,
-with the settings to set to Always allow named.
+(the summary rows, then the whole detail line, then the reason); a client that cannot show form questions is refused at
+once, with the settings to set to Always allow named.
 
 ## Write log
 

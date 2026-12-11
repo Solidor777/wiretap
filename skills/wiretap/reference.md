@@ -35,8 +35,9 @@ on a missing or non-number value fails that document; the others go on. More tha
 count: narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run searches
 again and asks one approval for the count it found, then writes through the same checks as `update_documents`. Embedded
 matches are written one parent at a time, not all at once; a locked pack is refused. Back the matches up with
-`mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit. A real run whose count and
-changes cannot fit the 500-character approval detail whole is refused before the GM is asked: shorten the changes.
+`mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit. When the approval detail
+(count, changes and filters) passes 500 characters, the result starts with `warnings`, a dry run's too: the GM is
+shown a long change, so ask the GM whether to make such changes in smaller batches.
 
 ## Placing tokens
 

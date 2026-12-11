@@ -1,8 +1,14 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
-import { createCallApproval, approveWrite, checkReason, readPermission } from '~/bridge/approvals/callApproval.js';
+import {
+   createCallApproval,
+   approveWrite,
+   checkReason,
+   longDetailWarning,
+   readPermission,
+} from '~/bridge/approvals/callApproval.js';
 import { utf8Bytes } from '$shared/utf8.js';
-import { DETAIL_MAX_CHARS, WRITE_PERMISSIONS } from '$shared/writePermissions.js';
+import { DETAIL_WARN_CHARS, WRITE_PERMISSIONS } from '$shared/writePermissions.js';
 
 /** @type {number} The injected clock. */
 let clock;
@@ -328,7 +334,10 @@ describe('approveWrite detail', () => {
     * @returns {Promise<import('vitest').Mock>} The service's request spy, after the call.
     */
    async function askWith(options) {
-      const service = fakeService({ answer: 'once' });
+      const service = fakeService({
+         answer: 'once',
+         route: 'window',
+      });
       const approval = createCallApproval({ connection: 'A'.repeat(22), service });
       await runWrite(approval, [['a']], options);
       return service.request;
@@ -344,39 +353,64 @@ describe('approveWrite detail', () => {
       expect(request.mock.calls[0][0].detail).toBe('edit_tokens: 3 tokens; changes: move');
    });
 
-   it('cuts a detail to 500 characters, marking the cut with an ellipsis', async () => {
-      expect(DETAIL_MAX_CHARS).toBe(500);
+   it('sends a detail longer than 500 characters whole', async () => {
+      /** @type {string} A detail of 2,000 characters with a two-unit character at the old cut point. */
+      const long = `${'d'.repeat(498)}${'😀'.repeat(10)}${'e'.repeat(1482)}`;
       /** @type {import('vitest').Mock} The service's request spy. */
       const request = await askWith({
          dryRun: false,
          reason: 'r',
-         detail: 'd'.repeat(600),
+         detail: long,
       });
-      expect(request.mock.calls[0][0].detail).toBe(`${'d'.repeat(499)}…`);
+      expect(request.mock.calls[0][0].detail).toBe(long);
    });
 
-   it('keeps a detail of exactly 500 characters whole', async () => {
-      /** @type {import('vitest').Mock} The service's request spy. */
-      const request = await askWith({
+   it('adds a warning naming the length and who was shown it when an asked detail passes 500 characters',
+      async () => {
+         expect(DETAIL_WARN_CHARS).toBe(500);
+         /** @type {string[]} The warnings the call collects. */
+         const warnings = [];
+         await askWith({
+            dryRun: false,
+            reason: 'r',
+            detail: 'd'.repeat(742),
+            warnings,
+         });
+         expect(warnings).toEqual([longDetailWarning('d'.repeat(742), 'window')]);
+         expect(warnings[0]).toMatch(/^WARNING: The GM was shown a 742-character change/);
+         expect(warnings[0]).toContain('smaller batches');
+      });
+
+   it('adds no warning for a detail of exactly 500 characters', async () => {
+      /** @type {string[]} The warnings the call collects. */
+      const warnings = [];
+      await askWith({
          dryRun: false,
          reason: 'r',
          detail: 'd'.repeat(500),
+         warnings,
       });
-      expect(request.mock.calls[0][0].detail).toBe('d'.repeat(500));
+      expect(warnings).toEqual([]);
    });
 
-   it('never cuts a two-unit character in half', async () => {
-      /** @type {import('vitest').Mock} The service's request spy. */
-      const request = await askWith({
+   it('adds no warning when nothing is asked', async () => {
+      /** @type {string[]} The warnings the call collects. */
+      const warnings = [];
+      await runWrite(undefined, [[]], {
          dryRun: false,
          reason: 'r',
-         detail: `${'d'.repeat(498)}${'😀'.repeat(10)}`,
+         detail: 'd'.repeat(742),
+         warnings,
       });
-      /** @type {string} The detail sent with the question. */
-      const sent = request.mock.calls[0][0].detail;
-      expect(sent.length).toBeLessThanOrEqual(500);
-      expect(sent.endsWith('…')).toBe(true);
-      expect(sent).toBe(`${'d'.repeat(498)}…`);
+      expect(warnings).toEqual([]);
+   });
+
+   it('words the warning for who was asked, and in advance for a dry run', () => {
+      expect(longDetailWarning('d'.repeat(500), 'window')).toBeUndefined();
+      expect(longDetailWarning('d'.repeat(501), 'client'))
+         .toMatch(/^WARNING: The person in the MCP client was shown a 501-character change/);
+      expect(longDetailWarning('d'.repeat(501), undefined))
+         .toMatch(/^WARNING: this call shows a 501-character change to approve when it asks for approval/);
    });
 
    it('sends no detail when none is given', async () => {

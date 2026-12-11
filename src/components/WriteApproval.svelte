@@ -117,6 +117,13 @@
          margin: 0;
       }
 
+      // The detail has no length limit: it scrolls inside a box of fixed maximum height, so the rows, the reason and
+      // the buttons stay in view.
+      &__detail {
+         max-height: 200px;
+         overflow-y: auto;
+      }
+
       // The detail, reason and names are agent text: keep its line breaks and break long words.
       &__detail,
       &__reason,

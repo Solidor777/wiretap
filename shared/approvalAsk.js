@@ -6,7 +6,6 @@
 
 import { CONNECTION_KEY_PATTERN } from './protocol.js';
 import {
-   DETAIL_MAX_CHARS,
    REASON_MAX_CHARS,
    WRITE_ACTIONS,
    WRITE_AREAS,
@@ -55,12 +54,6 @@ export const REQUEST_ID_MAX_CHARS = 64;
  * @type {number}
  */
 export const APPROVAL_REASON_MAX_BYTES = 1500;
-
-/**
- * The longest cleaned detail kept from an ask, in UTF-8 bytes.
- * @type {number}
- */
-export const APPROVAL_DETAIL_MAX_BYTES = 1500;
 
 /**
  * The answers to an ask: approve this request, approve for this turn, deny.
@@ -217,10 +210,10 @@ export function sanitizeApprovalAsk(payload) {
          reason: `the reason is not a string of at most ${REASON_MAX_CHARS} characters`,
       };
    }
-   if (detail !== undefined && (typeof detail !== 'string' || detail.length > DETAIL_MAX_CHARS)) {
+   if (detail !== undefined && typeof detail !== 'string') {
       return {
          ok: false,
-         reason: `the detail is not a string of at most ${DETAIL_MAX_CHARS} characters`,
+         reason: 'the detail is not a string',
       };
    }
    /** @type {SummaryRow[]} The cleaned rows. */
@@ -246,7 +239,8 @@ export function sanitizeApprovalAsk(payload) {
       ask.reason = cleanForApproval(reason, APPROVAL_REASON_MAX_BYTES);
    }
    if (detail !== undefined) {
-      ask.detail = cleanForApproval(detail, APPROVAL_DETAIL_MAX_BYTES);
+      // The detail is never cut: the person asked sees the whole change. The Socket.IO message bound limits it.
+      ask.detail = cleanForApproval(detail, Number.POSITIVE_INFINITY);
    }
    return {
       ok: true,

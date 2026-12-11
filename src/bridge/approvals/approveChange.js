@@ -25,8 +25,7 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @property {import('$shared/writePermissions.js').WriteAction} action - The action the change performs.
  * @property {ChangeItem[]} items - The things that change; at least one.
  * @property {string} [reason] - The agent's reason, shown with the question; at most `REASON_MAX_CHARS` characters.
- * @property {string} [detail] - The caller's account of the change, shown with the question; `approveWrite` cuts it
- * to `DETAIL_MAX_CHARS`.
+ * @property {string} [detail] - The caller's account of the change, shown whole with the question.
  * @property {boolean} [dryRun] - True asks nothing; an Always deny still refuses, as for every write.
  */
 
