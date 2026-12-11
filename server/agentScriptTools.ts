@@ -26,7 +26,7 @@ import {
 import { cleanForLog } from './logText.ts';
 import type { ToolRegistration } from './mcp.ts';
 import { toolContent, type AckImage } from './resultContent.ts';
-import { failureResult, requestSignal, type ToolExtra, type ToolHandler } from './resultBudget.ts';
+import { failureResult, type ToolExtra, type ToolHandler } from './resultBudget.ts';
 import type { RegistryTool } from './toolRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
 
@@ -346,7 +346,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
          args,
          endpoint,
          connection,
-         requestSignal(extra),
+         extra.signal,
          askFor(extra),
          ran,
       ),

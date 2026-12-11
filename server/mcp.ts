@@ -31,7 +31,6 @@ import { describeCause } from './logText.ts';
 import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
 import {
    failureResult,
-   requestSignal,
    withResultBudget,
    type ResultBudgetOptions,
    type ToolExtra,
@@ -541,7 +540,7 @@ function makeRegistryToolHandler(
             ...routeOptions(endpoint),
             listed: tool,
             connection,
-            signal: requestSignal(extra),
+            signal: extra.signal,
             ask: askFor(extra),
          });
       } catch (cause) {
