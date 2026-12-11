@@ -952,8 +952,8 @@ describe('placeTokens spread', () => {
          expect(input.occupied).toContainEqual({
             x: 0,
             y: 0,
-            width: 100,
-            height: 100,
+            width: 1,
+            height: 1,
          });
          expect(input.occupied).not.toContainEqual(expect.objectContaining({
             x: 300,
@@ -1012,8 +1012,8 @@ describe('placeTokens spread', () => {
       expect(vi.mocked(spreadPositions).mock.calls[1][0].occupied).toContainEqual({
          x: 500,
          y: 500,
-         width: 100,
-         height: 100,
+         width: 1,
+         height: 1,
       });
    });
 
