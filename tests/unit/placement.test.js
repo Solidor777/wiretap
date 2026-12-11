@@ -216,10 +216,16 @@ const hex = {
    getCenterPoint: hexCenter,
 };
 
-/** @type {{ type: number, size: number }} A gridless grid with a 100 px grid size. */
+/**
+ * A gridless grid with a 100 px grid size; Foundry's grids set `sizeX` and `sizeY` to the size
+ * (`common/grid/base.mjs:46-53`).
+ * @type {{ type: number, size: number, sizeX: number, sizeY: number }}
+ */
 const gridless = {
    type: 0,
    size: 100,
+   sizeX: 100,
+   sizeY: 100,
 };
 
 /**
@@ -338,8 +344,8 @@ describe('spreadPositions', () => {
             {
                x: 500,
                y: 500,
-               width: 100,
-               height: 100,
+               width: 1,
+               height: 1,
             },
          ],
          walls: [],
@@ -367,7 +373,14 @@ describe('spreadPositions', () => {
             width: 2,
             height: 2,
          },
-         occupied: [taken],
+         occupied: [
+            {
+               x: taken.x,
+               y: taken.y,
+               width: 1,
+               height: 1,
+            },
+         ],
          walls: [],
          levelId: L1,
       });
@@ -489,11 +502,11 @@ describe('spreadPositions', () => {
          i: home.i,
          j: home.j + 1,
       };
-      /** @type {{ x: number, y: number, width: number, height: number }} That token's bounds, one space in size. */
+      /** @type {{ x: number, y: number, width: number, height: number }} That token's top-left and size in spaces. */
       const taken = {
          ...hex.getTopLeftPoint(east),
-         width: hex.sizeX,
-         height: hex.sizeY,
+         width: 1,
+         height: 1,
       };
       const { positions } = spreadPositions({
          grid: hex,
@@ -514,6 +527,74 @@ describe('spreadPositions', () => {
       expect(positions.slice(0, 6).map(key).sort()).toEqual(expected.sort());
       expect(positions.map(key)).not.toContain(key(hex.getTopLeftPoint(east)));
       expect(expected).not.toContain(key(positions[6]));
+   });
+
+   it('a 6-space tall token on a row-hex grid covers 6 rows, no more', () => {
+      /** @type {{ i: number, j: number }} The first space of the tall token. */
+      const first = {
+         i: 1,
+         j: 5,
+      };
+      const { positions } = spreadPositions({
+         grid: hex,
+         sceneRect,
+         at: hexCenter({
+            i: 4,
+            j: 3,
+         }),
+         count: 60,
+         size: oneSpace,
+         occupied: [
+            {
+               ...hex.getTopLeftPoint(first),
+               width: 1,
+               height: 6,
+            },
+         ],
+         walls: [],
+         levelId: L1,
+      });
+      /** @type {string[]} The top-left points placed. */
+      const placed = positions.map(key);
+      for (let row = first.i; row < first.i + 6; row++) {
+         expect(placed).not.toContain(key(hex.getTopLeftPoint({
+            i: row,
+            j: first.j,
+         })));
+      }
+      expect(placed).toContain(key(hex.getTopLeftPoint({
+         i: first.i + 6,
+         j: first.j,
+      })));
+   });
+
+   it('keeps a hex token inside the scene by its full hex height, not the grid size', () => {
+      /** @type {{ x: number, y: number }} The top-left point of the space at row 9, column 4. */
+      const top = hex.getTopLeftPoint({
+         i: 9,
+         j: 4,
+      });
+      const { positions } = spreadPositions({
+         grid: hex,
+         sceneRect: {
+            x: 0,
+            y: 0,
+            width: 1000,
+            height: top.y + HEX_SIZE_Y - 1,
+         },
+         at: hexCenter({
+            i: 9,
+            j: 4,
+         }),
+         count: 1,
+         size: oneSpace,
+         occupied: [],
+         walls: [],
+         levelId: L1,
+      });
+      // The space at the point is cut by the scene's bottom edge by Foundry's hex height, though not by the grid size.
+      expect(positions).toHaveLength(1);
+      expect(positions[0]).not.toEqual(top);
    });
 
    it('stops after 12 rings and reports the rest as skipped', () => {

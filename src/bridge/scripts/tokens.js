@@ -223,16 +223,14 @@ export async function placeTokens({ scene, level, groups, approval }) {
    const worldActors = new Map();
    /** @type {object} The Scene document the tokens are created in. */
    const sceneDocument = target.scene;
-   /** @type {number} The scene's pixels per grid space. */
-   const gridSize = sceneDocument.grid.size;
-   /** @type {Array<{ x: number, y: number, width: number, height: number }>} The rectangles of the level's tokens. */
+   /** @type {import('~/bridge/scripts/placement.js').TokenBox[]} The level's tokens, sized in grid spaces. */
    const occupied = sceneDocument.tokens
       .filter((token) => onLevel(token, 'tokens', target.level, sceneDocument))
       .map((token) => ({
          x: token.x,
          y: token.y,
-         width: token.width * gridSize,
-         height: token.height * gridSize,
+         width: token.width,
+         height: token.height,
       }));
    /** @type {object[]} The scene's walls, as the spread reads them. */
    const walls = sceneDocument.walls.map((wall) => ({
@@ -311,8 +309,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
          occupied.push({
             x: position.x,
             y: position.y,
-            width: size.width * gridSize,
-            height: size.height * gridSize,
+            width: size.width,
+            height: size.height,
          });
       }
       planned.push({

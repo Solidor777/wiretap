@@ -795,8 +795,8 @@ describe('editTokens approval and writes', () => {
          expect(input.occupied).toContainEqual({
             x: 300,
             y: 300,
-            width: 100,
-            height: 100,
+            width: 1,
+            height: 1,
          });
          expect(input.occupied).not.toContainEqual(expect.objectContaining({
             x: 0,

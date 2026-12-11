@@ -318,18 +318,16 @@ function planPositions(target, level, selection, move) {
    }
    /** @type {object} The Scene document. */
    const scene = target.scene;
-   /** @type {number} The scene's pixels per grid space. */
-   const gridSize = scene.grid.size;
    /** @type {Set<string>} The ids of the moved tokens. */
    const moved = new Set(selection.map((token) => token.id));
-   /** @type {Array<{ x: number, y: number, width: number, height: number }>} The rectangles taken on the level. */
+   /** @type {import('~/bridge/scripts/placement.js').TokenBox[]} The tokens taken on the level, sized in spaces. */
    const occupied = scene.tokens
       .filter((token) => !moved.has(token.id) && onLevel(token, 'tokens', level, scene))
       .map((token) => ({
          x: token.x,
          y: token.y,
-         width: token.width * gridSize,
-         height: token.height * gridSize,
+         width: token.width,
+         height: token.height,
       }));
    /** @type {object[]} The scene's walls, as the spread reads them. */
    const walls = scene.walls.map((wall) => ({
@@ -385,8 +383,8 @@ function planPositions(target, level, selection, move) {
          occupied.push({
             x: position.x,
             y: position.y,
-            width: size.width * gridSize,
-            height: size.height * gridSize,
+            width: size.width,
+            height: size.height,
          });
       }
    }

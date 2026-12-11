@@ -23,6 +23,9 @@
 - edit_tokens asks a condition turned off as a change of the token's actor in the actor's area (World changes for a
   linked actor, Map changes for an unlinked one), not as a delete; removing a token from combat is still asked as a
   World delete.
+- place_tokens and edit_tokens read every token's size by Foundry's own token size rule (TokenDocument#getSize) when
+  they spread tokens, so a large token on a hex grid covers exactly its rows (a 6-space tall token covers 6 rows, not 7)
+  and a new token's rectangle uses the grid's hex width and height.
 
 ## 0.0.1
 
