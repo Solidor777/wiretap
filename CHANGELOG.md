@@ -28,9 +28,11 @@
   so a large hex token covers exactly the spaces it covers in Foundry; a new token's rectangle uses the grid's hex width
   and height.
 - search_documents refuses a sorted call that its scan or export cap would cut (SORT_INCOMPLETE) instead of ordering
-  only the documents it read; the refusal says why and names fullSort and timeoutMs. fullSort: true lifts both caps for
-  a sorted call, so the order is exact, and its result starts with a warning naming how many documents it read.
-  search_documents takes the shared timeoutMs argument. An unsorted search is unchanged.
+  only the documents it read; the refusal says which cap stopped it and how to go on: at the scan cap, narrow the scope
+  (parentUuid, parentType or pack), since filters do not shorten the scan; at the export cap, narrow type or query; or
+  call again with fullSort and timeoutMs. fullSort: true lifts both caps for a sorted call, so the order is exact, and
+  its result starts with a warning naming how many documents it read. search_documents takes the shared timeoutMs
+  argument. An unsorted search is unchanged.
 - update_matching: a real run's result over its budget keeps changed, failed and failures in view and puts only rows,
   the list of changed documents, behind a handle the agent reads with read_handle; the write log still names every
   changed document. The rule is the sidecar's, for update_matching only; every other tool's over-budget result is still

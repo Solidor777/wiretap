@@ -22,10 +22,12 @@ operator is refused.
 by the value at `path`: numbers as numbers, any other value as text, numbers first, documents missing the value last,
 ties by uuid. Paging with `nextCursor` stays in the same order. A sorted search orders only the documents it reads, so
 one that would stop at its cap (2,000 documents read, or 300 exported when a sort or filter reads a path other than
-name, type or folder) is refused with `SORT_INCOMPLETE` and returns nothing. Narrow the filters, or call again with
-`fullSort: true` (also on every later page): it reads every match with no cap, so the order is exact, but it can be slow
-on a large collection; its result starts with `warnings` naming how many documents it read, and `timeoutMs` gives it
-more than the default 8 s.
+name, type or folder) is refused with `SORT_INCOMPLETE` and returns nothing. At the scan cap filters do not help, since
+every document in scope counts: narrow the scope with `parentUuid`, `parentType` or `pack`. At the export cap narrow
+`type` or `query`, which pick what is exported. Or call again with `fullSort: true` (also on every later page): it reads
+every match with no cap, so the order is exact, but it can be slow on a large collection; its result starts with
+`warnings` naming how many documents it read, and `timeoutMs` gives it more than the default 8 s. Pattern filters (`~`,
+`!~`) still share their own 5,000 ms limit under `fullSort`, whatever `timeoutMs` is.
 - **`parentType`.** An embedded `documentName` with `parentType` (for example `documentName: "Item"`,
 `parentType: "Actor"`) searches the embedded documents of every world document of that class; each row has the embedded
 uuid. It cannot be combined with `parentUuid` or `pack`.

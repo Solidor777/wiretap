@@ -1681,14 +1681,20 @@ describe('search_documents sort', () => {
       [
          'SEARCH_SCAN_MAX',
          'name',
+         'scan cap',
+         'Filters do not shorten the scan: set parentUuid, parentType or pack',
       ],
       [
          'SEARCH_EXPORT_MAX',
          'system.level',
+         'export cap',
+         'Narrow type or query (they pick what is exported)',
       ],
    ])('refuses a sorted call that %s would cut (sort by %s), saying why and naming fullSort and timeoutMs', async (
       budget,
       path,
+      capName,
+      advice,
    ) => {
       // A name sort reads the live document and exports nothing, so only the scan cap stops it; a system sort exports
       // every candidate, so the export cap stops it first.
@@ -1705,8 +1711,9 @@ describe('search_documents sort', () => {
          },
       }).catch((caught) => caught);
       expect(error.code).toBe('SORT_INCOMPLETE');
-      expect(error.message).toContain(`after ${cap} documents`);
+      expect(error.message).toContain(`${capName} after ${cap} documents`);
       expect(error.message).toContain('nothing was returned');
+      expect(error.message).toContain(advice);
       expect(error.message).toContain('fullSort');
       expect(error.message).toContain('timeoutMs');
       expect(ENCODER.encode(error.message).length).toBeLessThanOrEqual(256);
