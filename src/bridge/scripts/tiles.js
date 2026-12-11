@@ -74,7 +74,7 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
  * @property {string} pathname - The path the endpoint puts before a bucket's keys, starting with `/`.
  */
 
-/** @type {string} A base that a path with no scheme and no host of its own resolves against, and nothing else does. */
+/** @type {string} A base that a path with no host of its own resolves against, and nothing else does. */
 const PATH_BASE = 'http://wiretap-path.invalid/';
 
 /** @type {Readonly<Record<string, string>>} The occlusion argument mapped to its `CONST.OCCLUSION_MODES` key. */
@@ -210,16 +210,18 @@ function onWorldS3(src) {
 
 /**
  * Refuse a tile image address that is neither a path in the Foundry data nor an image of the world's S3 storage,
- * before anything loads it. A path is text that resolves with no scheme and no host of its own: it stays on the
- * placeholder base, so an address with a scheme, a protocol-relative address (`//host`) and one that browsers read
- * as one (`\\host`) are all refused.
+ * before anything loads it. A path names no scheme (it does not parse as a URL on its own, so `http:host/x` is not a
+ * path) and has no host of its own: it stays on the placeholder base, so a protocol-relative address (`//host`) and
+ * one that browsers read as one (`\\host`) are refused too.
  * @param {string} src - The image address.
  * @returns {void}
  * @throws {ScriptError} ARGS_INVALID for any other address.
  */
 function checkImageSource(src) {
-   /** @type {URL | null} The address resolved against the placeholder base, or null when it does not parse. */
-   const resolved = URL.canParse(src, PATH_BASE) ? new URL(src, PATH_BASE) : null;
+   /** @type {boolean} Whether the address names a scheme, which makes it parse with no base. */
+   const hasScheme = URL.canParse(src);
+   /** @type {URL | null} A scheme-less address resolved against the placeholder base, else null. */
+   const resolved = !hasScheme && URL.canParse(src, PATH_BASE) ? new URL(src, PATH_BASE) : null;
    if (resolved?.origin === new URL(PATH_BASE).origin || onWorldS3(src)) {
       return;
    }

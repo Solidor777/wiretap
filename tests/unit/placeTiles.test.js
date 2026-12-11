@@ -800,6 +800,9 @@ describe('placeTiles image addresses', () => {
          'ftp://images.example.com/room.webp',
          'https://other-bucket.s3.example.com/maps/room.webp',
          'http://mock-bucket.s3.example.com/maps/room.webp',
+         'http:evil.example/x.png',
+         'http:/evil.example/x.png',
+         'HTTP:evil.example/x',
       ]) {
          await expect(place([roomTile({ src })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
       }
