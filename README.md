@@ -206,11 +206,12 @@ method `405`.
   Schema subset the sidecar converts; every array of Wiretap's own tools declares a `maxItems` of at most 1,000, except
   the list arguments of the read and write tools, the scene building tools and `update_matching`, which have no item
   cap); a script that runs longer than 8 s fails with `SCRIPT_TIMEOUT`, which says the operation may still have applied.
-  A script may declare the shared optional argument `timeoutMs` in its schema (`execute_macro` and `update_matching` do,
-  each 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar waits 2 s longer): a call that sets
-  it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's reply instead of its usual
-  10 s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond that fails at once with
-  `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in it, and one push for
+  A script may declare the shared optional argument `timeoutMs` in its schema (`execute_macro`, `update_matching` and
+  `search_documents` do, each 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar waits 2 s
+  longer): a call that sets it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's
+  reply instead of its usual 10 s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond
+  that fails at once with `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in
+  it, and one push for
   everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at most 2
   `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the latest is
   applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on
@@ -265,13 +266,17 @@ method `405`.
   `CURSOR_INVALID`). The work of one call is bounded: name, subtype and folder are read from the live document and cost
   no export, a call examines at most 2,000 candidates after its cursor and exports at most 300 documents (for a filter
   on another path), yields to the event loop every 25 candidates and stops with `SEARCH_ABORTED` when the call times
-  out. A call that stops at a cap reports `cut: true` and `scanned` and returns a `nextCursor` that resumes; a sorted
-  call scans from the first candidate every time, so when a cap cuts it the page is ordered over the candidates it
-  scanned, and when those matches fit the page it returns no `nextCursor`: narrow the filters to reach the rest; `total`
-  counts the matches among the candidates examined from the cursor on. A compendium search asks the pack index for at
-  most 5 distinct paths of at most 3 segments, never a whole `system`, `items`, `effects` or `flags` subtree; the index
-  is shared state, so the fields a search asks for stay in the pack's index for the session (Foundry's `getIndex`), and
-  a path with a segment named like a secret is refused with `PATH_EXCLUDED` because an index entry is raw source data.
+  out. A call that stops at a cap reports `cut: true` and `scanned` and returns a `nextCursor` that resumes. A sorted
+  call scans from the first candidate every time and can order only what it reads, so a sorted call that a cap would cut
+  is refused with `SORT_INCOMPLETE` and returns nothing; the refusal says why and how to go on: narrow the filters, or
+  call again with `fullSort: true`, which lifts both caps so the order covers every candidate. A `fullSort` call can be
+  slow on a large collection; its result starts with `warnings` naming how many documents it read, and `timeoutMs` (1 to
+  2,147,481,647 ms, default 8 s, as for `update_matching`) gives it more time. `fullSort` does nothing without `sort`.
+  `total` counts the matches among the candidates examined from the cursor on. A compendium search asks the pack index
+  for at most 5 distinct paths of at most 3 segments, never a whole `system`, `items`, `effects` or `flags` subtree; the
+  index is shared state, so the fields a search asks for stay in the pack's index for the session (Foundry's
+  `getIndex`), and a path with a segment named like a secret is refused with `PATH_EXCLUDED` because an index entry is
+  raw source data.
   The work of a search is not free: ordering keys for the whole class are built and sorted on every call (O(N log N)),
   and a compendium `getIndex` cannot be aborted, so one batch can finish after the call timed out. `Setting` documents
   in the `wiretap.` namespace never appear, and a filter or field on a `User` password path is refused with

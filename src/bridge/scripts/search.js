@@ -20,8 +20,11 @@
  * `fields`, and a call examines at most `SEARCH_SCAN_MAX` candidates after its cursor and exports at most
  * `SEARCH_EXPORT_MAX` of them, then reports `cut` and a cursor that resumes. The scan goes on past `limit` matches
  * until a cap or the end, because `total` counts the matches it examined. A sorted call scans from the first
- * candidate in name order under the same caps, orders the matches it found and returns those after its cursor; when a
- * cap cuts it, the order covers only the candidates examined.
+ * candidate in name order under the same caps, orders the matches it found and returns those after its cursor. A
+ * sorted call that a cap stops is refused with `SORT_INCOMPLETE` and returns nothing: an order over part of the
+ * candidates is not the order asked for, and the refusal names `fullSort` and `timeoutMs`. With `fullSort` a sorted
+ * call has no scan or export cap, so its order covers every candidate; its result starts with a `warnings` entry that
+ * names how many documents it read, since the cost grows with the collection.
  *
  * Abort: the loop checks its signal at each yield and stops with `SEARCH_ABORTED`. A compendium `getIndex` call is not
  * abortable, and one batch of candidates may finish after the call timed out.
@@ -114,6 +117,9 @@ const WORLD_ONLY = Object.freeze([
  * @property {string[]} [fields] - Dotted paths whose scalar values are added to each row.
  * @property {number} [limit] - Rows per page; defaults to `SEARCH_DEFAULT_LIMIT`.
  * @property {string} [cursor] - The `nextCursor` of the previous page.
+ * @property {boolean} [fullSort] - With `sort`: no scan or export cap, so the order covers every candidate. Ignored
+ * without `sort`.
+ * @property {number} [timeoutMs] - The call's time limit, read by the `callTool` dispatcher; the search ignores it.
  */
 
 /**
@@ -131,14 +137,15 @@ const WORLD_ONLY = Object.freeze([
 
 /**
  * @typedef {object} SearchResult
+ * @property {string[]} [warnings] - The first key, present on a `fullSort` call: how many documents it read.
  * @property {unknown[][]} rows - The rows of the page.
  * @property {number} total - The matches among the candidates examined from the cursor onward. A sorted call scans
  * from the first candidate, so its total counts the sorted matches that come after the cursor in sort order.
- * @property {boolean} [cut] - True when the call stopped at its scan or export cap before the end of the candidates.
+ * @property {boolean} [cut] - True when an unsorted call stopped at its scan or export cap before the end of the
+ * candidates; a sorted call a cap stops is refused instead.
  * @property {number} [scanned] - The candidates examined, present with `cut`.
- * @property {string} [nextCursor] - Resumes after the last row, or after the last candidate examined when an unsorted
- * call is cut. A cut sorted call whose matches all fit the page gets none: a sorted call scans from the first
- * candidate again, so nothing is left to resume.
+ * @property {string} [nextCursor] - Resumes after the last row, or after the last candidate examined when a call is
+ * cut.
  * @property {boolean} [fieldsDropped] - True when a lone row lost its `fields` values to fit the page.
  * @property {boolean} [partial] - True when an export a filter or a row read left part of a document out at a
  * redaction bound, so a filter or field value may be missing from it.
@@ -647,8 +654,8 @@ function judge(candidate, compare, patterns, sortPath, used) {
  * pattern test ends.
  * @param {SearchDeps} [deps] - The pattern matcher factory.
  * @returns {Promise<SearchResult>} The page, within `SEARCH_PAGE_MAX_BYTES`.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_*`, `CURSOR_INVALID`, `PATTERN_TIMEOUT` or
- * `SEARCH_ABORTED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_*`, `CURSOR_INVALID`, `PATTERN_TIMEOUT`,
+ * `SEARCH_ABORTED`, or `SORT_INCOMPLETE` for a sorted call without `fullSort` that a cap stops.
  */
 export async function searchDocuments(params, signal, deps = { createPatternMatcher }) {
    /** @type {SearchParams} The class, subtype, name query and sort of the search. */
@@ -687,12 +694,14 @@ export async function searchDocuments(params, signal, deps = { createPatternMatc
    ]);
    /** @type {number} Candidates examined between yields, and candidates in one batch of pattern tests. */
    const batchSize = getBudget('SEARCH_BATCH_SIZE').value;
+   /** @type {boolean} Whether a sorted call reads every candidate, with no scan or export cap. */
+   const fullSort = sort !== undefined && params.fullSort === true;
    /** @type {number} Candidates one call examines. */
-   const scanMax = getBudget('SEARCH_SCAN_MAX').value;
+   const scanMax = fullSort ? Infinity : getBudget('SEARCH_SCAN_MAX').value;
    /** @type {{ exported: number, exportMax: number }} Exports used and allowed. */
    const used = {
       exported: 0,
-      exportMax: getBudget('SEARCH_EXPORT_MAX').value,
+      exportMax: fullSort ? Infinity : getBudget('SEARCH_EXPORT_MAX').value,
    };
 
    /**
@@ -847,6 +856,14 @@ export async function searchDocuments(params, signal, deps = { createPatternMatc
       signal?.removeEventListener('abort', closeMatchers);
       closeMatchers();
    }
+   if (cut && sort !== undefined) {
+      throw fail(
+         'SORT_INCOMPLETE',
+         `A sorted search orders only the documents it reads, and this one stopped at its cap after ${scanned} ` +
+            'documents; nothing was returned. Narrow the filters, or call again with fullSort: true to read every ' +
+            'document (slow on a large collection; add timeoutMs).',
+      );
+   }
 
    /**
     * The sort entry of a matched candidate.
@@ -904,6 +921,14 @@ export async function searchDocuments(params, signal, deps = { createPatternMatc
    const build = (count) => {
       /** @type {SearchResult} The result without a cursor. */
       const result = {
+         ...(fullSort
+            ? {
+               warnings: [
+                  `fullSort read all ${scanned} documents with no scan or export cap; it can be slow on a large ` +
+                     'collection.',
+               ],
+            }
+            : {}),
          rows: rows.slice(0, count),
          total: listed.length,
       };
@@ -914,8 +939,7 @@ export async function searchDocuments(params, signal, deps = { createPatternMatc
       if (count < listed.length) {
          result.nextCursor =
             sort === undefined ? encodeCursor(page[count - 1].key) : encodeSortCursor(sortName, page[count - 1]);
-      } else if (cut && sort === undefined) {
-         // A sorted call scans from the first candidate again, so past its last match there is nothing to resume.
+      } else if (cut) {
          result.nextCursor = encodeCursor(lastKey);
       }
       if (fieldsDropped) {

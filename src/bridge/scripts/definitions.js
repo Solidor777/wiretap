@@ -9,6 +9,15 @@
 import { getBudget } from '../../../shared/budgets.js';
 
 /**
+ * The largest `timeoutMs` of `search_documents`, the bound `execute_macro` and `update_matching` use: the sidecar
+ * waits `timeoutMs` + 2 s for the reply (`server/endpoints.ts`), and that delay must fit a timer, which Node and
+ * browsers store as a signed 32-bit integer of milliseconds; a longer one fires at once (Node `setTimeout` docs; MDN,
+ * "setTimeout(): Maximum delay value").
+ * @type {number}
+ */
+const SEARCH_TIMEOUT_MAX_MS = 2 ** 31 - 1 - 2000;
+
+/**
  * The script definition.
  * @type {import('$shared/scripts.js').ScriptDefinition}
  */
@@ -75,7 +84,10 @@ export const getDocumentDefinition = {
 
 /**
  * The `search_documents` definition. `sort` orders the matches by a field path and `parentType` names the parent
- * class of an embedded search across parents; both are typed nested fields, checked with `strictNested`.
+ * class of an embedded search across parents; both are typed nested fields, checked with `strictNested`. `fullSort`
+ * lifts the scan and export caps of a sorted call so its order covers every candidate. `timeoutMs` is the shared
+ * time-limit argument the `callTool` dispatcher and the sidecar both read; absent, the limit is 8 s, which a full sort
+ * of a large collection can pass.
  * @type {import('$shared/scripts.js').ScriptDefinition}
  */
 export const searchDocumentsDefinition = {
@@ -121,6 +133,15 @@ export const searchDocumentsDefinition = {
             additionalProperties: false,
          },
          parentType: { type: 'string' },
+         fullSort: {
+            type: 'boolean',
+            description: 'With sort: read every match, no cap, for an exact order. Can be slow; set timeoutMs.',
+         },
+         timeoutMs: {
+            type: 'integer',
+            minimum: 1,
+            maximum: SEARCH_TIMEOUT_MAX_MS,
+         },
       },
       required: ['documentName'],
       additionalProperties: false,
