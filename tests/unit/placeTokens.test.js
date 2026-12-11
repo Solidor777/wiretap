@@ -129,6 +129,30 @@ function makeActor(id, { linked = false, uuid = `Actor.${id}`, pack: packId = nu
 }
 
 /**
+ * Build the mock compendium actor as a document of the mock write world held by the mock pack, so the copy check
+ * builds and judges its data as `create_documents` judges a `fromUuids` copy, and give it the token members of
+ * `makeActor`.
+ * @param {{ linked?: boolean, img?: string }} [options] - Whether the prototype token is linked, and the stored
+ * actor image.
+ * @returns {object} The compendium actor.
+ */
+function makePackActor({ linked = false, img } = {}) {
+   /** @type {object} The pack document of the mock write world. */
+   const document = world.add('Actor', {
+      _id: PACK_ACTOR_ID,
+      name: `MOCK_${PACK_ACTOR_ID}`,
+      type: 'npc',
+      ...(img === undefined ? {} : { img }),
+   }, { pack: PACK_ID });
+   Object.defineProperty(document, 'uuid', { value: PACK_UUID });
+   /** @type {object} The token members of a stand-in actor with the same id. */
+   const members = makeActor(PACK_ACTOR_ID, { linked });
+   document.prototypeToken = members.prototypeToken;
+   document.getTokenDocument = members.getTokenDocument;
+   return document;
+}
+
+/**
  * Build a placed token of the mock scene.
  * @param {string} id - The document id the placed token carries.
  * @param {string} level - The level id the token is on.
@@ -275,10 +299,7 @@ beforeEach(() => {
    scene = makeScene();
    goblin = makeActor('MOCK_Goblin');
    hero = makeActor('MOCK_Hero', { linked: true });
-   packActor = makeActor(PACK_ACTOR_ID, {
-      uuid: PACK_UUID,
-      pack: PACK_ID,
-   });
+   packActor = makePackActor();
    imported = makeActor('ACTOR00IMPORTED1', { compendiumSource: PACK_UUID });
    pack = {
       collection: PACK_ID,
@@ -681,6 +702,62 @@ describe('placeTokens refusals', () => {
       })).rejects.toMatchObject({ code: 'GATE_DENIED' });
       expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a compendium actor the fromUuids copy check refuses, importing and placing nothing', async () => {
+      packActor = makePackActor({ img: 'data:image/png;base64,AAAA' });
+      byUuid.set(PACK_UUID, packActor);
+      /** @type {(module: string, key: string) => unknown} The setup's setting reader. */
+      const read = globalThis.game.settings.get;
+      globalThis.game = {
+         ...globalThis.game,
+         settings: {
+            ...globalThis.game.settings,
+            get: (module, key) => (key === 'allowFileUpload' ? false : read(module, key)),
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({
+         code: 'GATE_DENIED',
+         message: expect.stringContaining('allowFileUpload'),
+      });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('imports a compendium actor the copy check passes and places its token', async () => {
+      /** @type {import('~/bridge/scripts/tokens.js').PlaceTokensResult} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      });
+      expect(game.actors.importFromCompendium).toHaveBeenCalledTimes(1);
+      expect(scene.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
+      expect(result.groups[0].placed).toBe(1);
    });
 
    it('refuses a value that is not JSON with ARGS_INVALID', async () => {

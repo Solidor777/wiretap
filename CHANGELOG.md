@@ -17,6 +17,9 @@
 - place_tiles accepts only an image path in the Foundry data or an address of a bucket on the world's S3 storage; any
   other address (another website, a local-network address, a protocol-relative address, a data URI) is refused with
   ARGS_INVALID before any image loads.
+- place_tokens judges a compendium actor with no world copy exactly as a create_documents fromUuids copy of it is judged
+  (the write guard and Foundry validation) before it imports it; a refusal imports nothing and places no token, with the
+  guard's own code and text.
 
 ## 0.0.1
 
