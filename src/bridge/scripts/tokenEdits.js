@@ -291,8 +291,9 @@ function checkChanges({ move, conditions, values }) {
 
 /**
  * Plan where moved tokens go. Exact positions are taken in selection order. A spread takes the nearest free spaces
- * reachable from `at` (`spreadPositions`), one spread per token size in first-use order; the destination level's tokens
- * count as occupied except the moved tokens themselves, and the spaces taken by an earlier size join them.
+ * reachable from `at` (`spreadPositions`), one spread per token size and shape in first-use order; the destination
+ * level's tokens count as occupied except the moved tokens themselves, and the spaces taken by an earlier group join
+ * them.
  * @param {import('~/bridge/view/target.js').ViewTarget} target - The scene and level of the call.
  * @param {object} level - The Level document the tokens move to.
  * @param {object[]} selection - The selected tokens.
@@ -328,6 +329,7 @@ function planPositions(target, level, selection, move) {
          y: token.y,
          width: token.width,
          height: token.height,
+         shape: token.shape,
       }));
    /** @type {object[]} The scene's walls, as the spread reads them. */
    const walls = scene.walls.map((wall) => ({
@@ -338,11 +340,11 @@ function planPositions(target, level, selection, move) {
       dir: wall.dir,
       levels: wall.levels,
    }));
-   /** @type {Map<string, object[]>} The selected tokens grouped by size, in first-use order. */
+   /** @type {Map<string, object[]>} The selected tokens grouped by size and shape, in first-use order. */
    const bySize = new Map();
    for (const token of selection) {
-      /** @type {string} The size key of the token. */
-      const key = `${token.width}x${token.height}`;
+      /** @type {string} The size and shape key of the token. */
+      const key = `${token.width}x${token.height}x${token.shape}`;
       bySize.set(key, [
          ...(bySize.get(key) ?? []),
          token,
@@ -351,10 +353,11 @@ function planPositions(target, level, selection, move) {
    /** @type {string[]} The ids of the tokens that found no space. */
    const skipped = [];
    for (const group of bySize.values()) {
-      /** @type {{ width: number, height: number }} The group's token size in grid spaces. */
+      /** @type {import('~/bridge/scripts/placement.js').TokenSize} The group's token size in spaces and shape. */
       const size = {
          width: group[0].width,
          height: group[0].height,
+         shape: group[0].shape,
       };
       /** @type {{ positions: Array<{ x: number, y: number }>, skipped: number }} The spread of the group. */
       const spread = spreadPositions({
@@ -383,8 +386,7 @@ function planPositions(target, level, selection, move) {
          occupied.push({
             x: position.x,
             y: position.y,
-            width: size.width,
-            height: size.height,
+            ...size,
          });
       }
    }

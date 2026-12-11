@@ -51,11 +51,11 @@ compendium actor is imported into the world once and reused. Before the import i
 and places no token.
 - **Spread.** `at` (a point in scene pixels) places the tokens on free grid spaces in rings around it, nearest first, on
 square, hex and gridless scenes. A space is free when no token, nor one placed earlier in the call, covers it; the
-spaces a token covers come from its width and height by Foundry's own size rule, so a large token on a hex grid takes
-exactly its rows. It is reachable when the straight line from `at` to its centre crosses no wall on that level that
-blocks movement: closed, locked and secret doors block; open doors do not; a one-way wall blocks only from its blocking
-side. A token behind a corner can be skipped even when a path exists. Tokens that find no space are reported as skipped;
-the rest are placed.
+spaces a token covers come from its width and height by Foundry's own rules, so a large token on a hex grid takes
+exactly the spaces Foundry gives it for its size and shape. It is reachable when the straight line from `at` to its
+centre crosses no wall on that level that blocks movement: closed, locked and secret doors block; open doors do not; a
+one-way wall blocks only from its blocking side. A token behind a corner can be skipped even when a path exists. Tokens
+that find no space are reported as skipped; the rest are placed.
 - **Exact points.** `positions` sets each token's top-left point, one per token; `at` and `positions` together are
 `ARGS_INVALID`.
 - **Levels.** The tokens go on `level`; only walls on that level (or on no level) block the spread.

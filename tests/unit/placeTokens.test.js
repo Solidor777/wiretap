@@ -168,6 +168,7 @@ function sceneToken(id, level, x, y) {
       y,
       width: 1,
       height: 1,
+      shape: 4,
    };
 }
 
@@ -341,6 +342,11 @@ beforeEach(() => {
    };
    globalThis.foundry = {
       ...globalThis.foundry,
+      // The token schema's initial shape, `CONST.TOKEN_SHAPES.RECTANGLE_1` (common/documents/token.mjs:177).
+      documents: {
+         ...globalThis.foundry.documents,
+         BaseToken: { schema: { fields: { shape: { initial: 4 } } } },
+      },
       utils: {
          ...globalThis.foundry.utils,
          setProperty,
@@ -944,6 +950,7 @@ describe('placeTokens spread', () => {
             size: {
                width: 1,
                height: 1,
+               shape: 4,
             },
             levelId: L1,
          }));
@@ -954,6 +961,7 @@ describe('placeTokens spread', () => {
             y: 0,
             width: 1,
             height: 1,
+            shape: 4,
          });
          expect(input.occupied).not.toContainEqual(expect.objectContaining({
             x: 300,
@@ -1014,6 +1022,7 @@ describe('placeTokens spread', () => {
          y: 500,
          width: 1,
          height: 1,
+         shape: 4,
       });
    });
 

@@ -281,6 +281,7 @@ function makeToken({ n, name, linked, hidden, x, y, statuses, effects, delta = {
       y,
       width: 1,
       height: 1,
+      shape: 4,
       level: L1,
       parent: scene,
       pack: null,
@@ -789,6 +790,7 @@ describe('editTokens approval and writes', () => {
             size: {
                width: 1,
                height: 1,
+               shape: 4,
             },
             levelId: L1,
          });
@@ -797,6 +799,7 @@ describe('editTokens approval and writes', () => {
             y: 300,
             width: 1,
             height: 1,
+            shape: 4,
          });
          expect(input.occupied).not.toContainEqual(expect.objectContaining({
             x: 0,

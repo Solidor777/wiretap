@@ -456,30 +456,30 @@ method `405`.
   judged as a `create_documents` `fromUuids` copy of it would be, and a refusal (for example an image held as a data URI
   while `allowFileUpload` is closed) imports nothing and places no token. `at` (a point in scene pixels) spreads the
   tokens to the nearest free grid spaces around it, ring by ring (at most 12 rings after the point's own space), on
-  square, hex and gridless scenes. A space is free when no token covers it (the spaces a token covers, large tokens on
-  hex grids included, come from its width and height by Foundry's own token size rule), and reachable when the straight
-  line from `at` to its centre crosses no wall on that level that blocks movement: closed, locked and secret doors
-  block, open doors do not, and a one-way wall blocks only from its blocking side. So a token behind a corner can be
-  skipped even when a path exists; tokens that find no space are reported as `skipped` with a `reason`. `positions` sets
-  exact top-left points instead, one per token. A group can also set `hidden` (hidden until revealed), `conditions`
-  (status ids of `CONFIG.statusEffects`), `values` (actor data paths with JSON text values, written into each unlinked
-  token; for linked tokens it is `ARGS_INVALID`: change the actor with `update_documents`), `name` (`Goblin {n}` numbers
-  the group's tokens from 1) and `combat: true`, which adds the tokens to the scene's active combat, else the first
-  combat linked to the scene, else a new one, and never rolls initiative, starts or activates it. The result lists, per
-  group, `placed` and each token's `id` and view number `label`. `edit_tokens` takes `scene`, `level`, and `tokens` (ids
-  or view numbers such as `t3`) or `filter` (`name` as exact text or `/pattern/i`, `actor` uuid, `hidden`), then any of
-  `move` (`at` to spread with the same rules, `positions`, or `level` to change the level), `hidden`, `conditions` (`on`
-  and `off` lists), `values`, `name`, `combat` (`add` or `remove`) and `reason`. It asks once for the whole call and
-  returns `changed`, with `failed` and the first 10 `failures` when any token failed. `place_tiles` takes `scene`,
-  `level` and `tiles`: `src` (an image path in the Foundry data, or an address of a bucket on the world's S3 storage;
-  any other address is `ARGS_INVALID`, refused before anything loads it); `at` with `anchor` (`center`, the default, or
-  `topLeft`), or `next` (`tile`, an id or view number such as `i2`, and `side`) to place it edge to edge against an
-  unrotated tile; at most one size form (`spaces`: the width in spaces, aspect kept; `pixelsPerSpace`: the image pixels
-  that make one space; or `width` and `height` in pixels; with none the image keeps its natural size); `rotation`;
-  `hidden`; and `layer` (`ground`, the default, at the level's base, or `overhead` at the level's top with `occlusion`
-  `fade`, the default, `radial`, `vision` or `none`). The image's size is read by loading it: a missing file is
-  `FILE_NOT_FOUND`, one that does not load `IMAGE_UNREADABLE`. It returns each tile's `id` and `label`. Placing only
-  creates, so neither placing tool asks.
+  square, hex and gridless scenes. A space is free when no token covers it (on a square grid a token covers the block of
+  spaces of its width and height; on a hex grid it covers exactly the spaces Foundry gives a token of its width, height
+  and shape), and reachable when the straight line from `at` to its centre crosses no wall on that level that blocks
+  movement: closed, locked and secret doors block, open doors do not, and a one-way wall blocks only from its blocking
+  side. So a token behind a corner can be skipped even when a path exists; tokens that find no space are reported as
+  `skipped` with a `reason`. `positions` sets exact top-left points instead, one per token. A group can also set
+  `hidden` (hidden until revealed), `conditions` (status ids of `CONFIG.statusEffects`), `values` (actor data paths with
+  JSON text values, written into each unlinked token; for linked tokens it is `ARGS_INVALID`: change the actor with
+  `update_documents`), `name` (`Goblin {n}` numbers the group's tokens from 1) and `combat: true`, which adds the tokens
+  to the scene's active combat, else the first combat linked to the scene, else a new one, and never rolls initiative,
+  starts or activates it. The result lists, per group, `placed` and each token's `id` and view number `label`.
+  `edit_tokens` takes `scene`, `level`, and `tokens` (ids or view numbers such as `t3`) or `filter` (`name` as exact
+  text or `/pattern/i`, `actor` uuid, `hidden`), then any of `move` (`at` to spread with the same rules, `positions`, or
+  `level` to change the level), `hidden`, `conditions` (`on` and `off` lists), `values`, `name`, `combat` (`add` or
+  `remove`) and `reason`. It asks once for the whole call and returns `changed`, with `failed` and the first 10
+  `failures` when any token failed. `place_tiles` takes `scene`, `level` and `tiles`: `src` (an image path in the
+  Foundry data, or an address of a bucket on the world's S3 storage; any other address is `ARGS_INVALID`, refused before
+  anything loads it); `at` with `anchor` (`center`, the default, or `topLeft`), or `next` (`tile`, an id or view number
+  such as `i2`, and `side`) to place it edge to edge against an unrotated tile; at most one size form (`spaces`: the
+  width in spaces, aspect kept; `pixelsPerSpace`: the image pixels that make one space; or `width` and `height` in
+  pixels; with none the image keeps its natural size); `rotation`; `hidden`; and `layer` (`ground`, the default, at the
+  level's base, or `overhead` at the level's top with `occlusion` `fade`, the default, `radial`, `vision` or `none`).
+  The image's size is read by loading it: a missing file is `FILE_NOT_FOUND`, one that does not load `IMAGE_UNREADABLE`.
+  It returns each tile's `id` and `label`. Placing only creates, so neither placing tool asks.
 - **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`,
   `type`, `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path`
   with the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and
