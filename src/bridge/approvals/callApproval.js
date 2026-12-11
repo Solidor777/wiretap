@@ -93,7 +93,7 @@ const DENY_TEXT = Object.freeze({
  * asked.
  * @param {ApprovalAnswer['cause']} cause - Why the deny happened; `denied` when undefined.
  * @param {ApprovalRoute} route - Who was asked.
- * @param {string[]} keys - The need keys asked about, `<area>.<action>`.
+ * @param {string[]} keys - The need keys asked about, `<area>.<action>` or `<area>.<action>@<owner>`.
  * @returns {string} The error text.
  */
 function denyText(cause, route, keys) {
@@ -103,8 +103,8 @@ function denyText(cause, route, keys) {
    /** @type {string} The asked settings' names, joined. */
    const settings = keys
       .map((key) => {
-         /** @type {string[]} The area and the action the key names. */
-         const [area, action] = key.split('.');
+         /** @type {string[]} The area and the action the key names, without the owner of an add-on key. */
+         const [area, action] = key.split('@')[0].split('.');
          return permissionSetting(
             /** @type {import('$shared/writePermissions.js').WriteArea} */ (area),
             /** @type {import('$shared/writePermissions.js').WriteAction} */ (action),
@@ -168,13 +168,13 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
    return {
       uncovered(needs) {
          return needs.filter((need) => {
-            const key = needKey(need.area, need.action);
+            const key = needKey(need.area, need.action, need.owner);
             return !approved.has(key) && !service.grants.covers(connection, key);
          });
       },
       async ask(needs, reason, detail) {
          /** @type {string[]} The distinct keys asked about, sorted. */
-         const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))].sort();
+         const keys = [...new Set(needs.map((need) => needKey(need.area, need.action, need.owner)))].sort();
          /** @type {ApprovalRequest} The question to ask. */
          const request = {
             requestId,

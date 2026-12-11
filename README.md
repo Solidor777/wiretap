@@ -895,20 +895,22 @@ spell's area this way.
 detail, dryRun })` (Wiretap 0.0.2 or later) asks for approval of a change to your module's own data, such as a stored
 preset, under the write permission settings, the way a document write is asked. `area` is `world`, `maps` or
 `compendiums` and `action` `change` or `delete`: together they name the setting that judges the change (`world` and
-`change` is **World changes**). `items` is a list of at least one `{ label, type }` with non-empty text: `label` is what
-changes as the GM reads it, `type` the kind of thing (shown where a write shows the document class); items of your
-module that share a label count once. `reason` (at most 500 characters) and `detail` (one line describing the change,
-cut to 500 characters) are shown with the question. Under **Always allow** the call resolves at once; under **Always
-deny** it throws `GATE_DENIED` naming the setting; under **Ask** the GM gets the approval window (on an agent browser,
-the person in the MCP client gets the same question), listing the items. **Approve this request** resolves the call;
-**Approve for this turn** also grants that area and action to the agent's connection for the turn, so later calls in the
-turn, document writes of the same area and action included, are not asked again; **Deny** throws `APPROVAL_DENIED`.
-`dryRun: true` asks nothing, but Always deny still refuses. The call writes nothing: make your own write after it
-resolves, and call `ctx.core.stopIfCancelled()` right before that write, which throws `APPROVAL_DENIED` when the agent's
-call was cancelled meanwhile, so nothing is written after the agent was told the call failed. The codes are
-`ARGS_INVALID` (bad params), `GATE_DENIED`, `APPROVAL_DENIED` and `APPROVAL_STALE` (the permission setting changed while
-the GM was asked; call again); let them pass through your handler unchanged. The add-on wiretap-lumen saves its light
-presets this way.
+`change` is **World changes**). `items` is a list of at least one `{ label, type }` whose text is not blank (text that
+is blank once hidden characters and control characters are cleaned out for the question is refused with `ARGS_INVALID`,
+and nothing is asked): `label` is what changes as the GM reads it, `type` the kind of thing (shown where a write shows
+the document class); items of your module that share a label count once. `reason` (at most 500 characters) and `detail`
+(one line describing the change, cut to 500 characters) are shown with the question. Under **Always allow** the call
+resolves at once; under **Always deny** it throws `GATE_DENIED` naming the setting; under **Ask** the GM gets the
+approval window (on an agent browser, the person in the MCP client gets the same question), listing the items. **Approve
+this request** resolves the call; **Approve for this turn** also grants that area and action to the agent's connection
+for the turn, for your module only: your module's later questions of the same area and action in the turn are not asked
+again, but document writes and other modules' questions still are, and a turn grant given to a document write does not
+cover your question; **Deny** throws `APPROVAL_DENIED`. `dryRun: true` asks nothing, but Always deny still refuses. The
+call writes nothing: make your own write after it resolves, and call `ctx.core.stopIfCancelled()` right before that
+write, which throws `APPROVAL_DENIED` when the agent's call was cancelled meanwhile, so nothing is written after the
+agent was told the call failed. The codes are `ARGS_INVALID` (bad params), `GATE_DENIED`, `APPROVAL_DENIED` and
+`APPROVAL_STALE` (the permission setting changed while the GM was asked; call again); let them pass through your handler
+unchanged. The add-on wiretap-lumen saves its light presets this way.
 
 **Browser-to-browser queries.** `api.registerQuery({ moduleId, name, handler })` registers a Foundry user query
 `wiretap.<moduleId>__<name>` in `CONFIG.queries` behind the GM check that every Wiretap query has: a sender who is not a
