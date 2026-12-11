@@ -11,6 +11,9 @@
   own box while the buttons stay in view, and the agent client's question carries it whole. update_matching no longer
   refuses long changes; when its detail passes 500 characters, its result (and a dry run's, in advance) starts with
   `warnings` telling the agent the GM was shown a long change.
+- The refusal of a value that starts like a data URI while allowFileUpload is closed now says that the value starts
+  like an inline file ("data:" followed later by a comma), that this counts as a file upload, and that the agent can
+  reword the start of the text or ask the GM to allow file uploads.
 
 ## 0.0.1
 
