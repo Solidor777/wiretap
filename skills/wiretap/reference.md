@@ -63,8 +63,9 @@ delete. One approval covers the whole call, naming the count and the kinds of ch
 
 ## Placing tiles
 
-- **`mcp__wiretap__place_tiles`.** Each `tiles` entry has `src`, a user-data image path, read for its natural size
-(`FILE_NOT_FOUND` or `IMAGE_UNREADABLE` if it cannot be).
+- **`mcp__wiretap__place_tiles`.** Each `tiles` entry has `src`, an image path in the Foundry data or an address of a
+bucket on the world's S3 storage, read for its natural size (`FILE_NOT_FOUND` or `IMAGE_UNREADABLE` if it cannot be).
+Any other address (another website, a local-network address, a `data:` URI) is `ARGS_INVALID` and nothing loads.
 - **Size, one form at most.** `spaces`: the width in grid spaces, the aspect kept. `pixelsPerSpace`: the art's own
 pixels per space, so one space in the image is one space on the map. `width` and / or `height` in pixels (one alone
 keeps the aspect). With none, the image's natural size.

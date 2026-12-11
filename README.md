@@ -463,14 +463,15 @@ method `405`.
   `move` (`at` to spread with the same rules, `positions`, or `level` to change the level), `hidden`, `conditions` (`on`
   and `off` lists), `values`, `name`, `combat` (`add` or `remove`) and `reason`. It asks once for the whole call and
   returns `changed`, with `failed` and the first 10 `failures` when any token failed. `place_tiles` takes `scene`,
-  `level` and `tiles`: `src` (a user-data image path); `at` with `anchor` (`center`, the default, or `topLeft`), or
-  `next` (`tile`, an id or view number such as `i2`, and `side`) to place it edge to edge against an unrotated tile; at
-  most one size form (`spaces`: the width in spaces, aspect kept; `pixelsPerSpace`: the image pixels that make one
-  space; or `width` and `height` in pixels; with none the image keeps its natural size); `rotation`; `hidden`; and
-  `layer` (`ground`, the default, at the level's base, or `overhead` at the level's top with `occlusion` `fade`, the
-  default, `radial`, `vision` or `none`). The image's size is read by loading it: a missing file is `FILE_NOT_FOUND`,
-  one that does not load `IMAGE_UNREADABLE`. It returns each tile's `id` and `label`. Placing only creates, so neither
-  placing tool asks.
+  `level` and `tiles`: `src` (an image path in the Foundry data, or an address of a bucket on the world's S3 storage;
+  any other address is `ARGS_INVALID`, refused before anything loads it); `at` with `anchor` (`center`, the default, or
+  `topLeft`), or `next` (`tile`, an id or view number such as `i2`, and `side`) to place it edge to edge against an
+  unrotated tile; at most one size form (`spaces`: the width in spaces, aspect kept; `pixelsPerSpace`: the image pixels
+  that make one space; or `width` and `height` in pixels; with none the image keeps its natural size); `rotation`;
+  `hidden`; and `layer` (`ground`, the default, at the level's base, or `overhead` at the level's top with `occlusion`
+  `fade`, the default, `radial`, `vision` or `none`). The image's size is read by loading it: a missing file is
+  `FILE_NOT_FOUND`, one that does not load `IMAGE_UNREADABLE`. It returns each tile's `id` and `label`. Placing only
+  creates, so neither placing tool asks.
 - **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`,
   `type`, `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path`
   with the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and
