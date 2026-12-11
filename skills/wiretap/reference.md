@@ -59,9 +59,10 @@ text `value` for the token's own actor data; unlinked tokens only, a linked toke
 `name` (a pattern such as `Goblin {n}`) and `combat: true`, which adds the tokens to the scene's combat (its active
 one, else the first linked to the scene, else a new one), never rolling or starting it. The result lists, per group,
 the token ids and the view numbers `mcp__wiretap__view_scene` shows.
-- **`mcp__wiretap__edit_tokens`.** `move` takes `at` (spread, with the same reach rule) or `positions`, and
-`level` to change the level; `combat` is `add` or `remove`. Removing from combat or turning a condition off asks as a
-delete. One approval covers the whole call, naming the count and the kinds of change.
+- **`mcp__wiretap__edit_tokens`.** `move` takes `at` (spread, with the same reach rule) or `positions`, and `level` to
+change the level; `combat` is `add` or `remove`. Turning a condition off asks as a change of the token's actor (in the
+world for a linked token, under Map changes for an unlinked one); removing from combat asks as a world delete. One
+approval covers the whole call, naming the count and the kinds of change.
 
 ## Placing tiles
 

@@ -3,8 +3,9 @@
  * with one approval for the whole call. Token fields (position, level, visibility, name and the delta values of
  * unlinked tokens) are written as one update of the scene through the `update_documents` planner (`prepareUpdates`),
  * so every gate of the write guard and the `mapChanges` permission judge them. Turning a condition off deletes the
- * condition's active effects and removing a token from combat deletes its combatant, so those ask as deletes in the
- * area of the document deleted. Turning a condition on and adding to combat are creates and ask nothing.
+ * condition's active effects but is asked as a change of the actor, in the actor's area; removing a token from combat
+ * deletes its combatant, so it asks as a delete in the world. Turning a condition on and adding to combat are creates
+ * and ask nothing.
  */
 
 import { cleanForLog } from '$shared/logText.js';
@@ -465,22 +466,25 @@ function toggleDeletes(actor, id) {
 }
 
 /**
- * Add the need of a delete the update guard does not judge: refused under Always deny, listed under Ask, passed under
- * Always allow.
+ * Add the need of a write the update guard does not judge: refused under Always deny, listed under Ask, passed under
+ * Always allow. A condition turned off is a change of its actor, though Foundry deletes the effect; a combat removal is
+ * a delete of the combatant.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what the call must ask about.
- * @param {object} document - The active effect's actor or the combatant that is deleted.
- * @param {import('$shared/writePermissions.js').WriteArea} area - Where the deleted document lives: `world` or `maps`.
+ * @param {object} document - The actor whose condition is turned off, or the combatant that is deleted.
+ * @param {import('$shared/writePermissions.js').WriteArea} area - Where the document lives: `world` or `maps`.
+ * @param {import('$shared/writePermissions.js').WriteAction} action - `change` for a condition, `delete` for a
+ * combatant.
  * @returns {void}
- * @throws {ScriptError} GATE_DENIED when the area's delete permission is Always deny.
+ * @throws {ScriptError} GATE_DENIED when the area's permission for the action is Always deny.
  */
-function addDeleteNeed(needs, document, area) {
-   /** @type {import('$shared/writePermissions.js').WritePermission} The permission of the delete. */
-   const permission = readPermission(area, 'delete');
+function addNeed(needs, document, area, action) {
+   /** @type {import('$shared/writePermissions.js').WritePermission} The permission of the write. */
+   const permission = readPermission(area, action);
    if (permission === 'deny') {
-      throw new ScriptError(GATE_DENIED, permissionDenial(area, 'delete'));
+      throw new ScriptError(GATE_DENIED, permissionDenial(area, action));
    }
    if (permission === 'ask') {
-      needs.add(needOf(document, area, 'delete'));
+      needs.add(needOf(document, area, action));
    }
 }
 
@@ -617,14 +621,14 @@ export async function editTokens({
       for (const id of conditions?.off ?? []) {
          for (const token of selection) {
             if (token.actor && toggleDeletes(token.actor, id)) {
-               addDeleteNeed(needs, token.actor, areaOf(token.actor));
+               addNeed(needs, token.actor, areaOf(token.actor), 'change');
             }
          }
       }
       /** @type {object[]} The combatants removed. */
       const combatants = combat === 'remove' ? combatantsOf(target.scene, ids) : [];
       for (const combatant of combatants) {
-         addDeleteNeed(needs, combatant, 'world');
+         addNeed(needs, combatant, 'world', 'delete');
       }
       return {
          updates,
