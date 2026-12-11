@@ -10,6 +10,7 @@ import { spreadPositions } from '~/bridge/scripts/placement.js';
 import { addToCombat, combatantsOf } from '~/bridge/scripts/combat.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
 import { EDIT_KINDS, editTokens } from '~/bridge/scripts/tokenEdits.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
 vi.mock('~/bridge/scripts/writes.js', async (importOriginal) => ({
    ...(await importOriginal()),
@@ -24,7 +25,9 @@ vi.mock('~/bridge/scripts/placement.js', () => ({
 
 vi.mock('~/bridge/scripts/combat.js', () => ({
    sceneCombat: vi.fn(),
-   addToCombat: vi.fn(async (scene, tokens) => tokens.length),
+   addToCombat: vi.fn(async (scene, tokens) => tokens.map((token) => ({
+      uuid: `Combat.COMBAT0000000001.Combatant.ADD${token.id.slice(5)}`,
+   }))),
    combatantsOf: vi.fn(() => []),
 }));
 
@@ -1030,6 +1033,52 @@ describe('editTokens approval and writes', () => {
          expect(service.request.mock.calls[0][0].keys).toEqual(['world.delete']);
       });
 
+   it('lists the uuid of every token, effect and combatant it writes under the write log key', async () => {
+      tokens[0].actor.effects[0].uuid = `${tokens[0].actor.uuid}.ActiveEffect.${tokens[0].actor.effects[0].id}`;
+      for (const token of tokens.slice(0, 2)) {
+         token.actor.toggleStatusEffect = vi.fn(async (id, { active }) => (active
+            ? { uuid: `${token.actor.uuid}.ActiveEffect.ON${id}` }
+            : false));
+      }
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         hidden: true,
+         conditions: {
+            on: ['prone'],
+            off: ['poisoned'],
+         },
+         combat: 'add',
+         approval,
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([
+         tokens[0].uuid,
+         tokens[1].uuid,
+         `${tokens[0].actor.uuid}.ActiveEffect.ONprone`,
+         `${tokens[1].actor.uuid}.ActiveEffect.ONprone`,
+         tokens[0].actor.effects[0].uuid,
+         `Combat.COMBAT0000000001.Combatant.ADD${tokenId(1).slice(5)}`,
+         `Combat.COMBAT0000000001.Combatant.ADD${tokenId(2).slice(5)}`,
+      ]);
+   });
+
+   it('lists the uuids of the combatants it removes under the write log key', async () => {
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [tokenId(1)],
+         combat: 'remove',
+         approval,
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([`Combat.${combat.id}.Combatant.CBT${tokenId(1).slice(5)}`]);
+   });
+
    it('adding to combat asks nothing and uses addToCombat', async () => {
       await editTokens({
          scene: SCENE_ID,
@@ -1265,7 +1314,10 @@ describe('editTokens approval and writes', () => {
             combat: 'add',
             approval,
          });
-         expect(result).toEqual({ changed: 0 });
+         expect(result).toEqual({
+            changed: 0,
+            [WRITTEN_UUIDS_KEY]: [],
+         });
       }
       expect(addToCombat).not.toHaveBeenCalled();
       expect(service.request).not.toHaveBeenCalled();
@@ -1380,7 +1432,13 @@ describe('editTokens approval and writes', () => {
             approval,
          });
          expect(runUpdates).toHaveBeenCalledTimes(1);
-         expect(unpatched).toEqual({ changed: 2 });
+         expect(unpatched).toEqual({
+            changed: 2,
+            [WRITTEN_UUIDS_KEY]: [
+               `Combat.COMBAT0000000001.Combatant.ADD${tokenId(1).slice(5)}`,
+               `Combat.COMBAT0000000001.Combatant.ADD${tokenId(2).slice(5)}`,
+            ],
+         });
       });
 
    it('a token Foundry leaves out because it already holds the patched value is not a failure', async () => {
@@ -1404,7 +1462,10 @@ describe('editTokens approval and writes', () => {
          approval,
       });
       expect(runUpdates).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({ changed: 2 });
+      expect(result).toEqual({
+         changed: 2,
+         [WRITTEN_UUIDS_KEY]: [tokens[0].uuid],
+      });
    });
 
    it('a token Foundry leaves out whose dry-run updateSource throws fails with WRITE_NOT_APPLIED', async () => {
@@ -1491,7 +1552,10 @@ describe('editTokens approval and writes', () => {
          approval,
       });
       expect(runUpdates).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({ changed: 2 });
+      expect(result).toEqual({
+         changed: 2,
+         [WRITTEN_UUIDS_KEY]: [tokens[0].uuid],
+      });
    });
 
    it('turning off a status with a fixed _id asks a change for the effect at that id, whatever statuses it holds',

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { tileSize, tilePosition, naturalSize, placeTiles } from '~/bridge/scripts/tiles.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
 vi.mock('~/bridge/view/viewCore.js', () => ({
    viewNumbers: vi.fn(),
@@ -298,10 +299,15 @@ function makeScene(tiles = []) {
       tiles: collection(sceneTiles),
       createEmbeddedDocuments: vi.fn(async (name, data) => {
          /** @type {object[]} The documents this call creates, keeping a sent id as Foundry does with keepId. */
-         const made = data.map((entry, index) => ({
-            ...entry,
-            id: entry._id ?? `TILE${String(created.length + index + 1).padStart(12, '0')}`,
-         }));
+         const made = data.map((entry, index) => {
+            /** @type {string} The id the created tile carries. */
+            const id = entry._id ?? `TILE${String(created.length + index + 1).padStart(12, '0')}`;
+            return {
+               ...entry,
+               id,
+               uuid: `Scene.${SCENE_ID}.Tile.${id}`,
+            };
+         });
          created.push(...made);
          sceneTiles.push(...made);
          return reverseCreated ? [...made].reverse() : made;
@@ -691,6 +697,21 @@ describe('placeTiles creation and result', () => {
          approval,
       })).rejects.toMatchObject({ code: 'APPROVAL_DENIED' });
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('lists the uuid of every tile it creates under the write log key', async () => {
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await place([
+         roomTile(),
+         roomTile({
+            at: {
+               x: 800,
+               y: 800,
+            },
+         }),
+      ]);
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual(created.map((tile) => `Scene.${SCENE_ID}.Tile.${tile.id}`));
+      expect(result[WRITTEN_UUIDS_KEY]).toHaveLength(2);
    });
 
    it('lists the tiles in argument order when Foundry returns them in another order', async () => {

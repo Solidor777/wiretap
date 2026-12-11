@@ -41,7 +41,7 @@ import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
 import { toolContent } from './resultContent.ts';
 import { createSkillTool, type SkillBridge } from './skillTool.ts';
 import { RESULT_SPILL_KEYS, argumentSchema, type RegistryTool } from './toolRegistry.ts';
-import { entryOf, type WriteLog, type WriteLogCall } from './writeLog.ts';
+import { entryOf, withoutWrittenUuids, type WriteLog, type WriteLogCall } from './writeLog.ts';
 
 /** The slice of the Foundry bridge the MCP layer needs, with the slices of the backup tools and the guide reader. */
 interface FoundryBridge extends BackupBridge, SkillBridge {
@@ -462,8 +462,9 @@ function withWriteLog(
  * Build the handler of a tool a Foundry client registered: it runs `callTool` through the bridge, which resolves the
  * tool by name on the endpoint it actually picks, so the gate and the result budget come from that endpoint's own
  * declaration and never from the definition that was listed. The result shown to the caller is text only and passes
- * the result enforcer with that budget; for a tool `RESULT_SPILL_KEYS` names, an over-limit result first has only that
- * key's array put behind a handle (`spillResultKey`).
+ * the result enforcer with that budget. The ack's written-uuids list (`WRITTEN_UUIDS_KEY`) goes to the write log line
+ * only and is removed before the agent sees the result; for a tool `RESULT_SPILL_KEYS` names, an over-limit result
+ * then has only that key's array put behind a handle (`spillResultKey`).
  * @param {FoundryBridge} bridge - The Foundry bridge.
  * @param {RegistryTool} tool - The tool as listed to the session.
  * @param {EndpointKind | undefined} endpoint - The endpoint kind the session routes to.
@@ -557,10 +558,12 @@ function makeRegistryToolHandler(
       };
       // The key of the result whose array alone goes behind a handle when the result is over the limit, if any.
       const spillKey: string | undefined = RESULT_SPILL_KEYS.get(outcome.tool.name);
+      // The ack without its written-uuids list, which only the write log line above reads.
+      const visible: unknown = withoutWrittenUuids(outcome.result);
       // The result the agent is shown; the write log line above already holds the whole ack.
       const shown: unknown = spillKey === undefined
-         ? outcome.result
-         : spillResultKey(outcome.result, spillKey, args, budget);
+         ? visible
+         : spillResultKey(visible, spillKey, args, budget);
       return withResultBudget(
          async () => ({ content: toolContent(shown, outcome.images) }),
          budget,

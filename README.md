@@ -1352,10 +1352,15 @@ line and never fails the call.
 - `reset_fog`: the scene's uuid. `restore_backup`: the uuids of its rows.
 - `draw_table`: a uuid only when a drawn result names a document; the table's own uuid is not in the answer.
 - `roll`, `execute_macro`, `create_pack`, `delete_pack`, `delete_backup` and `save_script`: the tool and code only.
+- `place_tokens`, `edit_tokens` and `place_tiles`: every document they wrote (the tokens or tiles, a compendium actor
+  imported, the condition effects created or deleted, the combatants added or removed). Their answers name tokens and
+  tiles by id and view number, so they send these uuids in a separate `writtenUuids` list that the sidecar removes
+  before the agent sees the answer.
 
 A plugin or agent-saved tool is named by its own answer the same way: every string under a `uuid` key, the first item of
-each row of a `rows` list and the strings of a `changed` list. A plugin tool that writes but declares `mutates: false`
-is not logged.
+each row of a `rows` list, the strings of a `writtenUuids` list and the strings of a `changed` list. The sidecar removes
+a top-level `writtenUuids` list from a plugin tool's answer before the agent sees it; an agent-saved tool's answer is
+shown as its script returns it. A plugin tool that writes but declares `mutates: false` is not logged.
 
 **The window.** A GM opens the window "Wiretap write log" with the **Open the write log** button (Write log) in
 Wiretap's module settings, which only a GM sees. It shows the newest entries first, 50 at a time with a button for more:

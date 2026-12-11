@@ -190,10 +190,13 @@ describe('addToCombat', () => {
          makeCombatant('COMBATANT0000001', tokenA.id, scene.id),
       ]);
       combats = [combat];
-      expect(await addToCombat(scene, [
+      /** @type {object[]} The combatants the call reports. */
+      const added = await addToCombat(scene, [
          tokenA,
          tokenB,
-      ])).toBe(1);
+      ]);
+      expect(added).toHaveLength(1);
+      expect(added).toEqual(await CONFIG.Token.documentClass.createCombatants.mock.results[0].value);
       expect(CONFIG.Token.documentClass.createCombatants).toHaveBeenCalledTimes(1);
       expect(CONFIG.Token.documentClass.createCombatants).toHaveBeenCalledWith([tokenB], { combat });
    });

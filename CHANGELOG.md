@@ -35,6 +35,9 @@
   the list of changed documents, behind a handle the agent reads with read_handle; the write log still names every
   changed document. The rule is the sidecar's, for update_matching only; every other tool's over-budget result is still
   one handle.
+- The write log names every document place_tokens, edit_tokens and place_tiles write (tokens, tiles, an imported actor,
+  condition effects created or deleted, combatants added or removed). They send the uuids in a separate writtenUuids
+  field of their answer, which the sidecar reads for the log line and removes before the agent sees the result.
 - The allowFileUpload setting describes only data URIs in written values; it no longer names a file upload tool, which
   does not exist.
 

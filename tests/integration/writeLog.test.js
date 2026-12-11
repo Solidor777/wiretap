@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closedGateState } from '../../shared/gates.js';
-import { BRIDGE_WRITE_LOG } from '../../shared/protocol.js';
+import { BRIDGE_WRITE_LOG, WRITTEN_UUIDS_KEY } from '../../shared/protocol.js';
 import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { createHarness, entry } from './mcpHarness.js';
 
@@ -148,6 +148,85 @@ describe('the sidecar write log', () => {
       });
       expect(typeof line.session).toBe('string');
       expect(JSON.stringify(readLines())).not.toContain('MOCK_NAME_A');
+   });
+
+   it.each([
+      [
+         'place_tokens',
+         {
+            groups: [
+               {
+                  placed: 2,
+                  tokens: [
+                     {
+                        id: 'TOKEN00000000001',
+                        label: 't1',
+                     },
+                     {
+                        id: 'TOKEN00000000002',
+                        label: 't2',
+                     },
+                  ],
+               },
+            ],
+         },
+         [
+            'Scene.MOCKSCENE0000001.Token.TOKEN00000000001',
+            'Scene.MOCKSCENE0000001.Token.TOKEN00000000002',
+            'Combat.MOCKCOMBAT000001.Combatant.MOCKCOMBATANT001',
+         ],
+      ],
+      [
+         'edit_tokens',
+         { changed: 1 },
+         [
+            'Scene.MOCKSCENE0000001.Token.TOKEN00000000001',
+            'Scene.MOCKSCENE0000001.Token.TOKEN00000000001.Actor.MOCKACTOR0000001.ActiveEffect.MOCKEFFECT000001',
+         ],
+      ],
+      [
+         'place_tiles',
+         {
+            tiles: [
+               {
+                  id: 'TILE000000000001',
+                  label: 'i1',
+               },
+            ],
+         },
+         ['Scene.MOCKSCENE0000001.Tile.TILE000000000001'],
+      ],
+   ])('logs the documents %s wrote from the written-uuids list and shows the agent the result without it', async (
+      name,
+      shown,
+      written,
+   ) => {
+      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The GM endpoint, acking the tool's result. */
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: true,
+            result: {
+               ...shown,
+               [WRITTEN_UUIDS_KEY]: written,
+            },
+         }),
+      });
+      await gm.register([entry(name, { mutates: true })]);
+      /** @type {Client} The agent session. */
+      const client = await connectSidecarClient();
+      await waitForTool(client, name);
+      /** @type {{ content: Array<{ text: string }> }} What the agent is shown. */
+      const result = await call(client, name);
+      expect(JSON.parse(result.content[0].text)).toEqual(shown);
+      expect(result.content[0].text).not.toContain(WRITTEN_UUIDS_KEY);
+      /** @type {LogLine} The one line of the call. */
+      const [line] = await waitForLines(1);
+      expect(line).toMatchObject({
+         tool: name,
+         code: 'OK',
+         uuids: written,
+         uuidCount: written.length,
+      });
    });
 
    it('does not log a tool whose definition says mutates false', async () => {

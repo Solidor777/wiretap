@@ -11,7 +11,9 @@ import {
    WRITE_LOG_UUIDS_MAX,
    createWriteLog,
    entryOf,
+   withoutWrittenUuids,
 } from '../../server/writeLog.ts';
+import { WRITTEN_UUIDS_KEY } from '../../shared/protocol.js';
 import { scratchRoot } from './backupTestHelpers.js';
 
 /**
@@ -138,6 +140,32 @@ describe('entryOf', () => {
       expect(entry.pathCount).toBe(30);
    });
 
+   it('reads every uuid of the written-uuids list, capped at 20 and all counted', () => {
+      /** @type {object} The entry of an ack that names its tokens by id and its written documents in the list. */
+      const entry = entryOf('place_tokens', {
+         result: {
+            groups: [
+               {
+                  placed: 30,
+                  tokens: [
+                     {
+                        id: 'TOKEN00000000001',
+                        label: 't1',
+                     },
+                  ],
+               },
+            ],
+            [WRITTEN_UUIDS_KEY]: Array.from({ length: 30 }, (unused, index) => {
+               return `Scene.MOCKSCENE0000001.Token.MOCK${String(index).padStart(4, '0')}`;
+            }),
+         },
+         code: 'OK',
+      }, CALL);
+      expect(entry.uuids).toHaveLength(20);
+      expect(entry.uuids[0]).toBe('Scene.MOCKSCENE0000001.Token.MOCK0000');
+      expect(entry.uuidCount).toBe(30);
+   });
+
    it('sets dryRun only for a dry run', () => {
       /** @type {object} The entry of a dry run. */
       const dry = entryOf('delete_documents', {
@@ -159,6 +187,27 @@ describe('entryOf', () => {
       expect(dry.dryRun).toBe(true);
       expect(Object.hasOwn(real, 'dryRun')).toBe(false);
       expect(Object.hasOwn(unnamed, 'dryRun')).toBe(false);
+   });
+});
+
+describe('withoutWrittenUuids', () => {
+   it('removes the written-uuids list and keeps every other key in order', () => {
+      expect(withoutWrittenUuids({
+         tiles: [{ id: 'TILE000000000001' }],
+         [WRITTEN_UUIDS_KEY]: ['Scene.MOCKSCENE0000001.Tile.TILE000000000001'],
+         warnings: [],
+      })).toEqual({
+         tiles: [{ id: 'TILE000000000001' }],
+         warnings: [],
+      });
+   });
+
+   it('returns a result without the list as it is', () => {
+      /** @type {object} A result that names no written uuids. */
+      const result = { changed: 1 };
+      expect(withoutWrittenUuids(result)).toBe(result);
+      expect(withoutWrittenUuids('MOCK_TEXT')).toBe('MOCK_TEXT');
+      expect(withoutWrittenUuids(null)).toBeNull();
    });
 });
 
