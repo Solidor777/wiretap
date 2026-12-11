@@ -62,17 +62,6 @@ export type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 /** A tool callback: the validated arguments and the request's context in, an MCP tool result out. */
 export type ToolHandler<Args> = (args: Args, extra: ToolExtra) => Promise<CallToolResult>;
 
-/**
- * Read the abort signal of an MCP request from the extra argument the SDK passes to a tool handler.
- * @param {unknown} extra - The handler's second argument, the SDK's request context.
- * @returns {AbortSignal | undefined} The request's signal, or undefined when `extra` carries none.
- */
-export function requestSignal(extra: unknown): AbortSignal | undefined {
-   // The SDK's request context, which holds `signal`.
-   const signal: unknown = (extra as { signal?: unknown } | undefined)?.signal;
-   return signal instanceof AbortSignal ? signal : undefined;
-}
-
 /** What the enforcer needs besides the handler. */
 export interface ResultBudgetOptions {
    /** The store that receives results over the limit. */
