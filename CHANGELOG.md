@@ -31,6 +31,10 @@
   only the documents it read; the refusal says why and names fullSort and timeoutMs. fullSort: true lifts both caps for
   a sorted call, so the order is exact, and its result starts with a warning naming how many documents it read.
   search_documents takes the shared timeoutMs argument. An unsorted search is unchanged.
+- update_matching: a real run's result over its budget keeps changed, failed and failures in view and puts only rows,
+  the list of changed documents, behind a handle the agent reads with read_handle; the write log still names every
+  changed document. The rule is the sidecar's, for update_matching only; every other tool's over-budget result is still
+  one handle.
 - The allowFileUpload setting describes only data URIs in written values; it no longer names a file upload tool, which
   does not exist.
 
