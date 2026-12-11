@@ -1368,7 +1368,7 @@ operation for agents:
   (in a region, a scene or an Adventure); a `dryRun` of such a write needs it too
 - `allowUserWrites`: Creating, updating and deleting User documents
 - `allowSettingWrites`: Writing Setting documents and world or user settings
-- `allowFileUpload`: Data URIs (inline file data) in any written value and the file upload tool
+- `allowFileUpload`: Data URIs (inline file data) in any written value
 - `allowOwnershipWrites`: Changing the ownership of documents
 - `allowModuleConfigWrites`: Writing the module configuration (enables and disables modules)
 - `allowPackDeletion`: Deleting an unlocked world compendium pack and every document in it with `delete_pack`,

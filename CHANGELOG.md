@@ -26,6 +26,8 @@
 - place_tokens and edit_tokens read every token's size by Foundry's own token size rule (TokenDocument#getSize) when
   they spread tokens, so a large token on a hex grid covers exactly its rows (a 6-space tall token covers 6 rows, not 7)
   and a new token's rectangle uses the grid's hex width and height.
+- The allowFileUpload setting describes only data URIs in written values; it no longer names a file upload tool, which
+  does not exist.
 
 ## 0.0.1
 
