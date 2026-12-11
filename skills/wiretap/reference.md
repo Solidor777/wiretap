@@ -18,11 +18,14 @@ operator is refused.
   - `!~/pattern/` does not match the pattern: `name!~/boss/i`.
   - A number operator never matches a value that is not a number. A pattern body holds at most 100 characters; a bad
   pattern is `ARGS_INVALID`, and pattern tests that run past 5 s in one call stop it with `PATTERN_TIMEOUT`.
-- **`sort`.** `{ "path": "system.details.level", "direction": "desc" }` (`direction` `asc` by default) orders the
-rows by the value at `path`: numbers as numbers, any other value as text, numbers first, documents missing the value
-last, ties by uuid. Paging with `nextCursor` stays in the same order. When the scan cap is hit, the page is sorted over
-the documents scanned and says `cut`; if those matches fit the page there is no `nextCursor`, so narrow the filters to
-reach the rest.
+- **`sort`.** `{ "path": "system.details.level", "direction": "desc" }` (`direction` `asc` by default) orders the rows
+by the value at `path`: numbers as numbers, any other value as text, numbers first, documents missing the value last,
+ties by uuid. Paging with `nextCursor` stays in the same order. A sorted search orders only the documents it reads, so
+one that would stop at its cap (2,000 documents read, or 300 exported when a sort or filter reads a path other than
+name, type or folder) is refused with `SORT_INCOMPLETE` and returns nothing. Narrow the filters, or call again with
+`fullSort: true` (also on every later page): it reads every match with no cap, so the order is exact, but it can be slow
+on a large collection; its result starts with `warnings` naming how many documents it read, and `timeoutMs` gives it
+more than the default 8 s.
 - **`parentType`.** An embedded `documentName` with `parentType` (for example `documentName: "Item"`,
 `parentType: "Actor"`) searches the embedded documents of every world document of that class; each row has the embedded
 uuid. It cannot be combined with `parentUuid` or `pack`.
