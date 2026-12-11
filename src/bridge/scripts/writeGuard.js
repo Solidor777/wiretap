@@ -82,10 +82,20 @@ const STATS_MESSAGE = "_stats is Foundry's bookkeeping and cannot be written; re
  * the field's file categories limit which media types it accepts (`FilePathField#_validateType`,
  * `common/data/fields.mjs:3757-3762`, through `isBase64Data`, `common/data/validators.mjs:30-33`). The gate covers
  * every other data URI too, because each puts file content inline in a stored value that a browser later loads. Prose
- * that starts like "Data: x, y" matches as well and is refused while `allowFileUpload` is closed.
+ * that starts like "Data: x, y" matches as well and is refused while `allowFileUpload` is closed, with
+ * `DATA_URI_DENIAL`.
  * @type {RegExp}
  */
 const DATA_URI = /^data:[^,]*,/i;
+
+/**
+ * The refusal of a value `DATA_URI` matches while `allowFileUpload` is closed. It names what matched, so an agent
+ * whose prose only starts like a data URI knows to reword it, and names the gate for a real inline file.
+ * @type {string}
+ */
+const DATA_URI_DENIAL = 'A written value starts like an inline file, a data URI ("data:" followed later by a comma), ' +
+   'and that counts as a file upload. Reword the start of the text, or ask the GM to allow file uploads (setting ' +
+   'allowFileUpload).';
 
 /**
  * Matches an ASCII tab or newline, which the URL parser removes from anywhere in a URL
@@ -594,8 +604,8 @@ export function guardWrite(intent) {
    if (moduleConfiguration) {
       requireOpen('allowModuleConfigWrites');
    }
-   if (scan.dataUri) {
-      requireOpen('allowFileUpload');
+   if (scan.dataUri && requireGate('allowFileUpload') !== null) {
+      throw refuse(DATA_URI_DENIAL);
    }
    if (scan.ownership) {
       requireOpen('allowOwnershipWrites');
