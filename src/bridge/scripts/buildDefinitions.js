@@ -194,8 +194,8 @@ export const editTokensDefinition = {
 export const placeTilesDefinition = {
    name: 'place_tiles',
    version: '1.0.0',
-   description:
-      'Place tiles from user-data images on a scene level, sized by spaces, pixels per space or pixels.',
+   description: 'Place tiles from images in the Foundry data or the world\'s S3 storage on a scene level, sized by '
+      + 'spaces, pixels per space or pixels.',
    inputSchema: {
       type: 'object',
       properties: {

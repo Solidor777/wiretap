@@ -306,12 +306,13 @@ function layerData(tile, level) {
 }
 
 /**
- * Place tiles from user-data images on a scene level. Every tile is checked, its image read and the data of the whole
- * call judged by the write guard's create path before any write; then every tile is created in one
- * `createEmbeddedDocuments` call, each tile under its own new id, and the result lists them in argument order. `next`
- * names a tile, by view number or id, that is on the level before the call. The call's approval is checked right
- * before the create, so a cancelled call writes nothing. The created tiles' uuids go into the result's written-uuids
- * list (`WRITTEN_UUIDS_KEY`), which only the write log reads; the sidecar removes it before the agent sees the result.
+ * Place tiles from images in the Foundry data or the world's S3 storage on a scene level. Every tile is checked, its
+ * image read and the data of the whole call judged by the write guard's create path before any write; then every tile
+ * is created in one `createEmbeddedDocuments` call, each tile under its own new id, and the result lists them in
+ * argument order. `next` names a tile, by view number or id, that is on the level before the call. The call's approval
+ * is checked right before the create, so a cancelled call writes nothing. The created tiles' uuids go into the result's
+ * written-uuids list (`WRITTEN_UUIDS_KEY`), which only the write log reads; the sidecar removes it before the agent
+ * sees the result.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
