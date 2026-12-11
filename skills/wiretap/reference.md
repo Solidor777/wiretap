@@ -32,15 +32,17 @@ uuid. It cannot be combined with `parentUuid` or `pack`.
 
 ## Changing every match
 
-- **`mcp__wiretap__update_matching`.** Each `changes` entry has a `path` (the `update_documents` path rules), a
-`value` as JSON text and an `op`: `=` sets it (default), `+=` adds a number, `*=` multiplies by a number. `+=` or `*=`
-on a missing or non-number value fails that document; the others go on. More than 1,000 matches is refused with the
-count: narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run searches
-again and asks one approval for the count it found, then writes through the same checks as `update_documents`. Embedded
-matches are written one parent at a time, not all at once; a locked pack is refused. Back the matches up with
-`mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit. When the approval detail
-(count, changes and filters) passes 500 characters, the result starts with `warnings`, a dry run's too: the GM is
-shown a long change, so ask the GM whether to make such changes in smaller batches.
+- **`mcp__wiretap__update_matching`.** Each `changes` entry has a `path` (the `update_documents` path rules), a `value`
+as JSON text and an `op`: `=` sets it (default), `+=` adds a number, `*=` multiplies by a number. `+=` or `*=` on a
+missing or non-number value fails that document; the others go on. More than 1,000 matches is refused with the count:
+narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run searches again
+and asks one approval for the count it found, then writes through the same checks as `update_documents`. It returns
+`changed`, `rows` (each changed uuid and its paths) and any `failed` and `failures`; when that is over 4,000 bytes, only
+`rows` comes back as a handle (`{ handle, bytes, summary }`, read it with `mcp__wiretap__read_handle`) and the counts
+and failures stay in view. Embedded matches are written one parent at a time, not all at once; a locked pack is refused.
+Back the matches up with `mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit.
+When the approval detail (count, changes and filters) passes 500 characters, the result starts with `warnings`, a dry
+run's too: the GM is shown a long change, so ask the GM whether to make such changes in smaller batches.
 
 ## Placing tokens
 

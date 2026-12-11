@@ -480,17 +480,19 @@ method `405`.
   level's base, or `overhead` at the level's top with `occlusion` `fade`, the default, `radial`, `vision` or `none`).
   The image's size is read by loading it: a missing file is `FILE_NOT_FOUND`, one that does not load `IMAGE_UNREADABLE`.
   It returns each tile's `id` and `label`. Placing only creates, so neither placing tool asks.
-- **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`,
-  `type`, `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path`
-  with the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and
-  `*=` need a finite number), `dryRun`, `reason` and `timeoutMs`. More than 1,000 matches is `MATCH_LIMIT` with the
-  count, in a dry run too: narrow the filters. A dry run returns `count` and the first 10 `names` and asks nothing. A
-  real run asks once with the count, the changes and the filters, searches again after the answer and refuses a
-  different set of matches with `APPROVAL_STALE`, then writes every match through the `update_documents` checks, one
-  parent at a time and not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied)
-  and, when any failed, `failed` and the first 10 `failures`; `+=` or `*=` on a missing or non-number value fails that
-  document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents` before a real
-  run, and pass `timeoutMs` for a large edit (8 s by default). The approval detail (the count, the changes and the
+- **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`, `type`,
+  `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path` with
+  the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and `*=`
+  need a finite number), `dryRun`, `reason` and `timeoutMs`. More than 1,000 matches is `MATCH_LIMIT` with the count, in
+  a dry run too: narrow the filters. A dry run returns `count` and the first 10 `names` and asks nothing. A real run
+  asks once with the count, the changes and the filters, searches again after the answer and refuses a different set of
+  matches with `APPROVAL_STALE`, then writes every match through the `update_documents` checks, one parent at a time and
+  not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied) and, when any failed,
+  `failed` and the first 10 `failures`. When that result is over its 4,000-byte budget, `changed`, `failed` and
+  `failures` stay in the result and only `rows` is put behind a handle (`{ handle, bytes, summary }`), read with
+  `read_handle`; the write log still names every changed document. `+=` or `*=` on a missing or non-number value fails
+  that document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents` before a
+  real run, and pass `timeoutMs` for a large edit (8 s by default). The approval detail (the count, the changes and the
   filters) is shown whole, however long. When it is longer than 500 characters and the GM was asked, the result starts
   with `warnings`: the GM was shown a long change, so ask the GM whether to make such changes in smaller batches. A dry
   run of the same call gives that warning in advance.

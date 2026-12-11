@@ -33,6 +33,18 @@ import { sanitizeSkills, type RegistrySkill } from './skillRegistry.ts';
 export type RegistryRequires = 'api' | 'dom';
 
 /**
+ * The shipped tools whose over-limit result keeps every key inline but one: the named key's array goes behind a
+ * handle (`spillResultKey` of `server/resultBudget.ts`). `update_matching` keeps its counts and failures in view and
+ * stores only its list of changed documents. The sidecar applies it by name; no definition field sets it.
+ */
+export const RESULT_SPILL_KEYS: ReadonlyMap<string, string> = new Map([
+   [
+      'update_matching',
+      'rows',
+   ],
+]);
+
+/**
  * A script a Foundry client registered with `bridge:registry`, after sanitizing. The MCP layer lists it as a tool to
  * the sessions routed to that client and forwards its calls back to it.
  */
