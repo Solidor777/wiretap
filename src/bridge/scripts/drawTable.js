@@ -94,15 +94,21 @@ function shapeRow(result) {
 }
 
 /**
- * Draw from the table, recording the results the draw marks drawn. Foundry's `RollTable#draw`
- * (`client/documents/roll-table.mjs:98-144`) marks the table's own results first, then those of a nested table. It
- * would post the chat message last; the handler posts it instead, so the marks are recorded before a message that can
- * fail. `table.results` already shows a mark Foundry applied when a later step of the draw throws.
- * @param {{ results: object[], draw: Function }} table - The document to draw from; its `results` update in place.
+ * Draw from the table, recording the table when the draw saves it and the results the draw marks drawn. Foundry's
+ * `RollTable#draw` (`client/documents/roll-table.mjs:98-144`) first saves a formula and the result ranges to a table
+ * whose stored formula is blank (`RollTable#roll`, `:270-273`, through `normalize`; not in a locked compendium), even
+ * when nothing can then be drawn. It marks the table's own results next, then those of a nested table. It would post
+ * the chat message last; the handler posts it instead, so the writes are recorded before a message that can fail. The
+ * table already shows what Foundry applied when a later step of the draw throws. A nested table whose blank formula
+ * Foundry saves is not recorded: the draw does not report which tables it rolled.
+ * @param {{ uuid: string, _source: { formula: string }, results: object[], draw: Function }} table - The document to
+ * draw from; its source and its `results` update in place.
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context, whose record gets the uuids.
  * @returns {Promise<{ roll?: { total: number }, results: object[] }>} The roll and the drawn results.
  */
 async function drawAndRecord(table, ctx) {
+   /** @type {boolean} Whether the stored formula is blank, so the draw saves one. */
+   const blank = !table._source.formula;
    /** @type {object[]} The table's own results not drawn yet; the ones drawn afterwards are the ones marked. */
    const open = table.results.filter((result) => !result.drawn);
    /** @type {{ roll?: { total: number }, results: object[] }} The roll and the drawn results. */
@@ -110,6 +116,9 @@ async function drawAndRecord(table, ctx) {
    try {
       draw = await table.draw({ displayChat: false });
    } finally {
+      if (blank && table._source.formula) {
+         ctx.core.recordWritten([table.uuid]);
+      }
       ctx.core.recordWritten(open.filter((result) => result.drawn).map((result) => result.uuid));
    }
    ctx.core.recordWritten(draw.results.filter((result) => result.drawn).map((result) => result.uuid));

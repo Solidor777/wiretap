@@ -34,7 +34,9 @@ beforeEach(() => {
    ];
    ctx = { core: { recordWritten: vi.fn() } };
    table = {
+      uuid: TABLE_UUID,
       documentName: 'RollTable',
+      _source: { formula: '1d6' },
       results: [],
       draw: vi.fn(async () => ({
          roll: { total: 7 },
@@ -160,6 +162,43 @@ describe('drawTableHandler', () => {
       });
       expect((await refusal({ uuid: TABLE_UUID })).message).toBe('MOCK_db_down');
       expect(ctx.core.recordWritten.mock.calls.flatMap(([uuids]) => uuids)).toEqual([own.uuid]);
+   });
+
+   it('records the table whose blank formula Foundry saved when nothing could be drawn', async () => {
+      table._source.formula = '';
+      table.draw.mockImplementation(async () => {
+         table._source.formula = '1d0';
+         return {
+            roll: { total: 0 },
+            results: [],
+         };
+      });
+      expect((await refusal({ uuid: TABLE_UUID })).code).toBe('TABLE_EMPTY');
+      expect(ctx.core.recordWritten.mock.calls.flatMap(([uuids]) => uuids)).toEqual([TABLE_UUID]);
+   });
+
+   it('records the table whose blank formula Foundry saved when the chat message fails', async () => {
+      table._source.formula = '';
+      table.draw.mockImplementation(async () => {
+         table._source.formula = '1d1';
+         return {
+            roll: { total: 1 },
+            results: drawn,
+         };
+      });
+      table.toMessage.mockRejectedValue(new Error('MOCK_db_down'));
+      expect((await refusal({
+         uuid: TABLE_UUID,
+         toChat: true,
+      })).message).toBe('MOCK_db_down');
+      expect(ctx.core.recordWritten.mock.calls.flatMap(([uuids]) => uuids)).toEqual([TABLE_UUID]);
+   });
+
+   it('records nothing when Foundry rolls a copy of a blank-formula table it cannot save', async () => {
+      table._source.formula = '';
+      drawn = [];
+      expect((await refusal({ uuid: TABLE_UUID })).code).toBe('TABLE_EMPTY');
+      expect(ctx.core.recordWritten.mock.calls.flatMap(([uuids]) => uuids)).toEqual([]);
    });
 
    it('gives a text result its plain text and a document result its uuid', async () => {
