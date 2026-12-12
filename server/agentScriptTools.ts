@@ -74,7 +74,7 @@ export interface AgentScriptTools {
    /**
     * The call handler of a listed saved tool in a session that routes to `endpoint`, holds `connection` and builds
     * each call's approval ask with `askFor`; `ran`, when given, is told the kind of the endpoint that answered a call
-    * with a result, and is not called for a call that ended in an error.
+    * with a result, and is not called for a call that ended in an error. The handler throws a failed call's error.
     */
    handler(
       tool: RegistryTool,
@@ -240,7 +240,8 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
 
    /**
     * Run one call of a saved tool: the enabled version is read once, checked against the listed signature and its own
-    * hash, and sent with its code to the routed endpoint.
+    * hash, and sent with its code to the routed endpoint. An error is thrown, not answered, so the write log wrapper
+    * around this handler reads the documents it says were already written; the result enforcer around both words it.
     * @param {RegistryTool} tool - The listed tool the arguments were validated against.
     * @param {Record<string, unknown>} args - The validated arguments.
     * @param {EndpointKind | undefined} endpoint - The kind the session routes to.
@@ -248,7 +249,8 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
     * @param {AbortSignal | undefined} signal - The MCP request's abort signal, which cancels the call at the client.
     * @param {ApprovalAsk} ask - Puts an approval question of the call to the person behind its MCP request.
     * @param {(kind: EndpointKind) => void} [ran] - Told the kind of the endpoint that answered with a result.
-    * @returns {Promise<CallToolResult>} The script's result as a text item followed by its image items, or the error.
+    * @returns {Promise<CallToolResult>} The script's result as a text item followed by its image items.
+    * @throws {BridgeError} `TOOL_GONE`, `AGENT_SCRIPT_HASH_MISMATCH`, or the error the call ended with.
     */
    async function callSaved(
       tool: RegistryTool,
@@ -259,41 +261,37 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
       ask: ApprovalAsk,
       ran?: (kind: EndpointKind) => void,
    ): Promise<CallToolResult> {
-      try {
-         // The enabled version of the name, read once before the send.
-         const found: AgentScriptListing | undefined = store.find(tool.name);
-         if (found === undefined || found.tool.signature !== tool.signature) {
-            throw new BridgeError(TOOL_GONE, 'The saved script was disabled or replaced; list the tools again.');
-         }
-         if (sha256Hex(found.entry.code) !== found.entry.sha256) {
-            log(`Wiretap sidecar | agent script ${cleanForLog(found.entry.name, NAME_LOG_BYTES)} version `
-               + `${found.entry.version} does not match its sha256; the call was refused`);
-            throw new BridgeError(
-               AGENT_SCRIPT_HASH_MISMATCH,
-               'The saved code does not match its sha256; it is not run.',
-            );
-         }
-         // What the client answered: the result, the images acked beside it and the kind of the endpoint that ran it.
-         const { result, images, kind } = await bridge.invokeWithImages(OP_RUN_AGENT_SCRIPT, {
-            name: found.entry.name,
-            version: found.entry.version,
-            sha256: found.entry.sha256,
-            code: found.entry.code,
-            definition: found.definition,
-            args,
-         }, {
-            ...routeOf(endpoint),
-            dom: found.entry.requires === 'dom',
-            replyWaitMs: toolReplyWaitMs(found.tool, args),
-            connection,
-            signal,
-            ask,
-         });
-         ran?.(kind);
-         return { content: toolContent(result, images) };
-      } catch (cause) {
-         return failureResult(cause);
+      // The enabled version of the name, read once before the send.
+      const found: AgentScriptListing | undefined = store.find(tool.name);
+      if (found === undefined || found.tool.signature !== tool.signature) {
+         throw new BridgeError(TOOL_GONE, 'The saved script was disabled or replaced; list the tools again.');
       }
+      if (sha256Hex(found.entry.code) !== found.entry.sha256) {
+         log(`Wiretap sidecar | agent script ${cleanForLog(found.entry.name, NAME_LOG_BYTES)} version `
+            + `${found.entry.version} does not match its sha256; the call was refused`);
+         throw new BridgeError(
+            AGENT_SCRIPT_HASH_MISMATCH,
+            'The saved code does not match its sha256; it is not run.',
+         );
+      }
+      // What the client answered: the result, the images acked beside it and the kind of the endpoint that ran it.
+      const { result, images, kind } = await bridge.invokeWithImages(OP_RUN_AGENT_SCRIPT, {
+         name: found.entry.name,
+         version: found.entry.version,
+         sha256: found.entry.sha256,
+         code: found.entry.code,
+         definition: found.definition,
+         args,
+      }, {
+         ...routeOf(endpoint),
+         dom: found.entry.requires === 'dom',
+         replyWaitMs: toolReplyWaitMs(found.tool, args),
+         connection,
+         signal,
+         ask,
+      });
+      ran?.(kind);
+      return { content: toolContent(result, images) };
    }
 
    return {
