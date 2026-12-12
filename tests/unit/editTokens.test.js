@@ -705,7 +705,10 @@ describe('editTokens approval and writes', () => {
       expect(runUpdates).toHaveBeenCalledTimes(1);
       expect(runUpdates).toHaveBeenCalledWith(
          await vi.mocked(prepareUpdates).mock.results.at(-1).value,
-         expect.objectContaining({ approval }),
+         {
+            approval,
+            recordEmbedded: true,
+         },
       );
       expect(result).toMatchObject({ changed: 3 });
       expect(result.failures).toBeUndefined();

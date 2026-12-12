@@ -114,7 +114,7 @@ describe('the documents a failed write call records as written', () => {
       expect([...written]).toEqual([]);
    });
 
-   it('an embedded update records the embedded documents, beside the parent written before it', async () => {
+   it('an embedded update records the document the call addressed, as a successful call names it', async () => {
       const shield = world.add('Item', {
          name: 'MOCK_shield',
          type: 'weapon',
@@ -126,10 +126,6 @@ describe('the documents a failed write call records as written', () => {
                uuid: actor.uuid,
                patches: [
                   {
-                     path: 'name',
-                     value: 'MOCK_renamed',
-                  },
-                  {
                      path: `items.${sword.id}.name`,
                      value: 'MOCK_renamed',
                   },
@@ -139,10 +135,7 @@ describe('the documents a failed write call records as written', () => {
          ],
          approval,
       })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
-      expect([...written]).toEqual([
-         actor.uuid,
-         sword.uuid,
-      ]);
+      expect([...written]).toEqual([actor.uuid]);
    });
 
    it('a delete call records the documents of the groups Foundry deleted', async () => {
@@ -181,6 +174,34 @@ describe('the documents a failed write call records as written', () => {
       });
       await expect(batchDocuments({
          updates: [rename(other)],
+         deletes: [actor.uuid],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([other.uuid]);
+   });
+
+   it('a failed batch records the document an embedded update addressed', async () => {
+      world.cancel.deleteIds.add(actor.id);
+      const other = world.add('Actor', {
+         name: 'MOCK_other',
+         type: 'npc',
+      });
+      const shield = world.addChild(other, 'Item', {
+         name: 'MOCK_shield',
+         type: 'weapon',
+      });
+      await expect(batchDocuments({
+         updates: [
+            {
+               uuid: other.uuid,
+               patches: [
+                  {
+                     path: `items.${shield.id}.name`,
+                     value: 'MOCK_renamed',
+                  },
+               ],
+            },
+         ],
          deletes: [actor.uuid],
          approval,
       })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });

@@ -993,14 +993,16 @@ function validateUpdate(plan, index, failures, prefix = '') {
 }
 
 /**
- * Apply one plan through the Foundry document APIs and report which paths Foundry applied.
+ * Apply one plan through the Foundry document APIs and report which paths Foundry applied. The approval records the
+ * plan's document when it or a document embedded in it was written, the name an acknowledgement row gives the write.
  * @param {UpdatePlan} plan - The resolved update plan of one document.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval | undefined} approval - The call's approval state;
  * a cancelled call writes nothing more.
+ * @param {boolean} recordEmbedded - Record each written embedded document by its own uuid instead.
  * @returns {Promise<string[]>} The applied paths, in the order of the patches.
  * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled before one of the writes.
  */
-async function applyUpdate(plan, approval) {
+async function applyUpdate(plan, approval, recordEmbedded) {
    /** @type {Set<string>} The paths Foundry applied. */
    const applied = new Set();
    if (plan.paths.length > 0) {
@@ -1026,7 +1028,9 @@ async function applyUpdate(plan, approval) {
       );
       /** @type {object[]} The embedded documents Foundry updated. */
       const changed = updated.filter((document) => document !== undefined);
-      approval?.recordWritten(changed.map((document) => document.uuid));
+      if (changed.length > 0) {
+         approval?.recordWritten(recordEmbedded ? changed.map((document) => document.uuid) : [plan.document.uuid]);
+      }
       /** @type {Set<string>} The ids Foundry updated. */
       const ids = new Set(changed.map((document) => document.id));
       for (const item of group.entries) {
@@ -1135,18 +1139,25 @@ function notAppliedMessage(error, index, total, applied) {
  * @param {boolean} [options.readback] - Add the canonical export of each updated document as `exported`.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [options.approval] - The call's approval state; a
  * cancelled call writes nothing more.
+ * @param {boolean} [options.recordEmbedded] - Record each written embedded document by its own uuid, not by the
+ * document that holds it, for a caller whose own answer names the embedded documents.
  * @returns {Promise<UpdatedRow[]>} One row per update, in the order given.
  * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled before the first write, `WRITE_NOT_APPLIED`
  * when a later update fails, or the call is cancelled, after earlier ones were applied.
  */
-export async function runUpdates(plans, { dryRun = false, readback = false, approval } = {}) {
+export async function runUpdates(
+   plans,
+   { dryRun = false, readback = false, approval, recordEmbedded = false } = {},
+) {
    /** @type {UpdatedRow[]} The acknowledgements. */
    const rows = [];
    for (const [index, plan] of plans.entries()) {
       /** @type {string[]} The paths written, or that would be written. */
       let changed;
       try {
-         changed = dryRun ? plan.patches.map((patch) => patch.path) : await applyUpdate(plan, approval);
+         changed = dryRun
+            ? plan.patches.map((patch) => patch.path)
+            : await applyUpdate(plan, approval, recordEmbedded);
       } catch (error) {
          if (rows.length === 0) {
             throw error;
