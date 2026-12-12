@@ -714,16 +714,19 @@ export async function editTokens({
       for (const id of list) {
          for (const token of selection) {
             approval?.stopIfCancelled();
-            // The effects turning the status off deletes, read before Foundry deletes them.
+            // The effects turning the status off is to delete, read before Foundry deletes them.
             /** @type {object[]} */
-            const deleted = active ? [] : toggleDeleted(token.actor, id);
+            const doomed = active ? [] : toggleDeleted(token.actor, id);
             try {
                /** @type {object | boolean | undefined} The effect created, or a boolean or nothing when none was. */
                const effect = await token.actor.toggleStatusEffect(id, { active });
                if (typeof effect === 'object') {
                   note([effect.uuid]);
                }
-               note(deleted.map((entry) => entry.uuid));
+               // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
+               note(doomed
+                  .filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id))
+                  .map((entry) => entry.uuid));
             } catch (error) {
                record(token.id, error);
             }
@@ -751,8 +754,12 @@ export async function editTokens({
    for (const [combatDocument, list] of byCombat) {
       approval?.stopIfCancelled();
       try {
-         await combatDocument.deleteEmbeddedDocuments('Combatant', list.map((combatant) => combatant.id));
-         note(list.map((combatant) => combatant.uuid));
+         /** @type {object[]} The combatants Foundry deleted; one a hook kept is left out. */
+         const deleted = await combatDocument.deleteEmbeddedDocuments(
+            'Combatant',
+            list.map((combatant) => combatant.id),
+         );
+         note(deleted.map((combatant) => combatant.uuid));
       } catch (error) {
          for (const combatant of list) {
             record(combatant.tokenId, error);
