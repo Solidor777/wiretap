@@ -208,6 +208,34 @@ describe('the documents a failed write call records as written', () => {
       expect([...written]).toEqual([other.uuid]);
    });
 
+   it('a failed batch leaves out a compendium create, which cannot be confirmed', async () => {
+      globalThis.game.packs.get = () => ({ documentName: 'Actor' });
+      world.batch.failure = {
+         index: 1,
+         phase: 1,
+      };
+      await expect(batchDocuments({
+         creates: [
+            {
+               documentName: 'Actor',
+               pack: 'world.mock-pack',
+               data: [
+                  {
+                     name: 'MOCK_ghost',
+                     type: 'npc',
+                  },
+               ],
+            },
+         ],
+         updates: [rename(actor)],
+         approval,
+      })).rejects.toMatchObject({
+         code: 'WRITE_NOT_APPLIED',
+         message: expect.stringContaining('1 of 2 operations applied'),
+      });
+      expect([...written]).toEqual([]);
+   });
+
    it('a batch the server refused before writing records nothing', async () => {
       world.batch.failure = {
          index: 1,
