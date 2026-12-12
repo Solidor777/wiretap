@@ -431,7 +431,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
    }
    if (combatTokens.length > 0) {
       approval?.stopIfCancelled();
-      note((await addToCombat(sceneDocument, combatTokens, approval)).map((combatant) => combatant.uuid));
+      await addToCombat(sceneDocument, combatTokens, note);
    }
    /** @type {Map<string, string>} The view number of each token on the level after the create. */
    const labels = new Map(viewNumbers(sceneDocument.id, target.level.id, 'tokens').map((entry) => [

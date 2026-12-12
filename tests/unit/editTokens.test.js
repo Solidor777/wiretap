@@ -25,9 +25,9 @@ vi.mock('~/bridge/scripts/placement.js', () => ({
 
 vi.mock('~/bridge/scripts/combat.js', () => ({
    sceneCombat: vi.fn(),
-   addToCombat: vi.fn(async (scene, tokens) => tokens.map((token) => ({
-      uuid: `Combat.COMBAT0000000001.Combatant.ADD${token.id.slice(5)}`,
-   }))),
+   addToCombat: vi.fn(async (scene, tokens, note) => {
+      note(tokens.map((token) => `Combat.COMBAT0000000001.Combatant.ADD${token.id.slice(5)}`));
+   }),
    combatantsOf: vi.fn(() => []),
 }));
 
@@ -446,7 +446,9 @@ beforeEach(() => {
       documentName: 'Combat',
       parent: null,
       pack: null,
-      deleteEmbeddedDocuments: vi.fn(async () => []),
+      deleteEmbeddedDocuments: vi.fn(async (name, ids) => ids.map((id) => ({
+         uuid: `Combat.COMBAT0000000001.Combatant.${id}`,
+      }))),
    };
    globalThis.game = {
       settings: {
@@ -1034,11 +1036,17 @@ describe('editTokens approval and writes', () => {
       });
 
    it('lists the uuid of every token, effect and combatant it writes under the write log key', async () => {
-      tokens[0].actor.effects[0].uuid = `${tokens[0].actor.uuid}.ActiveEffect.${tokens[0].actor.effects[0].id}`;
+      /** @type {string} The uuid of the effect the call deletes. */
+      const poisoned = `${tokens[0].actor.uuid}.ActiveEffect.${tokens[0].actor.effects[0].id}`;
+      tokens[0].actor.effects[0].uuid = poisoned;
       for (const token of tokens.slice(0, 2)) {
-         token.actor.toggleStatusEffect = vi.fn(async (id, { active }) => (active
-            ? { uuid: `${token.actor.uuid}.ActiveEffect.ON${id}` }
-            : false));
+         token.actor.toggleStatusEffect = vi.fn(async (id, { active }) => {
+            if (active) {
+               return { uuid: `${token.actor.uuid}.ActiveEffect.ON${id}` };
+            }
+            token.actor.effects = [];
+            return false;
+         });
       }
       /** @type {Record<string, unknown>} The call's result. */
       const result = await editTokens({
@@ -1061,7 +1069,7 @@ describe('editTokens approval and writes', () => {
          tokens[1].uuid,
          `${tokens[0].actor.uuid}.ActiveEffect.ONprone`,
          `${tokens[1].actor.uuid}.ActiveEffect.ONprone`,
-         tokens[0].actor.effects[0].uuid,
+         poisoned,
          `Combat.COMBAT0000000001.Combatant.ADD${tokenId(1).slice(5)}`,
          `Combat.COMBAT0000000001.Combatant.ADD${tokenId(2).slice(5)}`,
       ]);
@@ -1077,6 +1085,25 @@ describe('editTokens approval and writes', () => {
          approval,
       });
       expect(result[WRITTEN_UUIDS_KEY]).toEqual([`Combat.${combat.id}.Combatant.CBT${tokenId(1).slice(5)}`]);
+   });
+
+   it('lists a combat it created even when its combatants fail', async () => {
+      vi.mocked(addToCombat).mockImplementationOnce(async (unused, list, note) => {
+         note(['Combat.NEW']);
+         throw new Error('MOCK_db_down');
+      });
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [tokenId(1)],
+         combat: 'add',
+         approval,
+      });
+      expect(result).toMatchObject({
+         failed: 1,
+         [WRITTEN_UUIDS_KEY]: ['Combat.NEW'],
+      });
    });
 
    it('records the tokens and effects already written when the call is cancelled midway', async () => {
@@ -1127,7 +1154,7 @@ describe('editTokens approval and writes', () => {
       expect(addToCombat).toHaveBeenCalledWith(scene, [
          tokens[0],
          tokens[1],
-      ], approval);
+      ], expect.any(Function));
    });
 
    it('removing from combat asks under worldDeletes and deletes those combatants', async () => {
