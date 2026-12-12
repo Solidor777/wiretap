@@ -10,6 +10,7 @@ import { spreadPositions } from '~/bridge/scripts/placement.js';
 import { addToCombat, combatantsOf } from '~/bridge/scripts/combat.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
 import { EDIT_KINDS, editTokens } from '~/bridge/scripts/tokenEdits.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
 vi.mock('~/bridge/scripts/writes.js', async (importOriginal) => ({
    ...(await importOriginal()),
@@ -24,7 +25,9 @@ vi.mock('~/bridge/scripts/placement.js', () => ({
 
 vi.mock('~/bridge/scripts/combat.js', () => ({
    sceneCombat: vi.fn(),
-   addToCombat: vi.fn(async (scene, tokens) => tokens.length),
+   addToCombat: vi.fn(async (scene, tokens, note) => {
+      note(tokens.map((token) => `Combat.COMBAT0000000001.Combatant.ADD${token.id.slice(5)}`));
+   }),
    combatantsOf: vi.fn(() => []),
 }));
 
@@ -281,6 +284,7 @@ function makeToken({ n, name, linked, hidden, x, y, statuses, effects, delta = {
       y,
       width: 1,
       height: 1,
+      shape: 4,
       level: L1,
       parent: scene,
       pack: null,
@@ -442,7 +446,9 @@ beforeEach(() => {
       documentName: 'Combat',
       parent: null,
       pack: null,
-      deleteEmbeddedDocuments: vi.fn(async () => []),
+      deleteEmbeddedDocuments: vi.fn(async (name, ids) => ids.map((id) => ({
+         uuid: `Combat.COMBAT0000000001.Combatant.${id}`,
+      }))),
    };
    globalThis.game = {
       settings: {
@@ -699,7 +705,10 @@ describe('editTokens approval and writes', () => {
       expect(runUpdates).toHaveBeenCalledTimes(1);
       expect(runUpdates).toHaveBeenCalledWith(
          await vi.mocked(prepareUpdates).mock.results.at(-1).value,
-         expect.objectContaining({ approval }),
+         {
+            approval,
+            recordEmbedded: true,
+         },
       );
       expect(result).toMatchObject({ changed: 3 });
       expect(result.failures).toBeUndefined();
@@ -789,14 +798,16 @@ describe('editTokens approval and writes', () => {
             size: {
                width: 1,
                height: 1,
+               shape: 4,
             },
             levelId: L1,
          });
          expect(input.occupied).toContainEqual({
             x: 300,
             y: 300,
-            width: 100,
-            height: 100,
+            width: 1,
+            height: 1,
+            shape: 4,
          });
          expect(input.occupied).not.toContainEqual(expect.objectContaining({
             x: 0,
@@ -938,7 +949,7 @@ describe('editTokens approval and writes', () => {
       expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: true });
    });
 
-   it('turning a condition off asks under worldDeletes for a linked actor and mapDeletes for an unlinked one',
+   it('turning a condition off asks under worldChanges for a linked actor and mapChanges for an unlinked one',
       async () => {
          await editTokens({
             scene: SCENE_ID,
@@ -952,12 +963,226 @@ describe('editTokens approval and writes', () => {
          });
          expect(service.request).toHaveBeenCalledTimes(1);
          expect(service.request.mock.calls[0][0].keys).toEqual([
-            'maps.delete',
-            'world.delete',
+            'maps.change',
+            'world.change',
          ]);
          expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
          expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
       });
+
+   it('turning a condition off writes with every delete set to Always deny and changes allowed', async () => {
+      for (const setting of [
+         'worldDeletes',
+         'mapDeletes',
+         'compendiumDeletes',
+      ]) {
+         stored[setting] = 'deny';
+      }
+      for (const setting of [
+         'worldChanges',
+         'mapChanges',
+      ]) {
+         stored[setting] = 'allow';
+      }
+      await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't3',
+         ],
+         conditions: { off: ['poisoned'] },
+         approval,
+      });
+      expect(service.request).not.toHaveBeenCalled();
+      expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+      expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
+   });
+
+   it('with changes set to Ask, a condition off is asked once as a change; a combat removal is a world delete',
+      async () => {
+         for (const setting of [
+            'worldDeletes',
+            'mapDeletes',
+         ]) {
+            stored[setting] = 'deny';
+         }
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't3',
+            ],
+            conditions: { off: ['poisoned'] },
+            approval,
+         });
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(service.request.mock.calls[0][0].keys).toEqual([
+            'maps.change',
+            'world.change',
+         ]);
+         stored.worldDeletes = 'ask';
+         service.request.mockClear();
+         await editTokens({
+            scene: SCENE_ID,
+            level: L1,
+            tokens: [
+               't1',
+               't2',
+            ],
+            combat: 'remove',
+            approval,
+         });
+         expect(service.request).toHaveBeenCalledTimes(1);
+         expect(service.request.mock.calls[0][0].keys).toEqual(['world.delete']);
+      });
+
+   it('lists the uuid of every token, effect and combatant it writes under the write log key', async () => {
+      /** @type {string} The uuid of the effect the call deletes. */
+      const poisoned = `${tokens[0].actor.uuid}.ActiveEffect.${tokens[0].actor.effects[0].id}`;
+      tokens[0].actor.effects[0].uuid = poisoned;
+      for (const token of tokens.slice(0, 2)) {
+         token.actor.toggleStatusEffect = vi.fn(async (id, { active }) => {
+            if (active) {
+               return { uuid: `${token.actor.uuid}.ActiveEffect.ON${id}` };
+            }
+            token.actor.effects = [];
+            return false;
+         });
+      }
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         hidden: true,
+         conditions: {
+            on: ['prone'],
+            off: ['poisoned'],
+         },
+         combat: 'add',
+         approval,
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([
+         tokens[0].uuid,
+         tokens[1].uuid,
+         `${tokens[0].actor.uuid}.ActiveEffect.ONprone`,
+         `${tokens[1].actor.uuid}.ActiveEffect.ONprone`,
+         poisoned,
+         `Combat.COMBAT0000000001.Combatant.ADD${tokenId(1).slice(5)}`,
+         `Combat.COMBAT0000000001.Combatant.ADD${tokenId(2).slice(5)}`,
+      ]);
+   });
+
+   it('lists the uuids of the combatants it removes under the write log key', async () => {
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [tokenId(1)],
+         combat: 'remove',
+         approval,
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([`Combat.${combat.id}.Combatant.CBT${tokenId(1).slice(5)}`]);
+   });
+
+   it('leaves out the effects and combatants whose deletion Foundry did not carry out', async () => {
+      /** @type {object[]} Two effects that hold only the status; a hook keeps the second. */
+      const effects = [
+         'A',
+         'B',
+      ].map((id) => ({
+         ...makeEffect('poisoned', {}),
+         id,
+         uuid: `${tokens[0].actor.uuid}.ActiveEffect.${id}`,
+      }));
+      tokens[0].actor.effects = effects;
+      tokens[0].actor.toggleStatusEffect = vi.fn(async () => {
+         tokens[0].actor.effects = [effects[1]];
+         return false;
+      });
+      combat.deleteEmbeddedDocuments.mockImplementation(async (name, [id]) => [
+         { uuid: `${combat.uuid}.Combatant.${id}` },
+      ]);
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         conditions: { off: ['poisoned'] },
+         combat: 'remove',
+         approval: createCallApproval({
+            connection: CONNECTION,
+            service,
+            written,
+         }),
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([
+         effects[0].uuid,
+         `${combat.uuid}.Combatant.CBT${tokenId(1).slice(5)}`,
+      ]);
+      expect([...written]).toEqual(result[WRITTEN_UUIDS_KEY]);
+   });
+
+   it('lists a combat it created even when its combatants fail', async () => {
+      vi.mocked(addToCombat).mockImplementationOnce(async (unused, list, note) => {
+         note(['Combat.NEW']);
+         throw new Error('MOCK_db_down');
+      });
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [tokenId(1)],
+         combat: 'add',
+         approval,
+      });
+      expect(result).toMatchObject({
+         failed: 1,
+         [WRITTEN_UUIDS_KEY]: ['Combat.NEW'],
+      });
+   });
+
+   it('records the tokens and effects already written when the call is cancelled midway', async () => {
+      /** @type {AbortController} Cancels the call while the first condition is turned on. */
+      const controller = new AbortController();
+      tokens[0].actor.toggleStatusEffect = vi.fn(async (id) => {
+         controller.abort();
+         return { uuid: `${tokens[0].actor.uuid}.ActiveEffect.ON${id}` };
+      });
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         hidden: true,
+         conditions: { on: ['prone'] },
+         approval: createCallApproval({
+            connection: CONNECTION,
+            signal: controller.signal,
+            service,
+            written,
+         }),
+      })).rejects.toMatchObject({ code: APPROVAL_DENIED });
+      expect([...written]).toEqual([
+         tokens[0].uuid,
+         tokens[1].uuid,
+         `${tokens[0].actor.uuid}.ActiveEffect.ONprone`,
+      ]);
+   });
 
    it('adding to combat asks nothing and uses addToCombat', async () => {
       await editTokens({
@@ -975,7 +1200,7 @@ describe('editTokens approval and writes', () => {
       expect(addToCombat).toHaveBeenCalledWith(scene, [
          tokens[0],
          tokens[1],
-      ]);
+      ], expect.any(Function));
    });
 
    it('removing from combat asks under worldDeletes and deletes those combatants', async () => {
@@ -1037,7 +1262,7 @@ describe('editTokens approval and writes', () => {
          message: permissionDenial('world', 'delete'),
       });
       stored.worldDeletes = 'ask';
-      stored.mapDeletes = 'deny';
+      stored.mapChanges = 'deny';
       await expect(editTokens({
          scene: SCENE_ID,
          level: L1,
@@ -1046,7 +1271,7 @@ describe('editTokens approval and writes', () => {
          approval,
       })).rejects.toMatchObject({
          code: GATE_DENIED,
-         message: permissionDenial('maps', 'delete'),
+         message: permissionDenial('maps', 'change'),
       });
       expect(service.request).not.toHaveBeenCalled();
       expect(runUpdates).not.toHaveBeenCalled();
@@ -1112,7 +1337,7 @@ describe('editTokens approval and writes', () => {
       });
    });
 
-   it('turning a condition off asks a delete for a disabled or suppressed effect the toggle deletes', async () => {
+   it('turning a condition off asks a change for a disabled or suppressed effect the toggle deletes', async () => {
       setTokens([
          tokens[0],
          makeToken({
@@ -1141,8 +1366,8 @@ describe('editTokens approval and writes', () => {
       });
       expect(service.request).toHaveBeenCalledTimes(1);
       expect(service.request.mock.calls[0][0].keys).toEqual([
-         'maps.delete',
-         'world.delete',
+         'maps.change',
+         'world.change',
       ]);
       expect(tokens[1].actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
       expect(captain.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: false });
@@ -1163,17 +1388,16 @@ describe('editTokens approval and writes', () => {
          }),
          tokens[2],
       ]);
-      stored.mapDeletes = 'deny';
+      stored.mapChanges = 'deny';
       await expect(editTokens({
          scene: SCENE_ID,
          level: L1,
          tokens: ['t2'],
-         hidden: false,
          conditions: { off: ['poisoned'] },
          approval,
       })).rejects.toMatchObject({
          code: GATE_DENIED,
-         message: permissionDenial('maps', 'delete'),
+         message: permissionDenial('maps', 'change'),
       });
       expect(service.request).not.toHaveBeenCalled();
       expect(runUpdates).not.toHaveBeenCalled();
@@ -1195,7 +1419,10 @@ describe('editTokens approval and writes', () => {
             combat: 'add',
             approval,
          });
-         expect(result).toEqual({ changed: 0 });
+         expect(result).toEqual({
+            changed: 0,
+            [WRITTEN_UUIDS_KEY]: [],
+         });
       }
       expect(addToCombat).not.toHaveBeenCalled();
       expect(service.request).not.toHaveBeenCalled();
@@ -1310,7 +1537,13 @@ describe('editTokens approval and writes', () => {
             approval,
          });
          expect(runUpdates).toHaveBeenCalledTimes(1);
-         expect(unpatched).toEqual({ changed: 2 });
+         expect(unpatched).toEqual({
+            changed: 2,
+            [WRITTEN_UUIDS_KEY]: [
+               `Combat.COMBAT0000000001.Combatant.ADD${tokenId(1).slice(5)}`,
+               `Combat.COMBAT0000000001.Combatant.ADD${tokenId(2).slice(5)}`,
+            ],
+         });
       });
 
    it('a token Foundry leaves out because it already holds the patched value is not a failure', async () => {
@@ -1334,7 +1567,10 @@ describe('editTokens approval and writes', () => {
          approval,
       });
       expect(runUpdates).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({ changed: 2 });
+      expect(result).toEqual({
+         changed: 2,
+         [WRITTEN_UUIDS_KEY]: [tokens[0].uuid],
+      });
    });
 
    it('a token Foundry leaves out whose dry-run updateSource throws fails with WRITE_NOT_APPLIED', async () => {
@@ -1421,10 +1657,13 @@ describe('editTokens approval and writes', () => {
          approval,
       });
       expect(runUpdates).toHaveBeenCalledTimes(1);
-      expect(result).toEqual({ changed: 2 });
+      expect(result).toEqual({
+         changed: 2,
+         [WRITTEN_UUIDS_KEY]: [tokens[0].uuid],
+      });
    });
 
-   it('turning off a status with a fixed _id asks a delete for the effect at that id, whatever statuses it holds',
+   it('turning off a status with a fixed _id asks a change for the effect at that id, whatever statuses it holds',
       async () => {
          /** @type {object} The effect Foundry makes for the stunned status: its fixed id and two statuses. */
          const stunnedEffect = {
@@ -1461,21 +1700,20 @@ describe('editTokens approval and writes', () => {
             approval,
          });
          expect(service.request).toHaveBeenCalledTimes(1);
-         expect(service.request.mock.calls[0][0].keys).toEqual(['maps.delete']);
+         expect(service.request.mock.calls[0][0].keys).toEqual(['maps.change']);
          expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith(STUNNED, { active: false });
 
          tokens[0].actor.toggleStatusEffect.mockClear();
-         stored.mapDeletes = 'deny';
+         stored.mapChanges = 'deny';
          await expect(editTokens({
             scene: SCENE_ID,
             level: L1,
             tokens: ['t1'],
-            hidden: true,
             conditions: { off: [STUNNED] },
             approval,
          })).rejects.toMatchObject({
             code: GATE_DENIED,
-            message: permissionDenial('maps', 'delete'),
+            message: permissionDenial('maps', 'change'),
          });
          expect(service.request).toHaveBeenCalledTimes(1);
          expect(runUpdates).not.toHaveBeenCalled();

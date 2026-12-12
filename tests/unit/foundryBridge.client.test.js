@@ -1,6 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { initFoundryBridge } from '~/bridge/foundryBridge.js';
-import { BRIDGE_INVOKE, GATE_DENIED, OP_CALL_TOOL, OP_FAILED } from '$shared/protocol.js';
+import {
+   BRIDGE_INVOKE,
+   GATE_DENIED,
+   OP_CALL_TOOL,
+   OP_FAILED,
+   WRITE_LOG_UUIDS_MAX,
+   WRITTEN_UUIDS_KEY,
+} from '$shared/protocol.js';
 import { registerShippedScripts } from '~/bridge/scripts/index.js';
 import { createScriptRegistry } from '~/bridge/scripts/registry.js';
 import { createCallTool } from '~/bridge/scripts/callTool.js';
@@ -134,6 +141,7 @@ describe('op handler invocation', () => {
          'pieces',
          'requestId',
          'signal',
+         'written',
       ]);
       expect(typeof firstCall[1].pieces.send).toBe('function');
       expect(typeof firstCall[1].pieces.end).toBe('function');
@@ -230,6 +238,28 @@ describe('the write scripts through the client bridge', () => {
             message: 'permission denied',
          },
       });
+   });
+
+   it('acks a failure after writes with the first uuids written, at most the bound, and their count', async () => {
+      /** @type {number} One document more than a write log line lists is created, then one is cancelled. */
+      const made = WRITE_LOG_UUIDS_MAX + 1;
+      world.cancel.createNames.add('MOCK_blocked');
+      const ack = await callShipped({
+         name: 'create_documents',
+         arguments: {
+            documentName: 'Actor',
+            data: [
+               ...Array.from({ length: made }, (unused, index) => `{"name":"MOCK_${index}","type":"npc"}`),
+               '{"name":"MOCK_blocked","type":"npc"}',
+            ],
+         },
+      });
+      expect(ack.ok).toBe(false);
+      expect(ack.error.code).toBe('WRITE_NOT_APPLIED');
+      expect(ack.error[WRITTEN_UUIDS_KEY]).toEqual(
+         [...world.byUuid.keys()].slice(0, WRITE_LOG_UUIDS_MAX),
+      );
+      expect(ack.error.writtenCount).toBe(made);
    });
 
    it('acks a closed gate as GATE_DENIED and writes nothing', async () => {

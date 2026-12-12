@@ -91,7 +91,7 @@
             },
             "AllowFileUpload": {
                "Name": "Risk gate: file upload",
-               "Hint": "Lets agents write data URIs (inline file data) in any field and use the file upload tool."
+               "Hint": "Lets agents write data URIs (inline file data) in any field."
             },
             "AllowOwnershipWrites": {
                "Name": "Risk gate: write ownership",

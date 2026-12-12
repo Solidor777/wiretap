@@ -182,6 +182,7 @@ export function createCallTool({
          signal: controller.signal,
          wait: deadline,
          service: approvals,
+         written: invocation?.written,
       });
       /**
        * Abort the handler's signal; the invocation's signal calls it when the request is cancelled.
@@ -197,7 +198,16 @@ export function createCallTool({
       try {
          result = await Promise.race([
             Promise.resolve().then(() =>
-               handler(args, buildContext(definition, controller.signal, registry.log, approval)),
+               handler(
+                  args,
+                  buildContext(
+                     definition,
+                     controller.signal,
+                     registry.log,
+                     approval,
+                     registered.source === 'shipped',
+                  ),
+               ),
             ),
             timeout,
          ]);

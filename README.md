@@ -206,18 +206,19 @@ method `405`.
   Schema subset the sidecar converts; every array of Wiretap's own tools declares a `maxItems` of at most 1,000, except
   the list arguments of the read and write tools, the scene building tools and `update_matching`, which have no item
   cap); a script that runs longer than 8 s fails with `SCRIPT_TIMEOUT`, which says the operation may still have applied.
-  A script may declare the shared optional argument `timeoutMs` in its schema (`execute_macro` and `update_matching` do,
-  each 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar waits 2 s longer): a call that sets
-  it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's reply instead of its usual
-  10 s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond that fails at once with
-  `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in it, and one push for
-  everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at most 2
-  `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the latest is
-  applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on
-  the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack`,
-  `delete_pack`, `reset_fog`, `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are listed with
-  `readOnlyHint` false; `open_sheet`, `close_sheet`, `browse_files`, `find_files` and `view_scene` with true. A tool
-  added during a `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
+  A script may declare the shared optional argument `timeoutMs` in its schema (`execute_macro`, `update_matching` and
+  `search_documents` do, each 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar waits 2 s
+  longer): a call that sets it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's
+  reply instead of its usual 10 s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond
+  that fails at once with `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in
+  it, and one push for everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at
+  most 2 `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the
+  latest is applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is
+  no cap on the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`,
+  `create_pack`, `delete_pack`, `reset_fog`, `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are
+  listed with `readOnlyHint` false; `open_sheet`, `close_sheet`, `browse_files`, `find_files` and `view_scene` with
+  true. A tool added during a `claude` session was deferred (found through `ToolSearch`) and callable in the same
+  session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -265,27 +266,34 @@ method `405`.
   `CURSOR_INVALID`). The work of one call is bounded: name, subtype and folder are read from the live document and cost
   no export, a call examines at most 2,000 candidates after its cursor and exports at most 300 documents (for a filter
   on another path), yields to the event loop every 25 candidates and stops with `SEARCH_ABORTED` when the call times
-  out. A call that stops at a cap reports `cut: true` and `scanned` and returns a `nextCursor` that resumes; a sorted
-  call scans from the first candidate every time, so when a cap cuts it the page is ordered over the candidates it
-  scanned, and when those matches fit the page it returns no `nextCursor`: narrow the filters to reach the rest; `total`
-  counts the matches among the candidates examined from the cursor on. A compendium search asks the pack index for at
-  most 5 distinct paths of at most 3 segments, never a whole `system`, `items`, `effects` or `flags` subtree; the index
-  is shared state, so the fields a search asks for stay in the pack's index for the session (Foundry's `getIndex`), and
-  a path with a segment named like a secret is refused with `PATH_EXCLUDED` because an index entry is raw source data.
-  The work of a search is not free: ordering keys for the whole class are built and sorted on every call (O(N log N)),
-  and a compendium `getIndex` cannot be aborted, so one batch can finish after the call timed out. `Setting` documents
-  in the `wiretap.` namespace never appear, and a filter or field on a `User` password path is refused with
-  `PATH_EXCLUDED`. `describe_schema` takes `documentName`, an optional `subtype` and an optional `path`. Without a path
-  it returns a blank example (the canonical export of a document built in memory) and a one-level outline of the schema;
-  with one it returns the example subtree and the field's constraints (choices, min, max, integer, required, nullable,
-  blank). Free-form fields are marked and embedded collections are named by document class instead of expanded. A result
-  is at most 8,000 bytes; a list it shortens is counted (`exampleKeysMore`, `categoriesMore`, `typesMore`) and an
-  outline stopped at its bound says `outlineCut: true`. No read or write tool refuses a call for its size: past a
-  best-practice size (50 documents, 200 update entries, 200,000 bytes of data, 100,000 characters in one text or value,
-  20 paths or fields, 100 search results, 5 filters, a 64-byte field path, and the lengths of a query, filter, cursor,
-  `ifChanged` or uuid) the call runs and the GM's browser writes one line `Wiretap | <tool>: <n> <measure>, over the
-  <size> best-practice size`. The protections still refuse: the 1,048,576-byte MCP request body, a path over 512 bytes,
-  data nested past 32 levels.
+  out. A call that stops at a cap reports `cut: true` and `scanned` and returns a `nextCursor` that resumes. A sorted
+  call scans from the first candidate every time and can order only what it reads, so a sorted call that a cap would cut
+  is refused with `SORT_INCOMPLETE` and returns nothing; the refusal says which cap stopped it and how to go on. The
+  scan cap counts every candidate in scope, filtered or not, so for it the refusal says to narrow the scope
+  (`parentUuid`, `parentType` or `pack`); the export cap counts only the candidates `type` and `query` let through, so
+  for it the refusal says to narrow `type` or `query`. Either way, calling again with `fullSort: true` lifts both caps
+  so the order covers every candidate. A `fullSort` call can be slow on a large collection; its result starts with
+  `warnings` naming how many documents it read, and `timeoutMs` (1 to 2,147,481,647 ms, default 8 s, as for
+  `update_matching`) gives it more time. Pattern filters (`~` and `!~`) keep their own shared 5,000 ms limit under
+  `fullSort`, whatever `timeoutMs` is, so a pattern that never ends still stops (`PATTERN_TIMEOUT`). `fullSort` does
+  nothing without `sort`. `total` counts the matches among the candidates examined from the cursor on. A compendium
+  search asks the pack index for at most 5 distinct paths of at most 3 segments, never a whole `system`, `items`,
+  `effects` or `flags` subtree; the index is shared state, so the fields a search asks for stay in the pack's index for
+  the session (Foundry's `getIndex`), and a path with a segment named like a secret is refused with `PATH_EXCLUDED`
+  because an index entry is raw source data. The work of a search is not free: ordering keys for the whole class are
+  built and sorted on every call (O(N log N)), and a compendium `getIndex` cannot be aborted, so one batch can finish
+  after the call timed out. `Setting` documents in the `wiretap.` namespace never appear, and a filter or field on a
+  `User` password path is refused with `PATH_EXCLUDED`. `describe_schema` takes `documentName`, an optional `subtype`
+  and an optional `path`. Without a path it returns a blank example (the canonical export of a document built in memory)
+  and a one-level outline of the schema; with one it returns the example subtree and the field's constraints (choices,
+  min, max, integer, required, nullable, blank). Free-form fields are marked and embedded collections are named by
+  document class instead of expanded. A result is at most 8,000 bytes; a list it shortens is counted (`exampleKeysMore`,
+  `categoriesMore`, `typesMore`) and an outline stopped at its bound says `outlineCut: true`. No read or write tool
+  refuses a call for its size: past a best-practice size (50 documents, 200 update entries, 200,000 bytes of data,
+  100,000 characters in one text or value, 20 paths or fields, 100 search results, 5 filters, a 64-byte field path, and
+  the lengths of a query, filter, cursor, `ifChanged` or uuid) the call runs and the GM's browser writes one line
+  `Wiretap | <tool>: <n> <measure>, over the <size> best-practice size`. The protections still refuse: the
+  1,048,576-byte MCP request body, a path over 512 bytes, data nested past 32 levels.
 - **Writing documents.** `create_documents`, `update_documents` and `delete_documents` write the live world through
   Foundry's document calls (`createDocuments`, `createEmbeddedDocuments`, `update`, `updateEmbeddedDocuments`,
   `deleteDocuments`, `deleteEmbeddedDocuments`), so system and module pre-write logic and hooks run as for a write made
@@ -447,43 +455,52 @@ method `405`.
   no reply, and returns `{ uuid, reset: true }`; an unknown scene is `SCENE_NOT_FOUND`.
 - **Building scenes.** `place_tokens` takes `scene` (a world scene id), `level` (a level id; the scene's initial level
   by default) and `groups`. Each group places `count` tokens (default 1) of one `actor`, a world or compendium uuid; a
-  compendium actor is imported into the world once, at the root, and reused by later calls. `at` (a point in scene
-  pixels) spreads the tokens to the nearest free grid spaces around it, ring by ring (at most 12 rings after the point's
-  own space), on square, hex and gridless scenes. A space is free when no token covers it, and reachable when the
-  straight line from `at` to its centre crosses no wall on that level that blocks movement: closed, locked and secret
-  doors block, open doors do not, and a one-way wall blocks only from its blocking side. So a token behind a corner can
-  be skipped even when a path exists; tokens that find no space are reported as `skipped` with a `reason`. `positions`
-  sets exact top-left points instead, one per token. A group can also set `hidden` (hidden until revealed), `conditions`
-  (status ids of `CONFIG.statusEffects`), `values` (actor data paths with JSON text values, written into each unlinked
-  token; for linked tokens it is `ARGS_INVALID`: change the actor with `update_documents`), `name` (`Goblin {n}` numbers
-  the group's tokens from 1) and `combat: true`, which adds the tokens to the scene's active combat, else the first
-  combat linked to the scene, else a new one, and never rolls initiative, starts or activates it. The result lists, per
-  group, `placed` and each token's `id` and view number `label`. `edit_tokens` takes `scene`, `level`, and `tokens` (ids
-  or view numbers such as `t3`) or `filter` (`name` as exact text or `/pattern/i`, `actor` uuid, `hidden`), then any of
+  compendium actor is imported into the world once, at the root, and reused by later calls; before any import, every
+  compendium actor of the call is judged as a `create_documents` `fromUuids` copy of it would be, and a refusal of any
+  of them (for example an image held as a data URI while `allowFileUpload` is closed) imports nothing and places no
+  token. `at` (a point in scene pixels) spreads the tokens to the nearest free grid spaces around it, ring by ring (at
+  most 12 rings after the point's own space), on square, hex and gridless scenes. A space is free when no token covers
+  it (on a square grid a token covers the block of spaces of its width and height; on a hex grid it covers exactly the
+  spaces Foundry gives a token of its width, height and shape), and reachable when the straight line from `at` to its
+  centre crosses no wall on that level that blocks movement: closed, locked and secret doors block, open doors do not,
+  and a one-way wall blocks only from its blocking side. So a token behind a corner can be skipped even when a path
+  exists; tokens that find no space are reported as `skipped` with a `reason`. `positions` sets exact top-left points
+  instead, one per token. A group can also set `hidden` (hidden until revealed), `conditions` (status ids of
+  `CONFIG.statusEffects`), `values` (actor data paths with JSON text values, written into each unlinked token; for
+  linked tokens it is `ARGS_INVALID`: change the actor with `update_documents`), `name` (`Goblin {n}` numbers the
+  group's tokens from 1) and `combat: true`, which adds the tokens to the scene's active combat, else the first combat
+  linked to the scene, else a new one, and never rolls initiative, starts or activates it. The result lists, per group,
+  `placed` and each token's `id` and view number `label`. `edit_tokens` takes `scene`, `level`, and `tokens` (ids or
+  view numbers such as `t3`) or `filter` (`name` as exact text or `/pattern/i`, `actor` uuid, `hidden`), then any of
   `move` (`at` to spread with the same rules, `positions`, or `level` to change the level), `hidden`, `conditions` (`on`
   and `off` lists), `values`, `name`, `combat` (`add` or `remove`) and `reason`. It asks once for the whole call and
   returns `changed`, with `failed` and the first 10 `failures` when any token failed. `place_tiles` takes `scene`,
-  `level` and `tiles`: `src` (a user-data image path); `at` with `anchor` (`center`, the default, or `topLeft`), or
-  `next` (`tile`, an id or view number such as `i2`, and `side`) to place it edge to edge against an unrotated tile; at
-  most one size form (`spaces`: the width in spaces, aspect kept; `pixelsPerSpace`: the image pixels that make one
-  space; or `width` and `height` in pixels; with none the image keeps its natural size); `rotation`; `hidden`; and
-  `layer` (`ground`, the default, at the level's base, or `overhead` at the level's top with `occlusion` `fade`, the
-  default, `radial`, `vision` or `none`). The image's size is read by loading it: a missing file is `FILE_NOT_FOUND`,
-  one that does not load `IMAGE_UNREADABLE`. It returns each tile's `id` and `label`. Placing only creates, so neither
-  placing tool asks.
-- **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`,
-  `type`, `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path`
-  with the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and
-  `*=` need a finite number), `dryRun`, `reason` and `timeoutMs`. More than 1,000 matches is `MATCH_LIMIT` with the
-  count, in a dry run too: narrow the filters. A dry run returns `count` and the first 10 `names` and asks nothing. A
-  real run asks once with the count, the changes and the filters, searches again after the answer and refuses a
-  different set of matches with `APPROVAL_STALE`, then writes every match through the `update_documents` checks, one
-  parent at a time and not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied)
-  and, when any failed, `failed` and the first 10 `failures`; `+=` or `*=` on a missing or non-number value fails that
-  document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents` before a real
-  run, and pass `timeoutMs` for a large edit (8 s by default). When the GM must be asked and the count and changes
-  cannot fit the 500-character approval detail whole, the call is `ARGS_INVALID` before anything is asked: shorten the
-  changes.
+  `level` and `tiles`: `src` (an image path in the Foundry data, or an address of a bucket on the world's S3 storage;
+  any other address is `ARGS_INVALID`, refused before anything loads it); `at` with `anchor` (`center`, the default, or
+  `topLeft`), or `next` (`tile`, an id or view number such as `i2`, and `side`) to place it edge to edge against an
+  unrotated tile; at most one size form (`spaces`: the width in spaces, aspect kept; `pixelsPerSpace`: the image pixels
+  that make one space; or `width` and `height` in pixels; with none the image keeps its natural size); `rotation`;
+  `hidden`; and `layer` (`ground`, the default, at the level's base, or `overhead` at the level's top with `occlusion`
+  `fade`, the default, `radial`, `vision` or `none`). The image's size is read by loading it: a missing file is
+  `FILE_NOT_FOUND`, one that does not load `IMAGE_UNREADABLE`. It returns each tile's `id` and `label`. Placing only
+  creates, so neither placing tool asks.
+- **Changing every match.** `update_matching` takes the search arguments of `search_documents` (`documentName`, `type`,
+  `query`, `filters`, `pack`, `parentUuid`, `parentType`, `sort`; no cursor or fields), `changes` (each a `path` with
+  the `update_documents` path rules, an `op` `=` (the default), `+=` or `*=`, and a JSON text `value`; `+=` and `*=`
+  need a finite number), `dryRun`, `reason` and `timeoutMs`. More than 1,000 matches is `MATCH_LIMIT` with the count, in
+  a dry run too: narrow the filters. A dry run returns `count` and the first 10 `names` and asks nothing. A real run
+  asks once with the count, the changes and the filters, searches again after the answer and refuses a different set of
+  matches with `APPROVAL_STALE`, then writes every match through the `update_documents` checks, one parent at a time and
+  not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied) and, when any failed,
+  `failed` and the first 10 `failures`. When that result is over its 4,000-byte budget, `changed`, `failed` and
+  `failures` stay in the result and only `rows` is put behind a handle (`{ handle, bytes, summary }`), read with
+  `read_handle`; in the rare case that the failures alone are over the budget, the whole result, counts included, goes
+  behind one handle. The write log still names every changed document. `+=` or `*=` on a missing or non-number value
+  fails that document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents`
+  before a real run, and pass `timeoutMs` for a large edit (8 s by default). The approval detail (the count, the changes
+  and the filters) is shown whole, however long. When it is longer than 500 characters and the GM was asked, the result
+  starts with `warnings`: the GM was shown a long change, so ask the GM whether to make such changes in smaller batches.
+  A dry run of the same call gives that warning in advance.
 - **Expiry.** A session expires after 30 minutes without a request that carries its id (an open event stream alone does
   not count); the idle sweep runs once per minute. There is no cap on sessions: past 32 open sessions each new one
   writes the sidecar log line `MCP session <id> opened: <n> sessions are open, more than the 32 recommended`. Ending a
@@ -895,20 +912,22 @@ spell's area this way.
 detail, dryRun })` (Wiretap 0.0.2 or later) asks for approval of a change to your module's own data, such as a stored
 preset, under the write permission settings, the way a document write is asked. `area` is `world`, `maps` or
 `compendiums` and `action` `change` or `delete`: together they name the setting that judges the change (`world` and
-`change` is **World changes**). `items` is a list of at least one `{ label, type }` with non-empty text: `label` is what
-changes as the GM reads it, `type` the kind of thing (shown where a write shows the document class); items of your
-module that share a label count once. `reason` (at most 500 characters) and `detail` (one line describing the change,
-cut to 500 characters) are shown with the question. Under **Always allow** the call resolves at once; under **Always
-deny** it throws `GATE_DENIED` naming the setting; under **Ask** the GM gets the approval window (on an agent browser,
-the person in the MCP client gets the same question), listing the items. **Approve this request** resolves the call;
-**Approve for this turn** also grants that area and action to the agent's connection for the turn, so later calls in the
-turn, document writes of the same area and action included, are not asked again; **Deny** throws `APPROVAL_DENIED`.
-`dryRun: true` asks nothing, but Always deny still refuses. The call writes nothing: make your own write after it
-resolves, and call `ctx.core.stopIfCancelled()` right before that write, which throws `APPROVAL_DENIED` when the agent's
-call was cancelled meanwhile, so nothing is written after the agent was told the call failed. The codes are
-`ARGS_INVALID` (bad params), `GATE_DENIED`, `APPROVAL_DENIED` and `APPROVAL_STALE` (the permission setting changed while
-the GM was asked; call again); let them pass through your handler unchanged. The add-on wiretap-lumen saves its light
-presets this way.
+`change` is **World changes**). `items` is a list of at least one `{ label, type }` whose text is not blank (text that
+is blank once hidden characters and control characters are cleaned out for the question is refused with `ARGS_INVALID`,
+and nothing is asked): `label` is what changes as the GM reads it, `type` the kind of thing (shown where a write shows
+the document class); items of your module that share a label count once. `reason` (at most 500 characters) and `detail`
+(one line describing the change, shown whole however long) are shown with the question. Under **Always allow** the call
+resolves at once; under **Always deny** it throws `GATE_DENIED` naming the setting; under **Ask** the GM gets the
+approval window (on an agent browser, the person in the MCP client gets the same question), listing the items. **Approve
+this request** resolves the call; **Approve for this turn** also grants that area and action to the agent's connection
+for the turn, for your module only: your module's later questions of the same area and action in the turn are not asked
+again, but document writes and other modules' questions still are, and a turn grant given to a document write does not
+cover your question; **Deny** throws `APPROVAL_DENIED`. `dryRun: true` asks nothing, but Always deny still refuses. The
+call writes nothing: make your own write after it resolves, and call `ctx.core.stopIfCancelled()` right before that
+write, which throws `APPROVAL_DENIED` when the agent's call was cancelled meanwhile, so nothing is written after the
+agent was told the call failed. The codes are `ARGS_INVALID` (bad params), `GATE_DENIED`, `APPROVAL_DENIED` and
+`APPROVAL_STALE` (the permission setting changed while the GM was asked; call again); let them pass through your handler
+unchanged. The add-on wiretap-lumen saves its light presets this way.
 
 **Browser-to-browser queries.** `api.registerQuery({ moduleId, name, handler })` registers a Foundry user query
 `wiretap.<moduleId>__<name>` in `CONFIG.queries` behind the GM check that every Wiretap query has: a sender who is not a
@@ -1282,18 +1301,20 @@ allow**, **Ask** or **Always deny**, and the default is **Ask**. A stored value 
 - Compendium changes, Compendium deletes: Documents inside a compendium pack
 
 `update_documents`, `replace_document` and `update_matching` are changes, `delete_documents` is a delete, and a `batch`
-is judged by what its steps do; `reset_fog` is a map delete. `edit_tokens` changes tokens (a map change), and removing a
-token from combat or turning a condition off deletes a document, so it is a delete in that document's area. An update or
+is judged by what its steps do; `reset_fog` is a map delete. `edit_tokens` changes tokens (a map change); turning a
+condition off is a change of the token's actor in the actor's area (Foundry deletes the condition's effect, but the
+actor is what changes), and removing a token from combat deletes its combatant, so it is a world delete. An update or
 replace that removes embedded documents is both a change and a delete. **Creating never asks**, and a `dryRun` never
 asks and is never refused by a permission (the restore of a backup prepares as a real run even for its dry run, so a
 restore preview meets Always deny but never asks).
 
 **The window.** When a write meets an Ask, a window opens on the GM client that runs the write. It lists each area and
 action with a count and sample names, shows the tool's detail line when it sends one (`edit_tokens` and
-`update_matching` name the count and the changes; `update_matching` adds the filters; at most 500 characters, cut with
-"…"), and shows the agent's `reason` as plain text. Hidden characters in either (format characters such as zero-width
-and direction marks, and the line and paragraph separators) are shown as `\uXXXX` escapes. The GM answers with one of
-three buttons:
+`update_matching` name the count and the changes; `update_matching` adds the filters), and shows the agent's `reason` as
+plain text. Hidden characters in either (format characters such as zero-width and direction marks, and the line and
+paragraph separators) are shown as `\uXXXX` escapes. The detail is never cut: a long one scrolls inside its own box of
+fixed height, and the three buttons stay in view. When it is longer than 500 characters, `update_matching`'s result
+starts with a warning telling the agent the GM was shown a long change. The GM answers with one of three buttons:
 
 - **Approve this request** lets the rest of that one call write.
 - **Approve for this turn** lets every area and action the window lists through for 5 minutes, for that agent
@@ -1312,8 +1333,8 @@ seconds); the client then cancels the request, the window closes as a Deny and n
 
 **Who is asked.** It depends on the GM client that runs the write. A human GM tab opens the window. The agent browser
 (see [Headless agent](#headless-agent)) asks the MCP session that made the call, as a form question in the MCP client
-(the summary rows, then the detail line, then the reason); a client that cannot show form questions is refused at once,
-with the settings to set to Always allow named.
+(the summary rows, then the whole detail line, then the reason); a client that cannot show form questions is refused at
+once, with the settings to set to Always allow named.
 
 ## Write log
 
@@ -1334,12 +1355,39 @@ line and never fails the call.
   updates and deletes). An answer cut to its size bound can lose `changed` and then names the uuids only.
 - `delete_documents`: the uuids (a dry run names them through its preview rows).
 - `reset_fog`: the scene's uuid. `restore_backup`: the uuids of its rows.
-- `draw_table`: a uuid only when a drawn result names a document; the table's own uuid is not in the answer.
+- `draw_table`: a uuid only when a drawn result names a document. The answer does not hold the table's own uuid or its
+  results', so a call that succeeds does not name them, even when it marked results drawn or Foundry saved a formula
+  into the table.
 - `roll`, `execute_macro`, `create_pack`, `delete_pack`, `delete_backup` and `save_script`: the tool and code only.
+- `place_tokens`, `edit_tokens` and `place_tiles`: every document they wrote (the tokens or tiles, a compendium actor
+  imported, the condition effects created or deleted, a combat created for the scene, the combatants added or removed).
+  An effect or combatant a module kept from being deleted is not named. Their answers name tokens and tiles by id and
+  view number, so they send these uuids in a separate `writtenUuids` list that the sidecar removes before the agent sees
+  the answer.
+
+**A call that fails.** A line carries the error code and, when the call had already written something before it failed
+or ran out of time, the uuids of those documents in `uuids` (the first 20) with `uuidCount` counting them all. A
+document is named as the line of a successful call names it: an `update_documents` or `batch` change inside an item of
+an actor names the uuid the agent gave. For `draw_table` the line names the results it marked drawn, and the table
+itself when its formula was blank and Foundry saved one into it. A call refused before it wrote names none. The list
+goes to the log only: the agent's error text does not hold it.
+
+The line cannot name everything:
+
+- When the GM client never answers (the reply times out or the connection is lost), it holds the code and no uuids,
+  whatever the call wrote.
+- A write Foundry had not finished when the call failed is left out.
+- When the server refuses one operation of a `batch`, the line names only the other writes Wiretap could confirm. It
+  cannot confirm a write in a compendium, so one that did happen is not named.
+- When `draw_table` rolls a nested table whose formula was blank, the nested table is not named, though Foundry saved a
+  formula into it.
+- What code wrote through Foundry itself is left out (a macro, or a plugin or agent-saved script that bypasses
+  `ctx.core`).
 
 A plugin or agent-saved tool is named by its own answer the same way: every string under a `uuid` key, the first item of
-each row of a `rows` list and the strings of a `changed` list. A plugin tool that writes but declares `mutates: false`
-is not logged.
+each row of a `rows` list, the strings of a `writtenUuids` list and the strings of a `changed` list. The sidecar removes
+a top-level `writtenUuids` list from a plugin tool's answer before the agent sees it; an agent-saved tool's answer is
+shown as its script returns it. A plugin tool that writes but declares `mutates: false` is not logged.
 
 **The window.** A GM opens the window "Wiretap write log" with the **Open the write log** button (Write log) in
 Wiretap's module settings, which only a GM sees. It shows the newest entries first, 50 at a time with a button for more:
@@ -1359,7 +1407,7 @@ operation for agents:
   (in a region, a scene or an Adventure); a `dryRun` of such a write needs it too
 - `allowUserWrites`: Creating, updating and deleting User documents
 - `allowSettingWrites`: Writing Setting documents and world or user settings
-- `allowFileUpload`: Data URIs (inline file data) in any written value and the file upload tool
+- `allowFileUpload`: Data URIs (inline file data) in any written value
 - `allowOwnershipWrites`: Changing the ownership of documents
 - `allowModuleConfigWrites`: Writing the module configuration (enables and disables modules)
 - `allowPackDeletion`: Deleting an unlocked world compendium pack and every document in it with `delete_pack`,

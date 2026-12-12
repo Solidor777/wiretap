@@ -3,13 +3,14 @@
  * with one approval for the whole call. Token fields (position, level, visibility, name and the delta values of
  * unlinked tokens) are written as one update of the scene through the `update_documents` planner (`prepareUpdates`),
  * so every gate of the write guard and the `mapChanges` permission judge them. Turning a condition off deletes the
- * condition's active effects and removing a token from combat deletes its combatant, so those ask as deletes in the
- * area of the document deleted. Turning a condition on and adding to combat are creates and ask nothing.
+ * condition's active effects but is asked as a change of the actor, in the actor's area; removing a token from combat
+ * deletes its combatant, so it asks as a delete in the world. Turning a condition on and adding to combat are creates
+ * and ask nothing.
  */
 
 import { cleanForLog } from '$shared/logText.js';
 import { groupWrites } from '$shared/docPath.js';
-import { GATE_DENIED } from '$shared/protocol.js';
+import { GATE_DENIED, WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 import { permissionDenial } from '$shared/writePermissions.js';
 import { approveWrite, checkReason, readPermission } from '~/bridge/approvals/callApproval.js';
 import { needOf } from '~/bridge/approvals/needs.js';
@@ -86,6 +87,9 @@ const NAME_PATTERN_FLAGS = Object.freeze([
  * @property {number} changed - How many selected tokens were changed with no failure.
  * @property {number} [failed] - How many selected tokens had a write fail; only when any did.
  * @property {TokenFailure[]} [failures] - The first `FAILURES_MAX` failures; only when any token failed.
+ * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
+ * order (the tokens Foundry updated, the condition effects created and deleted, the combatants added and removed).
+ * Only the write log reads it; the sidecar removes it before the agent sees the result.
  */
 
 /**
@@ -290,8 +294,9 @@ function checkChanges({ move, conditions, values }) {
 
 /**
  * Plan where moved tokens go. Exact positions are taken in selection order. A spread takes the nearest free spaces
- * reachable from `at` (`spreadPositions`), one spread per token size in first-use order; the destination level's tokens
- * count as occupied except the moved tokens themselves, and the spaces taken by an earlier size join them.
+ * reachable from `at` (`spreadPositions`), one spread per token size and shape in first-use order; the destination
+ * level's tokens count as occupied except the moved tokens themselves, and the spaces taken by an earlier group join
+ * them.
  * @param {import('~/bridge/view/target.js').ViewTarget} target - The scene and level of the call.
  * @param {object} level - The Level document the tokens move to.
  * @param {object[]} selection - The selected tokens.
@@ -317,18 +322,17 @@ function planPositions(target, level, selection, move) {
    }
    /** @type {object} The Scene document. */
    const scene = target.scene;
-   /** @type {number} The scene's pixels per grid space. */
-   const gridSize = scene.grid.size;
    /** @type {Set<string>} The ids of the moved tokens. */
    const moved = new Set(selection.map((token) => token.id));
-   /** @type {Array<{ x: number, y: number, width: number, height: number }>} The rectangles taken on the level. */
+   /** @type {import('~/bridge/scripts/placement.js').TokenBox[]} The tokens taken on the level, sized in spaces. */
    const occupied = scene.tokens
       .filter((token) => !moved.has(token.id) && onLevel(token, 'tokens', level, scene))
       .map((token) => ({
          x: token.x,
          y: token.y,
-         width: token.width * gridSize,
-         height: token.height * gridSize,
+         width: token.width,
+         height: token.height,
+         shape: token.shape,
       }));
    /** @type {object[]} The scene's walls, as the spread reads them. */
    const walls = scene.walls.map((wall) => ({
@@ -339,11 +343,11 @@ function planPositions(target, level, selection, move) {
       dir: wall.dir,
       levels: wall.levels,
    }));
-   /** @type {Map<string, object[]>} The selected tokens grouped by size, in first-use order. */
+   /** @type {Map<string, object[]>} The selected tokens grouped by size and shape, in first-use order. */
    const bySize = new Map();
    for (const token of selection) {
-      /** @type {string} The size key of the token. */
-      const key = `${token.width}x${token.height}`;
+      /** @type {string} The size and shape key of the token. */
+      const key = `${token.width}x${token.height}x${token.shape}`;
       bySize.set(key, [
          ...(bySize.get(key) ?? []),
          token,
@@ -352,10 +356,11 @@ function planPositions(target, level, selection, move) {
    /** @type {string[]} The ids of the tokens that found no space. */
    const skipped = [];
    for (const group of bySize.values()) {
-      /** @type {{ width: number, height: number }} The group's token size in grid spaces. */
+      /** @type {import('~/bridge/scripts/placement.js').TokenSize} The group's token size in spaces and shape. */
       const size = {
          width: group[0].width,
          height: group[0].height,
+         shape: group[0].shape,
       };
       /** @type {{ positions: Array<{ x: number, y: number }>, skipped: number }} The spread of the group. */
       const spread = spreadPositions({
@@ -384,8 +389,7 @@ function planPositions(target, level, selection, move) {
          occupied.push({
             x: position.x,
             y: position.y,
-            width: size.width * gridSize,
-            height: size.height * gridSize,
+            ...size,
          });
       }
    }
@@ -446,41 +450,46 @@ function tokenPatches(selection, skipped, { positions, level, hidden, name, valu
 }
 
 /**
- * Tell whether `Actor#toggleStatusEffect(id, { active: false })` deletes any effect of an actor, by its own rule
+ * List the effects `Actor#toggleStatusEffect(id, { active: false })` deletes from an actor, by its own rule
  * (`client/documents/actor.mjs:547-570`): for a status whose configuration has a fixed `_id`, it deletes the effect
  * with that id, whatever statuses the effect holds, and nothing else; for a status with no `_id`, it deletes every
  * effect whose statuses are exactly the one id, enabled, disabled or suppressed alike. `Actor#statuses` holds the
  * statuses of active effects only, so it cannot tell.
  * @param {object} actor - The Actor document.
  * @param {string} id - The status id.
- * @returns {boolean} Whether turning the status off deletes an effect.
+ * @returns {object[]} The ActiveEffect documents turning the status off deletes; none when it deletes nothing.
  */
-function toggleDeletes(actor, id) {
+function toggleDeleted(actor, id) {
    /** @type {object} The status configuration, keyed by id in `CONFIG.statusEffects`. */
    const status = CONFIG.statusEffects[id];
    if (status._id) {
-      return actor.effects.get(status._id) !== undefined;
+      /** @type {object | undefined} The effect with the status's fixed id. */
+      const effect = actor.effects.get(status._id);
+      return effect === undefined ? [] : [effect];
    }
-   return actor.effects.some((effect) => effect.statuses.size === 1 && effect.statuses.has(id));
+   return actor.effects.filter((effect) => effect.statuses.size === 1 && effect.statuses.has(id));
 }
 
 /**
- * Add the need of a delete the update guard does not judge: refused under Always deny, listed under Ask, passed under
- * Always allow.
+ * Add the need of a write the update guard does not judge: refused under Always deny, listed under Ask, passed under
+ * Always allow. A condition turned off is a change of its actor, though Foundry deletes the effect; a combat removal is
+ * a delete of the combatant.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what the call must ask about.
- * @param {object} document - The active effect's actor or the combatant that is deleted.
- * @param {import('$shared/writePermissions.js').WriteArea} area - Where the deleted document lives: `world` or `maps`.
+ * @param {object} document - The actor whose condition is turned off, or the combatant that is deleted.
+ * @param {import('$shared/writePermissions.js').WriteArea} area - Where the document lives: `world` or `maps`.
+ * @param {import('$shared/writePermissions.js').WriteAction} action - `change` for a condition, `delete` for a
+ * combatant.
  * @returns {void}
- * @throws {ScriptError} GATE_DENIED when the area's delete permission is Always deny.
+ * @throws {ScriptError} GATE_DENIED when the area's permission for the action is Always deny.
  */
-function addDeleteNeed(needs, document, area) {
-   /** @type {import('$shared/writePermissions.js').WritePermission} The permission of the delete. */
-   const permission = readPermission(area, 'delete');
+function addNeed(needs, document, area, action) {
+   /** @type {import('$shared/writePermissions.js').WritePermission} The permission of the write. */
+   const permission = readPermission(area, action);
    if (permission === 'deny') {
-      throw new ScriptError(GATE_DENIED, permissionDenial(area, 'delete'));
+      throw new ScriptError(GATE_DENIED, permissionDenial(area, action));
    }
    if (permission === 'ask') {
-      needs.add(needOf(document, area, 'delete'));
+      needs.add(needOf(document, area, action));
    }
 }
 
@@ -505,9 +514,9 @@ function failureOf(token, error) {
  * through `addToCombat`, and removals delete the tokens' combatants from their combats. A failed condition or combat
  * write of one token is recorded and the rest go on. A token a spread finds no space for fails with `NO_SPACE`, and a
  * patched token Foundry did not update, though its cleaned changes differ from its source, fails with
- * `WRITE_NOT_APPLIED`.
- * The failures are keyed by `token`, not `uuid`, so the write log
- * does not list a failed token as written.
+ * `WRITE_NOT_APPLIED`. The failures are keyed by `token`, not `uuid`, so the write log does not list a failed token
+ * as written; the uuid of every document the call did write goes into the result's written-uuids list
+ * (`WRITTEN_UUIDS_KEY`) for the write log.
  * @param {object} params - What to change.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -616,15 +625,15 @@ export async function editTokens({
          ], { needs });
       for (const id of conditions?.off ?? []) {
          for (const token of selection) {
-            if (token.actor && toggleDeletes(token.actor, id)) {
-               addDeleteNeed(needs, token.actor, areaOf(token.actor));
+            if (token.actor && toggleDeleted(token.actor, id).length > 0) {
+               addNeed(needs, token.actor, areaOf(token.actor), 'change');
             }
          }
       }
       /** @type {object[]} The combatants removed. */
       const combatants = combat === 'remove' ? combatantsOf(target.scene, ids) : [];
       for (const combatant of combatants) {
-         addDeleteNeed(needs, combatant, 'world');
+         addNeed(needs, combatant, 'world', 'delete');
       }
       return {
          updates,
@@ -640,6 +649,17 @@ export async function editTokens({
 
    /** @type {Map<string, TokenFailure>} The first failure of each token, in the order they happened. */
    const failures = new Map();
+   /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
+   const written = [];
+   /**
+    * Note documents the call wrote: in its result's list, and in the call's record, which names them when it fails.
+    * @param {string[]} uuids - The uuids of the documents.
+    * @returns {void}
+    */
+   const note = (uuids) => {
+      written.push(...uuids);
+      approval?.recordWritten(uuids);
+   };
    for (const failure of plan.skipped) {
       failures.set(failure.token, failure);
    }
@@ -657,7 +677,10 @@ export async function editTokens({
    if (plan.updates.length > 0) {
       approval?.stopIfCancelled();
       /** @type {import('~/bridge/scripts/writes.js').UpdatedRow[]} The acknowledgements of the scene update. */
-      const rows = await runUpdates(plan.updates, { approval });
+      const rows = await runUpdates(plan.updates, {
+         approval,
+         recordEmbedded: true,
+      });
       /** @type {Set<string>} The ids of the tokens with a path Foundry applied. */
       const applied = new Set(rows.flatMap((row) => row.changed).map((path) => path.split('.')[1]));
       /** @type {Map<string, Record<string, unknown>>} The patched values of each token, by path below the token. */
@@ -669,6 +692,11 @@ export async function editTokens({
             ...changesById.get(id),
             [rest.join('.')]: patch.value,
          });
+      }
+      for (const token of selection) {
+         if (applied.has(token.id)) {
+            note([token.uuid]);
+         }
       }
       for (const [id, changes] of changesById) {
          if (!applied.has(id) && !unchangedByFoundry(target.scene.tokens.get(id), changes)) {
@@ -689,8 +717,19 @@ export async function editTokens({
       for (const id of list) {
          for (const token of selection) {
             approval?.stopIfCancelled();
+            // The effects turning the status off is to delete, read before Foundry deletes them.
+            /** @type {object[]} */
+            const doomed = active ? [] : toggleDeleted(token.actor, id);
             try {
-               await token.actor.toggleStatusEffect(id, { active });
+               /** @type {object | boolean | undefined} The effect created, or a boolean or nothing when none was. */
+               const effect = await token.actor.toggleStatusEffect(id, { active });
+               if (typeof effect === 'object') {
+                  note([effect.uuid]);
+               }
+               // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
+               note(doomed
+                  .filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id))
+                  .map((entry) => entry.uuid));
             } catch (error) {
                record(token.id, error);
             }
@@ -700,7 +739,7 @@ export async function editTokens({
    if (combat === 'add' && selection.length > 0) {
       approval?.stopIfCancelled();
       try {
-         await addToCombat(target.scene, selection);
+         await addToCombat(target.scene, selection, note);
       } catch (error) {
          for (const id of ids) {
             record(id, error);
@@ -718,7 +757,12 @@ export async function editTokens({
    for (const [combatDocument, list] of byCombat) {
       approval?.stopIfCancelled();
       try {
-         await combatDocument.deleteEmbeddedDocuments('Combatant', list.map((combatant) => combatant.id));
+         /** @type {object[]} The combatants Foundry deleted; one a hook kept is left out. */
+         const deleted = await combatDocument.deleteEmbeddedDocuments(
+            'Combatant',
+            list.map((combatant) => combatant.id),
+         );
+         note(deleted.map((combatant) => combatant.uuid));
       } catch (error) {
          for (const combatant of list) {
             record(combatant.tokenId, error);
@@ -731,5 +775,6 @@ export async function editTokens({
       result.failed = failures.size;
       result.failures = [...failures.values()].slice(0, FAILURES_MAX);
    }
+   result[WRITTEN_UUIDS_KEY] = written;
    return result;
 }

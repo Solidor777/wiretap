@@ -35,9 +35,10 @@ document, so none are stated here; the count at the time this file was written i
 | M25 Multi-level markup (add-on wiretap-markup, its M2) | Done 2026-12-10 | 2026-12-10 | In the wiretap-markup repository: `ac6b48a`, `c650192`, `4614f81`, `df9e5b1`, `118906c` (design, owner calls and plan); `66d4f32`, `40f5254`, `4cd8aa9`, `ef707f5`, `0acb6ca`, `4d51b26`, `6a2f559`, `bad3481` (failing tests first); `0ceb7bb`, `d9ac53c`, `701d175`, `35659c0`, `979c48e`, `b147b54` (features and guide skill); `2dd7fcc`, `57851bc`, `81c1bd7`, `6c07b9b`, `b597c0e`, `a32e6c2`, `c65c261`, `620d926`, `1f4321f` (fixes of the bugs the full runs found and their logs); `603cb09` (README, progress and TODO); `cc44dea`, `3fa4e6b`, `b7abc6a`, `f6665cb` (the bugs the final review's rounds found and their logs); `0233036` (progress, TODO and guide reference after the final review). In Wiretap: `docs: M25 multi-level markup in the plan and progress`, `docs: M25 done after the final review` | [`wiretap-markup/docs/specs/2026-12-05-wiretap-markup-m2-multilevel-design.md`](../../wiretap-markup/docs/specs/2026-12-05-wiretap-markup-m2-multilevel-design.md), [`wiretap-markup/docs/plans/2026-12-10-wiretap-markup-m2-multilevel.md`](../../wiretap-markup/docs/plans/2026-12-10-wiretap-markup-m2-multilevel.md); level links committed as `changeLevel` regions, shared walls by home level, the `map_check` link and shared rows with the Merge tolerance setting (grid spaces, default 0.5), `map_view` on the core renderer with markup's renderer removed; no Wiretap code change. MEASURED (2026-12-10): markup `npm test` 44 files, 350 passed; markup eslint exit 0; markup headless e2e 24 passed (four multi-level tests included); Wiretap `npm test` 221 files, 4,260 passed, 3 skipped; `npm run build` and `npm run check:release` exit 0 in both repositories. Seven bugs fixed in the milestone (markup `CLOSED_BUGS.md`): `map_edit`'s listed definition over the 800 B guideline with an uncapped `levels` list, the guide `SKILL.md` and then `reference.md` over the 8,000 B `read_skill` cap, an e2e test missing the `links` count, the `map_commit` note after a delete that stopped partway (it now says a failed delete may already have removed some of the old walls and regions and the counts cover only the delete chunks that finished), the `map_commit` description naming only stair regions, a stale comment in the e2e wall helpers. Deferred (markup `TODO.md`): after a delete stops partway through a chunk holding walls and regions, the kept counts report deleted walls as kept |
 | M26 Lighting add-on wiretap-lumen | Complete 2026-12-10 | 2026-12-10 | "M26 status" | "M26 status" |
 
-Current suite (MEASURED on 2026-12-10, `npm test` on `m26-approve-change`): 223 test files, 4,290 tests passed, 3
+Current suite (MEASURED on 2026-12-12, `npm test` on `m26-owner-answers`): 225 test files, 4,381 tests passed, 3
 skipped. Headless e2e: the last full run (MEASURED, `npx playwright test` on 2026-12-10, on `m26-approve-change`) had
-137 passed and 1 skipped (the opt-in key-field measure). `OPEN_BUGS.md` lists the bugs still open.
+137 passed and 1 skipped (the opt-in key-field measure); the 12 spec files that cover the owner answers ran on
+2026-12-12 (below). `OPEN_BUGS.md` lists the bugs still open.
 
 M20 is built (2026-11-27). The end-of-milestone bug fixes (2026-11-28: `47a1493`, `ab0f231`, `75e7a68`, `d7b14fd`,
 `254e13c`, `cf1586b`, `72c8880`, `c3053bd`, `7ffa495`, `08b2238`, `27c4f70` and their merges) closed six bugs, and the
@@ -73,6 +74,20 @@ add-on"), which also lists the controller calls and what is open for the owner.
   `wiretap-e2e-plugin__approve` of the e2e fixture module and three `pluginTools.spec.js` tests (Approve this request,
   Deny, Always deny).
 - **Bugs:** none found in Wiretap. The bugs found and fixed in the add-on are in its `docs/CLOSED_BUGS.md`.
+
+### M26 owner answers and held review notes (2026-12-10 to 2026-12-12)
+
+Built on `m26-owner-answers` (`git log ebe65d6..m26-owner-answers`), with `m1-owner-answers` in wiretap-lumen and
+`m2-owner-answers` in wiretap-markup. What each change does is in `CHANGELOG.md` (0.0.2).
+
+- **Tests:** Wiretap `npm test` 4,381 passed and 3 skipped. Wiretap e2e, 12 spec files: 73 passed, 1 failed on a
+  1,000 ms wait while a Rust build ran on the machine (`writeApproval.spec.js`, "refuses without a window while the
+  permission is always deny"); the file then passed three times over (24 of 24). Lumen e2e 10 of 11 and markup e2e 23 of
+  24 at first; both failures were in the tests (a Foundry toast over a button, and a check that pinned no size
+  warning), and their spec files passed once fixed.
+- **Reviews:** two buddy checks, each with one fix round and an approved re-check.
+- **Not built:** the long-detail warning stays only on calls whose question was shown; agent-saved tools still show their
+  own `writtenUuids` on success; the placement test keeps needing an installed Foundry (owner, 2026-12-12).
 - **Open for the owner (Wiretap's part):** `approveChange` accepts every area and action (all six permission settings),
   wider than the World changes chosen, and lumen uses only world change; a label or type that is empty after cleaning
   reaches the GM as a blank name (a public call; lumen cannot send one); Approve for this turn on a preset save also

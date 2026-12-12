@@ -54,7 +54,7 @@ import type { IncomingPiece, OutgoingPiece, PieceSink } from './foundryBridge.ts
 import { describeCause } from './logText.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import type { ToolRegistration } from './mcp.ts';
-import { requestSignal, type ToolExtra } from './resultBudget.ts';
+import type { ToolExtra } from './resultBudget.ts';
 import { truncateUtf8 } from './utf8.ts';
 
 /** The slice of the Foundry bridge the backup tools use. */
@@ -1056,7 +1056,7 @@ export function createBackupTools(
             handler: (args: RestoreArgs, extra: ToolExtra) => restoreBackup(args, {
                ...routing,
                connection,
-               signal: requestSignal(extra),
+               signal: extra.signal,
                ask: askFor(extra),
             }),
             budgetBytes: getBudget('RESTORE_RESULT_MAX_BYTES').value,

@@ -44,6 +44,8 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @property {AbortSignal} signal - Aborts when the sidecar cancels the request or the socket disconnects.
  * @property {import('~/bridge/replyHold.js').ReplyHold} hold - Keeps the sidecar waiting for the reply while the GM is
  * asked.
+ * @property {Set<string>} written - Receives the uuids of the documents the invocation writes, in write order; the
+ * error ack of a failed invocation lists them for the write log.
  */
 
 /**

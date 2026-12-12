@@ -335,6 +335,7 @@ describe('_stats in agent create data', () => {
          uncovered: () => [],
          ask: async () => undefined,
          stopIfCancelled: () => undefined,
+         recordWritten: () => undefined,
       });
       /** @type {string[]} The warnings the create reports. */
       const warnings = [];

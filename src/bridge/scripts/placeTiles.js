@@ -1,6 +1,6 @@
 /**
- * The shipped `place_tiles` script: it places tiles from user-data images on a scene level through the core op
- * (`ctx.core.placeTiles`, `tiles.js`). The definition is in `buildDefinitions.js`.
+ * The shipped `place_tiles` script: it places tiles from images in the Foundry data or the world's S3 storage on a
+ * scene level through the core op (`ctx.core.placeTiles`, `tiles.js`). The definition is in `buildDefinitions.js`.
  */
 
 /**

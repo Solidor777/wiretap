@@ -1656,11 +1656,14 @@ describe('search_documents sort', () => {
       }
    });
 
-   it('sorts the scanned candidates and says cut when the scan cap is hit', async () => {
-      /** @type {number} Candidates one call examines. */
-      const scanMax = getBudget('SEARCH_SCAN_MAX').value;
-      // Names and levels rise together, so the candidates a capped call examines are the lowest levels.
-      const all = Array.from({ length: scanMax + 10 }, (_, index) =>
+   /**
+    * Build actors whose names and levels rise together, so a call capped by name order examines the lowest levels.
+    * @param {number} count - How many actors.
+    * @returns {import('./mockDocuments.js').MockDocument[]} The actors `A.0` to `A.<count - 1>`, at levels 0 to
+    * count - 1.
+    */
+   function levelledActors(count) {
+      return Array.from({ length: count }, (_, index) =>
          mockDocument(
             {
                documentName: 'Actor',
@@ -1672,22 +1675,128 @@ describe('search_documents sort', () => {
             vi.fn,
          ),
       );
-      installWorld({ documents: all }, vi.fn);
+   }
+
+   it.each([
+      [
+         'SEARCH_SCAN_MAX',
+         'name',
+         'scan cap',
+         'Filters do not shorten the scan: set parentUuid, parentType or pack',
+      ],
+      [
+         'SEARCH_EXPORT_MAX',
+         'system.level',
+         'export cap',
+         'Narrow type or query (they pick what is exported)',
+      ],
+   ])('refuses a sorted call that %s would cut (sort by %s), saying why and naming fullSort and timeoutMs', async (
+      budget,
+      path,
+      capName,
+      advice,
+   ) => {
+      // A name sort reads the live document and exports nothing, so only the scan cap stops it; a system sort exports
+      // every candidate, so the export cap stops it first.
+      /** @type {number} The cap the call reaches. */
+      const cap = getBudget(budget).value;
+      installWorld({ documents: levelledActors(cap + 10) }, vi.fn);
+      /** @type {any} The refusal. */
+      const error = await search({
+         documentName: 'Actor',
+         limit: 5,
+         sort: {
+            path,
+            direction: 'desc',
+         },
+      }).catch((caught) => caught);
+      expect(error.code).toBe('SORT_INCOMPLETE');
+      expect(error.message).toContain(`${capName} after ${cap} documents`);
+      expect(error.message).toContain('nothing was returned');
+      expect(error.message).toContain(advice);
+      expect(error.message).toContain('fullSort');
+      expect(error.message).toContain('timeoutMs');
+      expect(ENCODER.encode(error.message).length).toBeLessThanOrEqual(256);
+   });
+
+   it('reads every candidate with fullSort, returns the exact top rows and warns how many it read', async () => {
+      /** @type {number} More actors than the scan cap. */
+      const count = getBudget('SEARCH_SCAN_MAX').value + 10;
+      installWorld({ documents: levelledActors(count) }, vi.fn);
       const result = await search({
          documentName: 'Actor',
          limit: 5,
+         fullSort: true,
          sort: {
             path: 'system.level',
             direction: 'desc',
          },
       });
-      expect(result.cut).toBe(true);
-      expect(result.scanned).toBeGreaterThan(5);
-      expect(result.scanned).toBeLessThanOrEqual(scanMax);
-      // The page is the highest levels among the candidates examined, not among every document.
       expect(result.rows.map((row) => row[0])).toEqual(
-         Array.from({ length: 5 }, (_, offset) => `A.${result.scanned - 1 - offset}`),
+         Array.from({ length: 5 }, (_, offset) => `A.${count - 1 - offset}`),
       );
+      expect(result.total).toBe(count);
+      expect(result.cut).toBeUndefined();
+      expect(result.warnings).toEqual([
+         `fullSort read all ${count} documents with no scan or export cap; it can be slow on a large collection.`,
+      ]);
+      expect(Object.keys(result)[0]).toBe('warnings');
+      // The next page, also with fullSort, goes on in the exact order.
+      const next = await search({
+         documentName: 'Actor',
+         limit: 5,
+         fullSort: true,
+         cursor: result.nextCursor,
+         sort: {
+            path: 'system.level',
+            direction: 'desc',
+         },
+      });
+      expect(next.rows.map((row) => row[0])).toEqual(
+         Array.from({ length: 5 }, (_, offset) => `A.${count - 6 - offset}`),
+      );
+   });
+
+   it('answers a sorted call under the caps as before, with no warning', async () => {
+      installWorld({ documents: levelledActors(4) }, vi.fn);
+      await expect(search({
+         documentName: 'Actor',
+         limit: 2,
+         sort: {
+            path: 'system.level',
+            direction: 'desc',
+         },
+      })).resolves.toEqual({
+         rows: [
+            [
+               'A.3',
+               'n00003',
+               '',
+            ],
+            [
+               'A.2',
+               'n00002',
+               '',
+            ],
+         ],
+         total: 4,
+         nextCursor: expect.any(String),
+      });
+   });
+
+   it('ignores fullSort on an unsorted call, which is cut and resumes as before', async () => {
+      /** @type {number} Candidates one call examines. */
+      const scanMax = getBudget('SEARCH_SCAN_MAX').value;
+      installWorld({ documents: levelledActors(scanMax + 10) }, vi.fn);
+      const result = await search({
+         documentName: 'Actor',
+         limit: 5,
+         fullSort: true,
+      });
+      expect(result.cut).toBe(true);
+      expect(result.scanned).toBe(scanMax);
+      expect(result.warnings).toBeUndefined();
+      expect(result.nextCursor).toEqual(expect.any(String));
    });
 
    it('counts the sort path among the pack index paths', async () => {
@@ -1852,5 +1961,67 @@ describe('search_documents sort and parentType definition', () => {
          'desc',
       ]);
       expect(searchDocumentsDefinition.inputSchema.properties.parentType).toEqual({ type: 'string' });
+   });
+});
+
+describe('search_documents time limit', () => {
+   afterEach(() => {
+      vi.useRealTimers();
+   });
+
+   /**
+    * Start a search of a compendium whose index never loads and return its pending outcome.
+    * @param {Record<string, unknown>} args - More arguments, such as `timeoutMs`.
+    * @returns {{ settled: () => any }} Reads the call's rejection once it settles, or undefined while it runs.
+    */
+   function hangingSearch(args) {
+      installWorld({ packs: { 'mock.actors': actors(1) } }, vi.fn);
+      /** @type {(id: string) => any} The mock world's pack lookup. */
+      const get = globalThis.game.packs.get;
+      globalThis.game.packs.get = (id) => ({
+         ...get(id),
+         getIndex: () => new Promise(() => {}),
+      });
+      /** @type {any} The call's rejection once it settles. */
+      let outcome;
+      search({
+         documentName: 'Actor',
+         pack: 'mock.actors',
+         ...args,
+      }).catch((error) => {
+         outcome = error;
+      });
+      return { settled: () => outcome };
+   }
+
+   it('runs under the call\'s timeoutMs', async () => {
+      vi.useFakeTimers();
+      const call = hangingSearch({ timeoutMs: 20_000 });
+      await vi.advanceTimersByTimeAsync(19_999);
+      expect(call.settled()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(call.settled()?.code).toBe('SCRIPT_TIMEOUT');
+      expect(call.settled().message).toContain('20 s');
+   });
+
+   it('runs under 8 s when timeoutMs is absent', async () => {
+      vi.useFakeTimers();
+      const call = hangingSearch({});
+      await vi.advanceTimersByTimeAsync(7999);
+      expect(call.settled()).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(call.settled()?.code).toBe('SCRIPT_TIMEOUT');
+   });
+
+   it('declares fullSort and the shared timeoutMs argument with the bounds of update_matching', () => {
+      /** @type {Record<string, any>} The declared arguments. */
+      const properties = searchDocumentsDefinition.inputSchema.properties;
+      expect(properties.fullSort).toMatchObject({ type: 'boolean' });
+      expect(properties.fullSort.description).toContain('slow');
+      expect(properties.timeoutMs).toEqual({
+         type: 'integer',
+         minimum: 1,
+         maximum: 2 ** 31 - 1 - 2000,
+      });
    });
 });

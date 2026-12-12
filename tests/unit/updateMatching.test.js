@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { GATE_DENIED } from '$shared/protocol.js';
 import { APPROVAL_DENIED, APPROVAL_STALE } from '$shared/writePermissions.js';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
-import { createCallApproval } from '~/bridge/approvals/callApproval.js';
+import { createCallApproval, longDetailWarning } from '~/bridge/approvals/callApproval.js';
 import { DRY_RUN_NAMES_MAX, MATCH_MAX, updateMatching } from '~/bridge/scripts/matching.js';
 import { MockValidationError, installWriteWorld } from './mockWriteWorld.js';
 import { settingsGetter } from './writePermissionsFixture.js';
@@ -47,9 +47,10 @@ let packDocuments;
  * @param {object | (() => Promise<object>)} answer - The answer to give, or a function that runs when the GM is asked
  * and then answers.
  * @param {AbortSignal} [signal] - The call's signal.
+ * @param {Set<string>} [written] - Receives the uuids the call records as written.
  * @returns {void}
  */
-function answerWith(answer, signal) {
+function answerWith(answer, signal, written) {
    service = {
       request: vi.fn(typeof answer === 'function' ? answer : async () => answer),
       grants: createGrantStore({ now: () => 1000 }),
@@ -58,6 +59,7 @@ function answerWith(answer, signal) {
       connection: CONNECTION,
       signal,
       service,
+      written,
    });
 }
 
@@ -331,8 +333,7 @@ const RAISE = [
 ];
 
 /**
- * A change whose quoted value alone passes the 500-character approval detail, so the count and the changes cannot be
- * shown whole.
+ * A change whose quoted value alone passes 500 characters, so the approval detail is long and the result warns.
  * @type {Array<{ path: string, value: string }>}
  */
 const LONG_CHANGES = [
@@ -481,12 +482,13 @@ describe('updateMatching approval', () => {
       ]);
    });
 
-   it('keeps the whole changes text in the detail when a 500-character query fills the bound', async () => {
+   it('shows a 500-character query and the changes whole in the detail, and warns in the result', async () => {
       stored.worldChanges = 'ask';
       /** @type {string} A 500-character name, matched by a query of the whole name. */
       const longName = `MOCK_${'x'.repeat(495)}`;
       addItem(longName, 100);
-      await updateMatching({
+      /** @type {object} The tool's result. */
+      const result = await updateMatching({
          documentName: 'Item',
          query: longName,
          changes: RAISE,
@@ -495,8 +497,11 @@ describe('updateMatching approval', () => {
       expect(service.request).toHaveBeenCalledTimes(1);
       /** @type {string} The detail the GM is shown. */
       const detail = service.request.mock.calls[0][0].detail;
-      expect(detail.length).toBeLessThanOrEqual(500);
+      expect(detail.length).toBeGreaterThan(500);
       expect(detail).toContain(`changes: ${JSON.stringify('flags.world.price')} *= ${JSON.stringify('1.1')}`);
+      expect(detail.endsWith(`query=${JSON.stringify(longName)}`)).toBe(true);
+      expect(Object.keys(result)[0]).toBe('warnings');
+      expect(result.warnings).toEqual([longDetailWarning(detail, 'window')]);
    });
 
    it('quotes a filter that holds "; changes:", after the real changes', async () => {
@@ -527,28 +532,66 @@ describe('updateMatching approval', () => {
       expect(outsideQuotes.split('changes:')).toHaveLength(2);
    });
 
-   it('under Ask, refuses changes that cannot fit the 500-character detail with ARGS_INVALID before any ask',
-      async () => {
-         stored.worldChanges = 'ask';
-         addItem('MOCK_item_a', 100);
-         await expect(updateMatching({
-            documentName: 'Item',
-            changes: LONG_CHANGES,
-            approval,
-         })).rejects.toMatchObject({
-            code: 'ARGS_INVALID',
-            message: expect.stringContaining('Shorten the changes'),
-         });
-         expect(service.request).not.toHaveBeenCalled();
-         expect(writeCalls()).toEqual([]);
+   it('under Ask, asks with the whole long changes and starts the result with the warning', async () => {
+      stored.worldChanges = 'ask';
+      /** @type {object} The one match. */
+      const item = addItem('MOCK_item_a', 100);
+      /** @type {object} The tool's result. */
+      const result = await updateMatching({
+         documentName: 'Item',
+         changes: LONG_CHANGES,
+         approval,
       });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      /** @type {string} The detail the GM is shown. */
+      const detail = service.request.mock.calls[0][0].detail;
+      expect(detail).toContain(JSON.stringify(LONG_CHANGES[0].value));
+      expect(result).toEqual({
+         warnings: [longDetailWarning(detail, 'window')],
+         changed: 1,
+         failed: 0,
+         rows: [
+            {
+               uuid: item.uuid,
+               changed: ['flags.world.note'],
+            },
+         ],
+      });
+      expect(Object.keys(result)[0]).toBe('warnings');
+      expect(result.warnings[0]).toMatch(new RegExp(`^WARNING: The GM was shown a ${detail.length}-character change`));
+      expect(item._source.flags.world.note).toBe('x'.repeat(600));
+   });
 
-   it('a dry run of changes too long for the detail returns its count and names, with no refusal', async () => {
+   it('a dry run of long changes gives the same warning in advance, first in its result', async () => {
+      stored.worldChanges = 'ask';
+      addItem('MOCK_item_a', 100);
+      /** @type {object} The dry run's result. */
+      const result = await updateMatching({
+         documentName: 'Item',
+         changes: LONG_CHANGES,
+         dryRun: true,
+         approval,
+      });
+      /** @type {string} The detail the real run shows. */
+      const detail = `update_matching: 1 Item documents; changes: ${JSON.stringify('flags.world.note')} = ` +
+         `${JSON.stringify(LONG_CHANGES[0].value)}; filters: none`;
+      expect(result).toEqual({
+         warnings: [longDetailWarning(detail, undefined)],
+         dryRun: true,
+         count: 1,
+         names: ['MOCK_item_a'],
+      });
+      expect(Object.keys(result)[0]).toBe('warnings');
+      expect(service.request).not.toHaveBeenCalled();
+      expect(writeCalls()).toEqual([]);
+   });
+
+   it('a dry run of short changes carries no warning', async () => {
       stored.worldChanges = 'ask';
       addItem('MOCK_item_a', 100);
       expect(await updateMatching({
          documentName: 'Item',
-         changes: LONG_CHANGES,
+         changes: RAISE,
          dryRun: true,
          approval,
       })).toEqual({
@@ -556,11 +599,9 @@ describe('updateMatching approval', () => {
          count: 1,
          names: ['MOCK_item_a'],
       });
-      expect(service.request).not.toHaveBeenCalled();
-      expect(writeCalls()).toEqual([]);
    });
 
-   it('under Always allow, writes changes too long for the detail with no refusal and no question', async () => {
+   it('under Always allow, writes long changes with no question and no warning', async () => {
       stored.worldChanges = 'allow';
       /** @type {object} The one match. */
       const item = addItem('MOCK_item_a', 100);
@@ -785,10 +826,12 @@ describe('updateMatching approval', () => {
          stored.worldChanges = 'ask';
          /** @type {AbortController} The call's cancel, fired by the first parent's write. */
          const controller = new AbortController();
+         /** @type {Set<string>} The uuids the call records as written. */
+         const written = new Set();
          answerWith({
             answer: 'once',
             route: 'window',
-         }, controller.signal);
+         }, controller.signal, written);
          /** @type {object[]} The two actors that hold the items. */
          const actors = [
             world.add('Actor', {
@@ -826,6 +869,7 @@ describe('updateMatching approval', () => {
          expect(thrown).toMatchObject({ code: 'WRITE_NOT_APPLIED' });
          expect(thrown.message).toContain(children[0].uuid);
          expect(thrown.message).not.toContain(actors[1].uuid);
+         expect([...written]).toEqual([children[0].uuid]);
          expect(service.request).toHaveBeenCalledTimes(1);
          expect(writeCalls()).toEqual(['Actor.updateEmbeddedDocuments']);
          expect(actors[1].updateEmbeddedDocuments).not.toHaveBeenCalled();

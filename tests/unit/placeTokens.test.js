@@ -1,9 +1,14 @@
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { placeTokens } from '~/bridge/scripts/tokens.js';
 import { spreadPositions } from '~/bridge/scripts/placement.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
 vi.mock('~/bridge/scripts/placement.js', () => ({
    SPREAD_RINGS_MAX: 12,
@@ -12,13 +17,50 @@ vi.mock('~/bridge/scripts/placement.js', () => ({
 
 vi.mock('~/bridge/scripts/combat.js', () => ({
    sceneCombat: vi.fn(),
-   addToCombat: vi.fn(async (scene, tokens) => tokens.length),
+   addToCombat: vi.fn(async (scene, tokens, note) => {
+      note([
+         'Combat.MOCKCOMBAT000001',
+         ...tokens.map((token) => `Combat.MOCKCOMBAT000001.Combatant.${token.id}`),
+      ]);
+   }),
    combatantsOf: vi.fn(() => []),
 }));
 
 vi.mock('~/bridge/view/viewCore.js', () => ({
    viewNumbers: vi.fn(),
 }));
+
+/** @type {string} The module repository root, found as `scripts/e2e-foundry-server.mjs` finds it. */
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** @type {string} The Foundry user-data directory: three levels above the module folder unless overridden. */
+const dataPath = process.env.FOUNDRY_DATA_PATH ?? path.resolve(repoRoot, '..', '..', '..');
+
+/**
+ * The installed Foundry application directory, the one the e2e server launches (`scripts/e2e-foundry-server.mjs`): a
+ * sibling of the data directory unless overridden.
+ * @type {string}
+ */
+const appDir = process.env.FOUNDRY_APP_DIR ?? path.resolve(dataPath, '..', 'foundry');
+
+/**
+ * Foundry's own `BaseToken` document class, loaded from the installed Foundry with Node's own module loader (the test
+ * runner's loader does not resolve Foundry's ES modules by path), so a hex token's expected spaces come from Foundry's
+ * real `_getHexagonalOffsets`.
+ * @type {Function}
+ */
+const { default: FoundryBaseToken } = createRequire(import.meta.url)(
+   path.join(appDir, 'common', 'documents', 'token.mjs'),
+);
+
+/** @type {object} Foundry's own utility functions, loaded from the installed Foundry for `FoundryBaseToken` to call. */
+const foundryUtils = createRequire(import.meta.url)(path.join(appDir, 'common', 'utils', '_module.mjs'));
+
+/** @type {number} Foundry's token shape `CONST.TOKEN_SHAPES.ELLIPSE_1` (`common/constants.mjs:1182`). */
+const ELLIPSE_1 = 0;
+
+/** @type {number} Foundry's token shape `CONST.TOKEN_SHAPES.RECTANGLE_1` (`common/constants.mjs:1202`). */
+const RECTANGLE_1 = 4;
 
 /** @type {string} The id of the mock world scene. */
 const SCENE_ID = 'SCENE00000000001';
@@ -94,7 +136,9 @@ function collection(documents) {
 }
 
 /**
- * Build a mock world or compendium actor whose `getTokenDocument` merges the given data over its prototype token.
+ * Build a mock world or compendium actor whose `getTokenDocument` merges the given data over its prototype token and,
+ * as Foundry does for data with no shape, gives the token an ellipse on a hex grid and a rectangle on any other
+ * (`BaseToken#_initializeSource`, `common/documents/token.mjs:231-233`).
  * @param {string} id - The id the actor document carries; its name is `MOCK_` plus this id.
  * @param {{ linked?: boolean, uuid?: string, pack?: string | null, compendiumSource?: string | null }} [options] -
  * Whether the prototype token is linked, the uuid, the pack it lives in and the compendium entry it came from.
@@ -119,13 +163,43 @@ function makeActor(id, { linked = false, uuid = `Actor.${id}`, pack: packId = nu
       pack: packId,
       prototypeToken: prototype,
       _stats: { compendiumSource },
-      getTokenDocument: vi.fn(async (data) => ({
-         toObject: () => structuredClone({
+      getTokenDocument: vi.fn(async (data, options) => {
+         /** @type {Record<string, unknown>} The token's data: the prototype token with the given data over it. */
+         const source = {
             ...prototype,
             ...data,
-         }),
-      })),
+         };
+         source.shape ??= options?.parent?.grid?.isHexagonal ? ELLIPSE_1 : RECTANGLE_1;
+         return {
+            shape: source.shape,
+            toObject: () => structuredClone(source),
+         };
+      }),
    };
+}
+
+/**
+ * Build the mock compendium actor as a document of the mock write world held by the mock pack, so the copy check
+ * builds and judges its data as `create_documents` judges a `fromUuids` copy, and give it the token members of
+ * `makeActor`.
+ * @param {{ linked?: boolean, img?: string }} [options] - Whether the prototype token is linked, and the stored
+ * actor image.
+ * @returns {object} The compendium actor.
+ */
+function makePackActor({ linked = false, img } = {}) {
+   /** @type {object} The pack document of the mock write world. */
+   const document = world.add('Actor', {
+      _id: PACK_ACTOR_ID,
+      name: `MOCK_${PACK_ACTOR_ID}`,
+      type: 'npc',
+      ...(img === undefined ? {} : { img }),
+   }, { pack: PACK_ID });
+   Object.defineProperty(document, 'uuid', { value: PACK_UUID });
+   /** @type {object} The token members of a stand-in actor with the same id. */
+   const members = makeActor(PACK_ACTOR_ID, { linked });
+   document.prototypeToken = members.prototypeToken;
+   document.getTokenDocument = members.getTokenDocument;
+   return document;
 }
 
 /**
@@ -144,6 +218,7 @@ function sceneToken(id, level, x, y) {
       y,
       width: 1,
       height: 1,
+      shape: 4,
    };
 }
 
@@ -204,11 +279,16 @@ function makeScene(tokens = [], walls = []) {
       tokens: collection(tokens),
       createEmbeddedDocuments: vi.fn(async (name, data) => {
          /** @type {object[]} The documents this call creates. */
-         const made = data.map((entry, index) => ({
-            ...entry,
-            id: `TOKEN${String(created.length + index + 1).padStart(11, '0')}`,
-            actor: { toggleStatusEffect: vi.fn(async () => true) },
-         }));
+         const made = data.map((entry, index) => {
+            /** @type {string} The id the created token carries. */
+            const id = `TOKEN${String(created.length + index + 1).padStart(11, '0')}`;
+            return {
+               ...entry,
+               id,
+               uuid: `Scene.${SCENE_ID}.Token.${id}`,
+               actor: { toggleStatusEffect: vi.fn(async () => true) },
+            };
+         });
          created.push(...made);
          return made;
       }),
@@ -275,10 +355,7 @@ beforeEach(() => {
    scene = makeScene();
    goblin = makeActor('MOCK_Goblin');
    hero = makeActor('MOCK_Hero', { linked: true });
-   packActor = makeActor(PACK_ACTOR_ID, {
-      uuid: PACK_UUID,
-      pack: PACK_ID,
-   });
+   packActor = makePackActor();
    imported = makeActor('ACTOR00IMPORTED1', { compendiumSource: PACK_UUID });
    pack = {
       collection: PACK_ID,
@@ -683,6 +760,118 @@ describe('placeTokens refusals', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
+   it('refuses a compendium actor the fromUuids copy check refuses, importing and placing nothing', async () => {
+      packActor = makePackActor({ img: 'data:image/png;base64,AAAA' });
+      byUuid.set(PACK_UUID, packActor);
+      /** @type {(module: string, key: string) => unknown} The setup's setting reader. */
+      const read = globalThis.game.settings.get;
+      globalThis.game = {
+         ...globalThis.game,
+         settings: {
+            ...globalThis.game.settings,
+            get: (module, key) => (key === 'allowFileUpload' ? false : read(module, key)),
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({
+         code: 'GATE_DENIED',
+         message: expect.stringContaining('allowFileUpload'),
+      });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('imports no compendium actor of the call when a later group\'s compendium actor is refused', async () => {
+      /** @type {string} The id of a second actor in the mock compendium. */
+      const refusedId = 'ACTOR000000PACK2';
+      /** @type {object} A second compendium actor, whose stored image is a data URI. */
+      const refusedActor = world.add('Actor', {
+         _id: refusedId,
+         name: `MOCK_${refusedId}`,
+         type: 'npc',
+         img: 'data:image/png;base64,AAAA',
+      }, { pack: PACK_ID });
+      Object.defineProperty(refusedActor, 'uuid', { value: `Compendium.${PACK_ID}.Actor.${refusedId}` });
+      /** @type {object} The token members of a stand-in actor with the same id. */
+      const members = makeActor(refusedId);
+      refusedActor.prototypeToken = members.prototypeToken;
+      refusedActor.getTokenDocument = members.getTokenDocument;
+      byUuid.set(refusedActor.uuid, refusedActor);
+      /** @type {(module: string, key: string) => unknown} The setup's setting reader. */
+      const read = globalThis.game.settings.get;
+      globalThis.game = {
+         ...globalThis.game,
+         settings: {
+            ...globalThis.game.settings,
+            get: (module, key) => (key === 'allowFileUpload' ? false : read(module, key)),
+         },
+      };
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+            {
+               actor: refusedActor.uuid,
+               positions: [
+                  {
+                     x: 300,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      })).rejects.toMatchObject({
+         code: 'GATE_DENIED',
+         message: expect.stringContaining('allowFileUpload'),
+      });
+      expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('imports a compendium actor the copy check passes and places its token', async () => {
+      /** @type {import('~/bridge/scripts/tokens.js').PlaceTokensResult} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      });
+      expect(game.actors.importFromCompendium).toHaveBeenCalledTimes(1);
+      expect(scene.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
+      expect(result.groups[0].placed).toBe(1);
+   });
+
    it('refuses a value that is not JSON with ARGS_INVALID', async () => {
       await expect(placeTokens({
          scene: SCENE_ID,
@@ -867,6 +1056,7 @@ describe('placeTokens spread', () => {
             size: {
                width: 1,
                height: 1,
+               shape: 4,
             },
             levelId: L1,
          }));
@@ -875,8 +1065,9 @@ describe('placeTokens spread', () => {
          expect(input.occupied).toContainEqual({
             x: 0,
             y: 0,
-            width: 100,
-            height: 100,
+            width: 1,
+            height: 1,
+            shape: 4,
          });
          expect(input.occupied).not.toContainEqual(expect.objectContaining({
             x: 300,
@@ -935,8 +1126,9 @@ describe('placeTokens spread', () => {
       expect(vi.mocked(spreadPositions).mock.calls[1][0].occupied).toContainEqual({
          x: 500,
          y: 500,
-         width: 100,
-         height: 100,
+         width: 1,
+         height: 1,
+         shape: 4,
       });
    });
 
@@ -1054,7 +1246,8 @@ describe('placeTokens result, actors, conditions and combat', () => {
       });
       expect(game.actors.importFromCompendium).toHaveBeenCalledTimes(1);
       expect(game.actors.importFromCompendium).toHaveBeenCalledWith(pack, PACK_ACTOR_ID, {}, { clearFolder: true });
-      expect(imported.getTokenDocument).toHaveBeenCalledTimes(2);
+      // One token document reads the shape Foundry gives the actor's tokens, and one is built per token.
+      expect(imported.getTokenDocument).toHaveBeenCalledTimes(3);
       expect(packActor.getTokenDocument).not.toHaveBeenCalled();
    });
 
@@ -1078,6 +1271,96 @@ describe('placeTokens result, actors, conditions and combat', () => {
       }
    });
 
+   it('lists the uuid of every document it writes under the write log key', async () => {
+      /** @type {Function} The mock scene's own create. */
+      const make = scene.createEmbeddedDocuments.getMockImplementation();
+      scene.createEmbeddedDocuments.mockImplementationOnce(async (name, data) => {
+         /** @type {object[]} The created tokens, whose conditions answer with the effect Foundry creates. */
+         const made = await make(name, data);
+         for (const token of made) {
+            token.actor.toggleStatusEffect = vi.fn(async (id) => ({
+               uuid: `${token.uuid}.Actor.X.ActiveEffect.${id}`,
+            }));
+         }
+         return made;
+      });
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 2, {
+               conditions: ['poisoned'],
+               combat: true,
+            }),
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 500,
+                     y: 200,
+                  },
+               ],
+            },
+         ],
+      });
+      /** @type {string[]} The uuids of the three created tokens. */
+      const tokenUuids = created.map((token) => token.uuid);
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([
+         imported.uuid,
+         ...tokenUuids,
+         `${tokenUuids[0]}.Actor.X.ActiveEffect.poisoned`,
+         `${tokenUuids[1]}.Actor.X.ActiveEffect.poisoned`,
+         'Combat.MOCKCOMBAT000001',
+         `Combat.MOCKCOMBAT000001.Combatant.${created[0].id}`,
+         `Combat.MOCKCOMBAT000001.Combatant.${created[1].id}`,
+      ]);
+   });
+
+   it('names no actor under the write log key when it reuses one already imported', async () => {
+      game.actors = collection([
+         goblin,
+         imported,
+      ]);
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [exactGroup({ uuid: PACK_UUID }, 1)],
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([created[0].uuid]);
+   });
+
+   it('records the import, the tokens and the effects already written when a later condition fails', async () => {
+      /** @type {Function} The mock scene's own create. */
+      const make = scene.createEmbeddedDocuments.getMockImplementation();
+      scene.createEmbeddedDocuments.mockImplementationOnce(async (name, data) => {
+         /** @type {object[]} The created tokens; the second one's condition fails. */
+         const made = await make(name, data);
+         made[0].actor.toggleStatusEffect = vi.fn(async (id) => ({
+            uuid: `${made[0].uuid}.Actor.X.ActiveEffect.${id}`,
+         }));
+         made[1].actor.toggleStatusEffect = vi.fn(async () => {
+            throw new Error('MOCK_db_down');
+         });
+         return made;
+      });
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [exactGroup({ uuid: PACK_UUID }, 2, { conditions: ['poisoned'] })],
+         approval: createCallApproval({ written }),
+      })).rejects.toThrow('MOCK_db_down');
+      expect([...written]).toEqual([
+         imported.uuid,
+         created[0].uuid,
+         created[1].uuid,
+         `${created[0].uuid}.Actor.X.ActiveEffect.poisoned`,
+      ]);
+   });
+
    it('adds the tokens of combat groups to the scene combat', async () => {
       await placeTokens({
          scene: SCENE_ID,
@@ -1093,6 +1376,80 @@ describe('placeTokens result, actors, conditions and combat', () => {
       expect(addToCombat).toHaveBeenCalledWith(scene, [
          createdA,
          createdB,
-      ]);
+      ], expect.any(Function));
+   });
+});
+
+describe('placeTokens on a hex scene', () => {
+   it('plans a new 3x3 token with the ellipse shape Foundry gives it, for its spread and later groups', async () => {
+      scene.grid = {
+         type: 2,
+         size: 100,
+         sizeX: 100,
+         sizeY: 100,
+         isHexagonal: true,
+         columns: false,
+      };
+      goblin.prototypeToken.width = 3;
+      goblin.prototypeToken.height = 3;
+      globalThis.foundry.utils = {
+         ...foundryUtils,
+         ...globalThis.foundry.utils,
+      };
+      vi.mocked(spreadPositions)
+         .mockReturnValueOnce({
+            positions: [
+               {
+                  x: 500,
+                  y: 500,
+               },
+            ],
+            skipped: 0,
+         })
+         .mockReturnValueOnce({
+            positions: [
+               {
+                  x: 200,
+                  y: 200,
+               },
+            ],
+            skipped: 0,
+         });
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: goblin.uuid,
+               at: {
+                  x: 550,
+                  y: 550,
+               },
+            },
+            {
+               actor: goblin.uuid,
+               at: {
+                  x: 250,
+                  y: 250,
+               },
+            },
+         ],
+      });
+      /** @type {{ width: number, height: number, shape: number }} The size the first spread planned with. */
+      const size = vi.mocked(spreadPositions).mock.calls[0][0].size;
+      // A 3x3 ellipse covers other spaces than a 3x3 rectangle on a row grid (a 2x2 covers the same ones), so a wrong
+      // shape shows here.
+      expect(FoundryBaseToken._getHexagonalOffsets(3, 3, ELLIPSE_1, false))
+         .not.toEqual(FoundryBaseToken._getHexagonalOffsets(3, 3, RECTANGLE_1, false));
+      expect(FoundryBaseToken._getHexagonalOffsets(size.width, size.height, size.shape, false))
+         .toEqual(FoundryBaseToken._getHexagonalOffsets(3, 3, ELLIPSE_1, false));
+      expect(vi.mocked(spreadPositions).mock.calls[1][0].occupied).toContainEqual({
+         x: 500,
+         y: 500,
+         width: 3,
+         height: 3,
+         shape: ELLIPSE_1,
+      });
+      expect(created[0].shape).toBe(ELLIPSE_1);
    });
 });

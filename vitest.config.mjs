@@ -27,5 +27,8 @@ export default {
       globals: true,
       setupFiles: ['./tests/setup.js'],
       include: ['tests/unit/**/*.test.js', 'tests/integration/**/*.test.js'],
+      // Half the logical processors. With one worker per processor, the tests that start a process (a PTY, PowerShell,
+      // a server) take two to three times as long and come close to their time limits.
+      maxWorkers: '50%',
    },
 };
