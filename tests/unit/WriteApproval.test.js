@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { render, screen, fireEvent } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { summarizeNeeds } from '~/bridge/approvals/needs.js';
@@ -121,6 +122,33 @@ describe('WriteApproval.svelte', () => {
       /** @type {HTMLElement} The reason paragraph. */
       const reason = document.querySelector('.wiretap-approval__reason');
       expect(detail.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+   });
+
+   it('shows a long detail whole, in a scroll box apart from the buttons', () => {
+      /** @type {string} A detail of 5,000 characters. */
+      const long = `update_matching: 9 Item documents; changes: ${'x'.repeat(4955)}`;
+      render(WriteApproval, {
+         props: {
+            request: makeRequest([need('world', 'change', 'A')], 'why', long),
+            onanswer: vi.fn(),
+         },
+      });
+      /** @type {HTMLElement} The detail box. */
+      const detail = document.querySelector('.wiretap-approval__detail');
+      expect(detail.textContent).toBe(long);
+      for (const button of screen.getAllByRole('button')) {
+         expect(detail.contains(button)).toBe(false);
+         expect(document.querySelector('.wiretap-approval__body').contains(button)).toBe(false);
+      }
+   });
+
+   it('styles the detail box with a fixed maximum height that scrolls inside itself', () => {
+      /** @type {string} The component source. */
+      const source = readFileSync('src/components/WriteApproval.svelte', 'utf8');
+      /** @type {string} The body of the detail box's own rule. */
+      const rule = /&__detail \{([^}]*)\}/.exec(source)?.[1] ?? '';
+      expect(rule).toMatch(/max-height:\s*[0-9]+px;/);
+      expect(rule).toMatch(/overflow-y:\s*auto;/);
    });
 
    it('shows no detail paragraph when the request has none', () => {

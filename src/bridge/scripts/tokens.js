@@ -2,18 +2,22 @@
  * The core op `placeTokens`: groups of actor tokens placed on a scene level, spread around a point to reachable free
  * spaces or set at exact points, hidden or not, with conditions, starting values on unlinked tokens, a name pattern and
  * the scene combat. Every argument of a call is checked and the agent's values judged by the write guard before any
- * write; a compendium actor with no world copy is imported only after that, and the token data built from it is judged
- * by the write guard's create path before one `createEmbeddedDocuments` call writes every token. A create is never
- * judged by the write permissions, so nothing is asked, but a cancelled call stops right before each write. No call
- * rolls initiative or starts a combat.
+ * write; every compendium actor of the call with no world copy is judged as a `create_documents` `fromUuids` copy
+ * before any of them is imported, and the token data built from the world actors is judged by the write guard's create
+ * path before one `createEmbeddedDocuments` call writes every token. A create is never judged by the write
+ * permissions, so nothing is asked, but a cancelled call stops right before each write. No call rolls initiative or
+ * starts a combat.
  */
 
 import { groupWrites } from '$shared/docPath.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
+import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
+import { createDocuments } from '~/bridge/scripts/writes.js';
 import { onLevel } from '~/bridge/view/numbers.js';
 import { resolveTarget } from '~/bridge/view/target.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
@@ -43,6 +47,9 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
 /**
  * @typedef {object} PlaceTokensResult
  * @property {PlacedGroup[]} groups - One entry per group, in argument order.
+ * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
+ * order (an imported actor, the tokens, the condition effects created, the combatants added). Only the write log reads
+ * it; the sidecar removes it before the agent sees the result.
  */
 
 /**
@@ -69,32 +76,69 @@ async function sourceActor(uuid) {
 }
 
 /**
- * Resolve an actor uuid to a world actor. A world actor is itself. A compendium actor is the first world actor imported
- * from it, found by `_stats.compendiumSource`, which `WorldCollection#fromCompendium` sets on an import
- * (`client/documents/abstract/world-collection.mjs:115`), else a new import at the world root
- * (`client/documents/abstract/world-collection.mjs:80`). The import is a write, so the call's approval is checked for a
- * cancel after the actor is fetched and right before `importFromCompendium`: a cancel that lands during the fetch
- * imports nothing.
+ * Find the world actor imported from a compendium actor: the first whose `_stats.compendiumSource` names it, which
+ * `WorldCollection#fromCompendium` sets on an import (`client/documents/abstract/world-collection.mjs:115`).
+ * @param {object} actor - The compendium Actor document.
+ * @returns {object | undefined} The imported world actor, or undefined when there is none.
+ */
+function importedCopyOf(actor) {
+   return game.actors.find((candidate) => candidate._stats?.compendiumSource === actor.uuid);
+}
+
+/**
+ * Judge a compendium actor exactly as `create_documents` judges a `fromUuids` copy of it: `copyDataFromUuids` builds
+ * the copy and a dry run of `createDocuments` runs the write guard and Foundry validation on it. Nothing is written.
+ * @param {object} actor - The compendium Actor document.
+ * @returns {Promise<void>}
+ * @throws {ScriptError} The code of the copy check (GATE_DENIED, VALIDATION_FAILED and the others `create_documents`
+ * gives a `fromUuids` copy) when it refuses the actor.
+ */
+async function judgeImport(actor) {
+   await createDocuments({
+      documentName: 'Actor',
+      data: await copyDataFromUuids({
+         documentName: 'Actor',
+         fromUuids: [actor.uuid],
+      }),
+      dryRun: true,
+   });
+}
+
+/**
+ * Resolve an actor uuid to a world actor. A world actor is itself. A compendium actor is the world actor imported from
+ * it (`importedCopyOf`), else a new import at the world root (`client/documents/abstract/world-collection.mjs:80`).
+ * The caller judges every compendium actor of its call with `judgeImport` before it calls this for any of them, so a
+ * refusal imports nothing. The import is a write, so the call's approval is checked for a cancel after the actor is
+ * fetched, right before `importFromCompendium`: a cancel that lands during the fetch imports nothing.
  * @param {string} uuid - The uuid of a world or compendium actor.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, checked for a
  * cancel before an import.
+ * @param {(uuids: string[]) => void} [note] - Receives the uuid of the world actor when this call imports it.
  * @returns {Promise<object>} The world Actor document.
  * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor, or APPROVAL_DENIED when the call is cancelled
  * before an import.
  */
-export async function worldActorFor(uuid, approval) {
+export async function worldActorFor(uuid, approval, note) {
    /** @type {object} The actor the uuid names. */
    const actor = await sourceActor(uuid);
    if (!actor.pack) {
       return actor;
    }
    /** @type {object | undefined} The world actor already imported from the compendium actor. */
-   const imported = game.actors.find((candidate) => candidate._stats?.compendiumSource === actor.uuid);
+   const imported = importedCopyOf(actor);
    if (imported) {
       return imported;
    }
    approval?.stopIfCancelled();
-   return game.actors.importFromCompendium(game.packs.get(actor.pack), actor.id, {}, { clearFolder: true });
+   /** @type {object} The world actor the import creates. */
+   const created = await game.actors.importFromCompendium(
+      game.packs.get(actor.pack),
+      actor.id,
+      {},
+      { clearFolder: true },
+   );
+   note?.([created.uuid]);
+   return created;
 }
 
 /**
@@ -166,7 +210,9 @@ function deltaOf(values) {
  * `canvas.scene` (`client/documents/actor.mjs:332-335`). Conditions are turned on with `Actor#toggleStatusEffect`
  * (`client/documents/actor.mjs:542`) after the create, and the tokens of groups that set `combat` are added to the
  * scene combat. The call's approval is checked right before each compendium actor import, the create, each condition
- * write and the combat write, so a cancelled call writes nothing more.
+ * write and the combat write, so a cancelled call writes nothing more. The uuid of every document written goes into
+ * the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log: `Actor#toggleStatusEffect` returns the
+ * created effect when it creates one (`client/documents/actor.mjs:573`) and `true` when the status was already on.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -185,10 +231,15 @@ export async function placeTokens({ scene, level, groups, approval }) {
    });
    /** @type {CheckedGroup[]} The checked groups, in argument order. */
    const checked = groups.map(checkGroup);
+   /** @type {Map<string, object>} The compendium actors of the call with no world copy, by uuid. */
+   const toImport = new Map();
    for (const entry of checked) {
       /** @type {object} The actor the group names, before any import. */
       const actor = await sourceActor(entry.group.actor);
       entry.fromPack = Boolean(actor.pack);
+      if (actor.pack && !importedCopyOf(actor)) {
+         toImport.set(actor.uuid, actor);
+      }
       if (entry.values.length === 0) {
          continue;
       }
@@ -206,20 +257,36 @@ export async function placeTokens({ scene, level, groups, approval }) {
          agentData: true,
       });
    }
+   // Every compendium actor of the call is judged before any is imported, so a refusal of one copies none.
+   for (const actor of toImport.values()) {
+      await judgeImport(actor);
+   }
    /** @type {Map<string, Promise<object>>} The world actor of each actor uuid, resolved once per call. */
    const worldActors = new Map();
+   /** @type {Map<string, number>} The shape Foundry gives a new token of each actor uuid on this scene. */
+   const shapes = new Map();
+   /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
+   const written = [];
+   /**
+    * Note documents the call wrote: in its result's list, and in the call's record, which names them when it fails.
+    * @param {string[]} uuids - The uuids of the documents.
+    * @returns {void}
+    */
+   const note = (uuids) => {
+      written.push(...uuids);
+      approval?.recordWritten(uuids);
+   };
    /** @type {object} The Scene document the tokens are created in. */
    const sceneDocument = target.scene;
-   /** @type {number} The scene's pixels per grid space. */
-   const gridSize = sceneDocument.grid.size;
-   /** @type {Array<{ x: number, y: number, width: number, height: number }>} The rectangles of the level's tokens. */
+   /** @type {import('~/bridge/scripts/placement.js').TokenBox[]} The level's tokens, sized in grid spaces. */
    const occupied = sceneDocument.tokens
       .filter((token) => onLevel(token, 'tokens', target.level, sceneDocument))
       .map((token) => ({
          x: token.x,
          y: token.y,
-         width: token.width * gridSize,
-         height: token.height * gridSize,
+         width: token.width,
+         height: token.height,
+         shape: token.shape,
       }));
    /** @type {object[]} The scene's walls, as the spread reads them. */
    const walls = sceneDocument.walls.map((wall) => ({
@@ -239,14 +306,25 @@ export async function placeTokens({ scene, level, groups, approval }) {
          // A cancelled call stops before the actor is resolved; `worldActorFor` checks again after the fetch, right
          // before an import, because the cancel can land while the actor is fetched.
          approval?.stopIfCancelled();
-         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor, approval));
+         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor, approval, note));
       }
       /** @type {object} The world actor the tokens come from. */
       const actor = await worldActors.get(entry.group.actor);
-      /** @type {{ width: number, height: number }} The token size in grid spaces. */
+      if (!shapes.has(entry.group.actor)) {
+         // A prototype token has no shape (`common/data/data.mjs:614-616`), so Foundry gives a new token one when it
+         // builds the document: an ellipse on a hex grid, else a rectangle (`BaseToken#_initializeSource`,
+         // `common/documents/token.mjs:231-233`). A token document built with the scene as parent reads that shape
+         // from Foundry itself, so the planned spaces match the spaces the created token covers.
+         shapes.set(
+            entry.group.actor,
+            (await actor.getTokenDocument({ level: target.level.id }, { parent: sceneDocument })).shape,
+         );
+      }
+      /** @type {import('~/bridge/scripts/placement.js').TokenSize} The token size in grid spaces and its shape. */
       const size = {
          width: actor.prototypeToken.width,
          height: actor.prototypeToken.height,
+         shape: shapes.get(entry.group.actor),
       };
       /** @type {{ positions: Array<{ x: number, y: number }>, skipped: number }} The token positions. */
       const spread = entry.group.positions === undefined
@@ -298,8 +376,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
          occupied.push({
             x: position.x,
             y: position.y,
-            width: size.width * gridSize,
-            height: size.height * gridSize,
+            ...size,
          });
       }
       planned.push({
@@ -326,6 +403,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
    approval?.stopIfCancelled();
    /** @type {object[]} The created tokens. */
    const created = await sceneDocument.createEmbeddedDocuments('Token', data, { keepId: true });
+   note(created.map((token) => token.uuid));
    /** @type {Map<string, object>} The created tokens by the id they were sent with. */
    const byId = new Map(created.map((token) => [
       token._id,
@@ -339,7 +417,11 @@ export async function placeTokens({ scene, level, groups, approval }) {
       for (const token of tokens) {
          for (const id of entry.group.conditions ?? []) {
             approval?.stopIfCancelled();
-            await token.actor.toggleStatusEffect(id, { active: true });
+            /** @type {object | boolean | undefined} The effect created, or `true` when the status was already on. */
+            const effect = await token.actor.toggleStatusEffect(id, { active: true });
+            if (typeof effect === 'object') {
+               note([effect.uuid]);
+            }
          }
       }
       if (entry.group.combat === true) {
@@ -349,7 +431,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
    }
    if (combatTokens.length > 0) {
       approval?.stopIfCancelled();
-      await addToCombat(sceneDocument, combatTokens);
+      await addToCombat(sceneDocument, combatTokens, note);
    }
    /** @type {Map<string, string>} The view number of each token on the level after the create. */
    const labels = new Map(viewNumbers(sceneDocument.id, target.level.id, 'tokens').map((entry) => [
@@ -370,5 +452,6 @@ export async function placeTokens({ scene, level, groups, approval }) {
             }
             : {}),
       })),
+      [WRITTEN_UUIDS_KEY]: written,
    };
 }

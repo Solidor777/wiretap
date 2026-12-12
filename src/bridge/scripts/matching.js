@@ -11,8 +11,7 @@
 
 import { getBudget } from '$shared/budgets.js';
 import { cleanForLog, escapeCharacter, escapeHidden } from '$shared/logText.js';
-import { DETAIL_MAX_CHARS } from '$shared/writePermissions.js';
-import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
+import { approveWrite, checkReason, longDetailWarning } from '~/bridge/approvals/callApproval.js';
 import { createNeedList } from '~/bridge/approvals/needs.js';
 import { unchangedByFoundry } from '~/bridge/scripts/foundryDiff.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -127,6 +126,8 @@ const PACK_DOCUMENT_UUID = /^Compendium\.([^.]+\.[^.]+)\./;
 
 /**
  * @typedef {object} UpdateMatchingResult
+ * @property {string[]} [warnings] - The first key, present when the approval detail is longer than
+ * `DETAIL_WARN_CHARS` characters: on a real run when a question showed it, on a dry run whenever a question would.
  * @property {number} [changed] - How many documents Foundry changed; a row with no changed paths is not counted.
  * @property {MatchRow[]} [rows] - The written documents, in write order (grouped by parent); the write log names them.
  * @property {number} [failed] - How many matched documents were not changed.
@@ -253,16 +254,12 @@ function quote(text) {
  * Build the approval detail on one line: the count and the changes first, then the filters. Every agent text (path,
  * value, subtype, query, filter) is quoted by `quote`, so a quote, separator or control character inside it is shown
  * escaped and cannot pass for the end of its piece or the start of another. The document class is not quoted: the
- * search has already refused one that is not in `CONST.ALL_DOCUMENT_TYPES`. `approveWrite` cuts a detail past
- * `DETAIL_MAX_CHARS` from the end, which cuts only the filters while the count and the changes take at most
- * `DETAIL_MAX_CHARS - 1` characters (one is left for the "…" mark).
+ * search has already refused one that is not in `CONST.ALL_DOCUMENT_TYPES`. The detail is never cut, whatever its
+ * length; a long one makes the result start with a warning (`longDetailWarning`).
  * @param {number} count - How many documents match.
  * @param {import('~/bridge/scripts/search.js').SearchParams} search - The search arguments.
  * @param {ParsedChange[]} changes - The parsed changes.
  * @returns {string} The one-line account the GM is shown, at its full length.
- * @throws {ScriptError} `ARGS_INVALID` when the detail is too long and the count and changes alone leave no room for
- * the cut mark, so the GM would not see the whole changes. `approveWrite` builds the detail only when a question is
- * asked, so a dry run, Always allow and a turn grant never meet this refusal.
  */
 function detailOf(count, search, changes) {
    /** @type {string} The changes as `"<path>" <op> "<value text>"`. */
@@ -279,16 +276,7 @@ function detailOf(count, search, changes) {
    ];
    /** @type {string} The filter text, or `none`. */
    const filterText = items.length === 0 ? 'none' : items.join(' | ');
-   /** @type {string} The whole detail. */
-   const detail = `${head}; filters: ${filterText}`;
-   if (detail.length > DETAIL_MAX_CHARS && head.length > DETAIL_MAX_CHARS - 1) {
-      throw new ScriptError(
-         'ARGS_INVALID',
-         `The count and changes need ${head.length} characters; the approval detail shows at most ` +
-            `${DETAIL_MAX_CHARS - 1} whole. Shorten the changes.`,
-      );
-   }
-   return detail;
+   return `${head}; filters: ${filterText}`;
 }
 
 /**
@@ -445,12 +433,13 @@ function stopIfCancelled(approval, rows, total) {
 
 /**
  * Change every document a search matches. A dry run returns the count and the first names and asks nothing. A real
- * run finds the matches, asks once with the count, the changes and the filters (refusing, before the question,
- * changes too long for the GM to see whole), searches again after the answer and refuses a different set of matches,
+ * run finds the matches, asks once with the count, the changes and the filters, searches again after the answer and
+ * refuses a different set of matches,
  * then writes one parent at a time, recording a failed parent's documents and going on. A match whose paths
  * Foundry did not apply is a `WRITE_NOT_APPLIED` failure, unless Foundry's dry run finds its cleaned changes equal to
  * its stored values: that match is a row with no changed paths. A cancel after some matches were written fails the
- * call.
+ * call. A detail longer than `DETAIL_WARN_CHARS` characters makes the result start with a warning: after a question
+ * that showed it, and on a dry run in advance.
  * @param {object} params - What to change.
  * @param {string} params.documentName - The document class.
  * @param {string} [params.type] - Only documents of this subtype.
@@ -514,7 +503,10 @@ export async function updateMatching({
             value: b.sortValue,
             uuid: b.uuid,
          }, sort.direction ?? 'asc'));
+      /** @type {string | undefined} The warning a real run's question would give, said in advance. */
+      const warning = longDetailWarning(detailOf(matches.length, search, parsed), undefined);
       return {
+         ...(warning === undefined ? {} : { warnings: [warning] }),
          dryRun: true,
          count: matches.length,
          names: listed.slice(0, DRY_RUN_NAMES_MAX).map((match) => match.name),
@@ -522,11 +514,14 @@ export async function updateMatching({
    }
    /** @type {boolean} Whether the planner has not run yet: its first run uses the matches already found. */
    let first = true;
+   /** @type {string[]} The warning of a long detail, once a question showed it. */
+   const warnings = [];
    /** @type {MatchPlan} The approved plan. */
    const plan = await approveWrite(approval, {
       dryRun: false,
       reason: checkedReason,
       detail: () => detailOf(matches.length, search, parsed),
+      warnings,
       samePlan: (before, after) => {
          /** @type {Set<string>} The uuids matched before the question. */
          const asked = new Set(before.uuids);
@@ -549,7 +544,11 @@ export async function updateMatching({
       /** @type {Set<string>} The paths Foundry applied, as the update wrote them. */
       let applied;
       try {
-         applied = new Set((await runUpdates([write.plan], { approval }))[0].changed);
+         applied = new Set((await runUpdates([write.plan], {
+            approval,
+            // A match that is not the document written is embedded in it, and the rows name the match.
+            recordEmbedded: write.targets[0].uuid !== write.plan.document.uuid,
+         }))[0].changed);
       } catch (error) {
          stopIfCancelled(approval, rows, total);
          for (const target of write.targets) {
@@ -576,6 +575,7 @@ export async function updateMatching({
    }
    /** @type {UpdateMatchingResult} The changed count and rows, with the failures when any document failed. */
    const result = {
+      ...(warnings.length === 0 ? {} : { warnings }),
       changed: rows.filter((row) => row.changed.length > 0).length,
       failed: failures.length,
       rows,

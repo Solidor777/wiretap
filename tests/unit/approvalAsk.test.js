@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
    APPROVAL_ANSWERS,
    APPROVAL_ASK_CAUSES,
-   APPROVAL_DETAIL_MAX_BYTES,
    APPROVAL_REASON_MAX_BYTES,
    APPROVAL_ROWS_MAX,
    REQUEST_ID_MAX_CHARS,
@@ -198,26 +197,21 @@ describe('sanitizeApprovalAsk', () => {
       expectRefused(ask({ reason: 5 }));
    });
 
-   it('keeps a detail of at most 500 characters, cleaned', () => {
-      expect(APPROVAL_DETAIL_MAX_BYTES).toBe(1500);
+   it('keeps a detail of any length whole, cleaned', () => {
       /** @type {object} The sanitizer's outcome for a detail with a line break. */
       const cleaned = sanitizeApprovalAsk(ask({ detail: 'update_matching: 3 Item documents\nchanges: price' }));
       expect(cleaned.ok).toBe(true);
       expect(cleaned.ask.detail).toBe('update_matching: 3 Item documents changes: price');
-      /** @type {object} The sanitizer's outcome for a detail of 500 three-byte characters. */
-      const long = sanitizeApprovalAsk(ask({ detail: '€'.repeat(500) }));
+      /** @type {object} The sanitizer's outcome for a detail of 5,000 three-byte characters. */
+      const long = sanitizeApprovalAsk(ask({ detail: '€'.repeat(5000) }));
       expect(long.ok).toBe(true);
-      expect(long.ask.detail).toBe('€'.repeat(500));
+      expect(long.ask.detail).toBe('€'.repeat(5000));
    });
 
-   it('refuses a detail that is not a string of at most 500 characters', () => {
-      expect(sanitizeApprovalAsk(ask({ detail: 'x'.repeat(501) }))).toEqual({
-         ok: false,
-         reason: 'the detail is not a string of at most 500 characters',
-      });
+   it('refuses a detail that is not a string', () => {
       expect(sanitizeApprovalAsk(ask({ detail: 5 }))).toEqual({
          ok: false,
-         reason: 'the detail is not a string of at most 500 characters',
+         reason: 'the detail is not a string',
       });
    });
 });

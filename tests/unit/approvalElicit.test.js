@@ -391,40 +391,50 @@ describe('elicitationMessage', () => {
       expect(text.indexOf('raise prices')).toBeGreaterThan(text.indexOf('update_matching: 3 Item documents'));
    });
 
-   it('cuts the reason first, then the detail, to 2,000 bytes', () => {
-      /** @type {string} A detail of 1,000 bytes. */
-      const detail = textOf('MOCK_DETAIL_', 1000);
-      /** @type {string} The message whose reason does not fit beside the whole detail. */
-      const reasonCut = elicitationMessage({
-         rows: [ROW],
-         detail,
-         reason: '€'.repeat(500),
-      });
-      expect(utf8Bytes(reasonCut)).toBeLessThanOrEqual(2000);
-      expect(reasonCut).toContain(detail);
-      expect(reasonCut).toContain('\n\nReason: €');
-      expect(reasonCut.endsWith('…')).toBe(true);
+   it('never cuts the detail, and cuts the reason to fit 2,000 bytes beside the header and rows', () => {
+      /** @type {string} A detail of 3,000 bytes, longer than the whole bound. */
+      const detail = textOf('MOCK_DETAIL_', 3000);
       /** @type {import('../../shared/approvalAsk.js').SummaryRow[]} Rows that fit under the bound together. */
       const rows = [
          0,
          1,
          2,
       ].map((index) => longRow(index, 0));
-      /** @type {string} A detail of 1,500 bytes, which does not fit beside these rows. */
-      const longDetail = textOf('MOCK_DETAIL_', 1500);
-      /** @type {string} The message whose detail is cut and whose reason is left out. */
-      const detailCut = elicitationMessage({
+      /** @type {string} The message with the whole detail and a reason too long for the room left. */
+      const message = elicitationMessage({
          rows,
-         detail: longDetail,
+         detail,
+         reason: '€'.repeat(500),
+      });
+      expect(message).toContain(`\n\n${detail}\n\nReason: €`);
+      expect(message.endsWith('…')).toBe(true);
+      /** @type {string} The message without its detail: the header, the rows and the reason. */
+      const rest = message.replace(`\n\n${detail}`, '');
+      expect(utf8Bytes(rest)).toBeLessThanOrEqual(2000);
+      expect(utf8Bytes(rest)).toBeGreaterThan(1990);
+   });
+
+   it('keeps the whole detail when the rows alone are cut at the bound', () => {
+      /** @type {import('../../shared/approvalAsk.js').SummaryRow[]} Rows that exceed the bound together. */
+      const rows = [
+         0,
+         1,
+         2,
+         3,
+         4,
+         5,
+      ].map((index) => longRow(index, 3));
+      /** @type {string} A detail of 1,500 bytes. */
+      const detail = textOf('MOCK_DETAIL_', 1500);
+      /** @type {string} The message with the rows cut and the whole detail after them. */
+      const message = elicitationMessage({
+         rows,
+         detail,
          reason: 'MOCK_REASON',
       });
-      expect(utf8Bytes(detailCut)).toBeLessThanOrEqual(2000);
-      for (const row of rows) {
-         expect(detailCut).toContain(`- Maps deletes: 9 (Wall): ${row.names.join(', ')} and 4 more\n`);
-      }
-      expect(detailCut).toContain('MOCK_DETAIL_');
-      expect(detailCut).not.toContain(longDetail);
-      expect(detailCut).not.toContain('MOCK_REASON');
+      expect(message.endsWith(`\n\n${detail}`)).toBe(true);
+      expect(utf8Bytes(message.slice(0, -`\n\n${detail}`.length))).toBeLessThanOrEqual(2000);
+      expect(message).not.toContain('Reason:');
    });
 
    it('omits the reason line when no reason is given', () => {

@@ -1,11 +1,13 @@
 /**
- * The core op `placeTiles` and its tile sizing and placement math: tiles from user-data images placed on a scene
- * level, sized by spaces, by the art's pixels per space or in pixels, at a point or edge to edge against a tile, on the
- * ground or overhead. Every tile of a call is checked, its image read and its data judged by the write guard before
- * one `createEmbeddedDocuments` call writes them all. A create is never judged by the write permissions, so nothing
- * is asked, but a cancelled call stops right before the write.
+ * The core op `placeTiles` and its tile sizing and placement math: tiles from images in the Foundry data or the
+ * world's S3 storage placed on a scene level, sized by spaces, by the art's pixels per space or in pixels, at a point
+ * or edge to edge against a tile, on the ground or overhead. Every image address of a call is checked before any image
+ * loads; then every tile is checked, its image read and its data judged by the write guard before one
+ * `createEmbeddedDocuments` call writes them all. A create is never judged by the write permissions, so nothing is
+ * asked, but a cancelled call stops right before the write.
  */
 
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
 import { resolveTarget } from '~/bridge/view/target.js';
@@ -44,7 +46,7 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
 
 /**
  * @typedef {object} TileArgs
- * @property {string} src - The user-data image path.
+ * @property {string} src - The image: a path in the Foundry data or an address on the world's S3 storage.
  * @property {{ x: number, y: number }} [at] - The anchor point.
  * @property {'center' | 'topLeft'} [anchor] - The anchor of `at`.
  * @property {{ tile: string, side: 'left' | 'right' | 'top' | 'bottom' }} [next] - The neighbour tile, by view
@@ -65,6 +67,16 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
  * @property {typeof globalThis.fetch} fetch - The browser `fetch`, used for a HEAD request.
  * @property {typeof globalThis.Image} Image - The browser image class.
  */
+
+/**
+ * @typedef {object} S3Endpoint
+ * @property {string} protocol - The endpoint's URL scheme with its colon, such as `https:`.
+ * @property {string} host - The endpoint's host name, with its port when it has one.
+ * @property {string} pathname - The path the endpoint puts before a bucket's keys, starting with `/`.
+ */
+
+/** @type {string} A base that a path with no host of its own resolves against, and nothing else does. */
+const PATH_BASE = 'http://wiretap-path.invalid/';
 
 /** @type {Readonly<Record<string, string>>} The occlusion argument mapped to its `CONST.OCCLUSION_MODES` key. */
 const OCCLUSION_KEYS = Object.freeze({
@@ -175,6 +187,61 @@ export function tilePosition(placement, size, neighbour) {
 }
 
 /**
+ * Whether a tile image address names an image of the world's S3 storage: one of its listed buckets on its endpoint,
+ * with the bucket in the host name or in the path. These are the two address forms Foundry's S3 storage gives the
+ * client (`toClientPath` in `dist/files/s3.mjs`); the endpoint and bucket list reach the client as
+ * `game.data.files.s3`, null when the world has no S3 storage (`dist/files/files.mjs`, the client data of the
+ * file storages), and the endpoint is unset when Foundry could not reach a bucket. The address is compared as the
+ * browser loads it: parsed by the WHATWG URL rules, which resolve `..` and its percent-encoded forms (`%2e%2e`) in
+ * the path, so an address whose text starts with a bucket's address but whose path leaves it is not the bucket's.
+ * @param {string} src - The image address.
+ * @returns {boolean} True when the parsed address has a listed bucket's origin and its path starts with that bucket's
+ * path on the endpoint.
+ */
+function onWorldS3(src) {
+   /** @type {{ endpoint?: S3Endpoint, buckets?: string[] | null } | null} The world's S3 storage, if any. */
+   const s3 = game.data.files.s3;
+   /** @type {S3Endpoint | undefined} The S3 endpoint Foundry found. */
+   const endpoint = s3?.endpoint;
+   if (endpoint === undefined || !URL.canParse(src)) {
+      return false;
+   }
+   /** @type {URL} The address as the browser reads it, its dot segments resolved. */
+   const address = new URL(src);
+   return (s3.buckets ?? []).some((bucket) => [
+      `${endpoint.protocol}//${bucket}.${endpoint.host}${endpoint.pathname}`,
+      `${endpoint.protocol}//${endpoint.host}/${bucket}${endpoint.pathname}`,
+   ].some((prefix) => {
+      /** @type {URL} The bucket's address in this form. */
+      const bucketAddress = new URL(prefix);
+      return address.origin === bucketAddress.origin && address.pathname.startsWith(bucketAddress.pathname);
+   }));
+}
+
+/**
+ * Refuse a tile image address that is neither a path in the Foundry data nor an image of the world's S3 storage,
+ * before anything loads it. A path names no scheme (it does not parse as a URL on its own, so `http:host/x` is not a
+ * path) and has no host of its own: it stays on the placeholder base, so a protocol-relative address (`//host`) and
+ * one that browsers read as one (`\\host`) are refused too.
+ * @param {string} src - The image address.
+ * @returns {void}
+ * @throws {ScriptError} ARGS_INVALID for any other address.
+ */
+function checkImageSource(src) {
+   /** @type {boolean} Whether the address names a scheme, which makes it parse with no base. */
+   const hasScheme = URL.canParse(src);
+   /** @type {URL | null} A scheme-less address resolved against the placeholder base, else null. */
+   const resolved = !hasScheme && URL.canParse(src, PATH_BASE) ? new URL(src, PATH_BASE) : null;
+   if (resolved?.origin === new URL(PATH_BASE).origin || onWorldS3(src)) {
+      return;
+   }
+   throw new ScriptError(
+      'ARGS_INVALID',
+      `The tile image must be a file in the Foundry data or the world's S3 storage, not ${src}.`,
+   );
+}
+
+/**
  * Read an image's natural size with a plain image load, which needs no canvas. A HEAD request first tells a missing
  * file from one that does not decode.
  * @param {string} src - The image path.
@@ -239,19 +306,21 @@ function layerData(tile, level) {
 }
 
 /**
- * Place tiles from user-data images on a scene level. Every tile is checked, its image read and the data of the whole
- * call judged by the write guard's create path before any write; then every tile is created in one
- * `createEmbeddedDocuments` call, each tile under its own new id, and the result lists them in argument order. `next`
- * names a tile, by view number or id, that is on the level before the call. The call's approval is checked right
- * before the create, so a cancelled call writes nothing.
+ * Place tiles from images in the Foundry data or the world's S3 storage on a scene level. Every tile is checked, its
+ * image read and the data of the whole call judged by the write guard's create path before any write; then every tile
+ * is created in one `createEmbeddedDocuments` call, each tile under its own new id, and the result lists them in
+ * argument order. `next` names a tile, by view number or id, that is on the level before the call. The call's approval
+ * is checked right before the create, so a cancelled call writes nothing. The created tiles' uuids go into the result's
+ * written-uuids list (`WRITTEN_UUIDS_KEY`), which only the write log reads; the sidecar removes it before the agent
+ * sees the result.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
  * @param {TileArgs[]} params.tiles - The tiles to place.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [params.approval] - The call's approval, checked
  * for a cancel before the write.
- * @returns {Promise<{ tiles: Array<{ id: string, label: string }> }>} The created tiles' ids and view numbers, in
- * argument order.
+ * @returns {Promise<{ tiles: Array<{ id: string, label: string }>, writtenUuids: string[] }>} The created tiles' ids
+ * and view numbers, in argument order, and their uuids under `WRITTEN_UUIDS_KEY`.
  * @throws {ScriptError} SCENE_NOT_FOUND, LEVEL_NOT_FOUND, ARGS_INVALID, FILE_NOT_FOUND, IMAGE_UNREADABLE,
  * GATE_DENIED, WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked, or APPROVAL_DENIED when the call is
  * cancelled.
@@ -264,6 +333,10 @@ export async function placeTiles({ scene, level, tiles, approval }) {
    });
    /** @type {{ label: string, id: string }[]} The tiles on the level before the call, in view number order. */
    const before = viewNumbers(target.scene.id, target.level.id, 'tiles');
+   // Every address is checked before the first image is read, so a call with an outside address loads nothing.
+   for (const tile of tiles) {
+      checkImageSource(tile.src);
+   }
    /** @type {Record<string, unknown>[]} The data of each tile, in argument order. */
    const data = [];
    for (const tile of tiles) {
@@ -314,15 +387,17 @@ export async function placeTiles({ scene, level, tiles, approval }) {
       values: data,
    });
    approval?.stopIfCancelled();
-   /** @type {{ id: string }[]} The created tiles, in the order Foundry answered. */
+   /** @type {{ id: string, uuid: string }[]} The created tiles, in the order Foundry answered. */
    const created = await target.scene.createEmbeddedDocuments('Tile', data, { keepId: true });
+   // Recorded before the count is checked, so a create Foundry applied in part still names what it made.
+   approval?.recordWritten(created.map((document) => document.uuid));
    if (created.length !== data.length) {
       throw new ScriptError(
          'WRITE_NOT_APPLIED',
          `${created.length} of ${data.length} tiles were created; a hook or the system cancelled the rest.`,
       );
    }
-   /** @type {Map<string, { id: string }>} The created tiles by id. */
+   /** @type {Map<string, { id: string, uuid: string }>} The created tiles by id. */
    const byId = new Map(created.map((document) => [
       document.id,
       document,
@@ -332,10 +407,13 @@ export async function placeTiles({ scene, level, tiles, approval }) {
       entry.id,
       entry.label,
    ]));
+   /** @type {{ id: string, uuid: string }[]} The created tiles, in argument order. */
+   const ordered = data.map((tile) => byId.get(tile._id));
    return {
-      tiles: data.map((tile) => byId.get(tile._id)).map((document) => ({
+      tiles: ordered.map((document) => ({
          id: document.id,
          label: labels.get(document.id),
       })),
+      [WRITTEN_UUIDS_KEY]: ordered.map((document) => document.uuid),
    };
 }

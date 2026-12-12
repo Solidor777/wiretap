@@ -311,12 +311,14 @@ function createRestoreApproval(invocation, wait) {
       signal: invocation.signal,
       wait,
       service: approvalService,
+      written: invocation.written,
    });
    /** @type {Map<string, ScriptError>} The first deny of each need key (area and action) of this restore. */
    const denials = new Map();
    return {
       uncovered: approval.uncovered,
       stopIfCancelled: approval.stopIfCancelled,
+      recordWritten: approval.recordWritten,
       async ask(needs, reason) {
          /** @type {string[]} The distinct keys of the needs. */
          const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))];

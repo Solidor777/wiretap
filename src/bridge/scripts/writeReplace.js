@@ -466,6 +466,7 @@ export async function runReplace(plan, readback = false, approval = undefined) {
    if (updated === undefined) {
       throw new ScriptError('WRITE_NOT_APPLIED', 'A hook cancelled the replacement; nothing was written.');
    }
+   approval?.recordWritten([plan.target.uuid]);
    /** @type {ReplacedRow} The acknowledgement. */
    const row = {
       uuid: plan.target.uuid,

@@ -165,11 +165,17 @@ export const scriptCore = Object.freeze({
  * approval of its own. `approveChange` asks through the same approval with `owner` as the owner of its items, and
  * the params' own `approval` and `owner` are never read; `stopIfCancelled` is the approval's own check, which a
  * caller of `approveChange` runs right before its write. Every other member is the one of `scriptCore`.
+ *
+ * A shipped script's table also has `recordWritten`, which names documents the script wrote through Foundry itself, not
+ * through this table, so the write log can name them when the call fails later; the writes of this table record their
+ * own. It is not public API: plugin tools and agent-saved scripts do not receive it.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} approval - The approval state of the call.
  * @param {string} [owner] - The module id that owns the items `approveChange` names (default `wiretap`).
- * @returns {typeof scriptCore} The table a script of that call receives as `ctx.core`.
+ * @param {boolean} [shipped] - Whether the script is one of Wiretap's own, which adds `recordWritten`.
+ * @returns {typeof scriptCore & { recordWritten?: (uuids: string[]) => void }} The table a script of that call receives
+ * as `ctx.core`.
  */
-export function bindCore(approval, owner = 'wiretap') {
+export function bindCore(approval, owner = 'wiretap', shipped = false) {
    /**
     * Wrap a write operation so it always receives the call's approval.
     * @param {(params: object) => Promise<unknown>} operation - The original operation.
@@ -193,5 +199,6 @@ export function bindCore(approval, owner = 'wiretap') {
          owner,
       }),
       stopIfCancelled: () => approval.stopIfCancelled(),
+      ...(shipped ? { recordWritten: (uuids) => approval.recordWritten(uuids) } : {}),
    });
 }

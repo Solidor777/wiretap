@@ -443,7 +443,11 @@ describe('guardWrite: file upload and ownership gates, and the compendium permis
       };
       const error = refusal(intent);
       expect(error?.code).toBe(GATE_DENIED);
-      expect(error.message).toContain('allowFileUpload');
+      expect(error.message).toBe(
+         'A written value starts like an inline file, a data URI ("data:" followed later by a comma), and that ' +
+            'counts as a file upload. Reword the start of the text, or ask the GM to allow file uploads (setting ' +
+            'allowFileUpload).',
+      );
       stored.allowFileUpload = true;
       expect(refusal(intent)).toBeNull();
    });

@@ -18,36 +18,48 @@ operator is refused.
   - `!~/pattern/` does not match the pattern: `name!~/boss/i`.
   - A number operator never matches a value that is not a number. A pattern body holds at most 100 characters; a bad
   pattern is `ARGS_INVALID`, and pattern tests that run past 5 s in one call stop it with `PATTERN_TIMEOUT`.
-- **`sort`.** `{ "path": "system.details.level", "direction": "desc" }` (`direction` `asc` by default) orders the
-rows by the value at `path`: numbers as numbers, any other value as text, numbers first, documents missing the value
-last, ties by uuid. Paging with `nextCursor` stays in the same order. When the scan cap is hit, the page is sorted over
-the documents scanned and says `cut`; if those matches fit the page there is no `nextCursor`, so narrow the filters to
-reach the rest.
+- **`sort`.** `{ "path": "system.details.level", "direction": "desc" }` (`direction` `asc` by default) orders the rows
+by the value at `path`: numbers as numbers, any other value as text, numbers first, documents missing the value last,
+ties by uuid. Paging with `nextCursor` stays in the same order. A sorted search orders only the documents it reads, so
+one that would stop at its cap (2,000 documents read, or 300 exported when a sort or filter reads a path other than
+name, type or folder) is refused with `SORT_INCOMPLETE` and returns nothing. At the scan cap filters do not help, since
+every document in scope counts: narrow the scope with `parentUuid`, `parentType` or `pack`. At the export cap narrow
+`type` or `query`, which pick what is exported. Or call again with `fullSort: true` (also on every later page): it reads
+every match with no cap, so the order is exact, but it can be slow on a large collection; its result starts with
+`warnings` naming how many documents it read, and `timeoutMs` gives it more than the default 8 s. Pattern filters (`~`,
+`!~`) still share their own 5,000 ms limit under `fullSort`, whatever `timeoutMs` is.
 - **`parentType`.** An embedded `documentName` with `parentType` (for example `documentName: "Item"`,
 `parentType: "Actor"`) searches the embedded documents of every world document of that class; each row has the embedded
 uuid. It cannot be combined with `parentUuid` or `pack`.
 
 ## Changing every match
 
-- **`mcp__wiretap__update_matching`.** Each `changes` entry has a `path` (the `update_documents` path rules), a
-`value` as JSON text and an `op`: `=` sets it (default), `+=` adds a number, `*=` multiplies by a number. `+=` or `*=`
-on a missing or non-number value fails that document; the others go on. More than 1,000 matches is refused with the
-count: narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run searches
-again and asks one approval for the count it found, then writes through the same checks as `update_documents`. Embedded
-matches are written one parent at a time, not all at once; a locked pack is refused. Back the matches up with
-`mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit. A real run whose count and
-changes cannot fit the 500-character approval detail whole is refused before the GM is asked: shorten the changes.
+- **`mcp__wiretap__update_matching`.** Each `changes` entry has a `path` (the `update_documents` path rules), a `value`
+as JSON text and an `op`: `=` sets it (default), `+=` adds a number, `*=` multiplies by a number. `+=` or `*=` on a
+missing or non-number value fails that document; the others go on. More than 1,000 matches is refused with the count:
+narrow the filters. `dryRun: true` gives the count and the first 10 names and asks nothing; the real run searches again
+and asks one approval for the count it found, then writes through the same checks as `update_documents`. It returns
+`changed`, `rows` (each changed uuid and its paths) and any `failed` and `failures`; when that is over 4,000 bytes, only
+`rows` comes back as a handle (`{ handle, bytes, summary }`, read it with `mcp__wiretap__read_handle`) and the counts
+and failures stay in view. Embedded matches are written one parent at a time, not all at once; a locked pack is refused.
+Back the matches up with `mcp__wiretap__backup_documents` before the real run, and pass `timeoutMs` for a large edit.
+When the approval detail (count, changes and filters) passes 500 characters, the result starts with `warnings`, a dry
+run's too: the GM is shown a long change, so ask the GM whether to make such changes in smaller batches.
 
 ## Placing tokens
 
-- **`mcp__wiretap__place_tokens`.** `scene` is a world scene id (required) and `level` a level id (default: the
-scene's initial level). Each `groups` entry places `count` tokens (default 1) of one `actor`, a world
-or compendium uuid; a compendium actor is imported into the world once and reused.
-- **Spread.** `at` (a point in scene pixels) places the tokens on free grid spaces in rings around it, nearest first,
-on square, hex and gridless scenes. A space is free when no token, nor one placed earlier in the call, covers it. It is
-reachable when the straight line from `at` to its centre crosses no wall on that level that blocks movement: closed,
-locked and secret doors block; open doors do not; a one-way wall blocks only from its blocking side. A token behind a
-corner can be skipped even when a path exists. Tokens that find no space are reported as skipped; the rest are placed.
+- **`mcp__wiretap__place_tokens`.** `scene` is a world scene id (required) and `level` a level id (default: the scene's
+initial level). Each `groups` entry places `count` tokens (default 1) of one `actor`, a world or compendium uuid; a
+compendium actor is imported into the world once and reused. Every compendium actor the call would import is judged as a
+`create_documents` `fromUuids` copy before any is imported, so one refusal (such as `GATE_DENIED` for an image held as a
+data URI) imports none of them and places no token.
+- **Spread.** `at` (a point in scene pixels) places the tokens on free grid spaces in rings around it, nearest first, on
+square, hex and gridless scenes. A space is free when no token, nor one placed earlier in the call, covers it; the
+spaces a token covers come from its width and height by Foundry's own rules, so a large token on a hex grid takes
+exactly the spaces Foundry gives it for its size and shape. It is reachable when the straight line from `at` to its
+centre crosses no wall on that level that blocks movement: closed, locked and secret doors block; open doors do not; a
+one-way wall blocks only from its blocking side. A token behind a corner can be skipped even when a path exists. Tokens
+that find no space are reported as skipped; the rest are placed.
 - **Exact points.** `positions` sets each token's top-left point, one per token; `at` and `positions` together are
 `ARGS_INVALID`.
 - **Levels.** The tokens go on `level`; only walls on that level (or on no level) block the spread.
@@ -56,14 +68,16 @@ text `value` for the token's own actor data; unlinked tokens only, a linked toke
 `name` (a pattern such as `Goblin {n}`) and `combat: true`, which adds the tokens to the scene's combat (its active
 one, else the first linked to the scene, else a new one), never rolling or starting it. The result lists, per group,
 the token ids and the view numbers `mcp__wiretap__view_scene` shows.
-- **`mcp__wiretap__edit_tokens`.** `move` takes `at` (spread, with the same reach rule) or `positions`, and
-`level` to change the level; `combat` is `add` or `remove`. Removing from combat or turning a condition off asks as a
-delete. One approval covers the whole call, naming the count and the kinds of change.
+- **`mcp__wiretap__edit_tokens`.** `move` takes `at` (spread, with the same reach rule) or `positions`, and `level` to
+change the level; `combat` is `add` or `remove`. Turning a condition off asks as a change of the token's actor (in the
+world for a linked token, under Map changes for an unlinked one); removing from combat asks as a world delete. One
+approval covers the whole call, naming the count and the kinds of change.
 
 ## Placing tiles
 
-- **`mcp__wiretap__place_tiles`.** Each `tiles` entry has `src`, a user-data image path, read for its natural size
-(`FILE_NOT_FOUND` or `IMAGE_UNREADABLE` if it cannot be).
+- **`mcp__wiretap__place_tiles`.** Each `tiles` entry has `src`, an image path in the Foundry data or an address of a
+bucket on the world's S3 storage, read for its natural size (`FILE_NOT_FOUND` or `IMAGE_UNREADABLE` if it cannot be).
+Any other address (another website, a local-network address, a `data:` URI) is `ARGS_INVALID` and nothing loads.
 - **Size, one form at most.** `spaces`: the width in grid spaces, the aspect kept. `pixelsPerSpace`: the art's own
 pixels per space, so one space in the image is one space on the map. `width` and / or `height` in pixels (one alone
 keeps the aspect). With none, the image's natural size.

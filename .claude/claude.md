@@ -96,8 +96,8 @@ Only one task at a time may use each of these. Tasks run in parallel only when t
 - A wait that needs longer is a defect to find and fix, not a ceiling to raise.
 - Exempt (they wait on a process starting): world boot, login, page reload, the build, the `actionTimeout` safety net,
   and per-test limits. Also exempt: the one real-hover test, which waits out the product's own hover-delay timer, and
-  waits on Foundry drawing a scene's canvas (770-1,430 ms in the e2e client), which wait on Foundry, not on Wiretap
-  code.
+  waits on Foundry drawing a scene's canvas (770-1,430 ms in the e2e client at low CPU and memory use; far longer
+  when the machine is under load), which wait on Foundry, not on Wiretap code.
 
 ### Phase Test Runs
 - The test run at the end of a phase covers the phase's own tests plus the earlier tests that read what it changed, and
@@ -274,7 +274,8 @@ entry says which files its skill covers.
 - Svelte components with more than 1 property are multi-line, with `>` or `/>` on a new line.
 
 ### Typing & Documentation
-- Variables: typed, with a single-line descriptive comment.
+- Variables: typed, with a single-line descriptive comment. Exception: locals inside test bodies may be untyped and
+  uncommented; test helpers and product code follow the rule.
 - Functions: multi-line comment detailing purpose, typed parameters (`{Type} [optionalParam] - description`), and typed
   return values (including async operations).
 - Classes and objects: strictly typed using `@extends`, `@typedef`, and `@typeof` where applicable.

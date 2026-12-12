@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { APPROVAL_DENIED } from '../../shared/writePermissions.js';
 import { approvalService, setApprovalSocket } from '../../src/bridge/approvals/approvalService.js';
 import { approveChange } from '../../src/bridge/approvals/approveChange.js';
-import { createCallApproval } from '../../src/bridge/approvals/callApproval.js';
+import { approveWrite, createCallApproval } from '../../src/bridge/approvals/callApproval.js';
 import { createHarness, entry } from './mcpHarness.js';
 
 /** @typedef {import('@modelcontextprotocol/sdk/client/index.js').Client} Client */
@@ -38,14 +38,60 @@ function textOf(result) {
 }
 
 /**
- * Call `mock_save`.
+ * Call one of the fake GM's tools: `mock_save` (a wiretap-lumen preset, the default), `mock_markup_save` (a
+ * wiretap-markup item) or `mock_document_save` (a world document write).
  * @param {Client} client - The SDK client.
+ * @param {string} [name] - The tool to call.
  * @returns {Promise<{ isError?: boolean, content: { text: string }[] }>} The tool result.
  */
-function callSave(client) {
+function callSave(client, name = 'mock_save') {
    return client.callTool({
-      name: 'mock_save',
+      name,
       arguments: { text: 'MOCK_TEXT' },
+   });
+}
+
+/**
+ * Run the approval of a world document write of one mock actor, as a core write tool runs it.
+ * @param {import('../../src/bridge/approvals/callApproval.js').CallApproval} approval - The call's approval.
+ * @returns {Promise<undefined>} Resolves once the write is allowed or approved.
+ */
+function approveDocument(approval) {
+   return approveWrite(approval, {
+      dryRun: false,
+      reason: undefined,
+   }, async (needs) => {
+      needs.add({
+         area: 'world',
+         action: 'change',
+         uuid: 'Actor.MOCKACTOR0000001',
+         documentName: 'Actor',
+         name: 'MOCK_ACTOR',
+         container: null,
+      });
+      return undefined;
+   });
+}
+
+/**
+ * Run `approveChange` for one item of a module, with a reason and a detail.
+ * @param {import('../../src/bridge/approvals/callApproval.js').CallApproval} approval - The call's approval.
+ * @param {string} owner - The module that owns the item.
+ * @returns {Promise<undefined>} Resolves once the change is allowed or approved.
+ */
+function approveModuleChange(approval, owner) {
+   return approveChange({
+      area: 'world',
+      action: 'change',
+      items: [{
+         label: 'MOCK_PRESET',
+         type: 'Light preset',
+      }],
+      reason: 'MOCK_REASON',
+      detail: 'New preset: bright=2',
+   }, {
+      approval,
+      owner,
    });
 }
 
@@ -82,8 +128,9 @@ describe('approveChange through the client approval stack of an agent GM against
 
    /**
     * Start the sidecar and connect a fake agent GM whose every invocation runs the real call approval over the
-    * shipped approval service: `approveChange` for one light preset owned by wiretap-lumen, with a reason and a
-    * detail, then the ack `written` or the thrown error's code and text.
+    * shipped approval service: `mock_save` runs `approveChange` for one light preset owned by wiretap-lumen,
+    * `mock_markup_save` the same for one item owned by wiretap-markup, `mock_document_save` the approval of a world
+    * document write; then the ack `written` or the thrown error's code and text.
     * @returns {Promise<{ invokes: object[], writes: string[] }>} The invocations the GM received and the request id
     * of each call that passed its approval.
     */
@@ -107,19 +154,14 @@ describe('approveChange through the client approval stack of an agent GM against
                service: approvalService,
             });
             try {
-               await approveChange({
-                  area: 'world',
-                  action: 'change',
-                  items: [{
-                     label: 'MOCK_PRESET',
-                     type: 'Light preset',
-                  }],
-                  reason: 'MOCK_REASON',
-                  detail: 'New preset: bright=2',
-               }, {
-                  approval,
-                  owner: 'wiretap-lumen',
-               });
+               if (request.params.name === 'mock_document_save') {
+                  await approveDocument(approval);
+               } else {
+                  await approveModuleChange(
+                     approval,
+                     request.params.name === 'mock_markup_save' ? 'wiretap-markup' : 'wiretap-lumen',
+                  );
+               }
                writes.push(request.requestId);
                return {
                   ok: true,
@@ -137,7 +179,11 @@ describe('approveChange through the client approval stack of an agent GM against
          },
       });
       setApprovalSocket(gm.socket);
-      await gm.register([entry('mock_save', { mutates: true })]);
+      await gm.register([
+         entry('mock_save', { mutates: true }),
+         entry('mock_markup_save', { mutates: true }),
+         entry('mock_document_save', { mutates: true }),
+      ]);
       return {
          invokes: gm.invokes,
          writes,
@@ -158,7 +204,7 @@ describe('approveChange through the client approval stack of an agent GM against
       expect(message).toContain('MOCK_REASON');
    });
 
-   it('Approve for this turn answers the next call with no question', async () => {
+   it('Approve for this turn answers the same add-on\'s next call with no question', async () => {
       await startAgentGm();
       /** @type {import('vitest').Mock} The client's answerer. */
       const onElicit = vi.fn(() => choose('Approve for this turn'));
@@ -166,6 +212,36 @@ describe('approveChange through the client approval stack of an agent GM against
       expect(textOf(await callSave(client))).toBe('written');
       expect(textOf(await callSave(client))).toBe('written');
       expect(onElicit).toHaveBeenCalledTimes(1);
+   });
+
+   it('a turn grant from an add-on question does not cover a document write', async () => {
+      await startAgentGm();
+      /** @type {import('vitest').Mock} The client's answerer. */
+      const onElicit = vi.fn(() => choose('Approve for this turn'));
+      const { client } = await harness.connectClient('', { onElicit });
+      expect(textOf(await callSave(client))).toBe('written');
+      expect(textOf(await callSave(client, 'mock_document_save'))).toBe('written');
+      expect(onElicit).toHaveBeenCalledTimes(2);
+   });
+
+   it('a turn grant from a document write does not cover an add-on question', async () => {
+      await startAgentGm();
+      /** @type {import('vitest').Mock} The client's answerer. */
+      const onElicit = vi.fn(() => choose('Approve for this turn'));
+      const { client } = await harness.connectClient('', { onElicit });
+      expect(textOf(await callSave(client, 'mock_document_save'))).toBe('written');
+      expect(textOf(await callSave(client))).toBe('written');
+      expect(onElicit).toHaveBeenCalledTimes(2);
+   });
+
+   it('two add-ons do not share a turn grant', async () => {
+      await startAgentGm();
+      /** @type {import('vitest').Mock} The client's answerer. */
+      const onElicit = vi.fn(() => choose('Approve for this turn'));
+      const { client } = await harness.connectClient('', { onElicit });
+      expect(textOf(await callSave(client))).toBe('written');
+      expect(textOf(await callSave(client, 'mock_markup_save'))).toBe('written');
+      expect(onElicit).toHaveBeenCalledTimes(2);
    });
 
    it('Deny refuses with APPROVAL_DENIED and writes nothing', async () => {

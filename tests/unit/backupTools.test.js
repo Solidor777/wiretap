@@ -73,6 +73,9 @@ const ASK = async () => ({
  */
 const ASK_FOR = () => ASK;
 
+/** @type {{ signal: AbortSignal }} The SDK request context a call passes; the restore handler reads only its signal. */
+const EXTRA = { signal: new AbortController().signal };
+
 /** @type {number} Counter that keeps the fake clock moving and every file suffix unique. */
 let tick = 0;
 
@@ -238,7 +241,7 @@ async function callTool(tools, name, args) {
    }
    try {
       /** @type {import('@modelcontextprotocol/sdk/types.js').CallToolResult} What the handler returned. */
-      const result = await tool.handler(/** @type {never} */ (args));
+      const result = await tool.handler(/** @type {never} */ (args), EXTRA);
       /** @type {string} The JSON text of the first content item. */
       const text = /** @type {{ text: string }} */ (result.content[0]).text;
       return {

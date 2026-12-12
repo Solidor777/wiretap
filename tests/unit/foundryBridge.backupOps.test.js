@@ -92,6 +92,7 @@ describe('the backup ops through the client bridge', () => {
          'pieces',
          'requestId',
          'signal',
+         'written',
       ]);
       expect(typeof invocation.pieces.send).toBe('function');
       expect(typeof invocation.pieces.end).toBe('function');

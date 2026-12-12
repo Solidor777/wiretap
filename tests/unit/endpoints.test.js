@@ -31,6 +31,8 @@ import {
    PROTOCOL_MISMATCH,
    PROTOCOL_VERSION,
    TOOL_GONE,
+   WRITE_LOG_UUIDS_MAX,
+   WRITTEN_UUIDS_KEY,
 } from '$shared/protocol.js';
 
 /**
@@ -631,6 +633,47 @@ describe('normalizeAckError', () => {
          error: { message: 'invalid', failures: [{ path: 'a', message: 'b' }], failureCount: 40 },
       });
       expect(err.failureCount).toBe(40);
+   });
+
+   it('reads the documents written before the failure, at most the listed bound, with the count the client reports',
+      () => {
+         /** @type {string[]} More uuids than a write log line lists. */
+         const uuids = Array.from({ length: WRITE_LOG_UUIDS_MAX + 5 }, (unused, index) => `Actor.MOCK${index}`);
+         const err = normalizeAckError({
+            ok: false,
+            error: {
+               code: 'WRITE_NOT_APPLIED',
+               message: 'm',
+               [WRITTEN_UUIDS_KEY]: [
+                  5,
+                  ...uuids,
+               ],
+               writtenCount: 400,
+            },
+         });
+         expect(err.written).toEqual({
+            uuids: uuids.slice(0, WRITE_LOG_UUIDS_MAX),
+            count: 400,
+         });
+         expect(formatBridgeError(err)).toBe('WRITE_NOT_APPLIED: m');
+      });
+
+   it('counts the uuids it was sent when the client reports no usable count, and names none without a list', () => {
+      expect(normalizeAckError({
+         ok: false,
+         error: {
+            message: 'm',
+            [WRITTEN_UUIDS_KEY]: ['Actor.MOCK1'],
+            writtenCount: 'many',
+         },
+      }).written).toEqual({
+         uuids: ['Actor.MOCK1'],
+         count: 1,
+      });
+      expect(normalizeAckError({
+         ok: false,
+         error: { message: 'm' },
+      }).written).toBeUndefined();
    });
 
    it('survives an ack with no error object', () => {

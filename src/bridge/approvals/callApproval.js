@@ -1,7 +1,7 @@
 import {
    APPROVAL_DENIED,
    APPROVAL_STALE,
-   DETAIL_MAX_CHARS,
+   DETAIL_WARN_CHARS,
    REASON_MAX_CHARS,
    TURN_GRANT_MS,
    permissionSetting,
@@ -19,8 +19,8 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * @property {string[]} keys - The need keys the question asks about.
  * @property {import('$shared/approvalAsk.js').SummaryRow[]} rows - The summary rows the question shows.
  * @property {string | undefined} reason - The agent's reason, shown as plain text.
- * @property {string} [detail] - The tool's own account of the writes, at most `DETAIL_MAX_CHARS` characters, shown as
- * plain text; absent when the tool gave none.
+ * @property {string} [detail] - The tool's own account of the writes, of any length, shown whole as plain text; absent
+ * when the tool gave none.
  * @property {AbortSignal | undefined} signal - Aborts the request, which counts as a deny.
  */
 
@@ -58,6 +58,9 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * the MCP client about them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
  * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
  * call runs it right before it writes, whatever the permission of its area.
+ * @property {(uuids: string[]) => void} recordWritten - Records the uuids of documents a write of the call just
+ * changed, so the write log can name them when the call fails later; every write of the call runs it right after
+ * Foundry answers.
  */
 
 /**
@@ -93,7 +96,7 @@ const DENY_TEXT = Object.freeze({
  * asked.
  * @param {ApprovalAnswer['cause']} cause - Why the deny happened; `denied` when undefined.
  * @param {ApprovalRoute} route - Who was asked.
- * @param {string[]} keys - The need keys asked about, `<area>.<action>`.
+ * @param {string[]} keys - The need keys asked about, `<area>.<action>` or `<area>.<action>@<owner>`.
  * @returns {string} The error text.
  */
 function denyText(cause, route, keys) {
@@ -103,8 +106,8 @@ function denyText(cause, route, keys) {
    /** @type {string} The asked settings' names, joined. */
    const settings = keys
       .map((key) => {
-         /** @type {string[]} The area and the action the key names. */
-         const [area, action] = key.split('.');
+         /** @type {string[]} The area and the action the key names, without the owner of an add-on key. */
+         const [area, action] = key.split('@')[0].split('.');
          return permissionSetting(
             /** @type {import('$shared/writePermissions.js').WriteArea} */ (area),
             /** @type {import('$shared/writePermissions.js').WriteAction} */ (action),
@@ -159,22 +162,32 @@ export function checkReason(reason) {
  * @param {AbortSignal | undefined} options.signal - The call's invocation signal.
  * @param {CallWait} [options.wait] - Pauses the call's time limit while the person asked decides.
  * @param {ApprovalService} options.service - Asks for approval and holds the turn grants.
+ * @param {Set<string>} [options.written] - Receives the uuids the call's writes record, in write order; the bridge
+ * reads it when the call fails (default: a set nothing reads, for a call that did not come over the bridge).
  * @param {() => number} [options.now] - The clock in milliseconds (default `Date.now`).
  * @returns {CallApproval} The approval state, shared by every write the call makes.
  */
-export function createCallApproval({ connection, requestId, signal, wait, service, now = Date.now }) {
+export function createCallApproval({
+   connection,
+   requestId,
+   signal,
+   wait,
+   service,
+   written = new Set(),
+   now = Date.now,
+}) {
    /** @type {Set<string>} The need keys approved earlier in this call. */
    const approved = new Set();
    return {
       uncovered(needs) {
          return needs.filter((need) => {
-            const key = needKey(need.area, need.action);
+            const key = needKey(need.area, need.action, need.owner);
             return !approved.has(key) && !service.grants.covers(connection, key);
          });
       },
       async ask(needs, reason, detail) {
          /** @type {string[]} The distinct keys asked about, sorted. */
-         const keys = [...new Set(needs.map((need) => needKey(need.area, need.action)))].sort();
+         const keys = [...new Set(needs.map((need) => needKey(need.area, need.action, need.owner)))].sort();
          /** @type {ApprovalRequest} The question to ask. */
          const request = {
             requestId,
@@ -215,28 +228,34 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
             throw new ScriptError(APPROVAL_DENIED, CANCELLED_TEXT);
          }
       },
+      recordWritten(uuids) {
+         for (const uuid of uuids) {
+            written.add(uuid);
+         }
+      },
    };
 }
 
 /**
- * Cut an approval detail to `DETAIL_MAX_CHARS` UTF-16 code units. A longer detail keeps at most one unit fewer than
- * the bound, drops one more when the last kept unit is the first half of a surrogate pair (a two-unit character), and
- * ends in "…", so the GM sees that the list goes on.
- * @param {string} detail - The tool's own account of the writes.
- * @returns {string} The detail unchanged when it fits, else the cut detail ending in "…".
+ * Word the warning a tool's result starts with when its approval detail is longer than `DETAIL_WARN_CHARS`
+ * characters: after a question, it names who was shown the change; for a dry run (no route), it says in advance what a
+ * real run's question shows. Both ask the agent to check with the GM about smaller batches.
+ * @param {string} detail - The tool's own account of the writes, as the question shows it.
+ * @param {ApprovalRoute | undefined} route - Who was asked, or undefined for a dry run.
+ * @returns {string | undefined} The warning, or undefined when the detail is not longer than `DETAIL_WARN_CHARS`.
  */
-function cutDetail(detail) {
-   if (detail.length <= DETAIL_MAX_CHARS) {
-      return detail;
+export function longDetailWarning(detail, route) {
+   if (detail.length <= DETAIL_WARN_CHARS) {
+      return undefined;
    }
-   /** @type {number} The number of code units kept before the marker. */
-   let end = DETAIL_MAX_CHARS - 1;
-   /** @type {number} The last kept code unit. */
-   const last = detail.charCodeAt(end - 1);
-   if (last >= 0xd800 && last <= 0xdbff) {
-      end -= 1;
+   /** @type {string} What the agent is asked to do. */
+   const advice = 'Ask the GM whether to make changes like this in smaller batches.';
+   if (route === undefined) {
+      return `WARNING: this call shows a ${detail.length}-character change to approve when it asks for approval ` +
+         `(over ${DETAIL_WARN_CHARS} characters). ${advice}`;
    }
-   return `${detail.slice(0, end)}…`;
+   return `WARNING: ${ANSWERER[route].subject} was shown a ${detail.length}-character change to approve ` +
+      `(over ${DETAIL_WARN_CHARS} characters). ${advice}`;
 }
 
 /**
@@ -250,10 +269,10 @@ function cutDetail(detail) {
  * @param {object} options - The write's approval inputs.
  * @param {boolean} options.dryRun - True for a preview, which never asks.
  * @param {string | undefined} options.reason - The agent's reason, shown with the question.
- * @param {string | (() => string)} [options.detail] - The tool's own account of the writes, shown with the question,
- * or a function that builds it and is called only when a question is asked, before the question, so it can refuse a
- * write the GM could not see whole; a detail longer than `DETAIL_MAX_CHARS` UTF-16 code units is cut by `cutDetail`
- * and ends in "…".
+ * @param {string | (() => string)} [options.detail] - The tool's own account of the writes, shown whole with the
+ * question, or a function that builds it and is called only when a question is asked, right before the question.
+ * @param {string[]} [options.warnings] - Receives `longDetailWarning` when a question is asked with a detail longer
+ * than `DETAIL_WARN_CHARS` characters, for the caller to put first in its result.
  * @param {(first: T, second: T) => boolean} [options.samePlan] - Compares the plan made before the question with the
  * plan made after it; false is `APPROVAL_STALE`. It catches a change the need signatures miss, such as an embedded
  * document added or removed under a parent that is written either way.
@@ -263,7 +282,7 @@ function cutDetail(detail) {
  * @throws {ScriptError} `GATE_DENIED` when the caller cannot ask, `APPROVAL_DENIED` on a deny or a cancel,
  * `APPROVAL_STALE` when the re-plan differs, and any error the detail function throws.
  */
-export async function approveWrite(approval, { dryRun, reason, detail, samePlan }, prepare) {
+export async function approveWrite(approval, { dryRun, reason, detail, samePlan, warnings }, prepare) {
    const first = createNeedList();
    const plan = await prepare(first);
    if (dryRun || first.size === 0) {
@@ -282,11 +301,12 @@ export async function approveWrite(approval, { dryRun, reason, detail, samePlan 
    /** @type {string | undefined} The detail shown with the question, built now that a question is asked. */
    const shown = typeof detail === 'function' ? detail() : detail;
    /** @type {ApprovalRoute} Who answered the question, named in the stale text. */
-   const route = await approval.ask(
-      missing,
-      reason,
-      shown === undefined ? undefined : cutDetail(shown),
-   );
+   const route = await approval.ask(missing, reason, shown);
+   /** @type {string | undefined} The warning of a long detail, now that it was shown. */
+   const warning = shown === undefined ? undefined : longDetailWarning(shown, route);
+   if (warning !== undefined) {
+      warnings?.push(warning);
+   }
    const second = createNeedList();
    const replanned = await prepare(second);
    if (

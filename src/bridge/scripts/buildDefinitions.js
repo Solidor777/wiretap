@@ -186,16 +186,16 @@ export const editTokensDefinition = {
 };
 
 /**
- * The `place_tiles` definition. Each tile's image is a user-data path; its size comes from `spaces`, `pixelsPerSpace`
- * or `width` and `height` in pixels, and it is placed at `at` (by `anchor`, default center) or beside the tile
- * `next.tile` names (a tile id or view number such as `i2`).
+ * The `place_tiles` definition. Each tile's image is a path in the Foundry data or an address on the world's S3
+ * storage; its size comes from `spaces`, `pixelsPerSpace` or `width` and `height` in pixels, and it is placed at
+ * `at` (by `anchor`, default center) or beside the tile `next.tile` names (a tile id or view number such as `i2`).
  * @type {import('$shared/scripts.js').ScriptDefinition}
  */
 export const placeTilesDefinition = {
    name: 'place_tiles',
    version: '1.0.0',
-   description:
-      'Place tiles from user-data images on a scene level, sized by spaces, pixels per space or pixels.',
+   description: 'Place tiles from images in the Foundry data or the world\'s S3 storage on a scene level, sized by '
+      + 'spaces, pixels per space or pixels.',
    inputSchema: {
       type: 'object',
       properties: {

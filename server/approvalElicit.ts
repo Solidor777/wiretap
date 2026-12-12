@@ -21,7 +21,7 @@ export type ApprovalAsk = (question: ApprovalQuestion, signal: AbortSignal) => P
 /** Build the approval ask of the MCP request a tool handler serves, from the handler's request context. */
 export type AskFor = (extra: { requestId: RequestId }) => ApprovalAsk;
 
-// The most UTF-8 bytes of an approval question's message.
+// The most UTF-8 bytes of an approval question's header, row lines and reason; the detail is never cut.
 export const ELICITATION_MAX_BYTES: number = 2000;
 
 // The choice that approves the writes of this request only.
@@ -104,9 +104,10 @@ function rowLine(row: SummaryRow): string {
 }
 
 /**
- * Word an approval question as plain text of at most `ELICITATION_MAX_BYTES` UTF-8 bytes: the row lines, then the
- * detail, then the reason. When the whole is too long the reason is cut first, then the detail; when the row lines
- * alone are too long they are cut at the bound and the detail and the reason are left out.
+ * Word an approval question as plain text: the row lines, then the detail, then the reason. The detail is kept whole,
+ * whatever its length; the header, the row lines and the reason together take at most `ELICITATION_MAX_BYTES` UTF-8
+ * bytes. When they are too long the reason is cut; when the row lines alone are too long they are cut at the bound
+ * and the reason is left out.
  * @param {ApprovalQuestion} question - The rows, the detail and the reason.
  * @returns {string} The message.
  */
@@ -116,16 +117,14 @@ export function elicitationMessage(question: ApprovalQuestion): string {
       MESSAGE_HEADER,
       ...question.rows.map(rowLine),
    ].join('\n');
-   // The bytes left for the detail after the header, the row lines and the detail prefix.
-   const detailRoom: number = ELICITATION_MAX_BYTES - utf8Bytes(head) - utf8Bytes(DETAIL_PREFIX);
-   // The detail cut to the room left; empty when there is no detail or no room for it.
-   const detail: string = truncateUtf8(question.detail ?? '', detailRoom);
-   // The header, the row lines and the detail when it has room; the rows cut at the bound when they alone are too long.
-   const body: string = detail === '' ? truncateUtf8(head, ELICITATION_MAX_BYTES) : head + DETAIL_PREFIX + detail;
-   // The bytes left for the reason after the body and the reason prefix.
-   const reasonRoom: number = ELICITATION_MAX_BYTES - utf8Bytes(body) - utf8Bytes(REASON_PREFIX);
+   // The header and the row lines, cut at the bound when they alone are too long.
+   const rows: string = truncateUtf8(head, ELICITATION_MAX_BYTES);
+   // The bytes left for the reason after the header, the row lines and the reason prefix.
+   const reasonRoom: number = ELICITATION_MAX_BYTES - utf8Bytes(rows) - utf8Bytes(REASON_PREFIX);
    // The reason cut to the room left; empty when there is no reason or no room for it.
    const reason: string = truncateUtf8(question.reason ?? '', reasonRoom);
+   // The header, the row lines and the whole detail when there is one.
+   const body: string = question.detail ? rows + DETAIL_PREFIX + question.detail : rows;
    if (reason === '') {
       return body;
    }

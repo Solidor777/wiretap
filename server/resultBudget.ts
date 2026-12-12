@@ -62,17 +62,6 @@ export type ToolExtra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 /** A tool callback: the validated arguments and the request's context in, an MCP tool result out. */
 export type ToolHandler<Args> = (args: Args, extra: ToolExtra) => Promise<CallToolResult>;
 
-/**
- * Read the abort signal of an MCP request from the extra argument the SDK passes to a tool handler.
- * @param {unknown} extra - The handler's second argument, the SDK's request context.
- * @returns {AbortSignal | undefined} The request's signal, or undefined when `extra` carries none.
- */
-export function requestSignal(extra: unknown): AbortSignal | undefined {
-   // The SDK's request context, which holds `signal`.
-   const signal: unknown = (extra as { signal?: unknown } | undefined)?.signal;
-   return signal instanceof AbortSignal ? signal : undefined;
-}
-
 /** What the enforcer needs besides the handler. */
 export interface ResultBudgetOptions {
    /** The store that receives results over the limit. */
@@ -510,6 +499,52 @@ function formatHandleResponse(
          return text;
       }
    }
+}
+
+/**
+ * Put one array of a tool's result object behind a handle when the whole result is over the call's limit, and keep
+ * every other key inline: the key's value becomes `{handle, bytes, summary}` in place, so the key order stays. The
+ * sidecar applies this only to the tools `RESULT_SPILL_KEYS` names (`server/toolRegistry.ts`), before the enforcer.
+ * A result within the limit, one that is not an object or whose key holds no array is returned as it is; so is a
+ * result whose owner has ended or whose array the store refuses, and the enforcer then answers it as it answers any
+ * over-limit result.
+ * @param {unknown} result - The tool's result, as its GM client acked it.
+ * @param {string} key - The top-level key whose array may be stored.
+ * @param {unknown} args - The tool arguments, read for `maxBytes`.
+ * @param {ResultBudgetOptions} options - The store, owner key and the tool's own budget.
+ * @returns {unknown} The result, its array replaced by a handle acknowledgement when the whole was over the limit.
+ */
+export function spillResultKey(result: unknown, key: string, args: unknown, options: ResultBudgetOptions): unknown {
+   if (typeof result !== 'object' || result === null || Array.isArray(result)) {
+      return result;
+   }
+   // The result viewed as a field map.
+   const fields: Record<string, unknown> = result as Record<string, unknown>;
+   if (!Array.isArray(fields[key])) {
+      return result;
+   }
+   // The UTF-8 size of the text the enforcer would measure: the result's JSON.
+   const bytes: number = Buffer.byteLength(JSON.stringify(result), 'utf8');
+   if (bytes <= resolveLimit(args, options.budgetBytes).limit || (options.ownerLive && !options.ownerLive())) {
+      return result;
+   }
+   // The array's JSON, the text `read_handle` gives back.
+   const stored: string = JSON.stringify(fields[key]);
+   // The outcome of storing it.
+   const put: PutResult = options.store.put(options.ownerKey, stored);
+   if (!put.ok) {
+      return result;
+   }
+   return {
+      ...fields,
+      [key]: JSON.parse(formatHandleResponse(
+         put.handle,
+         put.bytes,
+         summarizeResult(stored),
+         getBudget('ACK_MAX_BYTES').value,
+         undefined,
+      )),
+   };
 }
 
 /**

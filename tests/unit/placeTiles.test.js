@@ -1,7 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { tileSize, tilePosition, naturalSize, placeTiles } from '~/bridge/scripts/tiles.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
 import { installWriteWorld } from './mockWriteWorld.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
 vi.mock('~/bridge/view/viewCore.js', () => ({
    viewNumbers: vi.fn(),
@@ -298,10 +300,15 @@ function makeScene(tiles = []) {
       tiles: collection(sceneTiles),
       createEmbeddedDocuments: vi.fn(async (name, data) => {
          /** @type {object[]} The documents this call creates, keeping a sent id as Foundry does with keepId. */
-         const made = data.map((entry, index) => ({
-            ...entry,
-            id: entry._id ?? `TILE${String(created.length + index + 1).padStart(12, '0')}`,
-         }));
+         const made = data.map((entry, index) => {
+            /** @type {string} The id the created tile carries. */
+            const id = entry._id ?? `TILE${String(created.length + index + 1).padStart(12, '0')}`;
+            return {
+               ...entry,
+               id,
+               uuid: `Scene.${SCENE_ID}.Tile.${id}`,
+            };
+         });
          created.push(...made);
          sceneTiles.push(...made);
          return reverseCreated ? [...made].reverse() : made;
@@ -365,6 +372,12 @@ beforeEach(() => {
          SURFACE: 2,
          RADIAL: 4,
          VISION: 8,
+      },
+   };
+   globalThis.game.data = {
+      files: {
+         storages: ['data'],
+         s3: null,
       },
    };
    vi.stubGlobal('fetch', vi.fn(fakeFetch));
@@ -687,6 +700,21 @@ describe('placeTiles creation and result', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
+   it('lists the uuid of every tile it creates under the write log key', async () => {
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await place([
+         roomTile(),
+         roomTile({
+            at: {
+               x: 800,
+               y: 800,
+            },
+         }),
+      ]);
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual(created.map((tile) => `Scene.${SCENE_ID}.Tile.${tile.id}`));
+      expect(result[WRITTEN_UUIDS_KEY]).toHaveLength(2);
+   });
+
    it('lists the tiles in argument order when Foundry returns them in another order', async () => {
       reverseCreated = true;
       /** @type {{ tiles: Array<{ id: string, label: string }> }} The call's result. */
@@ -710,6 +738,172 @@ describe('placeTiles creation and result', () => {
    it('reports WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked', async () => {
       scene.createEmbeddedDocuments.mockImplementationOnce(async () => []);
       await expect(place([roomTile()])).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+   });
+});
+
+describe('placeTiles written documents', () => {
+   it('records the tiles Foundry created when it creates fewer than asked', async () => {
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      scene.createEmbeddedDocuments.mockImplementationOnce(async () => [{ uuid: `Scene.${SCENE_ID}.Tile.${TILE_A}` }]);
+      await expect(placeTiles({
+         scene: SCENE_ID,
+         level: L1,
+         tiles: [
+            roomTile(),
+            roomTile(),
+         ],
+         approval: createCallApproval({ written }),
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([`Scene.${SCENE_ID}.Tile.${TILE_A}`]);
+   });
+});
+
+describe('placeTiles image addresses', () => {
+   /** @type {string} A bucket the mock world's S3 storage lists. */
+   const BUCKET = 'mock-bucket';
+
+   /** @type {string} The image of the mock room art in the bucket, addressed with the bucket in the host name. */
+   const S3_HOSTED = `https://${BUCKET}.s3.example.com/maps/room.webp`;
+
+   /** @type {string} The same image addressed with the bucket in the path. */
+   const S3_PATH = `https://s3.example.com/${BUCKET}/maps/room.webp`;
+
+   /** @type {Function} The fetch stand-in, watched for calls. */
+   let fetchSpy;
+
+   /** @type {Function} The image class stand-in, watched for loads. */
+   let imageSpy;
+
+   beforeEach(() => {
+      fetchSpy = vi.fn(fakeFetch);
+      vi.stubGlobal('fetch', fetchSpy);
+      imageSpy = vi.fn(function makeImage() {
+         return new FakeImage();
+      });
+      vi.stubGlobal('Image', imageSpy);
+      globalThis.game.data = {
+         files: {
+            storages: [
+               'data',
+               's3',
+            ],
+            s3: {
+               endpoint: {
+                  host: 's3.example.com',
+                  hostname: 's3.example.com',
+                  protocol: 'https:',
+                  pathname: '/',
+               },
+               buckets: [BUCKET],
+            },
+         },
+      };
+      for (const src of [
+         S3_HOSTED,
+         S3_PATH,
+      ]) {
+         FILES.add(src);
+         IMAGES.set(src, nat);
+      }
+   });
+
+   afterEach(() => {
+      for (const src of [
+         S3_HOSTED,
+         S3_PATH,
+      ]) {
+         FILES.delete(src);
+         IMAGES.delete(src);
+      }
+   });
+
+   it('refuses an outside address and a local-network address before any fetch or image load', async () => {
+      for (const src of [
+         'https://images.example.com/room.webp',
+         'http://192.168.1.20/room.webp',
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({
+            code: 'ARGS_INVALID',
+            message: expect.stringContaining("a file in the Foundry data or the world's S3 storage"),
+         });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(imageSpy).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a protocol-relative address, another scheme and a bucket the storage does not list', async () => {
+      for (const src of [
+         '//images.example.com/room.webp',
+         '\\\\images.example.com/room.webp',
+         'ftp://images.example.com/room.webp',
+         'https://other-bucket.s3.example.com/maps/room.webp',
+         'http://mock-bucket.s3.example.com/maps/room.webp',
+         'http:evil.example/x.png',
+         'http:/evil.example/x.png',
+         'HTTP:evil.example/x',
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+   });
+
+   it('refuses a later tile with an outside address before the first tile is read', async () => {
+      await expect(place([
+         roomTile(),
+         roomTile({ src: 'https://images.example.com/room.webp' }),
+      ])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(fetchSpy).not.toHaveBeenCalled();
+   });
+
+   it('places a user-data path and an image of a configured S3 bucket in either address form', async () => {
+      /** @type {{ tiles: Array<{ id: string, label: string }> }} The placed tiles' ids and view numbers. */
+      const result = await place([
+         roomTile(),
+         roomTile({ src: S3_HOSTED }),
+         roomTile({ src: S3_PATH }),
+      ]);
+      expect(result.tiles).toHaveLength(3);
+      expect(created.map((tile) => tile.texture.src)).toEqual([
+         ROOM,
+         S3_HOSTED,
+         S3_PATH,
+      ]);
+   });
+
+   it('refuses a path-style S3 address whose dot segments leave the bucket, before any fetch', async () => {
+      for (const src of [
+         `https://s3.example.com/${BUCKET}/../other-bucket/x.png`,
+         `https://s3.example.com/${BUCKET}/%2e%2e/other-bucket/x.png`,
+         `https://s3.example.com/${BUCKET}/%2E%2E/other-bucket/x.png`,
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(imageSpy).not.toHaveBeenCalled();
+   });
+
+   it('refuses an S3 address in either form whose dot segments leave the endpoint path, before any fetch', async () => {
+      globalThis.game.data.files.s3.endpoint.pathname = '/store/';
+      for (const src of [
+         `https://${BUCKET}.s3.example.com/store/../x.png`,
+         `https://${BUCKET}.s3.example.com/store/%2e%2e/x.png`,
+         `https://${BUCKET}.s3.example.com/store/%2E%2E/x.png`,
+         `https://s3.example.com/${BUCKET}/store/../../other-bucket/store/x.png`,
+         `https://s3.example.com/${BUCKET}/store/%2e%2e/%2e%2e/other-bucket/store/x.png`,
+         `https://s3.example.com/${BUCKET}/store/%2E%2E/%2E%2E/other-bucket/store/x.png`,
+      ]) {
+         await expect(place([roomTile({ src })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(imageSpy).not.toHaveBeenCalled();
+   });
+
+   it('refuses an S3-like address when the world has no S3 storage', async () => {
+      globalThis.game.data.files.s3 = null;
+      await expect(place([roomTile({ src: S3_HOSTED })])).rejects.toMatchObject({ code: 'ARGS_INVALID' });
+      expect(fetchSpy).not.toHaveBeenCalled();
    });
 });
 
@@ -748,30 +942,14 @@ describe('naturalSize', () => {
       expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 
-   it('judges the tile data with the write guard: a data URI is refused while allowFileUpload is closed', async () => {
-      /** @type {string} A tile image sent inline as a data URI, which needs the upload gate open. */
-      const inline = 'data:image/png;base64,AAAA';
-      vi.stubGlobal('fetch', vi.fn(async () => ({
-         ok: true,
-         status: 200,
-      })));
-      IMAGES.set(inline, {
-         width: 100,
-         height: 100,
+   it('refuses a data URI as a tile image before any fetch or image load', async () => {
+      /** @type {Function} The fetch stand-in, watched for calls. */
+      const fetchSpy = vi.fn(fakeFetch);
+      vi.stubGlobal('fetch', fetchSpy);
+      await expect(place([roomTile({ src: 'data:image/png;base64,AAAA' })])).rejects.toMatchObject({
+         code: 'ARGS_INVALID',
       });
-      globalThis.game = {
-         ...globalThis.game,
-         settings: {
-            ...savedGame.settings,
-            get: (module, key) => (key === 'allowFileUpload' ? false : savedGame.settings.get(module, key)),
-         },
-      };
-      try {
-         await expect(place([roomTile({ src: inline })])).rejects.toMatchObject({ code: 'GATE_DENIED' });
-         expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
-      }
-      finally {
-         IMAGES.delete(inline);
-      }
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(scene.createEmbeddedDocuments).not.toHaveBeenCalled();
    });
 });

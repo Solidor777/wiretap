@@ -1,5 +1,17 @@
 # Closed bugs
 
+## Tests that start a process timed out in full `npm test` runs
+
+- **Was:** full runs failed now and then (1 to 8 tests) with time-outs in `terminal.test.js`, `serverModes.test.js`,
+  `SuperviseServer.test.js` and the integration `mcp.test.js`; the same files passed alone.
+- **Cause (measured 2026-12-12, 24 logical processors):** vitest's default of one worker per processor slows every
+  process start. "forwards input to the PTY" took 3,222 and 3,630 ms of its 5,000 ms limit with the default, 1,550 and
+  1,103 ms with 12 workers, and under 1,000 ms with 8; `getAncestors` took 6,313 and 5,436 ms, 2,946 and 3,143 ms, and
+  2,012 ms. The time-outs themselves did not recur in the measured runs. Inferred: other work on the machine (a Rust
+  build was running) used up the margin that was left.
+- **Fixed:** `maxWorkers: '50%'` in `vitest.config.mjs`. A full run takes about as long (135 and 148 s, against 111 and
+  138 s).
+
 ## An e2e sidecar was left running after a spec's beforeAll timed out
 
 - **Was:** when a spec's `beforeAll` hook passed Playwright's 60 s hook limit after it had started its e2e sidecar
