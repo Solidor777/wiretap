@@ -36,6 +36,8 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @typedef {object} OperationResult
  * @property {OperationState} state - What became of the operation.
  * @property {object[]} documents - The documents Foundry reported for it; empty when it reported none.
+ * @property {true} [unconfirmed] - Set when another operation failed and the server could not be asked whether it holds
+ * this one's change, so the answer may be the echo of a write that never happened.
  */
 
 /**
@@ -242,7 +244,8 @@ async function confirm(entry, documents) {
  * After a failure, decide which answered operations the server really wrote, and repair the client for the others.
  * @param {SettleEntry[]} entries - The operations.
  * @param {OperationResult[]} states - What `settle` made of them; changed in place.
- * @returns {Promise<void>} Resolves once every answered operation is confirmed or marked `echo`.
+ * @returns {Promise<void>} Resolves once every answered operation is confirmed, marked `echo` or marked
+ * `unconfirmed`.
  */
 export async function confirmAfterFailure(entries, states) {
    /** @type {number} The position of the first failed operation. */
@@ -257,6 +260,8 @@ export async function confirmAfterFailure(entries, states) {
       // order of the server's sequential pass; after a failed operation it can only be a dry-run echo.
       if (confirmed === false || (confirmed === null && index > firstFailed)) {
          result.state = 'echo';
+      } else if (confirmed === null) {
+         result.unconfirmed = true;
       }
    }
 }
