@@ -94,15 +94,38 @@ function shapeRow(result) {
 }
 
 /**
+ * Draw from the table, recording the results the draw marks drawn. Foundry's `RollTable#draw`
+ * (`client/documents/roll-table.mjs:98-144`) marks the table's own results first, then those of a nested table. It
+ * would post the chat message last; the handler posts it instead, so the marks are recorded before a message that can
+ * fail. `table.results` already shows a mark Foundry applied when a later step of the draw throws.
+ * @param {{ results: object[], draw: Function }} table - The document to draw from; its `results` update in place.
+ * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context, whose record gets the uuids.
+ * @returns {Promise<{ roll?: { total: number }, results: object[] }>} The roll and the drawn results.
+ */
+async function drawAndRecord(table, ctx) {
+   /** @type {object[]} The table's own results not drawn yet; the ones drawn afterwards are the ones marked. */
+   const open = table.results.filter((result) => !result.drawn);
+   /** @type {{ roll?: { total: number }, results: object[] }} The draw. */
+   let draw;
+   try {
+      draw = await table.draw({ displayChat: false });
+   } finally {
+      ctx.core.recordWritten(open.filter((result) => result.drawn).map((result) => result.uuid));
+   }
+   ctx.core.recordWritten(draw.results.filter((result) => result.drawn).map((result) => result.uuid));
+   return draw;
+}
+
+/**
  * Draw from the RollTable and shape the result.
  * @param {{ uuid: string, toChat?: boolean }} args - The validated arguments.
- * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context (unused).
+ * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context, which records the marked results.
  * @returns {Promise<DrawResult>} The total, the rows and the drawn count.
  * @throws {ScriptError} `DOC_NOT_FOUND` for an unknown uuid, `ARGS_INVALID` when it is not a RollTable,
  * `TABLE_EMPTY` when nothing could be drawn.
  */
 export async function drawTableHandler(args, ctx) {
-   /** @type {{ documentName: string, draw: Function }} The resolved document. */
+   /** @type {{ documentName: string, results: object[], draw: Function, toMessage: Function }} The document. */
    const table = await resolveDocument({ uuid: args.uuid });
    if (table.documentName !== 'RollTable') {
       throw new ScriptError(
@@ -111,13 +134,16 @@ export async function drawTableHandler(args, ctx) {
       );
    }
    /** @type {{ roll?: { total: number }, results: object[] }} The roll and the drawn results. */
-   const { roll, results } = await table.draw({ displayChat: args.toChat === true });
+   const { roll, results } = await drawAndRecord(table, ctx);
    // Foundry only warns when every result is drawn or none is in range; an empty success would hide that.
    if (results.length === 0) {
       throw new ScriptError(
          'TABLE_EMPTY',
          "Nothing could be drawn: every result is drawn (reset the table) or none is in the formula's range.",
       );
+   }
+   if (args.toChat === true) {
+      await table.toMessage(results, { roll });
    }
    /** @type {DrawResult} The result with every row. */
    const result = {

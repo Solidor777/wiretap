@@ -8,12 +8,11 @@ import {
    WRITE_LOG_READ_DEFAULT,
    WRITE_LOG_READ_MAX,
    WRITE_LOG_ROTATE_BYTES,
-   WRITE_LOG_UUIDS_MAX,
    createWriteLog,
    entryOf,
    withoutWrittenUuids,
 } from '../../server/writeLog.ts';
-import { WRITTEN_UUIDS_KEY } from '../../shared/protocol.js';
+import { WRITE_LOG_UUIDS_MAX, WRITTEN_UUIDS_KEY } from '../../shared/protocol.js';
 import { scratchRoot } from './backupTestHelpers.js';
 
 /**
@@ -164,6 +163,23 @@ describe('entryOf', () => {
       expect(entry.uuids).toHaveLength(20);
       expect(entry.uuids[0]).toBe('Scene.MOCKSCENE0000001.Token.MOCK0000');
       expect(entry.uuidCount).toBe(30);
+   });
+
+   it('names the documents a failed call wrote, with their full count', () => {
+      /** @type {string[]} The uuids the failed call's error lists. */
+      const uuids = Array.from({ length: WRITE_LOG_UUIDS_MAX }, (unused, index) => `Actor.MOCK${index}`);
+      expect(entryOf('place_tokens', {
+         code: 'SCRIPT_TIMEOUT',
+         written: {
+            uuids,
+            count: 45,
+         },
+      }, CALL)).toMatchObject({
+         uuids,
+         uuidCount: 45,
+         paths: [],
+         code: 'SCRIPT_TIMEOUT',
+      });
    });
 
    it('sets dryRun only for a dry run', () => {

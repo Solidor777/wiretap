@@ -328,6 +328,13 @@ export async function batchDocuments({
    if (states.some((result) => result.state === 'failed')) {
       await confirmAfterFailure(operations, states);
    }
+   // Only confirmed operations are recorded: after a failure, an answer can be the echo of a write that never happened.
+   approval?.recordWritten(
+      states
+         .filter((result) => result.state === 'applied' || result.state === 'partial')
+         .flatMap((result) => result.documents)
+         .map((document) => document.uuid),
+   );
    if (!isComplete(states)) {
       throw incomplete(states);
    }

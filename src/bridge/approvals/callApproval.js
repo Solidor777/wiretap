@@ -58,6 +58,9 @@ import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/need
  * the MCP client about them, throws `APPROVAL_DENIED` on any deny and resolves the route that was asked.
  * @property {() => void} stopIfCancelled - Throws `APPROVAL_DENIED` once the call is cancelled; every write of the
  * call runs it right before it writes, whatever the permission of its area.
+ * @property {(uuids: string[]) => void} recordWritten - Records the uuids of documents a write of the call just
+ * changed, so the write log can name them when the call fails later; every write of the call runs it right after
+ * Foundry answers.
  */
 
 /**
@@ -159,10 +162,20 @@ export function checkReason(reason) {
  * @param {AbortSignal | undefined} options.signal - The call's invocation signal.
  * @param {CallWait} [options.wait] - Pauses the call's time limit while the person asked decides.
  * @param {ApprovalService} options.service - Asks for approval and holds the turn grants.
+ * @param {Set<string>} [options.written] - Receives the uuids the call's writes record, in write order; the bridge
+ * reads it when the call fails (default: a set nothing reads, for a call that did not come over the bridge).
  * @param {() => number} [options.now] - The clock in milliseconds (default `Date.now`).
  * @returns {CallApproval} The approval state, shared by every write the call makes.
  */
-export function createCallApproval({ connection, requestId, signal, wait, service, now = Date.now }) {
+export function createCallApproval({
+   connection,
+   requestId,
+   signal,
+   wait,
+   service,
+   written = new Set(),
+   now = Date.now,
+}) {
    /** @type {Set<string>} The need keys approved earlier in this call. */
    const approved = new Set();
    return {
@@ -213,6 +226,11 @@ export function createCallApproval({ connection, requestId, signal, wait, servic
       stopIfCancelled() {
          if (signal?.aborted === true) {
             throw new ScriptError(APPROVAL_DENIED, CANCELLED_TEXT);
+         }
+      },
+      recordWritten(uuids) {
+         for (const uuid of uuids) {
+            written.add(uuid);
          }
       },
    };

@@ -114,8 +114,13 @@ export const BRIDGE_WRITE_LOG = 'bridge:writeLog';
 // The top-level key of a tool result object that lists, for the write log only, the uuids of the documents the call
 // wrote: an array of uuid strings. The sidecar records them in the call's write log line and removes the key before
 // the agent sees the result (`entryOf` and `withoutWrittenUuids` of `server/writeLog.ts`). The scene building tools
-// set it, because their results name tokens and tiles by id and view number only.
+// set it, because their results name tokens and tiles by id and view number only. The same key of an ack error lists
+// the documents a failed call had already written (`BridgeAckError`); the agent never sees that list either.
 export const WRITTEN_UUIDS_KEY = 'writtenUuids';
+
+// Most uuids one write log line lists; its `uuidCount` counts them all. An ack error lists no more than this, so the
+// list cannot take the ack of a failed call past the Socket.IO message bound, however many documents the call wrote.
+export const WRITE_LOG_UUIDS_MAX = 20;
 
 // Client → server, with an optional ack callback: the registered GM endpoint's complete script and skill lists, a
 // `ScriptRegistryPayload` `{ apiVersion, scripts, skills }` (see `shared/scripts.js`). Each event replaces the
@@ -356,6 +361,10 @@ export const AGENT_SCRIPT_INVALID = 'AGENT_SCRIPT_INVALID';
  * @property {string} message - The failure text.
  * @property {{ path: string, message: string }[]} [failures] - Validation failures reported by the client.
  * @property {number} [failureCount] - The client's true failure total when `failures` was truncated.
+ * @property {string[]} [writtenUuids] - The uuids of the first documents the call wrote before it failed, at most
+ * `WRITE_LOG_UUIDS_MAX` (key `WRITTEN_UUIDS_KEY`); absent when it wrote none. For the write log only: the sidecar
+ * never shows it to the agent.
+ * @property {number} [writtenCount] - How many documents the call wrote; present with `writtenUuids`.
  */
 
 /**

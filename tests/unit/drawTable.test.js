@@ -19,11 +19,11 @@ const ITEM_UUID = 'Item.MOCKITEM00000001';
 /** @type {MockResult[]} The results the next draw returns. */
 let drawn;
 
-/** @type {{ documentName: string, draw: import('vitest').Mock }} The mocked RollTable. */
+/** @type {{ documentName: string, draw: import('vitest').Mock, results: object[] }} The mocked RollTable. */
 let table;
 
-/** @type {object} The call context the handler receives; the dice scripts use none of it. */
-const ctx = {};
+/** @type {{ core: { recordWritten: import('vitest').Mock } }} The call context the handler receives. */
+let ctx;
 
 beforeEach(() => {
    drawn = [
@@ -32,12 +32,15 @@ beforeEach(() => {
          description: '',
       },
    ];
+   ctx = { core: { recordWritten: vi.fn() } };
    table = {
       documentName: 'RollTable',
+      results: [],
       draw: vi.fn(async () => ({
          roll: { total: 7 },
          results: drawn,
       })),
+      toMessage: vi.fn(async () => undefined),
    };
    /** @type {Map<string, object>} The documents `fromUuid` resolves. */
    const documents = new Map([
@@ -84,7 +87,7 @@ describe('drawTableHandler', () => {
       expect(table.draw).toHaveBeenCalledWith({ displayChat: false });
    });
 
-   it('passes displayChat true when toChat is true', async () => {
+   it('posts the drawn results with their roll after the draw when toChat is true', async () => {
       await drawTableHandler(
          {
             uuid: TABLE_UUID,
@@ -92,7 +95,71 @@ describe('drawTableHandler', () => {
          },
          ctx,
       );
-      expect(table.draw).toHaveBeenCalledWith({ displayChat: true });
+      expect(table.draw).toHaveBeenCalledWith({ displayChat: false });
+      expect(table.toMessage).toHaveBeenCalledWith(drawn, { roll: { total: 7 } });
+   });
+
+   it('posts nothing when toChat is true and nothing was drawn', async () => {
+      drawn = [];
+      expect((await refusal({
+         uuid: TABLE_UUID,
+         toChat: true,
+      })).code).toBe('TABLE_EMPTY');
+      expect(table.toMessage).not.toHaveBeenCalled();
+   });
+
+   it('records the results the draw marked, its own and a nested table\'s, when the chat message fails', async () => {
+      /** @type {object} The table's own result the draw marks; it names the nested table. */
+      const own = {
+         uuid: `${TABLE_UUID}.TableResult.MOCKRESULT000001`,
+         drawn: false,
+      };
+      table.results = [
+         own,
+         {
+            uuid: `${TABLE_UUID}.TableResult.MOCKRESULT000002`,
+            drawn: true,
+         },
+      ];
+      drawn = [
+         {
+            uuid: 'RollTable.MOCKTABLE0000002.TableResult.MOCKRESULT000003',
+            name: 'MOCK_nested',
+            description: '',
+            drawn: true,
+         },
+      ];
+      table.draw.mockImplementation(async () => {
+         own.drawn = true;
+         return {
+            roll: { total: 7 },
+            results: drawn,
+         };
+      });
+      table.toMessage.mockRejectedValue(new Error('MOCK_db_down'));
+      expect((await refusal({
+         uuid: TABLE_UUID,
+         toChat: true,
+      })).message).toBe('MOCK_db_down');
+      expect(ctx.core.recordWritten.mock.calls.flatMap(([uuids]) => uuids)).toEqual([
+         own.uuid,
+         drawn[0].uuid,
+      ]);
+   });
+
+   it('records its own marked result when marking the nested table fails', async () => {
+      /** @type {object} The table's own result, marked before the nested table's update fails. */
+      const own = {
+         uuid: `${TABLE_UUID}.TableResult.MOCKRESULT000001`,
+         drawn: false,
+      };
+      table.results = [own];
+      table.draw.mockImplementation(async () => {
+         own.drawn = true;
+         throw new Error('MOCK_db_down');
+      });
+      expect((await refusal({ uuid: TABLE_UUID })).message).toBe('MOCK_db_down');
+      expect(ctx.core.recordWritten.mock.calls.flatMap(([uuids]) => uuids)).toEqual([own.uuid]);
    });
 
    it('gives a text result its plain text and a document result its uuid', async () => {

@@ -78,6 +78,7 @@ describe('scriptCore', () => {
          'placeTiles',
          'placeTokens',
          'readDocument',
+         'recordWritten',
          'replaceDocument',
          'resetFog',
          'searchDocuments',
@@ -244,6 +245,14 @@ describe('bindCore', () => {
          tiles: [],
          approval,
       });
+   });
+
+   it('bindCore binds recordWritten to the call approval, and the unbound one does nothing', () => {
+      /** @type {{ recordWritten: import('vitest').Mock }} A call approval that records the uuids it is given. */
+      const fake = { recordWritten: vi.fn() };
+      bindCore(fake).recordWritten(['Actor.MOCKACTOR0000001']);
+      expect(fake.recordWritten).toHaveBeenCalledWith(['Actor.MOCKACTOR0000001']);
+      expect(scriptCore.recordWritten(['Actor.MOCKACTOR0000001'])).toBeUndefined();
    });
 
    it('bindCore binds approveChange and stopIfCancelled to the call approval and owner', async () => {

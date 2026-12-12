@@ -13,6 +13,8 @@ import {
    OP_RUN_AGENT_SCRIPT,
    PROTOCOL_MISMATCH,
    PROTOCOL_VERSION,
+   WRITE_LOG_UUIDS_MAX,
+   WRITTEN_UUIDS_KEY,
 } from '$shared/protocol.js';
 import { getBudget } from '$shared/budgets.js';
 import { cleanForLog, describeCause } from '$shared/logText.js';
@@ -159,6 +161,22 @@ function failureDetails(err) {
 }
 
 /**
+ * Build the written documents of a failed invocation for the ack: the first `WRITE_LOG_UUIDS_MAX` uuids, all a write
+ * log line lists, and their true count, so the ack of a failed call stays small however many documents it wrote.
+ * @param {Set<string>} written - The uuids the invocation wrote, in write order.
+ * @returns {{ writtenUuids?: string[], writtenCount?: number }} The ack fields; empty when nothing was written.
+ */
+function writtenDetails(written) {
+   if (written.size === 0) {
+      return {};
+   }
+   return {
+      [WRITTEN_UUIDS_KEY]: [...written].slice(0, WRITE_LOG_UUIDS_MAX),
+      writtenCount: written.size,
+   };
+}
+
+/**
  * Longest caller-supplied op name echoed in an error, in UTF-8 bytes.
  * @type {number}
  */
@@ -268,6 +286,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
             /** @type {AbortController} Aborts this invocation's signal on a cancel or a disconnect. */
             const controller = new AbortController();
             running.set(request.requestId, controller);
+            /** @type {Set<string>} The uuids of the documents this invocation writes, in write order. */
+            const written = new Set();
             try {
                /** @type {unknown} The op's outcome; an `ImageResult` is acked as its result and images. */
                const outcome = await handler(request.params, {
@@ -279,6 +299,7 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
                         : undefined,
                   signal: controller.signal,
                   hold: createReplyHold(socket, request.requestId, { onRefused: () => controller.abort() }),
+                  written,
                });
                replyInvoke(
                   ack,
@@ -300,6 +321,7 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
                      code: err instanceof ScriptError ? err.code : OP_FAILED,
                      message: failureMessage(err),
                      ...(err instanceof ScriptError ? failureDetails(err) : {}),
+                     ...writtenDetails(written),
                   },
                });
             } finally {

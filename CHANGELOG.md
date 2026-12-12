@@ -40,6 +40,9 @@
 - The write log names every document place_tokens, edit_tokens and place_tiles write (tokens, tiles, an imported actor,
   condition effects created or deleted, combatants added or removed). They send the uuids in a separate writtenUuids
   field of their answer, which the sidecar reads for the log line and removes before the agent sees the result.
+- The write log line of a call that fails after it wrote something names the documents already written (the first 20
+  uuids and the full count). The GM client sends them beside the error, for the log only; the agent sees the same error
+  as before. A call whose GM client never answers cannot name its writes.
 - The allowFileUpload setting describes only data URIs in written values; it no longer names a file upload tool, which
   does not exist.
 

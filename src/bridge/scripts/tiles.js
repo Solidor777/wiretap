@@ -389,6 +389,8 @@ export async function placeTiles({ scene, level, tiles, approval }) {
    approval?.stopIfCancelled();
    /** @type {{ id: string, uuid: string }[]} The created tiles, in the order Foundry answered. */
    const created = await target.scene.createEmbeddedDocuments('Tile', data, { keepId: true });
+   // Recorded before the count is checked, so a create Foundry applied in part still names what it made.
+   approval?.recordWritten(created.map((document) => document.uuid));
    if (created.length !== data.length) {
       throw new ScriptError(
          'WRITE_NOT_APPLIED',
