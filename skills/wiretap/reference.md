@@ -50,9 +50,9 @@ run's too: the GM is shown a long change, so ask the GM whether to make such cha
 
 - **`mcp__wiretap__place_tokens`.** `scene` is a world scene id (required) and `level` a level id (default: the scene's
 initial level). Each `groups` entry places `count` tokens (default 1) of one `actor`, a world or compendium uuid; a
-compendium actor is imported into the world once and reused. Before the import it is judged as a `create_documents`
-`fromUuids` copy of it is, so a refusal there (such as `GATE_DENIED` for an image held as a data URI) imports nothing
-and places no token.
+compendium actor is imported into the world once and reused. Every compendium actor the call would import is judged as a
+`create_documents` `fromUuids` copy before any is imported, so one refusal (such as `GATE_DENIED` for an image held as a
+data URI) imports none of them and places no token.
 - **Spread.** `at` (a point in scene pixels) places the tokens on free grid spaces in rings around it, nearest first, on
 square, hex and gridless scenes. A space is free when no token, nor one placed earlier in the call, covers it; the
 spaces a token covers come from its width and height by Foundry's own rules, so a large token on a hex grid takes
