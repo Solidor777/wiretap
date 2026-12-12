@@ -198,7 +198,16 @@ export function createCallTool({
       try {
          result = await Promise.race([
             Promise.resolve().then(() =>
-               handler(args, buildContext(definition, controller.signal, registry.log, approval)),
+               handler(
+                  args,
+                  buildContext(
+                     definition,
+                     controller.signal,
+                     registry.log,
+                     approval,
+                     registered.source === 'shipped',
+                  ),
+               ),
             ),
             timeout,
          ]);

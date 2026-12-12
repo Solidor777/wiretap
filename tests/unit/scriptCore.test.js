@@ -78,7 +78,6 @@ describe('scriptCore', () => {
          'placeTiles',
          'placeTokens',
          'readDocument',
-         'recordWritten',
          'replaceDocument',
          'resetFog',
          'searchDocuments',
@@ -247,12 +246,12 @@ describe('bindCore', () => {
       });
    });
 
-   it('bindCore binds recordWritten to the call approval, and the unbound one does nothing', () => {
+   it('bindCore gives recordWritten, bound to the call approval, to a shipped script only', () => {
       /** @type {{ recordWritten: import('vitest').Mock }} A call approval that records the uuids it is given. */
       const fake = { recordWritten: vi.fn() };
-      bindCore(fake).recordWritten(['Actor.MOCKACTOR0000001']);
+      bindCore(fake, 'wiretap', true).recordWritten(['Actor.MOCKACTOR0000001']);
       expect(fake.recordWritten).toHaveBeenCalledWith(['Actor.MOCKACTOR0000001']);
-      expect(scriptCore.recordWritten(['Actor.MOCKACTOR0000001'])).toBeUndefined();
+      expect(bindCore(fake)).not.toHaveProperty('recordWritten');
    });
 
    it('bindCore binds approveChange and stopIfCancelled to the call approval and owner', async () => {
