@@ -1355,21 +1355,34 @@ line and never fails the call.
   updates and deletes). An answer cut to its size bound can lose `changed` and then names the uuids only.
 - `delete_documents`: the uuids (a dry run names them through its preview rows).
 - `reset_fog`: the scene's uuid. `restore_backup`: the uuids of its rows.
-- `draw_table`: a uuid only when a drawn result names a document; the table's own uuid is not in the answer.
+- `draw_table`: a uuid only when a drawn result names a document. The answer does not hold the table's own uuid or its
+  results', so a call that succeeds does not name them, even when it marked results drawn or Foundry saved a formula
+  into the table.
 - `roll`, `execute_macro`, `create_pack`, `delete_pack`, `delete_backup` and `save_script`: the tool and code only.
 - `place_tokens`, `edit_tokens` and `place_tiles`: every document they wrote (the tokens or tiles, a compendium actor
-  imported, the condition effects created or deleted, the combatants added or removed). Their answers name tokens and
-  tiles by id and view number, so they send these uuids in a separate `writtenUuids` list that the sidecar removes
-  before the agent sees the answer.
+  imported, the condition effects created or deleted, a combat created for the scene, the combatants added or removed).
+  An effect or combatant a module kept from being deleted is not named. Their answers name tokens and tiles by id and
+  view number, so they send these uuids in a separate `writtenUuids` list that the sidecar removes before the agent sees
+  the answer.
 
 **A call that fails.** A line carries the error code and, when the call had already written something before it failed
-or ran out of time, the uuids of those documents in `uuids` (the first 20) with `uuidCount` counting them all. For
-`draw_table` these are the table results it marked drawn; a combat `place_tokens` or `edit_tokens` created is named
-too. A call refused before it wrote names none. The list goes to the log only: the agent's error text does not hold it.
-The line cannot name everything: when the GM client never answers (the reply times out or the connection is lost) it
-holds the code and no uuids, whatever the call wrote; a write Foundry had not yet answered when the call failed is left
-out; and so is what code wrote through Foundry itself (a macro, or a plugin or agent-saved script that bypasses
-`ctx.core`).
+or ran out of time, the uuids of those documents in `uuids` (the first 20) with `uuidCount` counting them all. A
+document is named as the line of a successful call names it: an `update_documents` or `batch` change inside an item of
+an actor names the uuid the agent gave. For `draw_table` the line names the results it marked drawn, and the table
+itself when its formula was blank and Foundry saved one into it. A call refused before it wrote names none. The list
+goes to the log only: the agent's error text does not hold it.
+
+The line cannot name everything:
+
+- When the GM client never answers (the reply times out or the connection is lost), it holds the code and no uuids,
+  whatever the call wrote.
+- A write Foundry had not finished when the call failed is left out.
+- When the server refuses one operation of a `batch`, the line names only the other writes Wiretap could confirm. It
+  cannot confirm a write in a compendium, so one that did happen is not named.
+- When `draw_table` rolls a nested table whose formula was blank, the nested table is not named, though Foundry saved a
+  formula into it.
+- What code wrote through Foundry itself is left out (a macro, or a plugin or agent-saved script that bypasses
+  `ctx.core`).
 
 A plugin or agent-saved tool is named by its own answer the same way: every string under a `uuid` key, the first item of
 each row of a `rows` list, the strings of a `writtenUuids` list and the strings of a `changed` list. The sidecar removes
