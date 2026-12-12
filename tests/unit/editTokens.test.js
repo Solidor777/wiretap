@@ -1087,6 +1087,49 @@ describe('editTokens approval and writes', () => {
       expect(result[WRITTEN_UUIDS_KEY]).toEqual([`Combat.${combat.id}.Combatant.CBT${tokenId(1).slice(5)}`]);
    });
 
+   it('leaves out the effects and combatants whose deletion Foundry did not carry out', async () => {
+      /** @type {object[]} Two effects that hold only the status; a hook keeps the second. */
+      const effects = [
+         'A',
+         'B',
+      ].map((id) => ({
+         ...makeEffect('poisoned', {}),
+         id,
+         uuid: `${tokens[0].actor.uuid}.ActiveEffect.${id}`,
+      }));
+      tokens[0].actor.effects = effects;
+      tokens[0].actor.toggleStatusEffect = vi.fn(async () => {
+         tokens[0].actor.effects = [effects[1]];
+         return false;
+      });
+      combat.deleteEmbeddedDocuments.mockImplementation(async (name, [id]) => [
+         { uuid: `${combat.uuid}.Combatant.${id}` },
+      ]);
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         conditions: { off: ['poisoned'] },
+         combat: 'remove',
+         approval: createCallApproval({
+            connection: CONNECTION,
+            service,
+            written,
+         }),
+      });
+      expect(result[WRITTEN_UUIDS_KEY]).toEqual([
+         effects[0].uuid,
+         `${combat.uuid}.Combatant.CBT${tokenId(1).slice(5)}`,
+      ]);
+      expect([...written]).toEqual(result[WRITTEN_UUIDS_KEY]);
+   });
+
    it('lists a combat it created even when its combatants fail', async () => {
       vi.mocked(addToCombat).mockImplementationOnce(async (unused, list, note) => {
          note(['Combat.NEW']);
