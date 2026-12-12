@@ -544,7 +544,11 @@ export async function updateMatching({
       /** @type {Set<string>} The paths Foundry applied, as the update wrote them. */
       let applied;
       try {
-         applied = new Set((await runUpdates([write.plan], { approval }))[0].changed);
+         applied = new Set((await runUpdates([write.plan], {
+            approval,
+            // A match that is not the document written is embedded in it, and the rows name the match.
+            recordEmbedded: write.targets[0].uuid !== write.plan.document.uuid,
+         }))[0].changed);
       } catch (error) {
          stopIfCancelled(approval, rows, total);
          for (const target of write.targets) {

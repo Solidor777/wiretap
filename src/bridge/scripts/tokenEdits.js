@@ -677,7 +677,10 @@ export async function editTokens({
    if (plan.updates.length > 0) {
       approval?.stopIfCancelled();
       /** @type {import('~/bridge/scripts/writes.js').UpdatedRow[]} The acknowledgements of the scene update. */
-      const rows = await runUpdates(plan.updates, { approval });
+      const rows = await runUpdates(plan.updates, {
+         approval,
+         recordEmbedded: true,
+      });
       /** @type {Set<string>} The ids of the tokens with a path Foundry applied. */
       const applied = new Set(rows.flatMap((row) => row.changed).map((path) => path.split('.')[1]));
       /** @type {Map<string, Record<string, unknown>>} The patched values of each token, by path below the token. */

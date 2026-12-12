@@ -328,13 +328,18 @@ export async function batchDocuments({
    if (states.some((result) => result.state === 'failed')) {
       await confirmAfterFailure(operations, states);
    }
-   // Only confirmed operations are recorded: after a failure, an answer can be the echo of a write that never happened.
-   approval?.recordWritten(
-      states
-         .filter((result) => result.state === 'applied' || result.state === 'partial')
-         .flatMap((result) => result.documents)
-         .map((document) => document.uuid),
-   );
+   // After a failure an answer can be the echo of a write that never happened; such an operation is not recorded.
+   // An update is recorded as its row names it: by the document the caller addressed.
+   approval?.recordWritten(operations.flatMap((entry, index) => {
+      /** @type {import('~/bridge/scripts/writeBatchSettle.js').OperationResult} What became of the operation. */
+      const result = states[index];
+      if (result.state !== 'applied' && result.state !== 'partial') {
+         return [];
+      }
+      return entry.kind === 'update'
+         ? [entry.plan.document.uuid]
+         : result.documents.map((document) => document.uuid);
+   }));
    if (!isComplete(states)) {
       throw incomplete(states);
    }
