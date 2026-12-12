@@ -1,0 +1,216 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
+import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
+import { replaceDocument } from '~/bridge/scripts/writeReplace.js';
+import { createDocuments, deleteDocuments, updateDocuments } from '~/bridge/scripts/writes.js';
+import { installWriteWorld } from './mockWriteWorld.js';
+import { settingsGetter } from './writePermissionsFixture.js';
+
+/** @type {ReturnType<typeof installWriteWorld>} The mocked world. */
+let world;
+
+/** @type {object} A live world actor. */
+let actor;
+
+/** @type {object} An item embedded in the actor. */
+let sword;
+
+/** @type {Set<string>} The uuids the call under test recorded as written. */
+let written;
+
+/** @type {object} The call approval the write operations receive. */
+let approval;
+
+beforeEach(() => {
+   world = installWriteWorld(vi.fn);
+   globalThis.game.settings.get = (module, key) => settingsGetter({})(module, key);
+   globalThis.CONST.PRIMARY_DOCUMENT_TYPES = [
+      'Actor',
+      'Item',
+   ];
+   actor = world.add('Actor', {
+      name: 'MOCK_actor',
+      type: 'npc',
+   });
+   sword = world.addChild(actor, 'Item', {
+      name: 'MOCK_sword',
+      type: 'weapon',
+   });
+   written = new Set();
+   approval = createCallApproval({
+      connection: undefined,
+      signal: undefined,
+      service: undefined,
+      written,
+   });
+});
+
+afterEach(() => {
+   for (const name of [
+      'CONST',
+      'CONFIG',
+      'fromUuid',
+      'game',
+   ]) {
+      delete globalThis[name];
+   }
+});
+
+/**
+ * Build an update entry that renames a document.
+ * @param {{ uuid: string }} document - The actor or item that gets the name `MOCK_renamed`.
+ * @returns {{ uuid: string, patches: object[] }} The entry.
+ */
+function rename(document) {
+   return {
+      uuid: document.uuid,
+      patches: [
+         {
+            path: 'name',
+            value: 'MOCK_renamed',
+         },
+      ],
+   };
+}
+
+describe('the documents a failed write call records as written', () => {
+   it('a create Foundry applied in part records the documents it created', async () => {
+      world.cancel.createNames.add('MOCK_blocked');
+      await expect(createDocuments({
+         documentName: 'Actor',
+         data: [
+            { name: 'MOCK_made' },
+            { name: 'MOCK_blocked' },
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      /** @type {object} The actor Foundry created. */
+      const made = [...world.byUuid.values()].find((document) => document.name === 'MOCK_made');
+      expect([...written]).toEqual([made.uuid]);
+   });
+
+   it('an update call records the document written before the one that fails', async () => {
+      const other = world.add('Actor', {
+         name: 'MOCK_other',
+         type: 'npc',
+      });
+      other.update.mockRejectedValueOnce(new Error('MOCK_db_down'));
+      await expect(updateDocuments({
+         updates: [
+            rename(actor),
+            rename(other),
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([actor.uuid]);
+   });
+
+   it('an update call whose first write fails records nothing', async () => {
+      actor.update.mockRejectedValueOnce(new Error('MOCK_db_down'));
+      await expect(updateDocuments({
+         updates: [rename(actor)],
+         approval,
+      })).rejects.toThrow('MOCK_db_down');
+      expect([...written]).toEqual([]);
+   });
+
+   it('an embedded update records the embedded documents, beside the parent written before it', async () => {
+      const shield = world.add('Item', {
+         name: 'MOCK_shield',
+         type: 'weapon',
+      });
+      shield.update.mockRejectedValueOnce(new Error('MOCK_db_down'));
+      await expect(updateDocuments({
+         updates: [
+            {
+               uuid: actor.uuid,
+               patches: [
+                  {
+                     path: 'name',
+                     value: 'MOCK_renamed',
+                  },
+                  {
+                     path: `items.${sword.id}.name`,
+                     value: 'MOCK_renamed',
+                  },
+               ],
+            },
+            rename(shield),
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([
+         actor.uuid,
+         sword.uuid,
+      ]);
+   });
+
+   it('a delete call records the documents of the groups Foundry deleted', async () => {
+      const item = world.add('Item', {
+         name: 'MOCK_item',
+         type: 'weapon',
+      });
+      world.classes.Item.deleteDocuments.mockResolvedValueOnce([]);
+      await expect(deleteDocuments({
+         uuids: [
+            sword.uuid,
+            item.uuid,
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([sword.uuid]);
+   });
+
+   it('a replace records the replaced document', async () => {
+      await replaceDocument({
+         uuid: actor.uuid,
+         data: {
+            name: 'MOCK_replaced',
+            type: 'npc',
+         },
+         approval,
+      });
+      expect([...written]).toEqual([actor.uuid]);
+   });
+
+   it('a batch applied in part records the documents of the applied operations only', async () => {
+      world.cancel.deleteIds.add(actor.id);
+      const other = world.add('Actor', {
+         name: 'MOCK_other',
+         type: 'npc',
+      });
+      await expect(batchDocuments({
+         updates: [rename(other)],
+         deletes: [actor.uuid],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([other.uuid]);
+   });
+
+   it('a batch the server refused before writing records nothing', async () => {
+      world.batch.failure = {
+         index: 1,
+         phase: 1,
+      };
+      const other = world.add('Actor', {
+         name: 'MOCK_other',
+         type: 'npc',
+      });
+      await expect(batchDocuments({
+         creates: [
+            {
+               documentName: 'Actor',
+               data: [
+                  {
+                     name: 'MOCK_ghost',
+                     type: 'npc',
+                  },
+               ],
+            },
+         ],
+         updates: [rename(other)],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([]);
+   });
+});

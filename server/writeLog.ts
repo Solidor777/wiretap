@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import trash from 'trash';
-import { WRITTEN_UUIDS_KEY } from '../shared/protocol.js';
+import { WRITE_LOG_UUIDS_MAX, WRITTEN_UUIDS_KEY } from '../shared/protocol.js';
 import { describeCause } from './logText.ts';
 import { defaultConfigRoot, ensureWiretapDir } from './mcpConfigFile.ts';
 
@@ -9,9 +9,10 @@ import { defaultConfigRoot, ensureWiretapDir } from './mcpConfigFile.ts';
  * The write log: one JSON line per mutating tool call in `<root>/.wiretap/write-log.jsonl`, naming the tool, the
  * endpoint kind, the MCP session key, the document uuids and changed paths the tool's ack names, and the result code.
  * It never holds document values: only strings under a `uuid` key, the first item of each `rows` entry, the strings of
- * a `changed` array and the strings of the written-uuids list (`WRITTEN_UUIDS_KEY`) are read from an ack. A full file
- * is moved to the recycle bin with `trash` and a new one starts; this module is one of the three importers of `trash`
- * (with `server/backups.ts` and `server/skillFolder.ts`).
+ * a `changed` array and the strings of the written-uuids list (`WRITTEN_UUIDS_KEY`) are read from an ack. The line of a
+ * failed call names the documents the GM client's error says were already written. A full file is moved to the recycle
+ * bin with `trash` and a new one starts; this module is one of the three importers of `trash` (with
+ * `server/backups.ts` and `server/skillFolder.ts`).
  */
 
 // The log file's name inside `<root>/.wiretap/`.
@@ -19,9 +20,6 @@ export const WRITE_LOG_FILE_NAME: string = 'write-log.jsonl';
 
 // The file size, in bytes, that a new line may not take the file past; the full file is recycled first.
 export const WRITE_LOG_ROTATE_BYTES: number = 5_000_000;
-
-// Most uuids one line lists; `uuidCount` counts them all.
-export const WRITE_LOG_UUIDS_MAX: number = 20;
 
 // Most changed paths one line lists; `pathCount` counts them all.
 export const WRITE_LOG_PATHS_MAX: number = 20;
@@ -42,9 +40,9 @@ export interface WriteLogEntry {
    endpoint: 'human' | 'agent' | null;
    /** The MCP session's connection key; null when the call had none. */
    session: string | null;
-   /** The first uuids the ack names. */
+   /** The first uuids the ack names, or the first a failed call had already written. */
    uuids: string[];
-   /** How many distinct uuids the ack names. */
+   /** How many distinct uuids the ack names, or how many documents a failed call had already written. */
    uuidCount: number;
    /** The first changed paths the ack names. */
    paths: string[];
@@ -98,12 +96,22 @@ export interface WriteLog {
    read(query: WriteLogQuery): Promise<WriteLogPage>;
 }
 
+/** The documents a failed call had already written, as the GM client's error names them. */
+export interface WrittenDocuments {
+   /** The first uuids, at most `WRITE_LOG_UUIDS_MAX`. */
+   uuids: string[];
+   /** How many documents were written. */
+   count: number;
+}
+
 /** What a call ended with, as `entryOf` reads it. */
 export interface WriteLogOutcome {
    /** The tool's ack; read for uuids and changed paths only. */
    result?: unknown;
    /** `OK` or the error code. */
    code: string;
+   /** What a failed call had already written; absent for a call that succeeded or wrote nothing. */
+   written?: WrittenDocuments;
    /** Whether the call asked for a dry run. */
    dryRun?: boolean;
 }
@@ -194,9 +202,10 @@ export function withoutWrittenUuids(result: unknown): unknown {
 
 /**
  * Build the line of one call, without its time: the uuids and changed paths its ack names (at most
- * `WRITE_LOG_UUIDS_MAX` and `WRITE_LOG_PATHS_MAX` listed, all counted) and its code. No other ack value is kept.
+ * `WRITE_LOG_UUIDS_MAX` and `WRITE_LOG_PATHS_MAX` listed, all counted) and its code. A failed call has no ack, so its
+ * uuids are those its error says were already written. No other ack value is kept.
  * @param {string} tool - The tool name.
- * @param {WriteLogOutcome} outcome - The ack, the code and whether it was a dry run.
+ * @param {WriteLogOutcome} outcome - The ack or what a failed call wrote, the code and whether it was a dry run.
  * @param {WriteLogCall} call - The endpoint kind and the session key.
  * @returns {Omit<WriteLogEntry, 'time'>} The entry; `dryRun` is present only for a dry run.
  */
@@ -208,8 +217,8 @@ export function entryOf(tool: string, outcome: WriteLogOutcome, call: WriteLogCa
       tool,
       endpoint: call.endpoint,
       session: call.session,
-      uuids: [...found.uuids].slice(0, WRITE_LOG_UUIDS_MAX),
-      uuidCount: found.uuids.size,
+      uuids: outcome.written?.uuids ?? [...found.uuids].slice(0, WRITE_LOG_UUIDS_MAX),
+      uuidCount: outcome.written?.count ?? found.uuids.size,
       paths: [...found.paths].slice(0, WRITE_LOG_PATHS_MAX),
       pathCount: found.paths.size,
       code: outcome.code,

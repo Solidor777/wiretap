@@ -6,7 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { closedGateState } from '../../shared/gates.js';
-import { BRIDGE_WRITE_LOG, WRITTEN_UUIDS_KEY } from '../../shared/protocol.js';
+import { BRIDGE_RESTORE_PIECE, BRIDGE_WRITE_LOG, WRITTEN_UUIDS_KEY } from '../../shared/protocol.js';
+import { createBackupStore } from '../../server/backups.ts';
 import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { createHarness, entry } from './mcpHarness.js';
 
@@ -21,6 +22,8 @@ describe('the sidecar write log', () => {
    const harness = createHarness();
    /** @type {string} The scratch root of the sidecar's write log. */
    let root;
+   /** @type {{ root: string, trash: Function }} The backup store options of the sidecar. */
+   let backups;
    /** @type {Client[]} The SDK clients connected to the sidecar's own MCP server. */
    let clients = [];
    /** @type {Array<ReturnType<typeof ioClient>>} The sockets that never identify. */
@@ -30,13 +33,14 @@ describe('the sidecar write log', () => {
       root = scratchRoot('write-log-integration');
       /** @type {string} The scratch root of the sidecar's backup store. */
       const backupRoot = scratchRoot('write-log-backups');
+      backups = {
+         root: backupRoot,
+         trash: fakeTrash(path.join(backupRoot, 'bin')),
+      };
       await harness.start({
          serverOptions: {
             writeLog: { root },
-            backups: {
-               root: backupRoot,
-               trash: fakeTrash(path.join(backupRoot, 'bin')),
-            },
+            backups,
          },
       });
    });
@@ -289,6 +293,124 @@ describe('the sidecar write log', () => {
             'OP_FAILED',
          ],
       ]);
+   });
+
+   it('names the documents a failed call already wrote and shows the agent the error without them', async () => {
+      /** @type {string[]} The documents the call wrote before it failed. */
+      const written = [
+         'Actor.MOCKACTOR0000001',
+         'Scene.MOCKSCENE0000001.Token.TOKEN00000000001',
+      ];
+      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The GM endpoint, whose every invocation fails. */
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: false,
+            error: {
+               code: 'WRITE_NOT_APPLIED',
+               message: 'MOCK_FAILURE',
+               [WRITTEN_UUIDS_KEY]: written,
+               writtenCount: 30,
+            },
+         }),
+      });
+      await gm.register([entry('place_tokens', { mutates: true })]);
+      /** @type {Client} The agent session. */
+      const client = await connectSidecarClient();
+      await waitForTool(client, 'place_tokens');
+      expect(await call(client, 'place_tokens')).toEqual({
+         content: [
+            {
+               type: 'text',
+               text: 'WRITE_NOT_APPLIED: MOCK_FAILURE',
+            },
+         ],
+         isError: true,
+      });
+      /** @type {LogLine} The one line of the call. */
+      const [line] = await waitForLines(1);
+      expect(line).toMatchObject({
+         tool: 'place_tokens',
+         code: 'WRITE_NOT_APPLIED',
+         uuids: written,
+         uuidCount: 30,
+      });
+   });
+
+   it('names no document for a call that failed before it wrote', async () => {
+      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The GM endpoint, whose every invocation fails. */
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: false,
+            error: {
+               code: 'ARGS_INVALID',
+               message: 'MOCK_REFUSAL',
+            },
+         }),
+      });
+      await gm.register([entry('place_tokens', { mutates: true })]);
+      /** @type {Client} The agent session. */
+      const client = await connectSidecarClient();
+      await waitForTool(client, 'place_tokens');
+      await call(client, 'place_tokens');
+      expect((await waitForLines(1))[0]).toMatchObject({
+         code: 'ARGS_INVALID',
+         uuids: [],
+         uuidCount: 0,
+      });
+   });
+
+   it('names the documents a failed restore_backup wrote and shows the agent the error without them', async () => {
+      /** @type {ReturnType<typeof createBackupStore>} A store over the sidecar's backup folder. */
+      const store = createBackupStore(backups);
+      /** @type {import('../../server/backups.ts').ResolvedFolder} The default folder. */
+      const folder = {
+         path: store.defaultFolder,
+         kind: 'default',
+      };
+      store.checkFolder(folder, true);
+      /** @type {import('../../server/backups.ts').BackupFileWriter} The writer of a backup of one document. */
+      const writer = await store.createFile(folder);
+      writer.append(Buffer.from('{"uuid":"Actor.MOCKACTOR0000001","documentName":"Actor","data":{"name":"MOCK_A"}}\n'));
+      writer.finish({
+         worldId: 'mock-world',
+         foundryVersion: '14.364',
+         systemId: 'mock-system',
+         systemVersion: '1.0.0',
+         note: '',
+         documents: 1,
+      });
+      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The GM endpoint, which stops at its time limit. */
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: false,
+            error: {
+               code: 'SCRIPT_TIMEOUT',
+               message: 'MOCK_PARTLY_APPLIED',
+               [WRITTEN_UUIDS_KEY]: ['Actor.MOCKACTOR0000001'],
+               writtenCount: 1,
+            },
+         }),
+      });
+      gm.socket.on(BRIDGE_RESTORE_PIECE, (piece, reply) => {
+         reply({ ok: true });
+      });
+      /** @type {Client} The agent session. */
+      const client = await connectSidecarClient();
+      /** @type {{ isError?: boolean, content: Array<{ text: string }> }} What the agent is shown. */
+      const result = await call(client, 'restore_backup', { file: writer.file });
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual([
+         {
+            type: 'text',
+            text: 'SCRIPT_TIMEOUT: MOCK_PARTLY_APPLIED',
+         },
+      ]);
+      expect((await waitForLines(1))[0]).toMatchObject({
+         tool: 'restore_backup',
+         code: 'SCRIPT_TIMEOUT',
+         uuids: ['Actor.MOCKACTOR0000001'],
+         uuidCount: 1,
+      });
    });
 
    it('logs a batch as one line', async () => {

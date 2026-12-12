@@ -1361,6 +1361,15 @@ line and never fails the call.
   tiles by id and view number, so they send these uuids in a separate `writtenUuids` list that the sidecar removes
   before the agent sees the answer.
 
+**A call that fails.** A line carries the error code and, when the call had already written something before it failed
+or ran out of time, the uuids of those documents in `uuids` (the first 20) with `uuidCount` counting them all. For
+`draw_table` these are the table results it marked drawn; a combat `place_tokens` or `edit_tokens` created is named
+too. A call refused before it wrote names none. The list goes to the log only: the agent's error text does not hold it.
+The line cannot name everything: when the GM client never answers (the reply times out or the connection is lost) it
+holds the code and no uuids, whatever the call wrote; a write Foundry had not yet answered when the call failed is left
+out; and so is what code wrote through Foundry itself (a macro, or a plugin or agent-saved script that bypasses
+`ctx.core`).
+
 A plugin or agent-saved tool is named by its own answer the same way: every string under a `uuid` key, the first item of
 each row of a `rows` list, the strings of a `writtenUuids` list and the strings of a `changed` list. The sidecar removes
 a top-level `writtenUuids` list from a plugin tool's answer before the agent sees it; an agent-saved tool's answer is

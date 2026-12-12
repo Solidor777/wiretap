@@ -41,7 +41,13 @@ import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
 import { toolContent } from './resultContent.ts';
 import { createSkillTool, type SkillBridge } from './skillTool.ts';
 import { RESULT_SPILL_KEYS, argumentSchema, type RegistryTool } from './toolRegistry.ts';
-import { entryOf, withoutWrittenUuids, type WriteLog, type WriteLogCall } from './writeLog.ts';
+import {
+   entryOf,
+   withoutWrittenUuids,
+   type WriteLog,
+   type WriteLogCall,
+   type WriteLogOutcome,
+} from './writeLog.ts';
 
 /** The slice of the Foundry bridge the MCP layer needs, with the slices of the backup tools and the guide reader. */
 interface FoundryBridge extends BackupBridge, SkillBridge {
@@ -364,12 +370,19 @@ const LOGGED_SIDECAR_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Read the code of an error a call ended with: a BridgeError's own code, else `OP_FAILED`.
+ * Read what an error a call ended with says for the write log: a BridgeError's own code and the documents the call had
+ * already written, else `OP_FAILED`.
  * @param {unknown} cause - The thrown value.
- * @returns {string} The code.
+ * @returns {WriteLogOutcome} The code, and the written documents when the error names any.
  */
-function causeCode(cause: unknown): string {
-   return cause instanceof BridgeError ? cause.code : OP_FAILED;
+function causeOutcome(cause: unknown): WriteLogOutcome {
+   if (!(cause instanceof BridgeError)) {
+      return { code: OP_FAILED };
+   }
+   return {
+      code: cause.code,
+      written: cause.written,
+   };
 }
 
 /**
@@ -398,7 +411,8 @@ function resultOutcome(result: CallToolResult): { result?: unknown; code: string
 
 /**
  * Wrap a tool handler so each call it serves writes one write log line once it ends: the result's code and the uuids
- * and paths its ack names, or the code of what it threw (which is thrown on). The append is not awaited.
+ * and paths its ack names, or the code of what it threw (which is thrown on) and the documents that error says were
+ * already written. The append is not awaited.
  * @param {ToolHandler<Args>} handler - The handler to wrap.
  * @param {string} tool - The tool name.
  * @param {WriteLog} writeLog - The write log.
@@ -420,7 +434,7 @@ function loggedHandler<Args>(
          result = await handler(args, extra);
       } catch (cause) {
          void writeLog.append(entryOf(tool, {
-            code: causeCode(cause),
+            ...causeOutcome(cause),
             dryRun,
          }, callOf()));
          throw cause;
@@ -463,8 +477,9 @@ function withWriteLog(
  * tool by name on the endpoint it actually picks, so the gate and the result budget come from that endpoint's own
  * declaration and never from the definition that was listed. The result shown to the caller is text only and passes
  * the result enforcer with that budget. The ack's written-uuids list (`WRITTEN_UUIDS_KEY`) goes to the write log line
- * only and is removed before the agent sees the result; for a tool `RESULT_SPILL_KEYS` names, an over-limit result
- * then has only that key's array put behind a handle (`spillResultKey`).
+ * only and is removed before the agent sees the result, and the documents a failed call had already written go to that
+ * line only too; for a tool `RESULT_SPILL_KEYS` names, an over-limit result then has only that key's array put behind
+ * a handle (`spillResultKey`).
  * @param {FoundryBridge} bridge - The Foundry bridge.
  * @param {RegistryTool} tool - The tool as listed to the session.
  * @param {EndpointKind | undefined} endpoint - The endpoint kind the session routes to.
@@ -492,16 +507,15 @@ function makeRegistryToolHandler(
    return async (args: Record<string, unknown>, extra: ToolExtra): Promise<CallToolResult> => {
       /**
        * Write the call's line when the tool mutates and there is a write log; the append is not awaited.
-       * @param {string} code - `OK` or the code of the error that ended the call.
-       * @param {unknown} [result] - The ack.
+       * @param {WriteLogOutcome} outcome - The ack and `OK`, or the code of the error that ended the call and what the
+       *        call had already written.
        * @param {EndpointKind} [kind] - The kind of the endpoint that ran the call; absent when none ran it.
        * @returns {void}
        */
-      const record = (code: string, result?: unknown, kind?: EndpointKind): void => {
+      const record = (outcome: WriteLogOutcome, kind?: EndpointKind): void => {
          if (writeLog !== undefined && tool.mutates) {
             void writeLog.append(entryOf(tool.name, {
-               result,
-               code,
+               ...outcome,
                dryRun: args.dryRun === true,
             }, {
                endpoint: kind ?? null,
@@ -523,7 +537,7 @@ function makeRegistryToolHandler(
             log,
          );
          if (!resolved.ok) {
-            record(resolved.error.code);
+            record({ code: resolved.error.code });
             return {
                content: [
                   {
@@ -547,10 +561,13 @@ function makeRegistryToolHandler(
             ask: askFor(extra),
          });
       } catch (cause) {
-         record(causeCode(cause));
+         record(causeOutcome(cause));
          return failureResult(cause);
       }
-      record('OK', outcome.result, outcome.kind);
+      record({
+         result: outcome.result,
+         code: 'OK',
+      }, outcome.kind);
       // The enforcer options of this call, with the picked endpoint's budget.
       const budget: ResultBudgetOptions = {
          ...enforcer,

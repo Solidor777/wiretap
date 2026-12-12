@@ -113,12 +113,12 @@ async function judgeImport(actor) {
  * @param {string} uuid - The uuid of a world or compendium actor.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, checked for a
  * cancel before an import.
- * @param {string[]} [written] - Receives the uuid of the world actor when this call imports it.
+ * @param {(uuids: string[]) => void} [note] - Receives the uuid of the world actor when this call imports it.
  * @returns {Promise<object>} The world Actor document.
  * @throws {ScriptError} DOC_NOT_FOUND when the uuid names no Actor, or APPROVAL_DENIED when the call is cancelled
  * before an import.
  */
-export async function worldActorFor(uuid, approval, written) {
+export async function worldActorFor(uuid, approval, note) {
    /** @type {object} The actor the uuid names. */
    const actor = await sourceActor(uuid);
    if (!actor.pack) {
@@ -137,7 +137,7 @@ export async function worldActorFor(uuid, approval, written) {
       {},
       { clearFolder: true },
    );
-   written?.push(created.uuid);
+   note?.([created.uuid]);
    return created;
 }
 
@@ -267,6 +267,15 @@ export async function placeTokens({ scene, level, groups, approval }) {
    const shapes = new Map();
    /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
    const written = [];
+   /**
+    * Note documents the call wrote: in its result's list, and in the call's record, which names them when it fails.
+    * @param {string[]} uuids - The uuids of the documents.
+    * @returns {void}
+    */
+   const note = (uuids) => {
+      written.push(...uuids);
+      approval?.recordWritten(uuids);
+   };
    /** @type {object} The Scene document the tokens are created in. */
    const sceneDocument = target.scene;
    /** @type {import('~/bridge/scripts/placement.js').TokenBox[]} The level's tokens, sized in grid spaces. */
@@ -297,7 +306,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
          // A cancelled call stops before the actor is resolved; `worldActorFor` checks again after the fetch, right
          // before an import, because the cancel can land while the actor is fetched.
          approval?.stopIfCancelled();
-         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor, approval, written));
+         worldActors.set(entry.group.actor, worldActorFor(entry.group.actor, approval, note));
       }
       /** @type {object} The world actor the tokens come from. */
       const actor = await worldActors.get(entry.group.actor);
@@ -394,7 +403,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
    approval?.stopIfCancelled();
    /** @type {object[]} The created tokens. */
    const created = await sceneDocument.createEmbeddedDocuments('Token', data, { keepId: true });
-   written.push(...created.map((token) => token.uuid));
+   note(created.map((token) => token.uuid));
    /** @type {Map<string, object>} The created tokens by the id they were sent with. */
    const byId = new Map(created.map((token) => [
       token._id,
@@ -411,7 +420,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
             /** @type {object | boolean | undefined} The effect created, or `true` when the status was already on. */
             const effect = await token.actor.toggleStatusEffect(id, { active: true });
             if (typeof effect === 'object') {
-               written.push(effect.uuid);
+               note([effect.uuid]);
             }
          }
       }
@@ -422,7 +431,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
    }
    if (combatTokens.length > 0) {
       approval?.stopIfCancelled();
-      written.push(...(await addToCombat(sceneDocument, combatTokens)).map((combatant) => combatant.uuid));
+      note((await addToCombat(sceneDocument, combatTokens, approval)).map((combatant) => combatant.uuid));
    }
    /** @type {Map<string, string>} The view number of each token on the level after the create. */
    const labels = new Map(viewNumbers(sceneDocument.id, target.level.id, 'tokens').map((entry) => [

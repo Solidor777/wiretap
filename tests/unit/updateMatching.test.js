@@ -47,9 +47,10 @@ let packDocuments;
  * @param {object | (() => Promise<object>)} answer - The answer to give, or a function that runs when the GM is asked
  * and then answers.
  * @param {AbortSignal} [signal] - The call's signal.
+ * @param {Set<string>} [written] - Receives the uuids the call records as written.
  * @returns {void}
  */
-function answerWith(answer, signal) {
+function answerWith(answer, signal, written) {
    service = {
       request: vi.fn(typeof answer === 'function' ? answer : async () => answer),
       grants: createGrantStore({ now: () => 1000 }),
@@ -58,6 +59,7 @@ function answerWith(answer, signal) {
       connection: CONNECTION,
       signal,
       service,
+      written,
    });
 }
 
@@ -824,10 +826,12 @@ describe('updateMatching approval', () => {
          stored.worldChanges = 'ask';
          /** @type {AbortController} The call's cancel, fired by the first parent's write. */
          const controller = new AbortController();
+         /** @type {Set<string>} The uuids the call records as written. */
+         const written = new Set();
          answerWith({
             answer: 'once',
             route: 'window',
-         }, controller.signal);
+         }, controller.signal, written);
          /** @type {object[]} The two actors that hold the items. */
          const actors = [
             world.add('Actor', {
@@ -865,6 +869,7 @@ describe('updateMatching approval', () => {
          expect(thrown).toMatchObject({ code: 'WRITE_NOT_APPLIED' });
          expect(thrown.message).toContain(children[0].uuid);
          expect(thrown.message).not.toContain(actors[1].uuid);
+         expect([...written]).toEqual([children[0].uuid]);
          expect(service.request).toHaveBeenCalledTimes(1);
          expect(writeCalls()).toEqual(['Actor.updateEmbeddedDocuments']);
          expect(actors[1].updateEmbeddedDocuments).not.toHaveBeenCalled();

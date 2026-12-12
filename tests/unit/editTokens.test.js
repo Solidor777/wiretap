@@ -1079,6 +1079,38 @@ describe('editTokens approval and writes', () => {
       expect(result[WRITTEN_UUIDS_KEY]).toEqual([`Combat.${combat.id}.Combatant.CBT${tokenId(1).slice(5)}`]);
    });
 
+   it('records the tokens and effects already written when the call is cancelled midway', async () => {
+      /** @type {AbortController} Cancels the call while the first condition is turned on. */
+      const controller = new AbortController();
+      tokens[0].actor.toggleStatusEffect = vi.fn(async (id) => {
+         controller.abort();
+         return { uuid: `${tokens[0].actor.uuid}.ActiveEffect.ON${id}` };
+      });
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      await expect(editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         hidden: true,
+         conditions: { on: ['prone'] },
+         approval: createCallApproval({
+            connection: CONNECTION,
+            signal: controller.signal,
+            service,
+            written,
+         }),
+      })).rejects.toMatchObject({ code: APPROVAL_DENIED });
+      expect([...written]).toEqual([
+         tokens[0].uuid,
+         tokens[1].uuid,
+         `${tokens[0].actor.uuid}.ActiveEffect.ONprone`,
+      ]);
+   });
+
    it('adding to combat asks nothing and uses addToCombat', async () => {
       await editTokens({
          scene: SCENE_ID,
@@ -1095,7 +1127,7 @@ describe('editTokens approval and writes', () => {
       expect(addToCombat).toHaveBeenCalledWith(scene, [
          tokens[0],
          tokens[1],
-      ]);
+      ], approval);
    });
 
    it('removing from combat asks under worldDeletes and deletes those combatants', async () => {

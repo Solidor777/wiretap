@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { tileSize, tilePosition, naturalSize, placeTiles } from '~/bridge/scripts/tiles.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
 import { installWriteWorld } from './mockWriteWorld.js';
@@ -737,6 +738,24 @@ describe('placeTiles creation and result', () => {
    it('reports WRITE_NOT_APPLIED when Foundry creates fewer tiles than asked', async () => {
       scene.createEmbeddedDocuments.mockImplementationOnce(async () => []);
       await expect(place([roomTile()])).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+   });
+});
+
+describe('placeTiles written documents', () => {
+   it('records the tiles Foundry created when it creates fewer than asked', async () => {
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      scene.createEmbeddedDocuments.mockImplementationOnce(async () => [{ uuid: `Scene.${SCENE_ID}.Tile.${TILE_A}` }]);
+      await expect(placeTiles({
+         scene: SCENE_ID,
+         level: L1,
+         tiles: [
+            roomTile(),
+            roomTile(),
+         ],
+         approval: createCallApproval({ written }),
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect([...written]).toEqual([`Scene.${SCENE_ID}.Tile.${TILE_A}`]);
    });
 });
 

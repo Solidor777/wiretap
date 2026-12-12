@@ -6,6 +6,7 @@ import { placeTokens } from '~/bridge/scripts/tokens.js';
 import { spreadPositions } from '~/bridge/scripts/placement.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { installWriteWorld } from './mockWriteWorld.js';
 import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
@@ -1326,6 +1327,36 @@ describe('placeTokens result, actors, conditions and combat', () => {
       expect(result[WRITTEN_UUIDS_KEY]).toEqual([created[0].uuid]);
    });
 
+   it('records the import, the tokens and the effects already written when a later condition fails', async () => {
+      /** @type {Function} The mock scene's own create. */
+      const make = scene.createEmbeddedDocuments.getMockImplementation();
+      scene.createEmbeddedDocuments.mockImplementationOnce(async (name, data) => {
+         /** @type {object[]} The created tokens; the second one's condition fails. */
+         const made = await make(name, data);
+         made[0].actor.toggleStatusEffect = vi.fn(async (id) => ({
+            uuid: `${made[0].uuid}.Actor.X.ActiveEffect.${id}`,
+         }));
+         made[1].actor.toggleStatusEffect = vi.fn(async () => {
+            throw new Error('MOCK_db_down');
+         });
+         return made;
+      });
+      /** @type {Set<string>} The uuids the call records as written. */
+      const written = new Set();
+      await expect(placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [exactGroup({ uuid: PACK_UUID }, 2, { conditions: ['poisoned'] })],
+         approval: createCallApproval({ written }),
+      })).rejects.toThrow('MOCK_db_down');
+      expect([...written]).toEqual([
+         imported.uuid,
+         created[0].uuid,
+         created[1].uuid,
+         `${created[0].uuid}.Actor.X.ActiveEffect.poisoned`,
+      ]);
+   });
+
    it('adds the tokens of combat groups to the scene combat', async () => {
       await placeTokens({
          scene: SCENE_ID,
@@ -1341,7 +1372,7 @@ describe('placeTokens result, actors, conditions and combat', () => {
       expect(addToCombat).toHaveBeenCalledWith(scene, [
          createdA,
          createdB,
-      ]);
+      ], undefined);
    });
 });
 

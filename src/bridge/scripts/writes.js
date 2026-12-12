@@ -650,6 +650,8 @@ export async function runCreate(plan, readback = false, approval = undefined) {
          keepId: true,
          ...(plan.target.pack === null ? {} : { pack: plan.target.pack }),
       });
+   // Recorded before the count is checked, so a create Foundry applied in part still names what it made.
+   approval?.recordWritten(created.map((document) => document.uuid));
    if (created.length !== payload.length) {
       throw new ScriptError(
          'WRITE_NOT_APPLIED',
@@ -1006,6 +1008,7 @@ async function applyUpdate(plan, approval) {
       /** @type {object | undefined} The updated document, or undefined when nothing was applied. */
       const updated = await plan.document.update(plan.changes);
       if (updated !== undefined) {
+         approval?.recordWritten([plan.document.uuid]);
          for (const path of plan.paths) {
             applied.add(path);
          }
@@ -1021,8 +1024,11 @@ async function applyUpdate(plan, approval) {
             _id: item._id,
          })),
       );
+      /** @type {object[]} The embedded documents Foundry updated. */
+      const changed = updated.filter((document) => document !== undefined);
+      approval?.recordWritten(changed.map((document) => document.uuid));
       /** @type {Set<string>} The ids Foundry updated. */
-      const ids = new Set(updated.filter((document) => document !== undefined).map((document) => document.id));
+      const ids = new Set(changed.map((document) => document.id));
       for (const item of group.entries) {
          if (ids.has(item._id)) {
             for (const path of item.paths) {
@@ -1467,6 +1473,7 @@ export async function runDeletes(documents, approval = undefined) {
          : await CONFIG[group.documentName].documentClass.deleteDocuments(group.ids, {
             ...(group.pack === null ? {} : { pack: group.pack }),
          });
+      approval?.recordWritten(result.map((document) => document.uuid));
       deleted += result.length;
    }
    if (deleted !== expected) {

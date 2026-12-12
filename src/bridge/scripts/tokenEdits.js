@@ -651,6 +651,15 @@ export async function editTokens({
    const failures = new Map();
    /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
    const written = [];
+   /**
+    * Note documents the call wrote: in its result's list, and in the call's record, which names them when it fails.
+    * @param {string[]} uuids - The uuids of the documents.
+    * @returns {void}
+    */
+   const note = (uuids) => {
+      written.push(...uuids);
+      approval?.recordWritten(uuids);
+   };
    for (const failure of plan.skipped) {
       failures.set(failure.token, failure);
    }
@@ -683,7 +692,7 @@ export async function editTokens({
       }
       for (const token of selection) {
          if (applied.has(token.id)) {
-            written.push(token.uuid);
+            note([token.uuid]);
          }
       }
       for (const [id, changes] of changesById) {
@@ -712,9 +721,9 @@ export async function editTokens({
                /** @type {object | boolean | undefined} The effect created, or a boolean or nothing when none was. */
                const effect = await token.actor.toggleStatusEffect(id, { active });
                if (typeof effect === 'object') {
-                  written.push(effect.uuid);
+                  note([effect.uuid]);
                }
-               written.push(...deleted.map((entry) => entry.uuid));
+               note(deleted.map((entry) => entry.uuid));
             } catch (error) {
                record(token.id, error);
             }
@@ -724,7 +733,7 @@ export async function editTokens({
    if (combat === 'add' && selection.length > 0) {
       approval?.stopIfCancelled();
       try {
-         written.push(...(await addToCombat(target.scene, selection)).map((combatant) => combatant.uuid));
+         note((await addToCombat(target.scene, selection, approval)).map((combatant) => combatant.uuid));
       } catch (error) {
          for (const id of ids) {
             record(id, error);
@@ -743,7 +752,7 @@ export async function editTokens({
       approval?.stopIfCancelled();
       try {
          await combatDocument.deleteEmbeddedDocuments('Combatant', list.map((combatant) => combatant.id));
-         written.push(...list.map((combatant) => combatant.uuid));
+         note(list.map((combatant) => combatant.uuid));
       } catch (error) {
          for (const combatant of list) {
             record(combatant.tokenId, error);

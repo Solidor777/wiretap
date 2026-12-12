@@ -12,6 +12,8 @@ import {
    OP_CALL_TOOL,
    PROTOCOL_VERSION,
    TOOL_GONE,
+   WRITE_LOG_UUIDS_MAX,
+   WRITTEN_UUIDS_KEY,
 } from '../shared/protocol.js';
 import { closedGateState, gateDenial, sanitizeGateState, type GateState } from '../shared/gates.js';
 import { sanitizeBridgeSettings, type BridgeSettings } from '../shared/bridgeSettings.js';
@@ -22,6 +24,7 @@ import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { readAckImages, type AckImage } from './resultContent.ts';
 import type { ApprovalAsk } from './approvalElicit.ts';
+import type { WrittenDocuments } from './writeLog.ts';
 
 /** The kind of a bridge endpoint: a person's browser tab or an agent-runner browser. */
 export type EndpointKind = 'human' | 'agent';
@@ -387,6 +390,9 @@ export class BridgeError extends Error {
    code: string;
    failures?: BridgeFailure[];
    failureCount?: number;
+   // What the call had already written when it failed, for the write log only: `formatBridgeError`, which builds the
+   // agent's text, never prints it.
+   written?: WrittenDocuments;
 
    /**
     * Create a bridge error.
@@ -709,8 +715,8 @@ export function validateIdentify(payload: unknown): IdentifyResult {
 
 /**
  * Normalize a client op ack that did not succeed into a BridgeError: `OP_FAILED` when the client gave no valid code or
- * a reserved protocol code, the message bounded to 512 bytes, at most 10 failures (each path and message bounded), and
- * `failureCount` carrying the true total.
+ * a reserved protocol code, the message bounded to 512 bytes, at most 10 failures (each path and message bounded),
+ * `failureCount` carrying the true total, and `written` naming the documents the call had already written.
  * @param {unknown} ack - The raw ack from the client.
  * @returns {BridgeError} The normalized error.
  */
@@ -718,6 +724,46 @@ export function normalizeAckError(ack: unknown): BridgeError {
    const raw: unknown = (ack as { error?: unknown } | undefined)?.error;
    const error: Record<string, unknown> =
       typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : { message: raw };
+   // The error without the written documents.
+   const normalized: BridgeError = normalizeFailure(error);
+   // The documents the client says were written.
+   const written: WrittenDocuments | undefined = readWritten(error);
+   if (written !== undefined) {
+      normalized.written = written;
+   }
+   return normalized;
+}
+
+/**
+ * Read the documents an ack error says the call had already written: the strings of its list, at most
+ * `WRITE_LOG_UUIDS_MAX`, and the reported count when it is an integer larger than the list.
+ * @param {Record<string, unknown>} error - The error object of the ack.
+ * @returns {WrittenDocuments | undefined} The documents, or undefined when the error names none.
+ */
+function readWritten(error: Record<string, unknown>): WrittenDocuments | undefined {
+   const sent: unknown = error[WRITTEN_UUIDS_KEY];
+   if (!Array.isArray(sent)) {
+      return undefined;
+   }
+   const uuids: string[] = sent
+      .filter((entry): entry is string => typeof entry === 'string')
+      .slice(0, WRITE_LOG_UUIDS_MAX);
+   const reported: unknown = error.writtenCount;
+   return {
+      uuids,
+      count:
+         typeof reported === 'number' && Number.isInteger(reported) && reported > uuids.length
+            ? reported
+            : uuids.length,
+   };
+}
+
+/**
+ * Normalize the code, message and failures of an ack error (see `normalizeAckError`).
+ * @param {Record<string, unknown>} error - The error object of the ack.
+ * @returns {BridgeError} The normalized error, without the written documents.
+ */
+function normalizeFailure(error: Record<string, unknown>): BridgeError {
    const code: string =
       typeof error.code === 'string' && CLIENT_CODE_PATTERN.test(error.code) && !RESERVED_CODES.has(error.code)
          ? error.code

@@ -406,6 +406,8 @@ describe('restoreBackup: the stream', () => {
          const data = encoder.encode(piecesOf([actorLine('MOCKDELETED00001')])[0]);
          /** @type {boolean} Whether the piece was handed out. */
          let handed = false;
+         /** @type {Set<string>} The uuids the restore records as written. */
+         const written = new Set();
          /** @type {object} A fake receiver whose second piece never arrives. */
          const receiver = {
             next: vi.fn(() => {
@@ -441,7 +443,9 @@ describe('restoreBackup: the stream', () => {
                begin: vi.fn(),
                end: vi.fn(),
             },
+            written,
          }));
+         expect([...written]).toEqual(['Actor.MOCKDELETED00001']);
          expect(error.code).toBe(APPROVAL_DENIED);
          expect(error.message).toBe('The call was cancelled after 1 documents; the restore is partly applied.');
          expect(receiver.close).toHaveBeenCalledTimes(1);

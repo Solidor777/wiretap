@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { sceneCombat, addToCombat, combatantsOf } from '~/bridge/scripts/combat.js';
 
 /** @type {object | undefined} The `game` global the setup file made, restored after each test. */
@@ -230,6 +231,36 @@ describe('addToCombat', () => {
       expect(combat.startCombat).not.toHaveBeenCalled();
       expect(combat.activate).not.toHaveBeenCalled();
       expect(combat.update).not.toHaveBeenCalled();
+   });
+});
+
+describe('addToCombat written documents', () => {
+   it('records the combat it created and its combatants, and the combat alone when the combatants fail', async () => {
+      /**
+       * Create combatants as Foundry does, reduced to their uuids.
+       * @param {Array<{ id: string }>} tokens - The tokens that get a combatant.
+       * @returns {Promise<Array<{ uuid: string }>>} The new combatants.
+       */
+      const make = async (tokens) => tokens.map((token) => ({ uuid: `Combat.NEW.Combatant.${token.id}` }));
+      CONFIG.Token.documentClass.createCombatants
+         .mockImplementationOnce(make)
+         .mockRejectedValueOnce(new Error('MOCK_x'));
+      Combat.create.mockImplementation(async () => ({
+         ...makeCombat('NEW', scene, false),
+         uuid: 'Combat.NEW',
+      }));
+      /** @type {Set<string>} The uuids the first call records as written. */
+      const first = new Set();
+      await addToCombat(scene, [{ id: 'TOKEN0000000000A' }], createCallApproval({ written: first }));
+      expect([...first]).toEqual([
+         'Combat.NEW',
+         'Combat.NEW.Combatant.TOKEN0000000000A',
+      ]);
+      /** @type {Set<string>} The uuids the failing call records as written. */
+      const second = new Set();
+      await expect(addToCombat(scene, [{ id: 'TOKEN0000000000A' }], createCallApproval({ written: second })))
+         .rejects.toThrow('MOCK_x');
+      expect([...second]).toEqual(['Combat.NEW']);
    });
 });
 
