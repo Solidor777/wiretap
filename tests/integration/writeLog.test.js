@@ -521,6 +521,57 @@ describe('the sidecar write log', () => {
       });
    });
 
+   it('names the documents a failed saved tool already wrote and shows the agent the error without them', async () => {
+      /** @type {string[]} The documents the script wrote before it failed. */
+      const written = ['Actor.MOCKACTOR0000006'];
+      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The GM endpoint, whose every invocation fails. */
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: false,
+            error: {
+               code: 'OP_FAILED',
+               message: 'MOCK_FAILURE',
+               [WRITTEN_UUIDS_KEY]: written,
+               writtenCount: 30,
+            },
+         }),
+      });
+      await gm.register([]);
+      await gm.pushGates({
+         ...closedGateState(),
+         allowAgentScripts: true,
+      });
+      /** @type {Client} The agent session. */
+      const client = await connectSidecarClient();
+      await call(client, 'save_script', {
+         name: 'mock_fails',
+         description: 'A mock script that writes and then fails.',
+         inputSchema: { type: 'object' },
+         code: 'return 1;',
+         requires: 'api',
+         mutates: true,
+      });
+      await waitForLines(1);
+      await waitForTool(client, 'agent__mock_fails');
+      expect(await call(client, 'agent__mock_fails', {})).toEqual({
+         content: [
+            {
+               type: 'text',
+               text: 'OP_FAILED: MOCK_FAILURE',
+            },
+         ],
+         isError: true,
+      });
+      /** @type {LogLine[]} The save's line, then the saved tool's line. */
+      const lines = await waitForLines(2);
+      expect(lines[1]).toMatchObject({
+         tool: 'agent__mock_fails',
+         code: 'OP_FAILED',
+         uuids: written,
+         uuidCount: 30,
+      });
+   });
+
    it('answers bridge:writeLog for a registered GM endpoint, newest first', async () => {
       expect(BRIDGE_WRITE_LOG).toBe('bridge:writeLog');
       /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The GM endpoint. */

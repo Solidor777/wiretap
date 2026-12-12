@@ -381,7 +381,8 @@ describe('saved tools', () => {
       };
       await tools.handler(saved, undefined, CONNECTION, ASK_FOR, report)({ n: 2 }, EXTRA);
       bridge.invokeWithImages.mockRejectedValueOnce(new BridgeError('OP_FAILED', 'the script threw'));
-      await tools.handler(saved, undefined, CONNECTION, ASK_FOR, report)({ n: 2 }, EXTRA);
+      await expect(tools.handler(saved, undefined, CONNECTION, ASK_FOR, report)({ n: 2 }, EXTRA)).rejects
+         .toMatchObject({ code: 'OP_FAILED' });
       expect(ran).toEqual(['agent']);
    });
 
@@ -440,29 +441,31 @@ describe('saved tools', () => {
       ]);
    });
 
-   it('answers a missing result as null and a failed call as its error text', async () => {
+   it('answers a missing result as null and throws the error of a failed call', async () => {
       await save(saveArgs());
       const saved = store.find('agent__double').tool;
       bridge.invokeWithImages.mockResolvedValueOnce({ result: undefined, images: [] });
       expect(text(await tools.handler(saved, undefined, CONNECTION, ASK_FOR)({ n: 2 }, EXTRA))).toBe('null');
       bridge.invokeWithImages.mockRejectedValueOnce(new BridgeError('OP_FAILED', 'the script threw'));
-      const failed = await tools.handler(saved, undefined, CONNECTION, ASK_FOR)({ n: 2 }, EXTRA);
-      expect(failed.isError).toBe(true);
-      expect(text(failed)).toBe('OP_FAILED: the script threw');
+      await expect(tools.handler(saved, undefined, CONNECTION, ASK_FOR)({ n: 2 }, EXTRA)).rejects.toMatchObject({
+         code: 'OP_FAILED',
+         message: 'the script threw',
+      });
    });
 
    it('refuses a call of a disabled or replaced version without sending', async () => {
       await save(saveArgs());
       const first = store.find('agent__double').tool;
       await save(saveArgs({ code: 'return args.n * 3;' }));
-      expect(text(await tools.handler(first, undefined, CONNECTION, ASK_FOR)({ n: 1 }, EXTRA))).toBe(
-         'TOOL_GONE: The saved script was disabled or replaced; list the tools again.',
-      );
+      await expect(tools.handler(first, undefined, CONNECTION, ASK_FOR)({ n: 1 }, EXTRA)).rejects.toMatchObject({
+         code: 'TOOL_GONE',
+         message: 'The saved script was disabled or replaced; list the tools again.',
+      });
       const second = store.find('agent__double').tool;
       await disable({ name: 'double' });
-      /** @type {string} The text of the call to the disabled tool. */
-      const goneText = text(await tools.handler(second, undefined, CONNECTION, ASK_FOR)({ n: 1 }, EXTRA));
-      expect(goneText.startsWith('TOOL_GONE: ')).toBe(true);
+      await expect(tools.handler(second, undefined, CONNECTION, ASK_FOR)({ n: 1 }, EXTRA)).rejects.toMatchObject({
+         code: 'TOOL_GONE',
+      });
       expect(bridge.invokeWithImages).not.toHaveBeenCalled();
    });
 
@@ -483,9 +486,12 @@ describe('saved tools', () => {
             }),
          },
       });
-      expect(text(await tampered.handler(listing.tool, undefined, CONNECTION, ASK_FOR)({ n: 1 }, EXTRA))).toBe(
-         'AGENT_SCRIPT_HASH_MISMATCH: The saved code does not match its sha256; it is not run.',
-      );
+      await expect(
+         tampered.handler(listing.tool, undefined, CONNECTION, ASK_FOR)({ n: 1 }, EXTRA),
+      ).rejects.toMatchObject({
+         code: 'AGENT_SCRIPT_HASH_MISMATCH',
+         message: 'The saved code does not match its sha256; it is not run.',
+      });
       expect(bridge.invokeWithImages).not.toHaveBeenCalled();
       expect(lines).toContain('Wiretap sidecar | agent script agent__double version 1 does not match its sha256; the '
          + 'call was refused');
