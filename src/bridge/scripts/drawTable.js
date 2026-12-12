@@ -105,7 +105,7 @@ function shapeRow(result) {
 async function drawAndRecord(table, ctx) {
    /** @type {object[]} The table's own results not drawn yet; the ones drawn afterwards are the ones marked. */
    const open = table.results.filter((result) => !result.drawn);
-   /** @type {{ roll?: { total: number }, results: object[] }} The draw. */
+   /** @type {{ roll?: { total: number }, results: object[] }} The roll and the drawn results. */
    let draw;
    try {
       draw = await table.draw({ displayChat: false });
