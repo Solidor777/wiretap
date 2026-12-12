@@ -23,6 +23,7 @@ import { cleanForLog } from '$shared/logText.js';
  * @property {Readonly<ScriptDefinition>} definition - The normalized definition, deeply copied from the registration.
  * @property {ScriptHandler} handler - The code that runs a call.
  * @property {ArgumentValidator} validate - The validator compiled from the definition's `inputSchema`.
+ * @property {import('$shared/scripts.js').ScriptSource} source - Where the script comes from.
  */
 
 /**
@@ -227,6 +228,7 @@ export function createScriptRegistry(options = {}) {
                definition: Object.freeze(normalized),
                handler,
                validate: compiled.validate,
+               source,
             });
          } catch (cause) {
             return refuse(label, `the registration could not be processed (${cleanForLog(cause?.message, 80)})`);

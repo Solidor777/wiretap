@@ -619,6 +619,35 @@ describe('callTool: written documents', () => {
    });
 });
 
+describe('callTool: recordWritten', () => {
+   it.each([
+      [
+         'plugin',
+         'my-mod__probe',
+         { moduleId: 'my-mod' },
+      ],
+      [
+         'agent',
+         'agent__probe',
+         {},
+      ],
+   ])('is not given to a %s script', async (source, name, overrides) => {
+      stored.allowedPluginModules = 'my-mod';
+      /** @type {object | undefined} The core table the handler received. */
+      let core;
+      expect(registry.register(script(name, overrides), (args, ctx) => {
+         core = ctx.core;
+         return null;
+      }, source).ok).toBe(true);
+      await callTool({
+         name,
+         arguments: { text: 'x' },
+      });
+      expect(core.createDocuments).toBeTypeOf('function');
+      expect(core).not.toHaveProperty('recordWritten');
+   });
+});
+
 describe('callTool: concurrency cap', () => {
    it('refuses a call beyond the cap with SCRIPT_BUSY and runs it once a slot frees', async () => {
       /** @type {number} The most executions the client runs at once. */

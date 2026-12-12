@@ -3,8 +3,9 @@ import { shape } from '~/bridge/scripts/shape.js';
 
 /**
  * @typedef {object} ScriptContext
- * @property {typeof scriptCore} core - The core operations; gated categories apply their gates inside and a write that
- * needs approval asks through the call's own approval.
+ * @property {typeof scriptCore & { recordWritten?: (uuids: string[]) => void }} core - The core operations; gated
+ * categories apply their gates inside and a write that needs approval asks through the call's own approval.
+ * `recordWritten` is present only for Wiretap's own shipped scripts.
  * @property {typeof shape} shape - Result shaping: compact view, projection, path slices, ack and `images` (pairs a
  * result with PNG images).
  * @property {AbortSignal} signal - Aborts when the call times out; a long handler should stop on it.
@@ -20,11 +21,12 @@ import { shape } from '~/bridge/scripts/shape.js';
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval state; when
  * given, `core` is the core table bound to it and to the tool's module (`wiretap` for a tool with no `moduleId`),
  * else the plain `scriptCore`.
+ * @param {boolean} [shipped] - Whether the script is one of Wiretap's own, which alone get `core.recordWritten`.
  * @returns {Readonly<ScriptContext>} The context; `dom` exists only when the script requires the DOM.
  */
-export function buildContext(definition, signal, log, approval) {
+export function buildContext(definition, signal, log, approval, shipped = false) {
    return Object.freeze({
-      core: approval === undefined ? scriptCore : bindCore(approval, definition.moduleId ?? 'wiretap'),
+      core: approval === undefined ? scriptCore : bindCore(approval, definition.moduleId ?? 'wiretap', shipped),
       shape,
       signal,
       log,
