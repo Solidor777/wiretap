@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { sceneCombat, addToCombat, combatantsOf } from '~/bridge/scripts/combat.js';
+
+/** @type {import('vitest').Mock} Receives the uuids of the documents a call under test wrote. */
+const note = vi.fn();
 
 /** @type {object | undefined} The `game` global the setup file made, restored after each test. */
 let savedGame;
@@ -150,7 +152,7 @@ describe('sceneCombat', () => {
          inactiveOfScene,
          activeOfScene,
       ];
-      expect(await sceneCombat(scene)).toBe(activeOfScene);
+      expect(await sceneCombat(scene, note)).toBe(activeOfScene);
       expect(Combat.create).not.toHaveBeenCalled();
    });
 
@@ -163,14 +165,14 @@ describe('sceneCombat', () => {
          firstOfScene,
          makeCombat('COMBAT0000000002', scene, false),
       ];
-      expect(await sceneCombat(scene)).toBe(firstOfScene);
+      expect(await sceneCombat(scene, note)).toBe(firstOfScene);
       expect(Combat.create).not.toHaveBeenCalled();
    });
 
    it('else creates one for the scene, not active', async () => {
       combats = [makeCombat('COMBAT0000000000', otherScene, true)];
       /** @type {object} The combat the call returns. */
-      const combat = await sceneCombat(scene);
+      const combat = await sceneCombat(scene, note);
       expect(Combat.create).toHaveBeenCalledTimes(1);
       expect(Combat.create).toHaveBeenCalledWith({
          scene: scene.id,
@@ -195,7 +197,7 @@ describe('addToCombat', () => {
       const added = await addToCombat(scene, [
          tokenA,
          tokenB,
-      ]);
+      ], note);
       expect(added).toHaveLength(1);
       expect(added).toEqual(await CONFIG.Token.documentClass.createCombatants.mock.results[0].value);
       expect(CONFIG.Token.documentClass.createCombatants).toHaveBeenCalledTimes(1);
@@ -206,7 +208,7 @@ describe('addToCombat', () => {
       /** @type {object} The combat of the scene, not active. */
       const combat = makeCombat('COMBAT0000000001', scene, false);
       combats = [combat];
-      await addToCombat(scene, [{ id: 'TOKEN0000000000A' }]);
+      await addToCombat(scene, [{ id: 'TOKEN0000000000A' }], note);
       expect(CONFIG.Token.documentClass.createCombatants).toHaveBeenCalledWith(
          [{ id: 'TOKEN0000000000A' }],
          { combat },
@@ -217,7 +219,7 @@ describe('addToCombat', () => {
    });
 
    it('creates the scene combat not active when the scene has none, and never starts it', async () => {
-      await addToCombat(scene, [{ id: 'TOKEN0000000000A' }]);
+      await addToCombat(scene, [{ id: 'TOKEN0000000000A' }], note);
       expect(Combat.create).toHaveBeenCalledWith({
          scene: scene.id,
          active: false,
@@ -235,7 +237,7 @@ describe('addToCombat', () => {
 });
 
 describe('addToCombat written documents', () => {
-   it('records the combat it created and its combatants, and the combat alone when the combatants fail', async () => {
+   it('notes the combat it created and its combatants, and the combat alone when the combatants fail', async () => {
       /**
        * Create combatants as Foundry does, reduced to their uuids.
        * @param {Array<{ id: string }>} tokens - The tokens that get a combatant.
@@ -249,18 +251,18 @@ describe('addToCombat written documents', () => {
          ...makeCombat('NEW', scene, false),
          uuid: 'Combat.NEW',
       }));
-      /** @type {Set<string>} The uuids the first call records as written. */
-      const first = new Set();
-      await addToCombat(scene, [{ id: 'TOKEN0000000000A' }], createCallApproval({ written: first }));
-      expect([...first]).toEqual([
+      /** @type {string[]} The uuids the first call notes as written. */
+      const first = [];
+      await addToCombat(scene, [{ id: 'TOKEN0000000000A' }], (uuids) => first.push(...uuids));
+      expect(first).toEqual([
          'Combat.NEW',
          'Combat.NEW.Combatant.TOKEN0000000000A',
       ]);
-      /** @type {Set<string>} The uuids the failing call records as written. */
-      const second = new Set();
-      await expect(addToCombat(scene, [{ id: 'TOKEN0000000000A' }], createCallApproval({ written: second })))
+      /** @type {string[]} The uuids the failing call notes as written. */
+      const second = [];
+      await expect(addToCombat(scene, [{ id: 'TOKEN0000000000A' }], (uuids) => second.push(...uuids)))
          .rejects.toThrow('MOCK_x');
-      expect([...second]).toEqual(['Combat.NEW']);
+      expect(second).toEqual(['Combat.NEW']);
    });
 });
 

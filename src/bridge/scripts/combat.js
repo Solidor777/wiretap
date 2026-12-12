@@ -7,11 +7,10 @@
  * Find the combat of a scene: the active combat linked to the scene, else the first combat linked to it, else a new
  * combat linked to it that is not active.
  * @param {{ id: string }} scene - The Scene document.
- * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, which records
- * the combat when this call creates it.
+ * @param {(uuids: string[]) => void} note - Receives the uuid of the combat when this call creates it.
  * @returns {Promise<object>} The Combat document.
  */
-export async function sceneCombat(scene, approval) {
+export async function sceneCombat(scene, note) {
    /** @type {object | undefined} The active combat of the scene, else the first combat of the scene. */
    const found = game.combats.find((combat) => combat.active && combat.scene?.id === scene.id)
       ?? game.combats.find((combat) => combat.scene?.id === scene.id);
@@ -23,7 +22,7 @@ export async function sceneCombat(scene, approval) {
       scene: scene.id,
       active: false,
    });
-   approval?.recordWritten([created.uuid]);
+   note([created.uuid]);
    return created;
 }
 
@@ -33,13 +32,13 @@ export async function sceneCombat(scene, approval) {
  * (`client/documents/token.mjs:1563-1573`).
  * @param {{ id: string }} scene - The Scene document the tokens are on.
  * @param {Array<{ id: string }>} tokens - The Token documents to add.
- * @param {import('~/bridge/approvals/callApproval.js').CallApproval} [approval] - The call's approval, which records
- * the combatants, and the combat when this call creates it.
+ * @param {(uuids: string[]) => void} note - Receives the uuids of the documents this call creates, right after each
+ * create: the combat when the scene has none, then the combatants.
  * @returns {Promise<object[]>} The Combatant documents created; none when every token already had one.
  */
-export async function addToCombat(scene, tokens, approval) {
+export async function addToCombat(scene, tokens, note) {
    /** @type {object} The combat the tokens join. */
-   const combat = await sceneCombat(scene, approval);
+   const combat = await sceneCombat(scene, note);
    /** @type {Array<{ id: string }>} The tokens with no combatant in that combat. */
    const newTokens = tokens.filter((token) => !combat.combatants.some((combatant) => combatant.tokenId === token.id));
    if (newTokens.length === 0) {
@@ -47,7 +46,7 @@ export async function addToCombat(scene, tokens, approval) {
    }
    /** @type {object[]} The new combatants. */
    const created = await CONFIG.Token.documentClass.createCombatants(newTokens, { combat });
-   approval?.recordWritten(created.map((combatant) => combatant.uuid));
+   note(created.map((combatant) => combatant.uuid));
    return created;
 }
 

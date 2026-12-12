@@ -17,9 +17,12 @@ vi.mock('~/bridge/scripts/placement.js', () => ({
 
 vi.mock('~/bridge/scripts/combat.js', () => ({
    sceneCombat: vi.fn(),
-   addToCombat: vi.fn(async (scene, tokens) => tokens.map((token) => ({
-      uuid: `Combat.MOCKCOMBAT000001.Combatant.${token.id}`,
-   }))),
+   addToCombat: vi.fn(async (scene, tokens, note) => {
+      note([
+         'Combat.MOCKCOMBAT000001',
+         ...tokens.map((token) => `Combat.MOCKCOMBAT000001.Combatant.${token.id}`),
+      ]);
+   }),
    combatantsOf: vi.fn(() => []),
 }));
 
@@ -1308,6 +1311,7 @@ describe('placeTokens result, actors, conditions and combat', () => {
          ...tokenUuids,
          `${tokenUuids[0]}.Actor.X.ActiveEffect.poisoned`,
          `${tokenUuids[1]}.Actor.X.ActiveEffect.poisoned`,
+         'Combat.MOCKCOMBAT000001',
          `Combat.MOCKCOMBAT000001.Combatant.${created[0].id}`,
          `Combat.MOCKCOMBAT000001.Combatant.${created[1].id}`,
       ]);
@@ -1372,7 +1376,7 @@ describe('placeTokens result, actors, conditions and combat', () => {
       expect(addToCombat).toHaveBeenCalledWith(scene, [
          createdA,
          createdB,
-      ], undefined);
+      ], expect.any(Function));
    });
 });
 

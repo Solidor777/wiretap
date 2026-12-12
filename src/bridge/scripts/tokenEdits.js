@@ -733,7 +733,7 @@ export async function editTokens({
    if (combat === 'add' && selection.length > 0) {
       approval?.stopIfCancelled();
       try {
-         note((await addToCombat(target.scene, selection, approval)).map((combatant) => combatant.uuid));
+         await addToCombat(target.scene, selection, note);
       } catch (error) {
          for (const id of ids) {
             record(id, error);
