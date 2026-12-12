@@ -494,12 +494,13 @@ method `405`.
   not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied) and, when any failed,
   `failed` and the first 10 `failures`. When that result is over its 4,000-byte budget, `changed`, `failed` and
   `failures` stay in the result and only `rows` is put behind a handle (`{ handle, bytes, summary }`), read with
-  `read_handle`; the write log still names every changed document. `+=` or `*=` on a missing or non-number value fails
-  that document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents` before a
-  real run, and pass `timeoutMs` for a large edit (8 s by default). The approval detail (the count, the changes and the
-  filters) is shown whole, however long. When it is longer than 500 characters and the GM was asked, the result starts
-  with `warnings`: the GM was shown a long change, so ask the GM whether to make such changes in smaller batches. A dry
-  run of the same call gives that warning in advance.
+  `read_handle`; in the rare case that the failures alone are over the budget, the whole result, counts included, goes
+  behind one handle. The write log still names every changed document. `+=` or `*=` on a missing or non-number value
+  fails that document only. A match in a locked pack is `PACK_LOCKED`. Back the matches up with `backup_documents`
+  before a real run, and pass `timeoutMs` for a large edit (8 s by default). The approval detail (the count, the changes
+  and the filters) is shown whole, however long. When it is longer than 500 characters and the GM was asked, the result
+  starts with `warnings`: the GM was shown a long change, so ask the GM whether to make such changes in smaller batches.
+  A dry run of the same call gives that warning in advance.
 - **Expiry.** A session expires after 30 minutes without a request that carries its id (an open event stream alone does
   not count); the idle sweep runs once per minute. There is no cap on sessions: past 32 open sessions each new one
   writes the sidecar log line `MCP session <id> opened: <n> sessions are open, more than the 32 recommended`. Ending a
