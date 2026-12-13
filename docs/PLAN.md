@@ -46,7 +46,7 @@ D18). Every milestone carries a context-budget acceptance criterion; M13's autom
 
 ### 2.1 Cost model (derived)
 
-Budgets are derived from measurements recorded in [`docs/experiments/2026-10-context-cost-model.md`](experiments/2026-10-context-cost-model.md) (tool-definition, result and image costs in Claude Code context tokens; path-scoped slice sizes) and from the shipped-surface calibration in [`docs/PROGRESS.md`](PROGRESS.md) "M13 calibration".
+Budgets are derived from measurements recorded in [`docs/experiments/2026-10-context-cost-model.md`](experiments/2026-10-context-cost-model.md) (tool-definition, result and image costs in Claude Code context tokens; path-scoped slice sizes), from the shipped-surface calibration in [`docs/PROGRESS.md`](PROGRESS.md) "M13 calibration", and from the live token counts of the 32 tools in [`docs/experiments/2026-12-m12-token-calibration.md`](experiments/2026-12-m12-token-calibration.md) (1.97 bytes per token plus about 75 tokens per call).
 
 **Derived (INFERRED, arithmetic on the rows above):**
 
@@ -60,11 +60,11 @@ Budgets are derived from measurements recorded in [`docs/experiments/2026-10-con
 - **Claude Code has an inline result cap** between 21.7 KB (the escaped 18 KB export, delivered) and 84.6 KB (refused)
   of text; the exact value was not read. Above it the agent must slice a saved file and pays for whatever it reads.
 - **Deferred loading changes the calculus (MEASURED (coord.) R2–R4, R6).** An unused tool costs only its name
-  (≈12–14 tokens). A schema costs ≈150–195 tokens once per session when ToolSearch loads it; R4 called `get_document`
+  (≈12–14 tokens). A schema costs ≈310 tokens on average once per session when ToolSearch loads it; R4 called `get_document`
   three times after one load. Descriptions are therefore paid on load, not every turn, in Claude Code. Claude Code
   defers by default and loads upfront only for some hosting setups or when `ENABLE_TOOL_SEARCH=false` (READ
   `code.claude.com/docs/en/mcp`, "Configure tool search"); such a client pays every definition on every request:
-  ≈3.1k tokens for 16 tools, ≈6.7k for 40.
+  ≈10k for the 32 built-in tools.
 - **Results dominate.** Definitions cost hundreds of tokens once; one unshaped read costs thousands, or fails.
 
 ### 2.2 Mechanisms ranked
@@ -80,7 +80,7 @@ Budgets are derived from measurements recorded in [`docs/experiments/2026-10-con
 | 7 | Pagination: default limit 20, a warning line past 100, continuation cursor | Bounded search results (INFERRED) | Low | Agent pages blindly → result carries `total` | M4 |
 | 8 | Short actionable errors (≤ 512 B; first 10 validation failures + count) | Bounded; `getAllFailures()` can list every invalid field (READ `common/data/validation-failure.mjs:374`) | Low | Lost detail → `paths` re-check or `dryRun` | M1, M5 |
 | 9 | Change-only reads: a content `version` on `get_document` and `ifChanged` (`{unchanged:true}`) (D35) | An unchanged re-read shrinks to an ack ≤ 256 B (INFERRED) | Low | The version hashes only what the read returns, so a change to a redacted value is not reported (by design: the agent cannot see it); a spurious "changed" costs one re-read | M15a |
-| 10 | Description and schema budgets | ≈150–195 tokens per loaded tool; names ≈13 always (MEASURED (coord.)) | Low | Terse descriptions mislead → skills carry the detail (row 6) | M13 |
+| 10 | Description and schema budgets | ≈310 tokens per loaded tool; names ≈13 always (MEASURED (coord.)) | Low | Terse descriptions mislead → skills carry the detail (row 6) | M13 |
 | 11 | Server-side summarisation | Only deterministic (counts, tuples); LLM summarisation impossible (sampling `-32601`, MEASURED (coord.)) | — | Folded into compact views | M4 |
 
 ### 2.3 Scripts as the unit of work (D18)
@@ -91,7 +91,7 @@ Pre-written scripts are adopted, with these modifications:
   results. Measured wins: one call instead of N (≈170 tokens floor each plus intermediate results) and numbers instead
   of screenshots (+172 vs +972).
 - **Each script is its own MCP tool**, not a generic `run_script(name, args)` dispatcher. In Claude Code a deferred
-  tool costs ≈13 tokens until used and its schema ≈150 tokens once; a dispatcher needs `list_scripts` and
+  tool costs ≈13 tokens until used and its schema ≈310 tokens once; a dispatcher needs `list_scripts` and
   `describe_script` round trips before the first call and loses the client-side schema check. The dispatcher mode for
   clients that do not defer is DEFERRED (D19, logged in `docs/TODO.md`).
 - **One registry with the core tools.** The generic core tools are shipped scripts of the generic category: one
@@ -222,7 +222,7 @@ Wiretap skills reference the MCP tools to point agents to them.
   and truncated at 2,048 chars (READ docs, "Tool search for MCP server authors"); Wiretap uses it for a ≤ 600-char
   pointer to the skill and the tool families.
 - **Not used by default:** `_meta["anthropic/alwaysLoad"]` (READ docs) would load a tool's schema upfront; it trades
-  ≈150–195 tokens always against one ToolSearch round trip when needed.
+  ≈310 tokens always against one ToolSearch round trip when needed.
 - **Delivery of the user-facing skill:** automatic (M20). `skills/wiretap/` travels as the shipped skill `wiretap`: a
   `claude` that Wiretap's terminal launches gets it as a file through `--add-dir`, and every MCP agent can read it with
   `read_skill`. The README's manual copy is only for a `claude` Wiretap does not launch. A test checks that every tool
@@ -1073,11 +1073,11 @@ ordering preset saves made in two GM browsers at once; any change to a placed li
 
 ### M12 — Live e2e matrix and documentation
 
-**Goal:** end-to-end coverage for human-tab, agent and (if any) raw endpoints. Close the related `docs/TODO.md` entries
-(live bridge e2e, auto-wiring e2e). Final README, including a "Context budget" section with §2.6 and the permission
-guidance of §2.5. **Depends on:** M6, M7, M9, M15a, M16. **Acceptance:** full `npm test`,
-`npm run typecheck`, `npm run eslint`, `npm run test:e2e` green with output reported; the Wiretap census (§4.8) is
-zero after the run. **Context budget:** the e2e matrix asserts the §2.6 budget of every tool's live result on titan;
+**Goal:** end-to-end coverage for human-tab and agent endpoints. Close the related `docs/TODO.md` entries (live bridge
+e2e, auto-wiring e2e, live token calibration). Final README, including a "Context budget" section with §2.6 and the
+permission guidance of §2.5. **Depends on:** M6, M7, M9, M15a, M16. **Acceptance:** full `npm test`,
+`npm run typecheck`, `npm run eslint`, `npm run test:e2e` green with output reported; the Wiretap census (§4.8) is zero
+after the run. **Context budget:** the e2e matrix asserts the §2.6 budget of every tool's live result on titan;
 `tests/measure/measureContext.mjs` re-run against the real sidecar and recorded next to §2.1.
 
 ## 6. New skills and agents (core skill rule 3)
