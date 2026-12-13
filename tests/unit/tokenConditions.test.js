@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import {
    addCondition,
+   createConditionRecord,
    isCondition,
    mayRemoveCondition,
    mayReplaceCondition,
@@ -72,6 +73,138 @@ describe('addCondition', () => {
          created: [],
          deleted: [],
       });
+   });
+});
+
+describe('createConditionRecord', () => {
+   /** @type {object} The actor two linked tokens share, with the effects a test gives it. */
+   let actor;
+   /** @type {import('~/bridge/scripts/tokenConditions.js').ConditionRecord} The record under test. */
+   let record;
+
+   beforeEach(() => {
+      actor = {
+         effects: [],
+         itemStatuses: [],
+         // Foundry counts the statuses of active effects, those on the actor's items included.
+         get statuses() {
+            return new Set([
+               ...this.effects.filter((effect) => effect.active).flatMap((effect) => [...effect.statuses]),
+               ...this.itemStatuses,
+            ]);
+         },
+      };
+      record = createConditionRecord();
+   });
+
+   /**
+    * Put an effect on the actor.
+    * @param {string} uuid - The effect's uuid.
+    * @param {string[]} statuses - The statuses it gives.
+    * @param {boolean} [active] - Whether it applies.
+    * @returns {void}
+    */
+   function give(uuid, statuses, active = true) {
+      actor.effects.push({
+         uuid,
+         active,
+         statuses: new Set(statuses),
+      });
+   }
+
+   /**
+    * Turn a condition on as a game system that deletes other effects for it does, and note it.
+    * @param {string} id - The status id.
+    * @param {string} uuid - The uuid of the effect it creates.
+    * @param {string[]} [deleted] - The uuids of the effects it deletes.
+    * @returns {void}
+    */
+   function turnOn(id, uuid, deleted = []) {
+      actor.effects = actor.effects.filter((effect) => !deleted.includes(effect.uuid));
+      give(uuid, [id]);
+      record.note({
+         id: 'T1',
+         actor,
+      }, id, {
+         created: [uuid],
+         deleted,
+      });
+   }
+
+   it('lists a condition a later one of the call deleted, for every token of the actor', () => {
+      turnOn('half', 'HALF');
+      // The second token has the same actor, so its condition is already on.
+      record.note({
+         id: 'T2',
+         actor,
+      }, 'half', {
+         created: [],
+         deleted: [],
+      });
+      expect(record.replaced()).toEqual([]);
+      turnOn('three', 'THREE', ['HALF']);
+      expect(record.replaced()).toEqual([
+         {
+            token: 'T1',
+            id: 'half',
+         },
+         {
+            token: 'T2',
+            id: 'half',
+         },
+      ]);
+   });
+
+   it('leaves out a condition that another effect of the actor or of its items still gives', () => {
+      give('WALL', [
+         'half',
+         'wall',
+      ]);
+      turnOn('half', 'HALF');
+      turnOn('three', 'THREE', ['HALF']);
+      expect(record.replaced()).toEqual([]);
+      actor.effects = [];
+      actor.itemStatuses = ['half'];
+      turnOn('half', 'HALF');
+      turnOn('three', 'THREE', [
+         'HALF',
+         'WALL',
+      ]);
+      expect(record.replaced()).toEqual([]);
+   });
+
+   it('lists a replaced condition that only a disabled effect still names', () => {
+      give('OFF', [
+         'half',
+         'wall',
+      ], false);
+      turnOn('half', 'HALF');
+      turnOn('three', 'THREE', ['HALF']);
+      expect(record.replaced()).toEqual([
+         {
+            token: 'T1',
+            id: 'half',
+         },
+      ]);
+   });
+
+   it('leaves out a condition turned on again, under the same uuid or a new one', () => {
+      for (const again of [
+         'HALF',
+         'HALF2',
+      ]) {
+         actor.effects = [];
+         record = createConditionRecord();
+         turnOn('half', 'HALF');
+         turnOn('three', 'THREE', ['HALF']);
+         turnOn('half', again, ['THREE']);
+         expect(record.replaced()).toEqual([
+            {
+               token: 'T1',
+               id: 'three',
+            },
+         ]);
+      }
    });
 });
 

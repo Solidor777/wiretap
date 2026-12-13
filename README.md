@@ -473,7 +473,8 @@ method `405`.
   `placed` and each token's `id` and view number `label`; when another module stopped a condition or a combat entry of a
   placed token, it adds `failed` and the first 10 `failures` (`token`, `code`, `message`). A condition that may replace
   another one of a linked token (see Write permissions) is left off and reported the same way, unless the actor's change
-  permission is Always allow. `edit_tokens` takes
+  permission is Always allow; so is, in both token tools, a condition that a later one of the same call replaced.
+  `edit_tokens` takes
   `scene`, `level`, and `tokens` (ids or view numbers such as `t3`) or `filter` (`name` as exact text or `/pattern/i`,
   `actor` uuid, `hidden`), then any of `move` (`at` to spread with the same rules, `positions`, or `level` to change the
   level), `hidden`, `conditions` (`on` and `off` lists), `values`, `name`, `combat` (`add` or `remove`) and `reason`.

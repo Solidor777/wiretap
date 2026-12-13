@@ -1901,6 +1901,47 @@ describe('editTokens approval and writes', () => {
       expect(service.request.mock.calls[0][0].keys).toEqual(['maps.change']);
    });
 
+   it('fails a token whose condition a later condition of the call replaced', async () => {
+      // The game system lets the actor have one of the two conditions, so each toggle takes the other away.
+      tokens[1].actor.toggleStatusEffect = vi.fn(async (id) => {
+         /** @type {object} The effect the toggle creates. */
+         const effect = {
+            ...makeEffect(id, {}),
+            uuid: `${tokens[1].actor.uuid}.ActiveEffect.${id}`,
+         };
+         tokens[1].actor.effects = [effect];
+         tokens[1].actor.statuses = new Set([id]);
+         return effect;
+      });
+      expect(await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t2'],
+         conditions: {
+            on: [
+               'poisoned',
+               'prone',
+            ],
+         },
+         approval,
+      })).toEqual({
+         changed: 0,
+         failed: 1,
+         failures: [
+            {
+               token: tokenId(2),
+               code: 'WRITE_NOT_APPLIED',
+               message: 'Condition poisoned was replaced by another condition of this call.',
+            },
+         ],
+         [WRITTEN_UUIDS_KEY]: [
+            `${tokens[1].actor.uuid}.ActiveEffect.poisoned`,
+            `${tokens[1].actor.uuid}.ActiveEffect.prone`,
+            `${tokens[1].actor.uuid}.ActiveEffect.poisoned`,
+         ],
+      });
+   });
+
    it('turning a condition on that may replace another asks a change, and lists the replaced effect', async () => {
       /** @type {object} Token 1's poisoned effect, which the game system deletes when it adds prone. */
       const old = {

@@ -96,6 +96,8 @@ Built on `m26-owner-answers` (`git log ebe65d6..m26-owner-answers`), with `m1-ow
 - **Conditions on other game systems (2026-12-13):** `place_tokens` and `edit_tokens` accept conditions on pf2e, remove
   every copy of one, and ask before a game system's toggle may replace another condition (`CLOSED_BUGS.md`). Checked in
   a live pf2e 8.2.0 world. Wiretap `npm test` 4,412 passed, 3 skipped.
+- **Conditions that exclude each other (2026-12-13):** both token tools fail a token whose condition a later one of the
+  same call replaced (`CLOSED_BUGS.md`). Wiretap `npm test` 4,418 passed, 3 skipped.
 - **Test load (2026-12-12):** the unit tests of Wiretap, wiretap-lumen and wiretap-markup fit their worker count to the
   machine's load. All three suites pass (4,388, 258 and 357 tests).
 - **Open for the owner (Wiretap's part):** `approveChange` accepts every area and action (all six permission settings),
