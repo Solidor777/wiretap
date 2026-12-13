@@ -17,8 +17,10 @@
   1,103 ms with 12 workers, and under 1,000 ms with 8; `getAncestors` took 6,313 and 5,436 ms, 2,946 and 3,143 ms, and
   2,012 ms. The time-outs themselves did not recur in the measured runs. Inferred: other work on the machine (a Rust
   build was running) used up the margin that was left.
-- **Fixed:** `maxWorkers: '50%'` in `vitest.config.mjs`. A full run takes about as long (135 and 148 s, against 111 and
-  138 s).
+- **Fixed:** `vitest.config.mjs` takes its worker count from the processors that are free when a run starts
+  (`scripts/lib/testWorkers.mjs`: half of them, at most a third of all, at least two), runs at below-normal priority and
+  allows a test 20 s. A fixed half of all processors was not enough: with other builds running, a test still timed out
+  with 6 workers.
 
 ## An e2e sidecar was left running after a spec's beforeAll timed out
 
