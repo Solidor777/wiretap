@@ -1,5 +1,13 @@
 # Closed bugs
 
+## edit_tokens counted a token as changed when a module stopped its removal
+
+- **Was:** when a module's hook stopped the deletion of a combatant or a condition effect, `edit_tokens` still counted
+  the token in `changed`, so the agent was told the removal happened.
+- **Fixed:** `editTokens` (`src/bridge/scripts/tokenEdits.js`) compares what Foundry deleted with what it was asked to
+  delete; a token with an effect or combatant left over is a `WRITE_NOT_APPLIED` failure. Tests: two cases in
+  `tests/unit/editTokens.test.js`.
+
 ## Tests that start a process timed out in full `npm test` runs
 
 - **Was:** full runs failed now and then (1 to 8 tests) with time-outs in `terminal.test.js`, `serverModes.test.js`,

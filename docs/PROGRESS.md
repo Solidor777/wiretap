@@ -88,6 +88,8 @@ Built on `m26-owner-answers` (`git log ebe65d6..m26-owner-answers`), with `m1-ow
 - **Reviews:** two buddy checks, each with one fix round and an approved re-check.
 - **Not built:** the long-detail warning stays only on calls whose question was shown; agent-saved tools still show their
   own `writtenUuids` on success; the placement test keeps needing an installed Foundry (owner, 2026-12-12).
+- **After the merge (2026-12-13):** `edit_tokens` fails a token whose condition effect or combatant a module kept from
+  being deleted (two unit tests). Wiretap `npm test` 4,383 passed, 3 skipped.
 - **Open for the owner (Wiretap's part):** `approveChange` accepts every area and action (all six permission settings),
   wider than the World changes chosen, and lumen uses only world change; a label or type that is empty after cleaning
   reaches the GM as a blank name (a public call; lumen cannot send one); Approve for this turn on a preset save also
