@@ -160,7 +160,7 @@ entry says which files its skill covers.
     their tests
   - Scope: `open_sheet`, `close_sheet` and the sheet user queries, `roll`, `draw_table`, `execute_macro`
 - `wiretap:wiretap-build`
-  - Owns: `src/bridge/scripts/{placement,combat,tokens,tokenEdits,tiles}.js`,
+  - Owns: `src/bridge/scripts/{placement,combat,tokens,tokenEdits,tokenConditions,tokenFailures,tiles}.js`,
     `src/bridge/scripts/{placeTokens,editTokens,placeTiles,buildDefinitions}.js`, their tests,
     `tests/e2e/buildScenes.spec.js`, `tests/e2e/buildScenes.js`
   - Scope: `place_tokens`, `edit_tokens`, `place_tiles`: the spread and reach geometry, token data, the scene combat,
