@@ -11,10 +11,12 @@
 
 import { groupWrites } from '$shared/docPath.js';
 import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
+import { readPermission } from '~/bridge/approvals/callApproval.js';
+import { areaOf } from '~/bridge/approvals/writeAreas.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
-import { addCondition } from '~/bridge/scripts/tokenConditions.js';
+import { addCondition, isCondition, mayReplaceCondition } from '~/bridge/scripts/tokenConditions.js';
 import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
@@ -170,7 +172,7 @@ function checkGroup(group, index) {
       );
    }
    for (const id of group.conditions ?? []) {
-      if (!CONFIG.statusEffects.some((effect) => effect.id === id)) {
+      if (!isCondition(id)) {
          throw new ScriptError('ARGS_INVALID', `groups[${index}]: no condition ${id}.`);
       }
    }
@@ -416,6 +418,24 @@ export async function placeTokens({ scene, level, groups, approval }) {
    ]));
    /** @type {import('~/bridge/scripts/tokenFailures.js').TokenFailures} The first failure of each placed token. */
    const failures = createTokenFailures();
+   /**
+    * The conditions left off a linked token, by token id: each may take away a condition its world actor had before
+    * the call, which this op cannot ask about. An unlinked token's conditions are its own, new with it.
+    * @type {Map<string, string[]>}
+    */
+   const barred = new Map();
+   for (const [index, entry] of checked.entries()) {
+      for (const id of planned[index].ids) {
+         /** @type {object | undefined} The created token; none when a hook stopped it. */
+         const token = byId.get(id);
+         if (token?.actorLink && readPermission(areaOf(token.actor), 'change') !== 'allow') {
+            barred.set(
+               token.id,
+               (entry.group.conditions ?? []).filter((condition) => mayReplaceCondition(token.actor, condition)),
+            );
+         }
+      }
+   }
    /** @type {object[]} The tokens that join the scene combat. */
    const combatTokens = [];
    for (const [index, entry] of checked.entries()) {
@@ -424,9 +444,19 @@ export async function placeTokens({ scene, level, groups, approval }) {
       for (const token of tokens) {
          for (const id of entry.group.conditions ?? []) {
             approval?.stopIfCancelled();
-            /** @type {{ added: boolean, created: string[] }} Whether the condition is on, and what was created. */
+            if (barred.get(token.id)?.includes(id)) {
+               failures.notApplied(
+                  token.id,
+                  `Condition ${id} may replace another one: turn it on with edit_tokens, which asks.`,
+               );
+               continue;
+            }
+            /** @type {Awaited<ReturnType<typeof addCondition>>} Whether the condition is on, and what was written. */
             const condition = await addCondition(token, id);
-            note(condition.created);
+            note([
+               ...condition.created,
+               ...condition.deleted,
+            ]);
             if (!condition.added) {
                failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }

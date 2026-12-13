@@ -402,6 +402,10 @@ beforeEach(() => {
    };
    globalThis.foundry = {
       ...globalThis.foundry,
+      documents: {
+         ...globalThis.foundry.documents,
+         Actor: { prototype: {} },
+      },
       utils: {
          ...globalThis.foundry.utils,
          setProperty,
@@ -411,10 +415,10 @@ beforeEach(() => {
    globalThis.fromUuid = vi.fn(async (uuid) => (uuid === scene.uuid ? scene : (byUuid.get(uuid) ?? null)));
    globalThis.CONFIG = {
       ...globalThis.CONFIG,
-      statusEffects: [
-         { id: 'poisoned' },
-         { id: 'prone' },
-      ],
+      statusEffects: {
+         poisoned: { id: 'poisoned' },
+         prone: { id: 'prone' },
+      },
    };
    vi.mocked(spreadPositions).mockReset();
    vi.mocked(addToCombat).mockClear();
@@ -1274,6 +1278,52 @@ describe('placeTokens result, actors, conditions and combat', () => {
          expect(createdToken.actor.toggleStatusEffect).toHaveBeenCalledWith('poisoned', { active: true });
          expect(createdToken.actor.toggleStatusEffect).toHaveBeenCalledWith('prone', { active: true });
       }
+   });
+
+   it('leaves a linked actor\'s condition off when turning it on may replace another one unasked', async () => {
+      /** @type {Function} The mock scene's own create. */
+      const make = scene.createEmbeddedDocuments.getMockImplementation();
+      scene.createEmbeddedDocuments.mockImplementation(async (name, data) => {
+         /** @type {object[]} The created tokens, whose actors already have the prone condition. */
+         const made = await make(name, data);
+         for (const token of made) {
+            token.actor.documentName = 'Actor';
+            token.actor.effects = [
+               {
+                  uuid: `${token.uuid}.ActiveEffect.PRONE`,
+                  statuses: new Set(['prone']),
+               },
+            ];
+         }
+         return made;
+      });
+      /** @type {Parameters<typeof placeTokens>[0]} The call's arguments: one linked and one unlinked token. */
+      const params = {
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(hero, 1, { conditions: ['poisoned'] }),
+            exactGroup(goblin, 1, { conditions: ['poisoned'] }),
+         ],
+      };
+      game.settings = { get: () => 'ask' };
+      /** @type {Record<string, unknown>} The call's result under Ask. */
+      const result = await placeTokens(params);
+      expect(result).toMatchObject({
+         failed: 1,
+         failures: [
+            {
+               token: created[0].id,
+               code: 'WRITE_NOT_APPLIED',
+               message: 'Condition poisoned may replace another one: turn it on with edit_tokens, which asks.',
+            },
+         ],
+      });
+      expect(created[0].actor.toggleStatusEffect).not.toHaveBeenCalled();
+      expect(created[1].actor.toggleStatusEffect).toHaveBeenCalledTimes(1);
+
+      game.settings = { get: () => 'allow' };
+      expect(await placeTokens(params)).not.toHaveProperty('failed');
    });
 
    it('lists the uuid of every document it writes under the write log key', async () => {

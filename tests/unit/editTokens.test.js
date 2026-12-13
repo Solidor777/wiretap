@@ -1870,6 +1870,9 @@ describe('editTokens approval and writes', () => {
       const condition = { uuid: `${tokens[1].actor.uuid}.Item.MOCKPRONE` };
       tokens[1].actor.items = [condition];
       tokens[1].actor.toggleStatusEffect = vi.fn(async () => {
+         if (tokens[1].actor.items.length === 0) {
+            return undefined;
+         }
          tokens[1].actor.items = [];
          return false;
       });
@@ -1891,6 +1894,45 @@ describe('editTokens approval and writes', () => {
          [WRITTEN_UUIDS_KEY]: [condition.uuid],
       });
       expect(service.request).toHaveBeenCalledTimes(1);
+      expect(service.request.mock.calls[0][0].keys).toEqual(['maps.change']);
+   });
+
+   it('turning a condition on that may replace another asks a change, and lists the replaced effect', async () => {
+      /** @type {object} Token 1's poisoned effect, which the game system deletes when it adds prone. */
+      const old = {
+         ...makeEffect('poisoned', {}),
+         uuid: `${tokens[0].actor.uuid}.ActiveEffect.OLD`,
+      };
+      /** @type {object} The prone effect the game system adds. */
+      const added = {
+         ...makeEffect('prone', {}),
+         uuid: `${tokens[0].actor.uuid}.ActiveEffect.NEW`,
+      };
+      tokens[0].actor.effects = [old];
+      tokens[0].actor.toggleStatusEffect = vi.fn(async () => {
+         tokens[0].actor.effects = [added];
+         return added;
+      });
+      /** @type {object} The call's arguments. */
+      const call = {
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t1'],
+         conditions: { on: ['prone'] },
+         approval,
+      };
+      stored.mapChanges = 'deny';
+      await expect(editTokens(call)).rejects.toMatchObject({ code: GATE_DENIED });
+      expect(tokens[0].actor.toggleStatusEffect).not.toHaveBeenCalled();
+
+      stored.mapChanges = 'ask';
+      expect(await editTokens(call)).toEqual({
+         changed: 1,
+         [WRITTEN_UUIDS_KEY]: [
+            added.uuid,
+            old.uuid,
+         ],
+      });
       expect(service.request.mock.calls[0][0].keys).toEqual(['maps.change']);
    });
 
