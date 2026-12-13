@@ -21,6 +21,8 @@ import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { FILTER_PATTERN_MAX_CHARS, FILTER_PATTERN_TIME_MAX_MS } from '~/bridge/scripts/searchFilters.js';
+import { addCondition } from '~/bridge/scripts/tokenConditions.js';
+import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
 import { onLevel } from '~/bridge/view/numbers.js';
@@ -39,18 +41,6 @@ export const EDIT_KINDS = Object.freeze([
    'name',
    'combat',
 ]);
-
-/**
- * The most failures a result lists; `failed` carries the true count.
- * @type {number}
- */
-const FAILURES_MAX = 10;
-
-/**
- * The longest failure message in a result, in UTF-8 bytes.
- * @type {number}
- */
-const FAILURE_MESSAGE_MAX_BYTES = 120;
 
 /**
  * The flags a name pattern may carry: none, or `i` to ignore case.
@@ -76,17 +66,11 @@ const NAME_PATTERN_FLAGS = Object.freeze([
  */
 
 /**
- * @typedef {object} TokenFailure
- * @property {string} token - The id of the token whose write failed.
- * @property {string} code - The error code.
- * @property {string} message - The error text, at most `FAILURE_MESSAGE_MAX_BYTES` UTF-8 bytes.
- */
-
-/**
  * @typedef {object} EditTokensResult
  * @property {number} changed - How many selected tokens were changed with no failure.
  * @property {number} [failed] - How many selected tokens had a write fail; only when any did.
- * @property {TokenFailure[]} [failures] - The first `FAILURES_MAX` failures; only when any token failed.
+ * @property {import('~/bridge/scripts/tokenFailures.js').TokenFailure[]} [failures] - The first 10 failures; only when
+ * any token failed.
  * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
  * order (the tokens Foundry updated, the condition effects created and deleted, the combatants added and removed).
  * Only the write log reads it; the sidecar removes it before the agent sees the result.
@@ -494,29 +478,15 @@ function addNeed(needs, document, area, action) {
 }
 
 /**
- * Describe a caught error as a failure entry.
- * @param {string} token - The id of the token whose write failed.
- * @param {unknown} error - What the write threw.
- * @returns {TokenFailure} The failure entry.
- */
-function failureOf(token, error) {
-   return {
-      token,
-      code: error instanceof ScriptError ? error.code : 'OP_FAILED',
-      message: cleanForLog(String(error?.message ?? error), FAILURE_MESSAGE_MAX_BYTES),
-   };
-}
-
-/**
  * Change tokens on a scene level with one approval for the whole call. The tokens are chosen by `tokens` (ids or view
  * numbers) or by `filter`. Token fields become one update of the scene through `prepareUpdates` and `runUpdates`; a
  * condition is turned on or off with `Actor#toggleStatusEffect` (`client/documents/actor.mjs:542`); combat adds go
  * through `addToCombat`, and removals delete the tokens' combatants from their combats. A failed condition or combat
  * write of one token is recorded and the rest go on. A token a spread finds no space for fails with `NO_SPACE`, and a
  * patched token Foundry did not update, though its cleaned changes differ from its source, fails with
- * `WRITE_NOT_APPLIED`, as does a token whose condition effect or combatant Foundry did not delete. The failures are
- * keyed by `token`, not `uuid`, so the write log does not list a failed token as written; the uuid of every document
- * the call did write goes into the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log.
+ * `WRITE_NOT_APPLIED`, as does a token whose condition effect or combatant Foundry did not add or delete. The failures
+ * are keyed by `token`, not `uuid`, so the write log does not list a failed token as written; the uuid of every
+ * document the call did write goes into the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log.
  * @param {object} params - What to change.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -647,8 +617,8 @@ export async function editTokens({
       };
    });
 
-   /** @type {Map<string, TokenFailure>} The first failure of each token, in the order they happened. */
-   const failures = new Map();
+   /** @type {import('~/bridge/scripts/tokenFailures.js').TokenFailures} The first failure of each token. */
+   const failures = createTokenFailures();
    /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
    const written = [];
    /**
@@ -661,19 +631,8 @@ export async function editTokens({
       approval?.recordWritten(uuids);
    };
    for (const failure of plan.skipped) {
-      failures.set(failure.token, failure);
+      failures.record(failure.token, new ScriptError(failure.code, failure.message));
    }
-   /**
-    * Record the first failure of a token.
-    * @param {string} token - The id of the token.
-    * @param {unknown} error - What its write threw.
-    * @returns {void}
-    */
-   const record = (token, error) => {
-      if (!failures.has(token)) {
-         failures.set(token, failureOf(token, error));
-      }
-   };
    if (plan.updates.length > 0) {
       approval?.stopIfCancelled();
       /** @type {import('~/bridge/scripts/writes.js').UpdatedRow[]} The acknowledgements of the scene update. */
@@ -700,55 +659,54 @@ export async function editTokens({
       }
       for (const [id, changes] of changesById) {
          if (!applied.has(id) && !unchangedByFoundry(target.scene.tokens.get(id), changes)) {
-            record(id, new ScriptError('WRITE_NOT_APPLIED', 'Foundry did not apply the token changes.'));
+            failures.notApplied(id, 'Foundry did not apply the token changes.');
          }
       }
    }
-   for (const [active, list] of [
-      [
-         true,
-         conditions?.on ?? [],
-      ],
-      [
-         false,
-         conditions?.off ?? [],
-      ],
-   ]) {
-      for (const id of list) {
-         for (const token of selection) {
-            approval?.stopIfCancelled();
-            // The effects turning the status off is to delete, read before Foundry deletes them.
-            /** @type {object[]} */
-            const doomed = active ? [] : toggleDeleted(token.actor, id);
-            try {
-               /** @type {object | boolean | undefined} The effect created, or a boolean or nothing when none was. */
-               const effect = await token.actor.toggleStatusEffect(id, { active });
-               if (typeof effect === 'object') {
-                  note([effect.uuid]);
-               }
-               // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
-               /** @type {object[]} */
-               const deleted = doomed.filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id));
-               note(deleted.map((entry) => entry.uuid));
-               if (deleted.length < doomed.length) {
-                  record(token.id, new ScriptError(
-                     'WRITE_NOT_APPLIED',
-                     `Foundry did not delete the effect of condition ${id}.`,
-                  ));
-               }
-            } catch (error) {
-               record(token.id, error);
+   for (const id of conditions?.on ?? []) {
+      for (const token of selection) {
+         approval?.stopIfCancelled();
+         try {
+            /** @type {{ added: boolean, created: string[] }} Whether the condition is on, and what was created. */
+            const condition = await addCondition(token, id);
+            note(condition.created);
+            if (!condition.added) {
+               failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }
+         } catch (error) {
+            failures.record(token.id, error);
+         }
+      }
+   }
+   for (const id of conditions?.off ?? []) {
+      for (const token of selection) {
+         approval?.stopIfCancelled();
+         // The effects turning the status off is to delete, read before Foundry deletes them.
+         /** @type {object[]} */
+         const doomed = toggleDeleted(token.actor, id);
+         try {
+            await token.actor.toggleStatusEffect(id, { active: false });
+            // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
+            /** @type {object[]} */
+            const deleted = doomed.filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id));
+            note(deleted.map((entry) => entry.uuid));
+            if (deleted.length < doomed.length) {
+               failures.notApplied(token.id, `Foundry did not delete the effect of condition ${id}.`);
+            }
+         } catch (error) {
+            failures.record(token.id, error);
          }
       }
    }
    if (combat === 'add' && selection.length > 0) {
       approval?.stopIfCancelled();
       try {
-         await addToCombat(target.scene, selection, note);
+         for (const token of await addToCombat(target.scene, selection, note)) {
+            failures.notApplied(token.id, NOT_IN_COMBAT);
+         }
       } catch (error) {
          for (const id of ids) {
-            record(id, error);
+            failures.record(id, error);
          }
       }
    }
@@ -773,24 +731,20 @@ export async function editTokens({
          const gone = new Set(deleted.map((combatant) => combatant.uuid));
          for (const combatant of list) {
             if (!gone.has(combatant.uuid)) {
-               record(combatant.tokenId, new ScriptError(
-                  'WRITE_NOT_APPLIED',
-                  'Foundry did not remove the token from combat.',
-               ));
+               failures.notApplied(combatant.tokenId, 'Foundry did not remove the token from combat.');
             }
          }
       } catch (error) {
          for (const combatant of list) {
-            record(combatant.tokenId, error);
+            failures.record(combatant.tokenId, error);
          }
       }
    }
    /** @type {EditTokensResult} The changed count, with the failures when any token failed. */
-   const result = { changed: selection.length - failures.size };
-   if (failures.size > 0) {
-      result.failed = failures.size;
-      result.failures = [...failures.values()].slice(0, FAILURES_MAX);
-   }
-   result[WRITTEN_UUIDS_KEY] = written;
+   const result = {
+      changed: selection.length - failures.count(),
+      ...failures.fields(),
+      [WRITTEN_UUIDS_KEY]: written,
+   };
    return result;
 }
