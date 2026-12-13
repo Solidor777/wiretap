@@ -1133,6 +1133,63 @@ describe('editTokens approval and writes', () => {
       expect([...written]).toEqual(result[WRITTEN_UUIDS_KEY]);
    });
 
+   it('fails a token whose condition effect Foundry did not delete', async () => {
+      // Token 1's toggle deletes nothing, as when a hook stops the deletion; token 2 never had the condition.
+      tokens[0].actor.toggleStatusEffect = vi.fn(async () => false);
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         conditions: { off: ['poisoned'] },
+         approval,
+      });
+      expect(result).toEqual({
+         changed: 1,
+         failed: 1,
+         failures: [
+            {
+               token: tokenId(1),
+               code: 'WRITE_NOT_APPLIED',
+               message: 'Foundry did not delete the effect of condition poisoned.',
+            },
+         ],
+         [WRITTEN_UUIDS_KEY]: [],
+      });
+   });
+
+   it('fails a token whose combatant Foundry did not delete', async () => {
+      combat.deleteEmbeddedDocuments.mockImplementation(async (name, [id]) => [
+         { uuid: `${combat.uuid}.Combatant.${id}` },
+      ]);
+      /** @type {Record<string, unknown>} The call's result. */
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            tokenId(1),
+            tokenId(2),
+         ],
+         combat: 'remove',
+         approval,
+      });
+      expect(result).toEqual({
+         changed: 1,
+         failed: 1,
+         failures: [
+            {
+               token: tokenId(2),
+               code: 'WRITE_NOT_APPLIED',
+               message: 'Foundry did not remove the token from combat.',
+            },
+         ],
+         [WRITTEN_UUIDS_KEY]: [`${combat.uuid}.Combatant.CBT${tokenId(1).slice(5)}`],
+      });
+   });
+
    it('lists a combat it created even when its combatants fail', async () => {
       vi.mocked(addToCombat).mockImplementationOnce(async (unused, list, note) => {
          note(['Combat.NEW']);
@@ -1488,7 +1545,7 @@ describe('editTokens approval and writes', () => {
       ]);
    });
 
-   it('a patched token Foundry did not update fails with WRITE_NOT_APPLIED; condition and combat changes never do',
+   it('a patched token Foundry did not update fails with WRITE_NOT_APPLIED; condition and combat adds never do',
       async () => {
          vi.mocked(runUpdates).mockImplementation(async (plans) => plans.map((plan) => ({
             uuid: plan.entry.uuid,
