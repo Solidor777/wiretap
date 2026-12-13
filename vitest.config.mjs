@@ -2,10 +2,11 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { sveltePreprocess } from 'svelte-preprocess';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { adaptToLoad } from './scripts/lib/testWorkers.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-export default {
+export default async () => ({
    plugins: [
       svelte({
          preprocess: sveltePreprocess({
@@ -27,8 +28,9 @@ export default {
       globals: true,
       setupFiles: ['./tests/setup.js'],
       include: ['tests/unit/**/*.test.js', 'tests/integration/**/*.test.js'],
-      // Half the logical processors. With one worker per processor, the tests that start a process (a PTY, PowerShell,
-      // a server) take two to three times as long and come close to their time limits.
-      maxWorkers: '50%',
+      maxWorkers: await adaptToLoad(),
+      // The limit stops a hung test. It is wide because a run yields to other programs, and on a busy machine a test
+      // that starts a process (a PTY, PowerShell, a server) can pass vitest's default of 5 seconds.
+      testTimeout: 20_000,
    },
-};
+});
