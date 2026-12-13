@@ -332,3 +332,9 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   `Protocol#_oncancel` of `@modelcontextprotocol/sdk` 1.29.0 returns early on a falsy `requestId`, and a server's first
   request has the id 0. Nothing is written either way; an answer to the expired question is ignored. Status: Owner to
   decide whether the sidecar should work around it.
+
+- Title: The agent spec's teardown passes its 30 s limit on an overloaded machine. Summary: `agentRunner.spec.js` failed
+  twice on 2026-12-12 in `afterAll` with "processes still alive 30000 ms after taskkill: chrome.exe"; every test body
+  passed. MEASURED with a process watcher in a third run: the last process to end is Chrome's graphics process, 9 s
+  after the others. Other builds were running and 44 to 81 threads waited for a processor. Inferred cause: machine load.
+  Status: Needs review if it repeats in a quiet run.
