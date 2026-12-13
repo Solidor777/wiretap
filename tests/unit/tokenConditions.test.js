@@ -1,5 +1,11 @@
-import { afterEach, beforeEach, describe, it, expect } from 'vitest';
-import { addCondition, mayRemoveCondition, removeCondition } from '~/bridge/scripts/tokenConditions.js';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import {
+   addCondition,
+   isCondition,
+   mayRemoveCondition,
+   mayReplaceCondition,
+   removeCondition,
+} from '~/bridge/scripts/tokenConditions.js';
 
 /**
  * Build a token whose actor answers a toggle as given.
@@ -25,6 +31,7 @@ describe('addCondition', () => {
       expect(await addCondition(token, 'prone')).toEqual({
          added: true,
          created: ['Actor.MOCK.ActiveEffect.NEW'],
+         deleted: [],
       });
    });
 
@@ -32,6 +39,7 @@ describe('addCondition', () => {
       expect(await addCondition(makeToken(() => true), 'prone')).toEqual({
          added: true,
          created: [],
+         deleted: [],
       });
    });
 
@@ -42,6 +50,19 @@ describe('addCondition', () => {
       expect(await addCondition(token, 'prone')).toEqual({
          added: true,
          created: ['Actor.MOCK.Item.PRONE'],
+         deleted: [],
+      });
+   });
+
+   it('lists the effect a game system deletes when it adds the condition', async () => {
+      const token = makeToken((actor) => {
+         actor.effects = [{ uuid: 'Actor.MOCK.ActiveEffect.NEW' }];
+         return actor.effects[0];
+      });
+      expect(await addCondition(token, 'prone')).toEqual({
+         added: true,
+         created: ['Actor.MOCK.ActiveEffect.NEW'],
+         deleted: ['Actor.MOCK.ActiveEffect.OLD'],
       });
    });
 
@@ -49,7 +70,33 @@ describe('addCondition', () => {
       expect(await addCondition(makeToken(() => undefined), 'prone')).toEqual({
          added: false,
          created: [],
+         deleted: [],
       });
+   });
+});
+
+describe('isCondition', () => {
+   afterEach(() => {
+      delete globalThis.CONFIG;
+   });
+
+   it('finds a status by id in an object keyed by id and in Foundry\'s array keyed by id', () => {
+      /** @type {object} One status. */
+      const prone = { id: 'prone' };
+      for (const statusEffects of [
+         { prone },
+         Object.assign([prone], { prone }),
+      ]) {
+         globalThis.CONFIG = { statusEffects };
+         expect(isCondition('prone')).toBe(true);
+         for (const other of [
+            'stunned',
+            '0',
+            'length',
+         ]) {
+            expect(isCondition(other)).toBe(false);
+         }
+      }
    });
 });
 
@@ -61,7 +108,12 @@ describe('turning a condition off', () => {
    const coreToggle = async () => undefined;
 
    beforeEach(() => {
-      globalThis.CONFIG = { statusEffects: { prone: { id: 'prone' } } };
+      globalThis.CONFIG = {
+         statusEffects: {
+            prone: { id: 'prone' },
+            stunned: { id: 'stunned' },
+         },
+      };
       globalThis.foundry = { documents: { Actor: { prototype: { toggleStatusEffect: coreToggle } } } };
    });
 
@@ -88,6 +140,9 @@ describe('turning a condition off', () => {
             ]
             : [],
          items: [{ uuid: 'Actor.MOCK.Item.OLD' }],
+         get statuses() {
+            return new Set(this.effects.flatMap((effect) => [...effect.statuses]));
+         },
          toggleStatusEffect: toggle,
       };
    }
@@ -101,28 +156,97 @@ describe('turning a condition off', () => {
       expect(mayRemoveCondition(makeActor(false, async () => false), 'prone')).toBe(true);
    });
 
-   it('lists the item a game system keeps the condition as', async () => {
+   it('may replace another condition only when a game system replaces the toggle', () => {
+      expect(mayReplaceCondition(makeActor(true, coreToggle), 'stunned')).toBe(false);
+      expect(mayReplaceCondition(makeActor(true, async () => true), 'stunned')).toBe(true);
+      expect(mayReplaceCondition(makeActor(false, async () => true), 'stunned')).toBe(false);
+      expect(mayReplaceCondition(makeActor(true, async () => true), 'prone')).toBe(false);
+   });
+
+   it('replaces nothing when the condition is already on beside another one', () => {
+      const actor = makeActor(true, async () => true);
+      actor.effects.push({
+         id: 'STUNNED',
+         uuid: 'Actor.MOCK.ActiveEffect.STUNNED',
+         statuses: new Set(['stunned']),
+      });
+      expect(mayReplaceCondition(actor, 'prone')).toBe(false);
+   });
+
+   it('is not removed when an effect the toggle leaves alone still gives the condition', async () => {
+      const actor = makeActor(true, coreToggle);
+      actor.effects[0].statuses.add('stunned');
+      expect(await removeCondition({ actor }, 'prone', vi.fn(), vi.fn())).toBe(false);
+   });
+
+   it('stops before the next copy when the call was cancelled', async () => {
+      const note = vi.fn();
       const actor = makeActor(false, async () => {
+         actor.items = actor.items.slice(1);
+         return false;
+      });
+      actor.items = [
+         { uuid: 'Actor.MOCK.Item.A' },
+         { uuid: 'Actor.MOCK.Item.B' },
+      ];
+      const stop = vi.fn(() => {
+         throw new Error('cancelled');
+      });
+      await expect(removeCondition({ actor }, 'prone', note, stop)).rejects.toThrow('cancelled');
+      expect(actor.items).toHaveLength(1);
+      expect(note.mock.calls.flat(2)).toEqual(['Actor.MOCK.Item.A']);
+   });
+
+   it('notes the item a game system keeps the condition as', async () => {
+      const note = vi.fn();
+      const actor = makeActor(false, async () => {
+         if (actor.items.length === 0) {
+            return undefined;
+         }
          actor.items = [];
          return false;
       });
-      expect(await removeCondition({ actor }, 'prone')).toEqual({
-         removed: true,
-         deleted: ['Actor.MOCK.Item.OLD'],
-      });
+      expect(await removeCondition({ actor }, 'prone', note, vi.fn())).toBe(true);
+      expect(note.mock.calls.flat(2)).toEqual(['Actor.MOCK.Item.OLD']);
    });
 
-   it('is not removed when the toggle answers a removal and the actor lost nothing', async () => {
-      expect(await removeCondition({ actor: makeActor(false, async () => false) }, 'prone')).toEqual({
-         removed: false,
-         deleted: [],
+   it('removes every copy when the toggle deletes one at a time', async () => {
+      const note = vi.fn();
+      const actor = makeActor(false, async () => {
+         if (actor.items.length === 0) {
+            return undefined;
+         }
+         actor.items = actor.items.slice(1);
+         return false;
       });
+      actor.items = [
+         { uuid: 'Actor.MOCK.Item.A' },
+         { uuid: 'Actor.MOCK.Item.B' },
+      ];
+      expect(await removeCondition({ actor }, 'prone', note, vi.fn())).toBe(true);
+      expect(note.mock.calls.flat(2)).toEqual([
+         'Actor.MOCK.Item.A',
+         'Actor.MOCK.Item.B',
+      ]);
    });
 
-   it('is removed with nothing deleted when the actor did not have it', async () => {
-      expect(await removeCondition({ actor: makeActor(false, coreToggle) }, 'prone')).toEqual({
-         removed: true,
-         deleted: [],
+   it('is not removed when a copy stays, and notes the copy that went', async () => {
+      const note = vi.fn();
+      const actor = makeActor(false, async () => {
+         actor.items = actor.items.slice(-1);
+         return false;
       });
+      actor.items = [
+         { uuid: 'Actor.MOCK.Item.A' },
+         { uuid: 'Actor.MOCK.Item.B' },
+      ];
+      expect(await removeCondition({ actor }, 'prone', note, vi.fn())).toBe(false);
+      expect(note.mock.calls.flat(2)).toEqual(['Actor.MOCK.Item.A']);
+   });
+
+   it('is removed with nothing noted when the actor did not have it', async () => {
+      const note = vi.fn();
+      expect(await removeCondition({ actor: makeActor(false, coreToggle) }, 'prone', note, vi.fn())).toBe(true);
+      expect(note.mock.calls.flat(2)).toEqual([]);
    });
 });

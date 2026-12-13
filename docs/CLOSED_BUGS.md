@@ -1,16 +1,43 @@
 # Closed bugs
 
+## place_tokens and edit_tokens refused every condition on Pathfinder 2e
+
+- **Was:** any call with `conditions` failed with `OP_FAILED: CONFIG.statusEffects.some is not a function`. Reproduced in
+  a live pf2e 8.2.0 world on Foundry 14.370.
+- **Cause (read):** pf2e deletes `CONFIG.statusEffects` and puts a plain object keyed by status id in its place;
+  Wiretap searched it as an array.
+- **Fixed:** `isCondition` (`src/bridge/scripts/tokenConditions.js`) looks the id up by key, which both forms have.
+  Test: `tokenConditions` unit test. The same live world then placed a token with a condition.
+
+## edit_tokens could delete a condition without asking when it turned another one on
+
+- **Was:** a game system's `toggleStatusEffect` can delete the conditions a new one excludes (dnd5e's
+  `exclusiveGroup`, `dnd5e/module/documents/actor/actor.mjs:3491`), but turning a condition on asked nothing, and the
+  write log did not name the deleted effects. READ; not run in a live dnd5e world.
+- **Fixed:** `mayReplaceCondition` adds the change need when the game system replaces Foundry's toggle and the actor has
+  an effect with another status. `place_tokens` never asks, so it leaves such a condition off a linked token, with a
+  failure that names `edit_tokens`, unless the actor's change permission is Always allow. Both tools list the deleted
+  effects. Tests: `tokenConditions`, `editTokens` and `placeTokens` unit tests.
+
+## edit_tokens left the second copy of a condition on Pathfinder 2e
+
+- **Was:** pf2e deletes one copy of a condition per toggle, so a condition held twice stayed while `edit_tokens`
+  reported it removed.
+- **Fixed:** `removeCondition` repeats the toggle until it deletes nothing more. A condition another effect still gives
+  the actor is now a failure too, on every game system. Tests: `tokenConditions` and `editTokens` unit tests; in the
+  live pf2e world both copies were removed.
+
 ## edit_tokens could turn a condition off without the change permission on some game systems
 
 - **Was:** on a game system that keeps conditions as items (Pathfinder 2e), `edit_tokens` looked only at the actor's
   effects, found nothing to delete and asked nothing, so the system deleted the item even under Ask or Always deny. The
-  write log did not name the item, and a removal a hook stopped was not reported. READ in pf2e 8.2.0; not run in a live
-  pf2e world.
+  write log did not name the item, and a removal a hook stopped was not reported. READ in pf2e 8.2.0.
 - **Fixed:** `mayRemoveCondition` (`src/bridge/scripts/tokenConditions.js`) adds the change need whenever the game
   system replaces Foundry's `toggleStatusEffect`, because what the replacement deletes cannot be read beforehand. Such
   a system (dnd5e and draw-steel too) is therefore asked even when the token does not have the condition.
   `removeCondition` compares the actor's effects and items before and after. Tests: `tokenConditions` and
-  `editTokens` unit tests.
+  `editTokens` unit tests; in a live pf2e 8.2.0 world Always deny refused, Ask opened the window, and Deny kept the
+  item.
 
 ## An expired approval question stayed on screen in the MCP client
 

@@ -93,6 +93,9 @@ Built on `m26-owner-answers` (`git log ebe65d6..m26-owner-answers`), with `m1-ow
 - **Two fixes (2026-12-13):** `edit_tokens` asks before turning a condition off on a game system that replaces
   Foundry's toggle, and an ended approval question leaves the MCP client's screen (`CLOSED_BUGS.md`). Live
   `buildScenes.spec.js` and `agentRunner.spec.js` 9 of 9 passed, teardown included.
+- **Conditions on other game systems (2026-12-13):** `place_tokens` and `edit_tokens` accept conditions on pf2e, remove
+  every copy of one, and ask before a game system's toggle may replace another condition (`CLOSED_BUGS.md`). Checked in
+  a live pf2e 8.2.0 world. Wiretap `npm test` 4,412 passed, 3 skipped.
 - **Test load (2026-12-12):** the unit tests of Wiretap, wiretap-lumen and wiretap-markup fit their worker count to the
   machine's load. All three suites pass (4,388, 258 and 357 tests).
 - **Open for the owner (Wiretap's part):** `approveChange` accepts every area and action (all six permission settings),
