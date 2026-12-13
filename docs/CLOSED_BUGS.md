@@ -1,5 +1,15 @@
 # Closed bugs
 
+## edit_tokens and place_tokens did not report a condition or combatant a module kept from being added
+
+- **Was:** when a module's hook stopped the creation of a condition effect or a combatant, `edit_tokens` counted the
+  token in `changed` and `place_tokens` said nothing. When the hook stopped a new scene combat, `sceneCombat` threw a
+  `TypeError`.
+- **Fixed:** `addToCombat` (`src/bridge/scripts/combat.js`) answers with the tokens Foundry made no combatant for, and
+  both tools list those tokens, and the ones whose condition toggle answered nothing, as `WRITE_NOT_APPLIED` failures
+  (`src/bridge/scripts/tokenFailures.js`). `place_tokens` has new `failed` and `failures` fields (owner decision).
+  Tests: `placeTokens`, `editTokens` and `sceneCombat` unit tests.
+
 ## edit_tokens counted a token as changed when a module stopped its removal
 
 - **Was:** when a module's hook stopped the deletion of a combatant or a condition effect, `edit_tokens` still counted
@@ -20,7 +30,8 @@
 - **Fixed:** `vitest.config.mjs` takes its worker count from the processors that are free when a run starts
   (`scripts/lib/testWorkers.mjs`: half of them, at most a third of all, at least two), runs at below-normal priority and
   allows a test 20 s. A fixed half of all processors was not enough: with other builds running, a test still timed out
-  with 6 workers.
+  with 6 workers. `waitForData` of `terminal.test.js` had its own 8 s limit, which a full run passed twice with the
+  processor at up to 96% (a start takes about 1.2 s alone, at either priority); it now waits 18 s.
 
 ## An e2e sidecar was left running after a spec's beforeAll timed out
 

@@ -12,13 +12,15 @@ import {
 import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
- * Resolve once accumulated TERMINAL_DATA satisfies a predicate, or reject on timeout.
+ * Resolve once accumulated TERMINAL_DATA satisfies a predicate, or reject on timeout. The wait ends just before
+ * vitest's test limit (`testTimeout` of `vitest.config.mjs`), so a busy machine gets nearly the whole limit to start
+ * the process and a hang still reports the output so far.
  * @param {object} client - The socket.io client.
  * @param {(acc: string) => boolean} predicate - Resolves when true.
  * @param {number} [ms] - Timeout ms.
  * @returns {Promise<string>} Accumulated output.
  */
-function waitForData(client, predicate, ms = 8000) {
+function waitForData(client, predicate, ms = 18_000) {
    return new Promise((resolve, reject) => {
       let acc = '';
       const timer = setTimeout(() => reject(new Error(`timeout; got: ${JSON.stringify(acc)}`)), ms);

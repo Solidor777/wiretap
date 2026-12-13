@@ -14,6 +14,7 @@ import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
+import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
@@ -47,6 +48,9 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
 /**
  * @typedef {object} PlaceTokensResult
  * @property {PlacedGroup[]} groups - One entry per group, in argument order.
+ * @property {number} [failed] - How many placed tokens miss a condition or their combatant; only when any does.
+ * @property {import('~/bridge/scripts/tokenFailures.js').TokenFailure[]} [failures] - The first 10 of them; only when
+ * any placed token failed.
  * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
  * order (an imported actor, the tokens, the condition effects created, the combatants added). Only the write log reads
  * it; the sidecar removes it before the agent sees the result.
@@ -212,7 +216,9 @@ function deltaOf(values) {
  * scene combat. The call's approval is checked right before each compendium actor import, the create, each condition
  * write and the combat write, so a cancelled call writes nothing more. The uuid of every document written goes into
  * the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log: `Actor#toggleStatusEffect` returns the
- * created effect when it creates one (`client/documents/actor.mjs:573`) and `true` when the status was already on.
+ * created effect when it creates one (`client/documents/actor.mjs:573`) and `true` when the status was already on. It
+ * answers nothing when a hook stopped the effect: that token, like one Foundry made no combatant for, stays placed and
+ * is listed in `failures` with `WRITE_NOT_APPLIED`.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -409,6 +415,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
       token._id,
       token,
    ]));
+   /** @type {import('~/bridge/scripts/tokenFailures.js').TokenFailures} The first failure of each placed token. */
+   const failures = createTokenFailures();
    /** @type {object[]} The tokens that join the scene combat. */
    const combatTokens = [];
    for (const [index, entry] of checked.entries()) {
@@ -417,10 +425,13 @@ export async function placeTokens({ scene, level, groups, approval }) {
       for (const token of tokens) {
          for (const id of entry.group.conditions ?? []) {
             approval?.stopIfCancelled();
-            /** @type {object | boolean | undefined} The effect created, or `true` when the status was already on. */
+            /** @type {object | true | undefined} The effect, `true` when already on, nothing when a hook stopped it. */
             const effect = await token.actor.toggleStatusEffect(id, { active: true });
             if (typeof effect === 'object') {
                note([effect.uuid]);
+            }
+            if (effect === undefined) {
+               failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }
          }
       }
@@ -431,7 +442,9 @@ export async function placeTokens({ scene, level, groups, approval }) {
    }
    if (combatTokens.length > 0) {
       approval?.stopIfCancelled();
-      await addToCombat(sceneDocument, combatTokens, note);
+      for (const token of await addToCombat(sceneDocument, combatTokens, note)) {
+         failures.notApplied(token.id, NOT_IN_COMBAT);
+      }
    }
    /** @type {Map<string, string>} The view number of each token on the level after the create. */
    const labels = new Map(viewNumbers(sceneDocument.id, target.level.id, 'tokens').map((entry) => [
@@ -452,6 +465,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
             }
             : {}),
       })),
+      ...failures.fields(),
       [WRITTEN_UUIDS_KEY]: written,
    };
 }

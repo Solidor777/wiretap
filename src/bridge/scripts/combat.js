@@ -8,7 +8,7 @@
  * combat linked to it that is not active.
  * @param {{ id: string }} scene - The Scene document.
  * @param {(uuids: string[]) => void} note - Receives the uuid of the combat when this call creates it.
- * @returns {Promise<object>} The Combat document.
+ * @returns {Promise<object | undefined>} The Combat document, or undefined when a hook stopped the create.
  */
 export async function sceneCombat(scene, note) {
    /** @type {object | undefined} The active combat of the scene, else the first combat of the scene. */
@@ -17,12 +17,14 @@ export async function sceneCombat(scene, note) {
    if (found !== undefined) {
       return found;
    }
-   /** @type {object} The new combat. */
+   /** @type {object | undefined} The new combat. */
    const created = await foundry.utils.getDocumentClass('Combat').create({
       scene: scene.id,
       active: false,
    });
-   note([created.uuid]);
+   if (created !== undefined) {
+      note([created.uuid]);
+   }
    return created;
 }
 
@@ -34,11 +36,16 @@ export async function sceneCombat(scene, note) {
  * @param {Array<{ id: string }>} tokens - The Token documents to add.
  * @param {(uuids: string[]) => void} note - Receives the uuids of the documents this call creates, right after each
  * create: the combat when the scene has none, then the combatants.
- * @returns {Promise<object[]>} The Combatant documents created; none when every token already had one.
+ * @returns {Promise<Array<{ id: string }>>} The tokens Foundry made no combatant for, though they had none in that
+ * combat: a hook stopped the combatant or the new combat, or the token is already in the viewed combat, which
+ * `createCombatants` skips. Empty when every token is in the combat.
  */
 export async function addToCombat(scene, tokens, note) {
-   /** @type {object} The combat the tokens join. */
+   /** @type {object | undefined} The combat the tokens join. */
    const combat = await sceneCombat(scene, note);
+   if (combat === undefined) {
+      return [...tokens];
+   }
    /** @type {Array<{ id: string }>} The tokens with no combatant in that combat. */
    const newTokens = tokens.filter((token) => !combat.combatants.some((combatant) => combatant.tokenId === token.id));
    if (newTokens.length === 0) {
@@ -47,7 +54,7 @@ export async function addToCombat(scene, tokens, note) {
    /** @type {object[]} The new combatants. */
    const created = await CONFIG.Token.documentClass.createCombatants(newTokens, { combat });
    note(created.map((combatant) => combatant.uuid));
-   return created;
+   return newTokens.filter((token) => !created.some((combatant) => combatant.tokenId === token.id));
 }
 
 /**
