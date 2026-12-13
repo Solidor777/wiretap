@@ -29,8 +29,8 @@ export default async () => ({
       setupFiles: ['./tests/setup.js'],
       include: ['tests/unit/**/*.test.js', 'tests/integration/**/*.test.js'],
       maxWorkers: await adaptToLoad(),
-      // The limit stops a hung test. It is wide because a run yields to other programs, and on a busy machine a test
-      // that starts a process (a PTY, PowerShell, a server) can pass vitest's default of 5 seconds.
+      // The limit stops a hung test. It is wide because on a busy machine a test that starts a process (a PTY,
+      // PowerShell, a server) can pass vitest's default of 5 seconds.
       testTimeout: 20_000,
    },
 });
