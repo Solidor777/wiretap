@@ -90,6 +90,9 @@ Built on `m26-owner-answers` (`git log ebe65d6..m26-owner-answers`), with `m1-ow
   own `writtenUuids` on success; the placement test keeps needing an installed Foundry (owner, 2026-12-12).
 - **After the merge (2026-12-13):** `edit_tokens` fails a token whose condition effect or combatant a module kept from
   being deleted (two unit tests). Wiretap `npm test` 4,383 passed, 3 skipped.
+- **Two fixes (2026-12-13):** `edit_tokens` asks before turning a condition off on a game system that replaces
+  Foundry's toggle, and an ended approval question leaves the MCP client's screen (`CLOSED_BUGS.md`). Live
+  `buildScenes.spec.js` and `agentRunner.spec.js` 9 of 9 passed, teardown included.
 - **Test load (2026-12-12):** the unit tests of Wiretap, wiretap-lumen and wiretap-markup fit their worker count to the
   machine's load. All three suites pass (4,388, 258 and 357 tests).
 - **Open for the owner (Wiretap's part):** `approveChange` accepts every area and action (all six permission settings),
