@@ -1164,10 +1164,11 @@ live in `shared/budgets.js` (design reasons: `docs/PLAN.md` section 2.6).
   handles](#large-results-and-handles)).
 - **A document read:** a compact view of at most 2,000 bytes (at most 40 embedded entries, then a count). What a caller
   asks for (`paths`, `fields`, a full read) is bounded only by the 8,000-byte limit.
-- **Search:** a page of at most 4,000 bytes, 20 rows by default.
+- **Search and files:** a page of at most 4,000 bytes (`search_documents`, 20 rows by default; `browse_files`,
+  `find_files`). **`view_scene`:** 4,000 bytes of text plus one image.
 - **`list_document_types`:** at most 3,000 bytes. **`describe_schema`:** at most 8,000 bytes.
 - **A write:** an acknowledgement of at most 256 bytes per document and 4,000 bytes for the whole call; past that the
-  rows keep only their uuids and a count.
+  rows keep only their uuids and a count. `reset_fog`, `create_pack` and `delete_pack`: 256 bytes.
 - **Gameplay and backups:** `open_sheet` and `close_sheet` 128 bytes, `roll` 512, `draw_table` 1,000;
   `backup_documents` 256, `list_backups` 2,000, `restore_backup` 4,000, `delete_backup` 128.
 - **An error:** at most 512 bytes, listing the first 10 failures and a count of the rest.
@@ -1193,7 +1194,8 @@ live in `shared/budgets.js` (design reasons: `docs/PLAN.md` section 2.6).
 
 - Read a handle in pieces with `read_handle` (`paths` to pick fields, or `offset` and `length`; see [Large results and
   handles](#large-results-and-handles)).
-- Pass `maxBytes` on a call (up to 16,000) to raise the limit for that call: `read_handle` and `get_document` declare it.
+- Pass `maxBytes` on a call (up to 16,000) to raise the limit for that call: `read_handle` and `get_document` declare
+  it.
 - Ask for exactly what you need: `paths` on `get_document`, `fields` and `limit` on `search_documents`, then page with
   `nextCursor`.
 - Split a large write into several calls of at most 50 documents.
