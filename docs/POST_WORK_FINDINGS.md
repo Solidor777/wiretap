@@ -326,15 +326,9 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   passed that wait. Inferred cause: machine load (the owner waives the 1,000 ms rule for loaded runs). Status: Needs
   review if it repeats in a quiet run.
 
-- Title: An expired approval question stays on screen in the MCP client. Summary: MEASURED on 2026-12-12 with Claude Code
-  2.1.346 and with an SDK client: when nobody answers within 120 s, the sidecar sends `notifications/cancelled` for the
-  question before the tool result, but the client keeps showing the first question of a session. Cause (READ):
-  `Protocol#_oncancel` of `@modelcontextprotocol/sdk` 1.29.0 returns early on a falsy `requestId`, and a server's first
-  request has the id 0. Nothing is written either way; an answer to the expired question is ignored. Status: Owner to
-  decide whether the sidecar should work around it.
-
 - Title: The agent spec's teardown passes its 30 s limit on an overloaded machine. Summary: `agentRunner.spec.js` failed
   twice on 2026-12-12 in `afterAll` with "processes still alive 30000 ms after taskkill: chrome.exe"; every test body
   passed. MEASURED with a process watcher in a third run: the last process to end is Chrome's graphics process, 9 s
   after the others. Other builds were running and 44 to 81 threads waited for a processor. Inferred cause: machine load.
-  Status: Needs review if it repeats in a quiet run.
+  On 2026-12-13, with less running, the spec passed, teardown included. Status: Needs review if it repeats in a quiet
+  run.
