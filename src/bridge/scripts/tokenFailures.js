@@ -23,7 +23,7 @@ const FAILURE_MESSAGE_MAX_BYTES = 120;
  * The failure text of a token Foundry made no combatant for.
  * @type {string}
  */
-export const NOT_IN_COMBAT = 'Foundry did not add the token to combat.';
+export const NOT_IN_COMBAT = 'Foundry did not add the token to the scene combat.';
 
 /**
  * @typedef {object} TokenFailure

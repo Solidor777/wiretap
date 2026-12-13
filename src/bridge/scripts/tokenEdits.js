@@ -21,6 +21,7 @@ import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { FILTER_PATTERN_MAX_CHARS, FILTER_PATTERN_TIME_MAX_MS } from '~/bridge/scripts/searchFilters.js';
+import { addCondition } from '~/bridge/scripts/tokenConditions.js';
 import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
@@ -662,42 +663,38 @@ export async function editTokens({
          }
       }
    }
-   for (const [active, list] of [
-      [
-         true,
-         conditions?.on ?? [],
-      ],
-      [
-         false,
-         conditions?.off ?? [],
-      ],
-   ]) {
-      for (const id of list) {
-         for (const token of selection) {
-            approval?.stopIfCancelled();
-            // The effects turning the status off is to delete, read before Foundry deletes them.
-            /** @type {object[]} */
-            const doomed = active ? [] : toggleDeleted(token.actor, id);
-            try {
-               /** @type {object | boolean | undefined} The effect created, or a boolean or nothing when none was. */
-               const effect = await token.actor.toggleStatusEffect(id, { active });
-               if (typeof effect === 'object') {
-                  note([effect.uuid]);
-               }
-               // The toggle answers nothing when a hook stopped the effect, and `true` when the status was already on.
-               if (active && effect === undefined) {
-                  failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
-               }
-               // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
-               /** @type {object[]} */
-               const deleted = doomed.filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id));
-               note(deleted.map((entry) => entry.uuid));
-               if (deleted.length < doomed.length) {
-                  failures.notApplied(token.id, `Foundry did not delete the effect of condition ${id}.`);
-               }
-            } catch (error) {
-               failures.record(token.id, error);
+   for (const id of conditions?.on ?? []) {
+      for (const token of selection) {
+         approval?.stopIfCancelled();
+         try {
+            /** @type {{ added: boolean, created: string[] }} Whether the condition is on, and what was created. */
+            const condition = await addCondition(token, id);
+            note(condition.created);
+            if (!condition.added) {
+               failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }
+         } catch (error) {
+            failures.record(token.id, error);
+         }
+      }
+   }
+   for (const id of conditions?.off ?? []) {
+      for (const token of selection) {
+         approval?.stopIfCancelled();
+         // The effects turning the status off is to delete, read before Foundry deletes them.
+         /** @type {object[]} */
+         const doomed = toggleDeleted(token.actor, id);
+         try {
+            await token.actor.toggleStatusEffect(id, { active: false });
+            // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
+            /** @type {object[]} */
+            const deleted = doomed.filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id));
+            note(deleted.map((entry) => entry.uuid));
+            if (deleted.length < doomed.length) {
+               failures.notApplied(token.id, `Foundry did not delete the effect of condition ${id}.`);
+            }
+         } catch (error) {
+            failures.record(token.id, error);
          }
       }
    }

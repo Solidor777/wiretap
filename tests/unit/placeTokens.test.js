@@ -287,7 +287,11 @@ function makeScene(tokens = [], walls = []) {
                ...entry,
                id,
                uuid: `Scene.${SCENE_ID}.Token.${id}`,
-               actor: { toggleStatusEffect: vi.fn(async () => true) },
+               actor: {
+                  effects: [],
+                  items: [],
+                  toggleStatusEffect: vi.fn(async () => true),
+               },
             };
          });
          created.push(...made);
@@ -1416,7 +1420,7 @@ describe('placeTokens result, actors, conditions and combat', () => {
                {
                   token: created[1].id,
                   code: 'WRITE_NOT_APPLIED',
-                  message: 'Foundry did not add the token to combat.',
+                  message: 'Foundry did not add the token to the scene combat.',
                },
             ],
          });
