@@ -22,6 +22,7 @@ vi.mock('~/bridge/scripts/combat.js', () => ({
          'Combat.MOCKCOMBAT000001',
          ...tokens.map((token) => `Combat.MOCKCOMBAT000001.Combatant.${token.id}`),
       ]);
+      return [];
    }),
    combatantsOf: vi.fn(() => []),
 }));
@@ -1378,6 +1379,52 @@ describe('placeTokens result, actors, conditions and combat', () => {
          createdB,
       ], expect.any(Function));
    });
+
+   it('lists the placed tokens whose condition or combatant Foundry did not add, and no failures otherwise',
+      async () => {
+         /** @type {Function} The mock scene's own create. */
+         const make = scene.createEmbeddedDocuments.getMockImplementation();
+         scene.createEmbeddedDocuments.mockImplementationOnce(async (name, data) => {
+            /** @type {object[]} The created tokens; the first one's toggle answers nothing, as when a hook stops it. */
+            const made = await make(name, data);
+            made[0].actor.toggleStatusEffect = vi.fn(async () => undefined);
+            return made;
+         });
+         vi.mocked(addToCombat).mockImplementationOnce(async (unused, list) => [list[1]]);
+         /** @type {Parameters<typeof placeTokens>[0]} The call's arguments. */
+         const params = {
+            scene: SCENE_ID,
+            level: L1,
+            groups: [
+               exactGroup(goblin, 3, {
+                  conditions: ['poisoned'],
+                  combat: true,
+               }),
+            ],
+         };
+         /** @type {Record<string, unknown>} The call's result. */
+         const result = await placeTokens(params);
+         expect(result.groups[0].placed).toBe(3);
+         expect(result).toMatchObject({
+            failed: 2,
+            failures: [
+               {
+                  token: created[0].id,
+                  code: 'WRITE_NOT_APPLIED',
+                  message: 'Foundry did not add condition poisoned.',
+               },
+               {
+                  token: created[1].id,
+                  code: 'WRITE_NOT_APPLIED',
+                  message: 'Foundry did not add the token to combat.',
+               },
+            ],
+         });
+         /** @type {Record<string, unknown>} The result of a call with nothing stopped. */
+         const clean = await placeTokens(params);
+         expect(clean).not.toHaveProperty('failed');
+         expect(clean).not.toHaveProperty('failures');
+      });
 });
 
 describe('placeTokens on a hex scene', () => {
