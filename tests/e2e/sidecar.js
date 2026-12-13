@@ -232,6 +232,19 @@ export async function startAgentSidecar() {
 }
 
 /**
+ * Start the e2e wiring sidecar: the full-mode sidecar with the `CLAUDE*` environment removed and a loopback observer
+ * on `GATE_OBSERVER_PORT` that reports the MCP requests it receives (`tests/e2e/wiringSidecar.mjs`).
+ * @returns {Promise<import('node:child_process').ChildProcess>} The spawned sidecar process.
+ */
+export async function startWiringSidecar() {
+   return launch('npx tsx tests/e2e/wiringSidecar.mjs', [
+      SIDECAR_PORT,
+      SIDECAR_MCP_PORT,
+      GATE_OBSERVER_PORT,
+   ]);
+}
+
+/**
  * @typedef {object} ProcessRow
  * @property {number} pid - The process id.
  * @property {number} parentPid - The id of the process that started it; Windows may have given that id to a newer
