@@ -471,7 +471,9 @@ method `405`.
   group's tokens from 1) and `combat: true`, which adds the tokens to the scene's active combat, else the first combat
   linked to the scene, else a new one, and never rolls initiative, starts or activates it. The result lists, per group,
   `placed` and each token's `id` and view number `label`; when another module stopped a condition or a combat entry of a
-  placed token, it adds `failed` and the first 10 `failures` (`token`, `code`, `message`). `edit_tokens` takes
+  placed token, it adds `failed` and the first 10 `failures` (`token`, `code`, `message`). A condition that may replace
+  another one of a linked token (see Write permissions) is left off and reported the same way, unless the actor's change
+  permission is Always allow. `edit_tokens` takes
   `scene`, `level`, and `tokens` (ids or view numbers such as `t3`) or `filter` (`name` as exact text or `/pattern/i`,
   `actor` uuid, `hidden`), then any of `move` (`at` to spread with the same rules, `positions`, or `level` to change the
   level), `hidden`, `conditions` (`on` and `off` lists), `values`, `name`, `combat` (`add` or `remove`) and `reason`.
@@ -1305,10 +1307,12 @@ allow**, **Ask** or **Always deny**, and the default is **Ask**. A stored value 
 `update_documents`, `replace_document` and `update_matching` are changes, `delete_documents` is a delete, and a `batch`
 is judged by what its steps do; `reset_fog` is a map delete. `edit_tokens` changes tokens (a map change); turning a
 condition off is a change of the token's actor in the actor's area (Foundry deletes the condition's effect, but the
-actor is what changes), and removing a token from combat deletes its combatant, so it is a world delete. An update or
-replace that removes embedded documents is both a change and a delete. **Creating never asks**, and a `dryRun` never
-asks and is never refused by a permission (the restore of a backup prepares as a real run even for its dry run, so a
-restore preview meets Always deny but never asks).
+actor is what changes). Turning a condition on is the same change when the game system uses its own condition toggle and
+the actor already has another condition, because such a toggle can take the other one away (cover in D&D 5e); otherwise
+it asks nothing. Removing a token from combat deletes its combatant, so it is a world delete. An update or replace that
+removes embedded documents is both a change and a delete. **Creating never asks**, and a `dryRun` never asks and is
+never refused by a permission (the restore of a backup prepares as a real run even for its dry run, so a restore preview
+meets Always deny but never asks).
 
 **The window.** When a write meets an Ask, a window opens on the GM client that runs the write. It lists each area and
 action with a count and sample names, shows the tool's detail line when it sends one (`edit_tokens` and

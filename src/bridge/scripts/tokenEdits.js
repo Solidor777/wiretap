@@ -4,8 +4,8 @@
  * unlinked tokens) are written as one update of the scene through the `update_documents` planner (`prepareUpdates`),
  * so every gate of the write guard and the `mapChanges` permission judge them. Turning a condition off deletes the
  * condition's active effects but is asked as a change of the actor, in the actor's area; removing a token from combat
- * deletes its combatant, so it asks as a delete in the world. Turning a condition on and adding to combat are creates
- * and ask nothing.
+ * deletes its combatant, so it asks as a delete in the world. Adding to combat is a create and asks nothing; so is
+ * turning a condition on, unless the game system's toggle may take another condition of the actor away.
  */
 
 import { cleanForLog } from '$shared/logText.js';
@@ -21,7 +21,13 @@ import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { FILTER_PATTERN_MAX_CHARS, FILTER_PATTERN_TIME_MAX_MS } from '~/bridge/scripts/searchFilters.js';
-import { addCondition, mayRemoveCondition, removeCondition } from '~/bridge/scripts/tokenConditions.js';
+import {
+   addCondition,
+   isCondition,
+   mayRemoveCondition,
+   mayReplaceCondition,
+   removeCondition,
+} from '~/bridge/scripts/tokenConditions.js';
 import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
@@ -257,7 +263,7 @@ function checkChanges({ move, conditions, values }) {
       ...(conditions?.on ?? []),
       ...(conditions?.off ?? []),
    ]) {
-      if (!CONFIG.statusEffects.some((effect) => effect.id === id)) {
+      if (!isCondition(id)) {
          refuse(`No condition ${cleanForLog(id, 48)}.`);
       }
    }
@@ -435,10 +441,10 @@ function tokenPatches(selection, skipped, { positions, level, hidden, name, valu
 
 /**
  * Add the need of a write the update guard does not judge: refused under Always deny, listed under Ask, passed under
- * Always allow. A condition turned off is a change of its actor, though Foundry deletes the effect; a combat removal is
- * a delete of the combatant.
+ * Always allow. A condition turned off, or one turned on that may replace another, is a change of its actor, though
+ * Foundry deletes an effect; a combat removal is a delete of the combatant.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what the call must ask about.
- * @param {object} document - The actor whose condition is turned off, or the combatant that is deleted.
+ * @param {object} document - The actor whose condition changes, or the combatant that is deleted.
  * @param {import('$shared/writePermissions.js').WriteArea} area - Where the document lives: `world` or `maps`.
  * @param {import('$shared/writePermissions.js').WriteAction} action - `change` for a condition, `delete` for a
  * combatant.
@@ -572,6 +578,13 @@ export async function editTokens({
                patches,
             },
          ], { needs });
+      for (const id of conditions?.on ?? []) {
+         for (const token of selection) {
+            if (token.actor && mayReplaceCondition(token.actor, id)) {
+               addNeed(needs, token.actor, areaOf(token.actor), 'change');
+            }
+         }
+      }
       for (const id of conditions?.off ?? []) {
          for (const token of selection) {
             if (token.actor && mayRemoveCondition(token.actor, id)) {
@@ -646,9 +659,12 @@ export async function editTokens({
       for (const token of selection) {
          approval?.stopIfCancelled();
          try {
-            /** @type {{ added: boolean, created: string[] }} Whether the condition is on, and what was created. */
+            /** @type {Awaited<ReturnType<typeof addCondition>>} Whether the condition is on, and what was written. */
             const condition = await addCondition(token, id);
-            note(condition.created);
+            note([
+               ...condition.created,
+               ...condition.deleted,
+            ]);
             if (!condition.added) {
                failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }
@@ -661,10 +677,7 @@ export async function editTokens({
       for (const token of selection) {
          approval?.stopIfCancelled();
          try {
-            /** @type {{ removed: boolean, deleted: string[] }} Whether the condition is off, and what was deleted. */
-            const condition = await removeCondition(token, id);
-            note(condition.deleted);
-            if (!condition.removed) {
+            if (!await removeCondition(token, id, note, () => approval?.stopIfCancelled())) {
                failures.notApplied(token.id, `Foundry did not delete the effect of condition ${id}.`);
             }
          } catch (error) {
