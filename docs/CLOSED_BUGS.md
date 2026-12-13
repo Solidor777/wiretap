@@ -30,10 +30,12 @@
   2,012 ms. The time-outs themselves did not recur in the measured runs. Inferred: other work on the machine (a Rust
   build was running) used up the margin that was left.
 - **Fixed:** `vitest.config.mjs` takes its worker count from the processors that are free when a run starts
-  (`scripts/lib/testWorkers.mjs`: half of them, at most a third of all, at least two), runs at below-normal priority and
-  allows a test 20 s. A fixed half of all processors was not enough: with other builds running, a test still timed out
-  with 6 workers. `waitForData` of `terminal.test.js` had its own 8 s limit, which a full run passed twice with the
-  processor at up to 96% (a start takes about 1.2 s alone, at either priority); it now waits 18 s.
+  (`scripts/lib/testWorkers.mjs`: half of them, at most a third of all, at least two) and allows a test 20 s. A fixed
+  half of all processors was not enough: with other builds running, a test still timed out with 6 workers. `waitForData`
+  of `terminal.test.js` had its own 8 s limit, which two tests passed in one full run (a start takes about 1.2 s alone);
+  it now waits 18 s. The runs keep their normal priority: at below-normal priority on an overloaded machine a process
+  got 0 to 16 ms of processor time in 5 s, against 1,453 to 3,891 ms at normal, and a full run failed with 12 time-outs
+  and 7 workers that never started.
 
 ## An e2e sidecar was left running after a spec's beforeAll timed out
 
