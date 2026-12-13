@@ -36,6 +36,7 @@ const HEADER = "Wiretap: the agent's Foundry browser asks to make these changes.
 function fakeServer(caps, result) {
    return {
       getClientCapabilities: () => caps,
+      request: vi.fn(async () => ({})),
       elicitInput: vi.fn(async () => {
          if (result instanceof Error) {
             throw result;
@@ -261,6 +262,25 @@ describe('createApprovalAsk over a real SDK server and client', () => {
          asked,
       };
    }
+
+   it('ends the first question of a session on the client when the call is aborted', async () => {
+      const { server, client } = await silentPair();
+      /** @type {PromiseWithResolvers<AbortSignal>} Settles with the signal of the question on the client. */
+      const shown = Promise.withResolvers();
+      client.setRequestHandler(ElicitRequestSchema, (_request, extra) => {
+         shown.resolve(extra.signal);
+         return new Promise(() => {});
+      });
+      const controller = new AbortController();
+      const pending = createApprovalAsk(server, 1)({ rows: [ROW] }, controller.signal);
+      /** @type {AbortSignal} Aborted when the client takes the question away. */
+      const question = await shown.promise;
+      controller.abort();
+      await pending;
+      await vi.waitFor(() => {
+         expect(question.aborted).toBe(true);
+      });
+   });
 
    it('maps an abort of the call while the question is open to cancelled', async () => {
       const { server, asked } = await silentPair();

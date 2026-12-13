@@ -21,7 +21,7 @@ import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { FILTER_PATTERN_MAX_CHARS, FILTER_PATTERN_TIME_MAX_MS } from '~/bridge/scripts/searchFilters.js';
-import { addCondition } from '~/bridge/scripts/tokenConditions.js';
+import { addCondition, mayRemoveCondition, removeCondition } from '~/bridge/scripts/tokenConditions.js';
 import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
@@ -434,27 +434,6 @@ function tokenPatches(selection, skipped, { positions, level, hidden, name, valu
 }
 
 /**
- * List the effects `Actor#toggleStatusEffect(id, { active: false })` deletes from an actor, by its own rule
- * (`client/documents/actor.mjs:547-570`): for a status whose configuration has a fixed `_id`, it deletes the effect
- * with that id, whatever statuses the effect holds, and nothing else; for a status with no `_id`, it deletes every
- * effect whose statuses are exactly the one id, enabled, disabled or suppressed alike. `Actor#statuses` holds the
- * statuses of active effects only, so it cannot tell.
- * @param {object} actor - The Actor document.
- * @param {string} id - The status id.
- * @returns {object[]} The ActiveEffect documents turning the status off deletes; none when it deletes nothing.
- */
-function toggleDeleted(actor, id) {
-   /** @type {object} The status configuration, keyed by id in `CONFIG.statusEffects`. */
-   const status = CONFIG.statusEffects[id];
-   if (status._id) {
-      /** @type {object | undefined} The effect with the status's fixed id. */
-      const effect = actor.effects.get(status._id);
-      return effect === undefined ? [] : [effect];
-   }
-   return actor.effects.filter((effect) => effect.statuses.size === 1 && effect.statuses.has(id));
-}
-
-/**
  * Add the need of a write the update guard does not judge: refused under Always deny, listed under Ask, passed under
  * Always allow. A condition turned off is a change of its actor, though Foundry deletes the effect; a combat removal is
  * a delete of the combatant.
@@ -595,7 +574,7 @@ export async function editTokens({
          ], { needs });
       for (const id of conditions?.off ?? []) {
          for (const token of selection) {
-            if (token.actor && toggleDeleted(token.actor, id).length > 0) {
+            if (token.actor && mayRemoveCondition(token.actor, id)) {
                addNeed(needs, token.actor, areaOf(token.actor), 'change');
             }
          }
@@ -681,16 +660,11 @@ export async function editTokens({
    for (const id of conditions?.off ?? []) {
       for (const token of selection) {
          approval?.stopIfCancelled();
-         // The effects turning the status off is to delete, read before Foundry deletes them.
-         /** @type {object[]} */
-         const doomed = toggleDeleted(token.actor, id);
          try {
-            await token.actor.toggleStatusEffect(id, { active: false });
-            // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
-            /** @type {object[]} */
-            const deleted = doomed.filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id));
-            note(deleted.map((entry) => entry.uuid));
-            if (deleted.length < doomed.length) {
+            /** @type {{ removed: boolean, deleted: string[] }} Whether the condition is off, and what was deleted. */
+            const condition = await removeCondition(token, id);
+            note(condition.deleted);
+            if (!condition.removed) {
                failures.notApplied(token.id, `Foundry did not delete the effect of condition ${id}.`);
             }
          } catch (error) {

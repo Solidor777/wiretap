@@ -1,5 +1,11 @@
 import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { ErrorCode, McpError, type ElicitResult, type RequestId } from '@modelcontextprotocol/sdk/types.js';
+import {
+   EmptyResultSchema,
+   ErrorCode,
+   McpError,
+   type ElicitResult,
+   type RequestId,
+} from '@modelcontextprotocol/sdk/types.js';
 import type { SummaryRow } from '../shared/approvalAsk.js';
 import type { BridgeApprovalAskAck } from '../shared/protocol.js';
 import { truncateUtf8, utf8Bytes } from '../shared/utf8.js';
@@ -71,6 +77,25 @@ export const approvalRequestedSchema = {
    },
    required: ['choice'],
 };
+
+// The servers that have sent their client a request, so their next request id is not 0.
+const startedServers: WeakSet<Server> = new WeakSet();
+
+/**
+ * Use up request id 0 of a session with a ping before its first question. The SDK numbers a server's requests from 0,
+ * and an SDK client ignores a cancel notice that names id 0 (`Protocol#_oncancel` of `@modelcontextprotocol/sdk`
+ * 1.29.0), so a question with that id would stay on screen after it ended. Nothing waits for the ping's reply.
+ * @param {Server} server - The session's low-level MCP server.
+ * @param {RequestId} relatedRequestId - The pending tool call whose stream carries the ping.
+ * @returns {void}
+ */
+function skipRequestIdZero(server: Server, relatedRequestId: RequestId): void {
+   if (startedServers.has(server)) {
+      return;
+   }
+   startedServers.add(server);
+   server.request({ method: 'ping' }, EmptyResultSchema, { relatedRequestId }).catch(() => undefined);
+}
 
 /**
  * Tell whether the MCP client of a session declared that it answers form elicitations. An empty `elicitation`
@@ -176,6 +201,7 @@ export function createApprovalAsk(server: Server, relatedRequestId: RequestId): 
          };
       }
       try {
+         skipRequestIdZero(server, relatedRequestId);
          // The client's answer to the form.
          const result: ElicitResult = await server.elicitInput(
             {
