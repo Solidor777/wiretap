@@ -17,7 +17,12 @@ import { areaOf } from '~/bridge/approvals/writeAreas.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
-import { addCondition, isCondition, mayReplaceCondition } from '~/bridge/scripts/tokenConditions.js';
+import {
+   addCondition,
+   createConditionRecord,
+   isCondition,
+   mayReplaceCondition,
+} from '~/bridge/scripts/tokenConditions.js';
 import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
@@ -437,6 +442,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
          }
       }
    }
+   /** @type {import('~/bridge/scripts/tokenConditions.js').ConditionRecord} The conditions the call turns on. */
+   const turnedOn = createConditionRecord();
    /** @type {object[]} The tokens that join the scene combat. */
    const combatTokens = [];
    for (const [index, entry] of checked.entries()) {
@@ -458,6 +465,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
                ...condition.created,
                ...condition.deleted,
             ]);
+            turnedOn.note(token, id, condition);
             if (!condition.added) {
                failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }
@@ -467,6 +475,9 @@ export async function placeTokens({ scene, level, groups, approval }) {
          combatTokens.push(...tokens);
       }
       planned[index].tokens = tokens;
+   }
+   for (const { token, id } of turnedOn.replaced()) {
+      failures.notApplied(token, `Condition ${id} was replaced by another condition of this call.`);
    }
    if (combatTokens.length > 0) {
       approval?.stopIfCancelled();

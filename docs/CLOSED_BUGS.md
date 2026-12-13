@@ -1,5 +1,15 @@
 # Closed bugs
 
+## Two conditions that exclude each other in one call reported no failure
+
+- **Was:** when one `edit_tokens` or `place_tokens` call turned on two conditions the game system lets an actor have only
+  one of (half and three-quarters cover on dnd5e), the second replaced the first and the result reported no failure.
+  READ; not run in a live dnd5e world.
+- **Cause (read):** each condition was checked right after its own toggle, before the later one deleted its effect.
+- **Fixed:** `createConditionRecord` (`src/bridge/scripts/tokenConditions.js`) keeps what gives each token each condition
+  of the call; both tools then fail a token whose condition a later one took away. Tests: `tokenConditions`,
+  `editTokens` and `placeTokens` unit tests.
+
 ## place_tokens and edit_tokens refused every condition on Pathfinder 2e
 
 - **Was:** any call with `conditions` failed with `OP_FAILED: CONFIG.statusEffects.some is not a function`. Reproduced in
