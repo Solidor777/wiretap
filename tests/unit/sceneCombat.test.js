@@ -193,15 +193,40 @@ describe('addToCombat', () => {
          makeCombatant('COMBATANT0000001', tokenA.id, scene.id),
       ]);
       combats = [combat];
-      /** @type {object[]} The combatants the call reports. */
-      const added = await addToCombat(scene, [
+      /** @type {object[]} The tokens the call reports as not added. */
+      const missed = await addToCombat(scene, [
          tokenA,
          tokenB,
       ], note);
-      expect(added).toHaveLength(1);
-      expect(added).toEqual(await CONFIG.Token.documentClass.createCombatants.mock.results[0].value);
+      expect(missed).toEqual([]);
       expect(CONFIG.Token.documentClass.createCombatants).toHaveBeenCalledTimes(1);
       expect(CONFIG.Token.documentClass.createCombatants).toHaveBeenCalledWith([tokenB], { combat });
+   });
+
+   it('answers with the tokens Foundry made no combatant for', async () => {
+      combats = [makeCombat('COMBAT0000000001', scene, true)];
+      /** @type {object} A token Foundry adds. */
+      const tokenA = { id: 'TOKEN0000000000A' };
+      /** @type {object} A token whose combatant a hook stops. */
+      const tokenB = { id: 'TOKEN0000000000B' };
+      CONFIG.Token.documentClass.createCombatants.mockImplementationOnce(async () => [
+         makeCombatant('COMBATANT0000001', tokenA.id, scene.id),
+      ]);
+      expect(await addToCombat(scene, [
+         tokenA,
+         tokenB,
+      ], note)).toEqual([tokenB]);
+   });
+
+   it('answers with every token, and notes nothing, when a hook stops the new scene combat', async () => {
+      Combat.create.mockImplementationOnce(async () => undefined);
+      /** @type {object} A token that needs the new combat. */
+      const token = { id: 'TOKEN0000000000A' };
+      /** @type {string[]} The uuids the call notes as written. */
+      const written = [];
+      expect(await addToCombat(scene, [token], (uuids) => written.push(...uuids))).toEqual([token]);
+      expect(written).toEqual([]);
+      expect(CONFIG.Token.documentClass.createCombatants).not.toHaveBeenCalled();
    });
 
    it('never starts, activates or updates the combat', async () => {

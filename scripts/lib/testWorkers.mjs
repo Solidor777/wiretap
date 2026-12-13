@@ -39,14 +39,13 @@ export function workerCount(free, total) {
 }
 
 /**
- * Fit a test run to the machine's load. The worker count follows the processors that are free when the run starts;
- * vitest cannot change it later, so the run also drops to below-normal priority, which lets normal programs go first
- * when the machine gets busy. On Windows every process started from a below-normal one is below normal too, so the
- * workers and the servers the tests start follow.
+ * Fit a test run to the machine's load: the worker count follows the processors that are free when the run starts, and
+ * vitest cannot change it later. The run keeps its normal priority, because Windows gives a below-normal process no
+ * processor time at all while enough normal threads wait, so tests time out and workers never start. A processor that
+ * Windows has parked counts as free, so a machine can be busier than the count says.
  * @returns {Promise<number>} The worker count.
  */
 export async function adaptToLoad() {
-   os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
    /** @type {import('node:os').CpuInfo[]} The reading before the wait. */
    const before = os.cpus();
    await new Promise((resolve) => {

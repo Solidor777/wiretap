@@ -1,5 +1,17 @@
 # Closed bugs
 
+## edit_tokens and place_tokens did not report a condition or combatant a module kept from being added
+
+- **Was:** when a module's hook stopped the creation of a condition effect or a combatant, `edit_tokens` counted the
+  token in `changed` and `place_tokens` said nothing. When the hook stopped a new scene combat, `sceneCombat` threw a
+  `TypeError`.
+- **Fixed:** `addToCombat` (`src/bridge/scripts/combat.js`) answers with the tokens Foundry made no combatant for, and
+  both tools list those tokens, and the ones whose condition was not added, as `WRITE_NOT_APPLIED` failures
+  (`src/bridge/scripts/tokenFailures.js`). `place_tokens` has new `failed` and `failures` fields (owner decision).
+  `addCondition` (`src/bridge/scripts/tokenConditions.js`) also looks at the actor's new effects and items, because
+  Pathfinder 2e keeps conditions as items and its toggle answers nothing for one it added; the write log now names
+  those items. Tests: `placeTokens`, `editTokens`, `sceneCombat` and `tokenConditions` unit tests.
+
 ## edit_tokens counted a token as changed when a module stopped its removal
 
 - **Was:** when a module's hook stopped the deletion of a combatant or a condition effect, `edit_tokens` still counted
@@ -18,9 +30,12 @@
   2,012 ms. The time-outs themselves did not recur in the measured runs. Inferred: other work on the machine (a Rust
   build was running) used up the margin that was left.
 - **Fixed:** `vitest.config.mjs` takes its worker count from the processors that are free when a run starts
-  (`scripts/lib/testWorkers.mjs`: half of them, at most a third of all, at least two), runs at below-normal priority and
-  allows a test 20 s. A fixed half of all processors was not enough: with other builds running, a test still timed out
-  with 6 workers.
+  (`scripts/lib/testWorkers.mjs`: half of them, at most a third of all, at least two) and allows a test 20 s. A fixed
+  half of all processors was not enough: with other builds running, a test still timed out with 6 workers. `waitForData`
+  of `terminal.test.js` had its own 8 s limit, which two tests passed in one full run (a start takes about 1.2 s alone);
+  it now waits 18 s. The runs keep their normal priority: at below-normal priority on an overloaded machine a process
+  got 0 to 16 ms of processor time in 5 s, against 1,453 to 3,891 ms at normal, and a full run failed with 12 time-outs
+  and 7 workers that never started.
 
 ## An e2e sidecar was left running after a spec's beforeAll timed out
 
