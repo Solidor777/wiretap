@@ -1281,6 +1281,8 @@ describe('placeTokens result, actors, conditions and combat', () => {
    });
 
    it('leaves a linked actor\'s condition off when turning it on may replace another one unasked', async () => {
+      /** @type {boolean} Whether the toggle replaces the prone condition, as a game system's own toggle can. */
+      let replaces = false;
       /** @type {Function} The mock scene's own create. */
       const make = scene.createEmbeddedDocuments.getMockImplementation();
       scene.createEmbeddedDocuments.mockImplementation(async (name, data) => {
@@ -1294,6 +1296,12 @@ describe('placeTokens result, actors, conditions and combat', () => {
                   statuses: new Set(['prone']),
                },
             ];
+            if (replaces) {
+               token.actor.toggleStatusEffect = vi.fn(async () => {
+                  token.actor.effects = [{ uuid: `${token.uuid}.ActiveEffect.POISONED` }];
+                  return token.actor.effects[0];
+               });
+            }
          }
          return made;
       });
@@ -1315,7 +1323,7 @@ describe('placeTokens result, actors, conditions and combat', () => {
             {
                token: created[0].id,
                code: 'WRITE_NOT_APPLIED',
-               message: 'Condition poisoned may replace another one: turn it on with edit_tokens, which asks.',
+               message: 'Condition poisoned may replace another one: turn it on with edit_tokens.',
             },
          ],
       });
@@ -1323,7 +1331,11 @@ describe('placeTokens result, actors, conditions and combat', () => {
       expect(created[1].actor.toggleStatusEffect).toHaveBeenCalledTimes(1);
 
       game.settings = { get: () => 'allow' };
-      expect(await placeTokens(params)).not.toHaveProperty('failed');
+      replaces = true;
+      /** @type {Record<string, unknown>} The call's result under Always allow. */
+      const allowed = await placeTokens(params);
+      expect(allowed).not.toHaveProperty('failed');
+      expect(allowed.writtenUuids).toContain(`${created[2].uuid}.ActiveEffect.PRONE`);
    });
 
    it('lists the uuid of every document it writes under the write log key', async () => {

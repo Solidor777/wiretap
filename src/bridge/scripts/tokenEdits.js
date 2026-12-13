@@ -441,10 +441,10 @@ function tokenPatches(selection, skipped, { positions, level, hidden, name, valu
 
 /**
  * Add the need of a write the update guard does not judge: refused under Always deny, listed under Ask, passed under
- * Always allow. A condition turned off is a change of its actor, though Foundry deletes the effect; a combat removal is
- * a delete of the combatant.
+ * Always allow. A condition turned off, or one turned on that may replace another, is a change of its actor, though
+ * Foundry deletes an effect; a combat removal is a delete of the combatant.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what the call must ask about.
- * @param {object} document - The actor whose condition is turned off, or the combatant that is deleted.
+ * @param {object} document - The actor whose condition changes, or the combatant that is deleted.
  * @param {import('$shared/writePermissions.js').WriteArea} area - Where the document lives: `world` or `maps`.
  * @param {import('$shared/writePermissions.js').WriteAction} action - `change` for a condition, `delete` for a
  * combatant.
@@ -677,7 +677,7 @@ export async function editTokens({
       for (const token of selection) {
          approval?.stopIfCancelled();
          try {
-            if (!await removeCondition(token, id, note)) {
+            if (!await removeCondition(token, id, note, () => approval?.stopIfCancelled())) {
                failures.notApplied(token.id, `Foundry did not delete the effect of condition ${id}.`);
             }
          } catch (error) {

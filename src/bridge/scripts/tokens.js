@@ -5,8 +5,9 @@
  * write; every compendium actor of the call with no world copy is judged as a `create_documents` `fromUuids` copy
  * before any of them is imported, and the token data built from the world actors is judged by the write guard's create
  * path before one `createEmbeddedDocuments` call writes every token. A create is never judged by the write
- * permissions, so nothing is asked, but a cancelled call stops right before each write. No call rolls initiative or
- * starts a combat.
+ * permissions, so nothing is asked; a condition that may take another one from a linked token's actor is left off
+ * unless the actor's change permission is Always allow. A cancelled call stops right before each write. No call rolls
+ * initiative or starts a combat.
  */
 
 import { groupWrites } from '$shared/docPath.js';
@@ -55,8 +56,8 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
  * @property {import('~/bridge/scripts/tokenFailures.js').TokenFailure[]} [failures] - The first 10 of them; only when
  * any placed token failed.
  * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
- * order (an imported actor, the tokens, the condition effects created, the combatants added). Only the write log reads
- * it; the sidecar removes it before the agent sees the result.
+ * order (an imported actor, the tokens, the condition effects created or deleted, the combatants added). Only the write
+ * log reads it; the sidecar removes it before the agent sees the result.
  */
 
 /**
@@ -447,7 +448,7 @@ export async function placeTokens({ scene, level, groups, approval }) {
             if (barred.get(token.id)?.includes(id)) {
                failures.notApplied(
                   token.id,
-                  `Condition ${id} may replace another one: turn it on with edit_tokens, which asks.`,
+                  `Condition ${id} may replace another one: turn it on with edit_tokens.`,
                );
                continue;
             }
