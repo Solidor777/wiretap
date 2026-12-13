@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { test, expect } from '@playwright/test';
-import { login, openTab } from './fixtures.js';
+import { openTab } from './fixtures.js';
 import { GATE_OBSERVER_PORT } from './ports.js';
 import { startWiringSidecar, stopSidecar } from './sidecar.js';
 
@@ -23,10 +23,16 @@ function claudeInstalled() {
    }
 }
 
+/** @type {number} The limit of the test, in milliseconds: the world login plus `CONNECT_MS`, with time to report. */
+const TEST_LIMIT_MS = 120_000;
+
+/** @type {boolean} Whether the `claude` command is on the PATH; the test is skipped when it is not. */
+const installed = claudeInstalled();
+
 /** @type {import('node:child_process').ChildProcess | undefined} The wiring sidecar of this file. */
 let sidecar;
 test.beforeAll(async () => {
-   if (claudeInstalled()) {
+   if (installed) {
       sidecar = await startWiringSidecar();
    }
 });
@@ -45,29 +51,29 @@ async function observedRequests() {
 }
 
 test.describe('auto wiring of a claude launched from the tab', () => {
-   test.skip(
-      !claudeInstalled(),
-      `the \`${CLAUDE_COMMAND}\` command is not on the PATH, so the wiring cannot be tested`,
-   );
+   test.skip(!installed, `the \`${CLAUDE_COMMAND}\` command is not on the PATH, so the wiring cannot be tested`);
 
-   test('a claude launched from the tab initializes and lists the Wiretap tools', async ({ page }) => {
-      await login(page);
-      /** @type {string} The terminalCommand setting before the test, restored at the end. */
-      const previousCommand = await page.evaluate(() => game.settings.get('wiretap', 'terminalCommand'));
+   test('a claude launched from the tab initializes and asks for the tool list', async ({ page }) => {
+      test.setTimeout(TEST_LIMIT_MS);
+      await openTab(page, CLAUDE_COMMAND);
+      /** @type {number} The requests seen before the launch; they belong to other clients on this machine. */
+      const before = (await observedRequests()).length;
       try {
-         await openTab(page, CLAUDE_COMMAND);
          await page.locator('#sidebar section.wiretap button.wiretap__toggle').click();
          try {
             await expect.poll(async () => {
-               /** @type {Set<string>} The methods claude-code requests have called. */
+               /** @type {Set<string>} The methods claude-code requests have called since the launch. */
                const methods = new Set();
-               for (const request of await observedRequests()) {
+               for (const request of (await observedRequests()).slice(before)) {
                   if (request.userAgent.startsWith('claude-code/')) {
                      request.methods.forEach((method) => methods.add(method));
                   }
                }
                return methods.has('initialize') && methods.has('tools/list');
-            }, { timeout: CONNECT_MS, intervals: [250] }).toBe(true);
+            }, {
+               timeout: CONNECT_MS,
+               intervals: [250],
+            }).toBe(true);
          } catch (error) {
             /** @type {string} The text on the visible terminal, so a trust question can be read. */
             const terminalText = await page.locator('#sidebar section.wiretap .xterm-rows').innerText();
@@ -80,7 +86,6 @@ test.describe('auto wiring of a claude launched from the tab', () => {
          }
       } finally {
          await page.evaluate(() => game.modules.get('wiretap')?.api?._probe?.terminal?.close());
-         await page.evaluate((command) => game.settings.set('wiretap', 'terminalCommand', command), previousCommand);
       }
    });
 });

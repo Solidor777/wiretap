@@ -17,9 +17,8 @@
       (sidecar hosts MCP over Streamable HTTP on 127.0.0.1:31417; GM identify handshake routes tool
       calls to the GM browser; `Actor.create` round-trips the uuid back). See
       `docs/specs/2026-06-02-wiretap-mcp-bridge-design.md`.
-- [ ] MCP follow-ups: more tools (`create_item`, `create_walls`, scene reads); live-Foundry e2e for
-      the bridge (drive an MCP HTTP client against the sidecar, assert an Actor appears); optional
-      Wiretap settings UI (enable toggle + port); shared-secret handshake on the sidecar socket.
+- [ ] MCP follow-ups: more tools (`create_item`, `create_walls`, scene reads); optional Wiretap settings UI (enable
+      toggle + port); shared-secret handshake on the sidecar socket.
 
 - [ ] MCP stdio transport (not built; only Streamable HTTP exists)
 - [ ] Late-ack logging: when an endpoint acks an invocation after the sidecar already answered ENDPOINT_TIMEOUT, log
@@ -52,8 +51,6 @@
       targeted)
 - [ ] Surface a notice in the terminal stream when the MCP config write fails (today the failure is only logged by the
       sidecar and `claude` launches without the Wiretap tools; deferred by decision)
-- [ ] Live-Foundry e2e for in-session MCP auto-wiring (launch the terminal `claude` and assert the Wiretap tools
-      are registered; currently covered by unit tests only)
 - [ ] MCP auto-wiring when the module directory is read-only or the sidecar runs relocated (the config root is derived
       from `import.meta.url`, so `<module root>/.wiretap/` cannot be written): choose a fallback location, and show an
       in-terminal hint when wiring is skipped (unsafe command or path) or the config write fails
@@ -69,9 +66,6 @@
       worst case for 7.7 MB of small objects, of which parsing is 26 to 55 ms and path resolution 153 to 170 ms, so a
       parsed-document cache would not bring it under 150 ms; make `resolvePaths` cheaper for wildcard reads over large
       arrays if it matters
-- [ ] Run the live token calibration once: connect Claude Code to the Wiretap MCP server, compare `/context` before and
-      after calls against the byte sizes printed by `npx tsx tests/measure/measureContext.mjs`, and replace the inferred
-      bytes / 2 token column in `docs/PLAN.md` with the measured one
 
 - [ ] Make `destructiveHint` accurate for additive scripts: a definition has no field that declares a mutating script
       non-destructive, so the sidecar sets only `readOnlyHint` (`server/mcp.ts`) and every mutating script, including
