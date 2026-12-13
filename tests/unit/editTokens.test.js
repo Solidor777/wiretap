@@ -321,6 +321,20 @@ function makeToken({ n, name, linked, hidden, x, y, statuses, effects, delta = {
 }
 
 /**
+ * Give every actor in the scene Foundry's own toggle, as in a game system that does not replace it, so a call asks only
+ * about the effects that toggle deletes.
+ * @returns {void}
+ */
+function useCoreToggle() {
+   /** @type {import('vitest').Mock} The one toggle the actors share, as they share Foundry's prototype method. */
+   const toggle = vi.fn(async () => true);
+   foundry.documents.Actor.prototype.toggleStatusEffect = toggle;
+   for (const token of tokens) {
+      token.actor.toggleStatusEffect = toggle;
+   }
+}
+
+/**
  * Put the given tokens in the scene.
  * @param {object[]} list - The tokens, in collection order.
  * @returns {void}
@@ -959,6 +973,7 @@ describe('editTokens approval and writes', () => {
 
    it('turning a condition off asks under worldChanges for a linked actor and mapChanges for an unlinked one',
       async () => {
+         useCoreToggle();
          await editTokens({
             scene: SCENE_ID,
             level: L1,
@@ -1015,6 +1030,7 @@ describe('editTokens approval and writes', () => {
          ]) {
             stored[setting] = 'deny';
          }
+         useCoreToggle();
          await editTokens({
             scene: SCENE_ID,
             level: L1,
@@ -1454,6 +1470,7 @@ describe('editTokens approval and writes', () => {
       ]);
       captain.statuses = new Set();
       captain.effects = [makeEffect('poisoned', { isSuppressed: true })];
+      useCoreToggle();
       await editTokens({
          scene: SCENE_ID,
          level: L1,
@@ -1489,6 +1506,7 @@ describe('editTokens approval and writes', () => {
          tokens[2],
       ]);
       stored.mapChanges = 'deny';
+      useCoreToggle();
       await expect(editTokens({
          scene: SCENE_ID,
          level: L1,
@@ -1792,6 +1810,7 @@ describe('editTokens approval and writes', () => {
                effects: new MockCollection([stunnedEffect]),
             }),
          ]);
+         useCoreToggle();
          await editTokens({
             scene: SCENE_ID,
             level: L1,
@@ -1834,7 +1853,7 @@ describe('editTokens approval and writes', () => {
                effects: new MockCollection([makeEffect(STUNNED, {})]),
             }),
          ]);
-         foundry.documents.Actor.prototype.toggleStatusEffect = tokens[0].actor.toggleStatusEffect;
+         useCoreToggle();
          await editTokens({
             scene: SCENE_ID,
             level: L1,
