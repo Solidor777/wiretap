@@ -80,6 +80,56 @@ export async function addCondition(token, id) {
 }
 
 /**
+ * @typedef {object} ConditionRecord
+ * @property {(token: object, id: string, written: { created: string[], deleted: string[] }) => void} note - Notes what
+ * `addCondition` wrote for a token, right after it ran.
+ * @property {() => Array<{ token: string, id: string }>} replaced - Lists each token id and condition id whose every
+ * effect and item a later condition of the call deleted, and whose status no other effect gives the actor.
+ */
+
+/**
+ * Make the record of the conditions one call turns on. `addCondition` answers for its own toggle only, while a game
+ * system's toggle for a later condition of the call may delete an earlier one. Deletions are matched by uuid across all
+ * tokens, because linked tokens can share an actor, and a uuid counts as held again once it is created again, because a
+ * status with a fixed `_id` gives each of its effects the same one.
+ * @returns {ConditionRecord} The empty record.
+ */
+export function createConditionRecord() {
+   /** @type {Array<{ token: object, id: string, uuids: string[] }>} What gives each token each condition. */
+   const held = [];
+   /** @type {Set<string>} The uuids the call deleted and did not create again. */
+   const gone = new Set();
+   return {
+      note: (token, id, { created, deleted }) => {
+         for (const uuid of created) {
+            gone.delete(uuid);
+         }
+         for (const uuid of deleted) {
+            gone.add(uuid);
+         }
+         held.push({
+            token,
+            id,
+            uuids: [
+               ...created,
+               ...token.actor.effects
+                  .filter((effect) => effect.active && effect.statuses.has(id))
+                  .map((effect) => effect.uuid),
+            ],
+         });
+      },
+      replaced: () => held
+         .filter(({ token, id, uuids }) => uuids.length > 0
+            && uuids.every((uuid) => gone.has(uuid))
+            && !token.actor.statuses.has(id))
+         .map(({ token, id }) => ({
+            token: token.id,
+            id,
+         })),
+   };
+}
+
+/**
  * List the effects `Actor#toggleStatusEffect(id, { active: false })` deletes from an actor, by its own rule
  * (`client/documents/actor.mjs:547-570`): for a status whose configuration has a fixed `_id`, it deletes the effect
  * with that id, whatever statuses the effect holds, and nothing else; for a status with no `_id`, it deletes every

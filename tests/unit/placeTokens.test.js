@@ -1298,7 +1298,12 @@ describe('placeTokens result, actors, conditions and combat', () => {
             ];
             if (replaces) {
                token.actor.toggleStatusEffect = vi.fn(async () => {
-                  token.actor.effects = [{ uuid: `${token.uuid}.ActiveEffect.POISONED` }];
+                  token.actor.effects = [
+                     {
+                        uuid: `${token.uuid}.ActiveEffect.POISONED`,
+                        statuses: new Set(['poisoned']),
+                     },
+                  ];
                   return token.actor.effects[0];
                });
             }
@@ -1336,6 +1341,50 @@ describe('placeTokens result, actors, conditions and combat', () => {
       const allowed = await placeTokens(params);
       expect(allowed).not.toHaveProperty('failed');
       expect(allowed.writtenUuids).toContain(`${created[2].uuid}.ActiveEffect.PRONE`);
+   });
+
+   it('lists a placed token whose condition a later condition of the call replaced', async () => {
+      /** @type {Function} The mock scene's own create. */
+      const make = scene.createEmbeddedDocuments.getMockImplementation();
+      scene.createEmbeddedDocuments.mockImplementationOnce(async (name, data) => {
+         /** @type {object[]} The created tokens, whose actors can have one of the two conditions. */
+         const made = await make(name, data);
+         for (const token of made) {
+            token.actor.toggleStatusEffect = vi.fn(async (id) => {
+               token.actor.effects = [
+                  {
+                     uuid: `${token.uuid}.ActiveEffect.${id}`,
+                     statuses: new Set([id]),
+                  },
+               ];
+               token.actor.statuses = new Set([id]);
+               return token.actor.effects[0];
+            });
+         }
+         return made;
+      });
+      expect(await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               conditions: [
+                  'poisoned',
+                  'prone',
+               ],
+            }),
+         ],
+      })).toMatchObject({
+         groups: [{ placed: 1 }],
+         failed: 1,
+         failures: [
+            {
+               token: created[0].id,
+               code: 'WRITE_NOT_APPLIED',
+               message: 'Condition poisoned was replaced by another condition of this call.',
+            },
+         ],
+      });
    });
 
    it('lists the uuid of every document it writes under the write log key', async () => {

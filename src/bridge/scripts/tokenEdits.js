@@ -23,6 +23,7 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
 import { FILTER_PATTERN_MAX_CHARS, FILTER_PATTERN_TIME_MAX_MS } from '~/bridge/scripts/searchFilters.js';
 import {
    addCondition,
+   createConditionRecord,
    isCondition,
    mayRemoveCondition,
    mayReplaceCondition,
@@ -655,6 +656,8 @@ export async function editTokens({
          }
       }
    }
+   /** @type {import('~/bridge/scripts/tokenConditions.js').ConditionRecord} The conditions the call turns on. */
+   const turnedOn = createConditionRecord();
    for (const id of conditions?.on ?? []) {
       for (const token of selection) {
          approval?.stopIfCancelled();
@@ -665,6 +668,7 @@ export async function editTokens({
                ...condition.created,
                ...condition.deleted,
             ]);
+            turnedOn.note(token, id, condition);
             if (!condition.added) {
                failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }
@@ -672,6 +676,9 @@ export async function editTokens({
             failures.record(token.id, error);
          }
       }
+   }
+   for (const { token, id } of turnedOn.replaced()) {
+      failures.notApplied(token, `Condition ${id} was replaced by another condition of this call.`);
    }
    for (const id of conditions?.off ?? []) {
       for (const token of selection) {
