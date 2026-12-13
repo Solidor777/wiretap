@@ -352,9 +352,12 @@ describe('the approval question of a call in an agent GM client', () => {
       const { replies } = await askingGm();
       /** @type {(string | number)[]} The request id of each elicitation the client received. */
       const asked = [];
+      /** @type {AbortSignal[]} The signal of each elicitation, aborted when the client takes the question away. */
+      const signals = [];
       const { client, transport } = await harness.connectClient('', {
          onElicit: (_request, extra) => {
             asked.push(extra.requestId);
+            signals.push(extra.signal);
             return new Promise(() => undefined);
          },
       });
@@ -386,9 +389,9 @@ describe('the approval question of a call in an agent GM client', () => {
       await calling;
       await vi.waitFor(() => {
          expect(replies).toEqual([REFUSED]);
-         // The client is sent a cancel notice naming the open question. The SDK client does not abort its handler for a
-         // notice naming request id 0, the id of each session's first question, so its handler signal is not read.
+         // The client is sent a cancel notice naming the open question, and ends that question.
          expect(cancelled).toEqual(asked);
+         expect(signals[0].aborted).toBe(true);
       });
    });
 
