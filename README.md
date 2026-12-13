@@ -1141,13 +1141,22 @@ when a capture tool takes the picture, not by the enforcer.
 
 ## Context budget
 
-Every tool definition, every tool result and the server instructions are text in the context window of the agent that
-uses Wiretap, and Claude Code pays for them on every request that carries them. Wiretap therefore keeps what it builds
+Every tool definition an agent loads, every tool result and the server instructions are text in the context window of
+the agent that uses Wiretap, and they stay there for the rest of the session. Wiretap therefore keeps what it builds
 small and hands back a handle for anything large, so a long session does not fill up on one big read. Budgets count
 the raw UTF-8 bytes of the text, not tokens: a token is about 2 bytes, so 8,000 bytes is about 4,000 tokens. The limits
 live in `shared/budgets.js` (design reasons: `docs/PLAN.md` section 2.6).
 
-<!-- TOKEN-COSTS -->
+**What it costs in tokens.** Measured with Claude Code 2.1.346 and Claude Haiku 5.5 on the test world
+([details](docs/experiments/2026-12-m12-token-calibration.md)):
+
+| Item | Bytes | Tokens |
+|---|---|---|
+| Wiretap connected, no tool used yet | — | 649 |
+| Loading all 32 tool definitions | 20,243 | 10,015 |
+| A search page of 2 rows | 124 | 185 |
+| The compact view of an actor | 707 | 506 |
+| The full export of the same actor | 12,491 | 6,436 |
 
 **What each kind of result is limited to.** 1 KB is 1,000 bytes.
 
@@ -1163,8 +1172,9 @@ live in `shared/budgets.js` (design reasons: `docs/PLAN.md` section 2.6).
   `backup_documents` 256, `list_backups` 2,000, `restore_backup` 4,000, `delete_backup` 128.
 - **An error:** at most 512 bytes, listing the first 10 failures and a count of the rest.
 - **Tool names and definitions:** a name of at most 32 characters, a description of at most 160 characters and a
-  definition (name, description and schema) of at most 800 bytes. They are in the context of every session, so keep
-  plugin and saved tools small too (see [Plugin tools](#plugin-tools-for-module-authors)).
+  definition (name, description and schema) of at most 800 bytes. Claude Code keeps only the names in context until it
+  loads a tool, then the whole definition, so keep plugin and saved tools small too (see
+  [Plugin tools](#plugin-tools-for-module-authors)).
 
 **What is handed back, what is refused and what only warns.**
 

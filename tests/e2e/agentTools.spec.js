@@ -267,7 +267,10 @@ async function createFixtures(page) {
  * number of PNG images.
  */
 async function callRaw(name, args) {
-   /** @type {{ isError?: boolean, content: Array<{ type: string, text?: string, mimeType?: string }> }} The result. */
+   /**
+    * @type {{ isError?: boolean, content: Array<{ type: string, text?: string, mimeType?: string }> }} What the MCP
+    * session answered, its text and image items in order.
+    */
    const result = await client.callTool({
       name,
       arguments: args,
@@ -867,6 +870,8 @@ test.describe('wiretap agent tools', () => {
          /** @type {{ isError: boolean, text: string, images: number }} The call's result. */
          const call = await callRaw(entry.name, await entry.args(state, callRaw));
          expect(call.isError, entry.name + ': ' + call.text).toBe(false);
+         // Recorded before the checks below, so a document the call made is cleaned up when one of them fails.
+         await entry.after?.(call.text, state, (entries) => recordWithGmPage(browser, entries));
          /** @type {number} The result text size in UTF-8 bytes. */
          const bytes = bytesOf(call.text);
          /** @type {number} The bound of this tool's result. */
@@ -879,7 +884,6 @@ test.describe('wiretap agent tools', () => {
          expect(bytes, entry.name + ' returned ' + bytes + ' bytes, over its ' + limit + '-byte limit')
             .toBeLessThanOrEqual(limit);
          entry.verify(call.text, state, call.images);
-         await entry.after?.(call.text, state, (entries) => recordWithGmPage(browser, entries));
       });
    }
 });

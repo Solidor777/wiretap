@@ -46,7 +46,7 @@ D18). Every milestone carries a context-budget acceptance criterion; M13's autom
 
 ### 2.1 Cost model (derived)
 
-Budgets are derived from measurements recorded in [`docs/experiments/2026-10-context-cost-model.md`](experiments/2026-10-context-cost-model.md) (tool-definition, result and image costs in Claude Code context tokens; path-scoped slice sizes) and from the shipped-surface calibration in [`docs/PROGRESS.md`](PROGRESS.md) "M13 calibration".
+Budgets are derived from measurements recorded in [`docs/experiments/2026-10-context-cost-model.md`](experiments/2026-10-context-cost-model.md) (tool-definition, result and image costs in Claude Code context tokens; path-scoped slice sizes), from the shipped-surface calibration in [`docs/PROGRESS.md`](PROGRESS.md) "M13 calibration", and from the live token counts of the 32 tools in [`docs/experiments/2026-12-m12-token-calibration.md`](experiments/2026-12-m12-token-calibration.md) (1.97 bytes per token plus about 75 tokens per call).
 
 **Derived (INFERRED, arithmetic on the rows above):**
 
@@ -1073,10 +1073,9 @@ ordering preset saves made in two GM browsers at once; any change to a placed li
 
 ### M12 — Live e2e matrix and documentation
 
-**Goal:** end-to-end coverage for human-tab, agent and (if any) raw endpoints. Close the related `docs/TODO.md` entries
-(live bridge e2e, auto-wiring e2e). Final README, including a "Context budget" section with §2.6 and the permission
-guidance of §2.5. **Depends on:** M6, M7, M9, M15a, M16. **Acceptance:** full `npm test`,
-`npm run typecheck`, `npm run eslint`, `npm run test:e2e` green with output reported; the Wiretap census (§4.8) is
+**Goal:** end-to-end coverage for human-tab and agent endpoints. Close the related `docs/TODO.md` entries (live bridge
+e2e, auto-wiring e2e, live token calibration). Final README, including a "Context budget" section with §2.6 and the
+permission guidance of §2.5. **Depends on:** M6, M7, M9, M15a, M16. **Acceptance:** full `npm test`, `npm run typecheck`, `npm run eslint`, `npm run test:e2e` green with output reported; the Wiretap census (§4.8) is
 zero after the run. **Context budget:** the e2e matrix asserts the §2.6 budget of every tool's live result on titan;
 `tests/measure/measureContext.mjs` re-run against the real sidecar and recorded next to §2.1.
 

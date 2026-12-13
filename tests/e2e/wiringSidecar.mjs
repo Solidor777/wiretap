@@ -1,8 +1,8 @@
 // E2E-only sidecar launcher for the auto wiring spec: the full-mode sidecar of `fullSidecar.mjs` (terminal relay,
 // bridge, MCP on the default port, scratch stores, default skill folder under the module root) plus two changes made
-// before it starts. First, every environment variable that starts with CLAUDE, except CLAUDE_CONFIG_DIR, is removed from this
-// process, because the terminal passes this process's environment to the command it spawns and a test run started from
-// inside Claude Code would otherwise hand its own session variables to the launched `claude`. Second, a
+// before it starts. First, every environment variable that starts with CLAUDE, except CLAUDE_CONFIG_DIR, is removed
+// from this process, because the terminal passes this process's environment to the command it spawns and a test run
+// started from inside Claude Code would otherwise hand its own session variables to the launched `claude`. Second, a
 // `diagnostics_channel` subscriber reads the JSON-RPC method names of each POST to `/mcp` without changing the server:
 // it wraps that one request's `push`, which the HTTP parser calls with each body chunk, and passes every chunk on
 // unchanged. The loopback observer on `GATE_OBSERVER_PORT` answers `GET /` with `{ requests }`, one row per POST in
