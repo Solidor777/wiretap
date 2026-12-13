@@ -680,19 +680,20 @@ take a saved tool's name.
 
 ## Wiretap skill for Claude Code
 
-`skills/wiretap/SKILL.md` is a short user-facing skill that tells an agent which Wiretap tools exist
-(`mcp__wiretap__list_document_types`, `mcp__wiretap__get_document`, `mcp__wiretap__search_documents`,
+`skills/wiretap/SKILL.md` is a short user-facing skill that tells an agent which Wiretap tools exist (all 32
+built-in tools: `mcp__wiretap__list_document_types`, `mcp__wiretap__get_document`, `mcp__wiretap__search_documents`,
 `mcp__wiretap__describe_schema`, `mcp__wiretap__create_documents`, `mcp__wiretap__update_documents`,
-`mcp__wiretap__delete_documents`, `mcp__wiretap__replace_document`, `mcp__wiretap__batch`,
-`mcp__wiretap__open_sheet`, `mcp__wiretap__close_sheet`, `mcp__wiretap__roll`, `mcp__wiretap__draw_table`,
-`mcp__wiretap__execute_macro`, `mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`,
-`mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`,
-`mcp__wiretap__delete_backup`, `mcp__wiretap__save_script`, `mcp__wiretap__disable_script`,
-`mcp__wiretap__read_handle`, `mcp__wiretap__read_skill`) and how to use them,
-including when to make or offer a backup. Its `skills/wiretap/reference.md` holds the details that do not fit the main
-file (what deleting a pack and a restore's dry run do, and the ownership a restore gives nested embedded documents);
-the main file points to it. Wiretap delivers both files to agents itself, the same way as the guide skills of
-add-on modules (see [Guide skills](#guide-skills)):
+`mcp__wiretap__delete_documents`, `mcp__wiretap__replace_document`, `mcp__wiretap__batch`, `mcp__wiretap__open_sheet`,
+`mcp__wiretap__close_sheet`, `mcp__wiretap__roll`, `mcp__wiretap__draw_table`, `mcp__wiretap__execute_macro`,
+`mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`, `mcp__wiretap__browse_files`, `mcp__wiretap__find_files`,
+`mcp__wiretap__view_scene`, `mcp__wiretap__reset_fog`, `mcp__wiretap__place_tokens`, `mcp__wiretap__edit_tokens`,
+`mcp__wiretap__place_tiles`, `mcp__wiretap__update_matching`, `mcp__wiretap__backup_documents`,
+`mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`, `mcp__wiretap__delete_backup`,
+`mcp__wiretap__save_script`, `mcp__wiretap__disable_script`, `mcp__wiretap__read_handle`,
+`mcp__wiretap__read_skill`) and how to use them, including when to make or offer a backup. Its
+`skills/wiretap/reference.md` holds the details that do not fit the main file (what deleting a pack and a restore's dry
+run do, and the ownership a restore gives nested embedded documents); the main file points to it. Wiretap delivers both
+files to agents itself, the same way as the guide skills of add-on modules (see [Guide skills](#guide-skills)):
 
 - **A `claude` that Wiretap's terminal launches** gets the skill as a file. When Wiretap wires its MCP config into the
   launch, it also adds `--add-dir "<module root>/.wiretap/skills-<mcpPort>"`, and Claude Code loads every skill under
@@ -1137,6 +1138,68 @@ and `mimeType`, text items as exactly `type` and `text`, and the result as `cont
 present. `_meta`, `annotations` and any unknown field, on an item or on the result, are dropped, and the sidecar log
 names them (`Wiretap sidecar | <tool> result fields dropped: <names>`). The 480,000 px default image area is applied
 when a capture tool takes the picture, not by the enforcer.
+
+## Context budget
+
+Every tool definition an agent loads, every tool result and the server instructions are text in the context window of
+the agent that uses Wiretap, and they stay there for the rest of the session. Wiretap therefore keeps what it builds
+small and hands back a handle for anything large, so a long session does not fill up on one big read. Budgets count
+the raw UTF-8 bytes of the text, not tokens: a token is about 2 bytes, so 8,000 bytes is about 4,000 tokens. The limits
+live in `shared/budgets.js` (design reasons: `docs/PLAN.md` section 2.6).
+
+**What it costs in tokens.** Measured with Claude Code 2.1.346 and Claude Haiku 5.5 on the test world
+([details](docs/experiments/2026-12-m12-token-calibration.md)):
+
+| Item | Bytes | Tokens |
+|---|---|---|
+| Wiretap connected, no tool used yet | — | 649 |
+| Loading all 32 tool definitions | 20,243 | 10,015 |
+| A search page of 2 rows | 124 | 185 |
+| The compact view of an actor | 707 | 506 |
+| The full export of the same actor | 12,491 | 6,436 |
+
+**What each kind of result is limited to.** 1 KB is 1,000 bytes.
+
+- **Any text result:** 8,000 bytes. A larger one is stored and the caller gets a handle (see [Large results and
+  handles](#large-results-and-handles)).
+- **A document read:** a compact view of at most 2,000 bytes (at most 40 embedded entries, then a count). What a caller
+  asks for (`paths`, `fields`, a full read) is bounded only by the 8,000-byte limit.
+- **Search and files:** a page of at most 4,000 bytes (`search_documents`, 20 rows by default; `browse_files`,
+  `find_files`). **`view_scene`:** 4,000 bytes of text plus one image.
+- **`list_document_types`:** at most 3,000 bytes. **`describe_schema`:** at most 8,000 bytes.
+- **A write:** an acknowledgement of at most 256 bytes per document and 4,000 bytes for the whole call; past that the
+  rows keep only their uuids and a count. `reset_fog`, `create_pack` and `delete_pack`: 256 bytes.
+- **Gameplay and backups:** `open_sheet` and `close_sheet` 128 bytes, `roll` 512, `draw_table` 1,000;
+  `backup_documents` 256, `list_backups` 2,000, `restore_backup` 4,000, `delete_backup` 128.
+- **An error:** at most 512 bytes, listing the first 10 failures and a count of the rest.
+- **Tool names and definitions:** a name of at most 32 characters, a description of at most 160 characters and a
+  definition (name, description and schema) of at most 800 bytes. Claude Code keeps only the names in context until it
+  loads a tool, then the whole definition, so keep plugin and saved tools small too (see
+  [Plugin tools](#plugin-tools-for-module-authors)).
+
+**What is handed back, what is refused and what only warns.**
+
+- **Handed back as a handle:** a text result over the limit of the call. One stored result over 8,000,000 bytes is
+  refused with `HANDLE_TOO_LARGE`, and a script result over 900,000 bytes (with its images) fails with
+  `RESULT_TOO_LARGE`.
+- **Refused:** a tool name over 50 characters, an image that is not a plain base64 PNG (`IMAGE_LIMIT`), and an MCP
+  request body over 1,048,576 bytes.
+- **Only a warning** (the call runs and one line goes to the sidecar or browser log): a tool name over 32 characters, a
+  definition over 800 bytes, a description over 160 characters (and another warning past 240), more than 50 documents
+  or 200,000 bytes of data in one write call, more than 20 paths in one call, a search `limit` over 100, more than one
+  image per result, an image over 1,280 px on its longest side or over 1,000,000 base64 characters, and more than 32
+  open MCP sessions. There is no cap on the number of tools.
+
+**Getting more.**
+
+- Read a handle in pieces with `read_handle` (`paths` to pick fields, or `offset` and `length`; see [Large results and
+  handles](#large-results-and-handles)).
+- Pass `maxBytes` on a call (up to 16,000) to raise the limit for that call: `read_handle` and `get_document` declare
+  it.
+- Ask for exactly what you need: `paths` on `get_document`, `fields` and `limit` on `search_documents`, then page with
+  `nextCursor`.
+- Split a large write into several calls of at most 50 documents.
+- Measure the real tool list and result sizes with `npx tsx tests/measure/measureContext.mjs`.
 
 ## Origin validation
 

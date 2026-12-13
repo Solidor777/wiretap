@@ -17,6 +17,24 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
 const sidecarSource = fs.readFileSync(path.join(repoRoot, 'tests/e2e/sidecar.js'), 'utf8');
 
 /**
+ * Read the source of the file that holds a launcher's sidecar composition: the launcher itself, or the module it starts
+ * through a dynamic `import('./x.mjs')` when it holds none.
+ * @param {string} command - The launch command, `npx tsx <launcher>`.
+ * @returns {string} The launcher's source, or the source of the module it imports.
+ */
+function compositionSourceOf(command) {
+   /** @type {string} The launcher file path. */
+   const launcherPath = command.replace('npx tsx ', '');
+   /** @type {string} The launcher source. */
+   const launcher = fs.readFileSync(path.join(repoRoot, launcherPath), 'utf8');
+   /** @type {RegExpMatchArray | null} The module the launcher imports in place of a composition. */
+   const imported = launcher.includes('createWiretapServer(')
+      ? null
+      : launcher.match(/await import\('(\.\/\w+\.mjs)'\)/);
+   return imported ? fs.readFileSync(path.join(repoRoot, path.dirname(launcherPath), imported[1]), 'utf8') : launcher;
+}
+
+/**
  * Read the command each exported starter of `tests/e2e/sidecar.js` passes to `launch`.
  * @returns {Map<string, string>} The command of each starter, by function name.
  */
@@ -37,6 +55,7 @@ describe('the e2e sidecars use a scratch agent script store', () => {
          'startAgentSidecar',
          'startGateSidecar',
          'startSidecar',
+         'startWiringSidecar',
       ]);
       for (const [starter, command] of commands) {
          expect(command, starter).toMatch(/^npx tsx tests\/e2e\/\w+\.mjs$/);
@@ -46,8 +65,8 @@ describe('the e2e sidecars use a scratch agent script store', () => {
 
    it('gives every e2e launcher\'s sidecar a new scratch agent script root', () => {
       for (const [starter, command] of launchCommands()) {
-         /** @type {string} The launcher file the command runs. */
-         const launcher = fs.readFileSync(path.join(repoRoot, command.replace('npx tsx ', '')), 'utf8');
+         /** @type {string} The source that holds the launcher's composition. */
+         const launcher = compositionSourceOf(command);
          /** @type {RegExpMatchArray[]} The sidecar compositions the launcher starts. */
          const compositions = [...launcher.matchAll(/createWiretapServer\(([^;]*?)\);/gs)];
          expect(compositions, starter).toHaveLength(1);
@@ -58,8 +77,8 @@ describe('the e2e sidecars use a scratch agent script store', () => {
 
    it('each e2e launcher passes writeLog with a scratch root', () => {
       for (const [starter, command] of launchCommands()) {
-         /** @type {string} The launcher file the command runs. */
-         const launcher = fs.readFileSync(path.join(repoRoot, command.replace('npx tsx ', '')), 'utf8');
+         /** @type {string} The source that holds the launcher's composition. */
+         const launcher = compositionSourceOf(command);
          /** @type {RegExpMatchArray[]} The sidecar compositions the launcher starts. */
          const compositions = [...launcher.matchAll(/createWiretapServer\(([^;]*?)\);/gs)];
          expect(compositions, starter).toHaveLength(1);
