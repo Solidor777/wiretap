@@ -475,6 +475,11 @@ beforeEach(() => {
          },
       ]),
    };
+   // Each mock actor has its own toggle, so it reads as a game system's override unless a test makes it Foundry's own.
+   globalThis.foundry = {
+      ...globalThis.foundry,
+      documents: { Actor: { prototype: {} } },
+   };
    // The update_documents guard asks one maps change per token patched, or refuses under Always deny.
    vi.mocked(prepareUpdates).mockReset();
    vi.mocked(prepareUpdates).mockImplementation(async (updates, { needs } = {}) => {
@@ -1829,6 +1834,7 @@ describe('editTokens approval and writes', () => {
                effects: new MockCollection([makeEffect(STUNNED, {})]),
             }),
          ]);
+         foundry.documents.Actor.prototype.toggleStatusEffect = tokens[0].actor.toggleStatusEffect;
          await editTokens({
             scene: SCENE_ID,
             level: L1,
@@ -1839,6 +1845,35 @@ describe('editTokens approval and writes', () => {
          expect(service.request).not.toHaveBeenCalled();
          expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith(STUNNED, { active: false });
       });
+
+   it('turning off a condition a game system keeps as an item asks a change and lists the deleted item', async () => {
+      /** @type {{ uuid: string }} The item that holds the condition; the actor has no effect for it. */
+      const condition = { uuid: `${tokens[1].actor.uuid}.Item.MOCKPRONE` };
+      tokens[1].actor.items = [condition];
+      tokens[1].actor.toggleStatusEffect = vi.fn(async () => {
+         tokens[1].actor.items = [];
+         return false;
+      });
+      /** @type {object} The call's arguments. */
+      const call = {
+         scene: SCENE_ID,
+         level: L1,
+         tokens: ['t2'],
+         conditions: { off: ['prone'] },
+         approval,
+      };
+      stored.mapChanges = 'deny';
+      await expect(editTokens(call)).rejects.toMatchObject({ code: GATE_DENIED });
+      expect(tokens[1].actor.toggleStatusEffect).not.toHaveBeenCalled();
+
+      stored.mapChanges = 'ask';
+      expect(await editTokens(call)).toEqual({
+         changed: 1,
+         [WRITTEN_UUIDS_KEY]: [condition.uuid],
+      });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(service.request.mock.calls[0][0].keys).toEqual(['maps.change']);
+   });
 
    it('lists the change kinds in a fixed order', () => {
       expect(EDIT_KINDS).toEqual([
