@@ -314,6 +314,7 @@ function makeToken({ n, name, linked, hidden, x, y, statuses, effects, delta = {
       pack: null,
       statuses: new Set(statuses),
       effects: effects ?? statuses.map((status) => makeEffect(status, {})),
+      items: [],
       toggleStatusEffect: vi.fn(async () => true),
    };
    return token;
@@ -381,6 +382,7 @@ beforeEach(() => {
       pack: null,
       statuses: new Set(['poisoned']),
       effects: [makeEffect('poisoned', {})],
+      items: [],
       toggleStatusEffect: vi.fn(async () => true),
    };
    scene = {
@@ -1219,7 +1221,7 @@ describe('editTokens approval and writes', () => {
             {
                token: tokenId(2),
                code: 'WRITE_NOT_APPLIED',
-               message: 'Foundry did not add the token to combat.',
+               message: 'Foundry did not add the token to the scene combat.',
             },
          ],
          [WRITTEN_UUIDS_KEY]: [],

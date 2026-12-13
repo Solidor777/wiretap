@@ -48,7 +48,8 @@
 - edit_tokens reports a token as failed (WRITE_NOT_APPLIED), no longer as changed, when a module stops the removal of
   its condition or of its combatant.
 - place_tokens and edit_tokens report a token in failures (WRITE_NOT_APPLIED) when a module stops a condition or a
-  combat entry from being added. place_tokens gains failed and failures for this; the token stays placed.
+  combat entry from being added. place_tokens gains failed and failures for this; the token stays placed. The write log
+  also names the condition items Pathfinder 2e creates.
 - The allowFileUpload setting describes only data URIs in written values; it no longer names a file upload tool, which
   does not exist.
 

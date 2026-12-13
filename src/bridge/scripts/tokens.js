@@ -14,6 +14,7 @@ import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
+import { addCondition } from '~/bridge/scripts/tokenConditions.js';
 import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
@@ -215,10 +216,8 @@ function deltaOf(values) {
  * (`client/documents/actor.mjs:542`) after the create, and the tokens of groups that set `combat` are added to the
  * scene combat. The call's approval is checked right before each compendium actor import, the create, each condition
  * write and the combat write, so a cancelled call writes nothing more. The uuid of every document written goes into
- * the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log: `Actor#toggleStatusEffect` returns the
- * created effect when it creates one (`client/documents/actor.mjs:573`) and `true` when the status was already on. It
- * answers nothing when a hook stopped the effect: that token, like one Foundry made no combatant for, stays placed and
- * is listed in `failures` with `WRITE_NOT_APPLIED`.
+ * the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log. A token whose condition (`addCondition`) or
+ * combatant Foundry did not add stays placed and is listed in `failures` with `WRITE_NOT_APPLIED`.
  * @param {object} params - What to place.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -425,12 +424,10 @@ export async function placeTokens({ scene, level, groups, approval }) {
       for (const token of tokens) {
          for (const id of entry.group.conditions ?? []) {
             approval?.stopIfCancelled();
-            /** @type {object | true | undefined} The effect, `true` when already on, nothing when a hook stopped it. */
-            const effect = await token.actor.toggleStatusEffect(id, { active: true });
-            if (typeof effect === 'object') {
-               note([effect.uuid]);
-            }
-            if (effect === undefined) {
+            /** @type {{ added: boolean, created: string[] }} Whether the condition is on, and what was created. */
+            const condition = await addCondition(token, id);
+            note(condition.created);
+            if (!condition.added) {
                failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
             }
          }

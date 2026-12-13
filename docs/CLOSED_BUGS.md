@@ -6,9 +6,11 @@
   token in `changed` and `place_tokens` said nothing. When the hook stopped a new scene combat, `sceneCombat` threw a
   `TypeError`.
 - **Fixed:** `addToCombat` (`src/bridge/scripts/combat.js`) answers with the tokens Foundry made no combatant for, and
-  both tools list those tokens, and the ones whose condition toggle answered nothing, as `WRITE_NOT_APPLIED` failures
+  both tools list those tokens, and the ones whose condition was not added, as `WRITE_NOT_APPLIED` failures
   (`src/bridge/scripts/tokenFailures.js`). `place_tokens` has new `failed` and `failures` fields (owner decision).
-  Tests: `placeTokens`, `editTokens` and `sceneCombat` unit tests.
+  `addCondition` (`src/bridge/scripts/tokenConditions.js`) also looks at the actor's new effects and items, because
+  Pathfinder 2e keeps conditions as items and its toggle answers nothing for one it added; the write log now names
+  those items. Tests: `placeTokens`, `editTokens`, `sceneCombat` and `tokenConditions` unit tests.
 
 ## edit_tokens counted a token as changed when a module stopped its removal
 
