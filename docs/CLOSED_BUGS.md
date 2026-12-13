@@ -1,5 +1,27 @@
 # Closed bugs
 
+## edit_tokens could turn a condition off without the change permission on some game systems
+
+- **Was:** on a game system that keeps conditions as items (Pathfinder 2e), `edit_tokens` looked only at the actor's
+  effects, found nothing to delete and asked nothing, so the system deleted the item even under Ask or Always deny. The
+  write log did not name the item, and a removal a hook stopped was not reported. READ in pf2e 8.2.0; not run in a live
+  pf2e world.
+- **Fixed:** `mayRemoveCondition` (`src/bridge/scripts/tokenConditions.js`) adds the change need whenever the game
+  system replaces Foundry's `toggleStatusEffect`, because what the replacement deletes cannot be read beforehand. Such
+  a system (dnd5e and draw-steel too) is therefore asked even when the token does not have the condition.
+  `removeCondition` compares the actor's effects and items before and after. Tests: `tokenConditions` and
+  `editTokens` unit tests.
+
+## An expired approval question stayed on screen in the MCP client
+
+- **Was:** when the first approval question of a session ran out of time or its call was cancelled, the client kept
+  showing it.
+- **Cause (read):** `Protocol#_oncancel` of `@modelcontextprotocol/sdk` 1.29.0 ignores a cancel notice for request id
+  0, and a server's first request has that id.
+- **Fixed:** `createApprovalAsk` (`server/approvalElicit.ts`) sends a ping before a session's first question, so no
+  question has id 0. Tests: `approvalElicit` unit test and `approvalAsk` integration test, both with the real SDK
+  client. Not checked again in Claude Code itself.
+
 ## edit_tokens and place_tokens did not report a condition or combatant a module kept from being added
 
 - **Was:** when a module's hook stopped the creation of a condition effect or a combatant, `edit_tokens` counted the
