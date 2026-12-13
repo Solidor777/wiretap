@@ -1,7 +1,8 @@
 /**
  * Every built-in Wiretap MCP tool, called once on the live world through the hidden agent browser, with no human GM tab
  * open, so each call can only run in the agent browser. Each result is checked for success, for a field that shows the
- * tool did its job, and for its text size in UTF-8 bytes against the budget of its tool (`shared/budgets.js`). The
+ * tool did its job, and for its text size in UTF-8 bytes against a budget of `shared/budgets.js`; a call on one
+ * document takes the one-document budget, which is tighter than the one its tool declares for a whole call. The
  * listed tool names must equal the matrix's names, so a tool added and left out fails the test and is named. Backups
  * go to a folder this spec owns under `test/tmp/`.
  */
@@ -81,7 +82,6 @@ const OPEN_GATES = [
    'allowMacroExecution',
    'allowAgentScripts',
    'allowPackDeletion',
-   'allowOwnershipWrites',
 ];
 
 /**
