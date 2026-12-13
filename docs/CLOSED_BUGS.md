@@ -23,8 +23,9 @@
 
 - **Was:** pf2e deletes one copy of a condition per toggle, so a condition held twice stayed while `edit_tokens`
   reported it removed.
-- **Fixed:** `removeCondition` repeats the toggle until it deletes nothing more. Test: `tokenConditions` unit test; in
-  the live pf2e world both copies were removed.
+- **Fixed:** `removeCondition` repeats the toggle until it deletes nothing more. A condition another effect still gives
+  the actor is now a failure too, on every game system. Tests: `tokenConditions` and `editTokens` unit tests; in the
+  live pf2e world both copies were removed.
 
 ## edit_tokens could turn a condition off without the change permission on some game systems
 

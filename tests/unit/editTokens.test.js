@@ -1854,7 +1854,7 @@ describe('editTokens approval and writes', () => {
             }),
          ]);
          useCoreToggle();
-         await editTokens({
+         const result = await editTokens({
             scene: SCENE_ID,
             level: L1,
             tokens: ['t1'],
@@ -1863,6 +1863,10 @@ describe('editTokens approval and writes', () => {
          });
          expect(service.request).not.toHaveBeenCalled();
          expect(tokens[0].actor.toggleStatusEffect).toHaveBeenCalledWith(STUNNED, { active: false });
+         expect(result).toMatchObject({
+            changed: 0,
+            failures: [{ message: `Foundry did not delete the effect of condition ${STUNNED}.` }],
+         });
       });
 
    it('turning off a condition a game system keeps as an item asks a change and lists the deleted item', async () => {

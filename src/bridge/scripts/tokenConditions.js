@@ -1,7 +1,7 @@
 /**
  * Turning a condition on or off for a token, told apart from a change a hook stopped. A game system may override
  * `Actor#toggleStatusEffect`: Foundry's own answers the created effect, or `true` when the status was already on
- * (`client/documents/actor.mjs:547`), while Pathfinder 2e keeps conditions as items and answers nothing for one it
+ * (`client/documents/actor.mjs:547`), while a system that keeps conditions as items may answer nothing for one it
  * added. So an empty answer alone does not show that the condition is missing, and the actor's effects alone do not
  * show what turning it off deletes; the effects and items of the actor before and after the toggle do.
  */
@@ -41,13 +41,15 @@ function overridesToggle(actor) {
 /**
  * Tell whether turning a condition on may delete another condition of the actor, which is asked before the toggle runs.
  * Foundry's own toggle only creates. A game system's override may take away a condition the new one excludes, so it
- * counts as a possible deletion when the actor has an effect with another status.
+ * counts as a possible deletion when the actor has an effect with another status. A condition that is already on is not
+ * created again, so it replaces nothing.
  * @param {object} actor - The Actor document.
  * @param {string} id - The status id.
  * @returns {boolean} Whether the toggle may delete another condition.
  */
 export function mayReplaceCondition(actor, id) {
    return overridesToggle(actor)
+      && toggleDeleted(actor, id).length === 0
       && actor.effects.some((effect) => [...effect.statuses].some((status) => status !== id));
 }
 
@@ -116,9 +118,12 @@ export function mayRemoveCondition(actor, id) {
  * @param {{ actor: object }} token - The Token document.
  * @param {string} id - The status effect id.
  * @param {(uuids: string[]) => void} note - Receives the uuids of the effects and items each run deleted.
- * @returns {Promise<boolean>} Whether nothing the toggle was to delete is left.
+ * @param {() => void} stopIfCancelled - Throws when the call was cancelled; runs before each repeat.
+ * @returns {Promise<boolean>} Whether the condition is off: nothing the toggle was to delete is left, and no effect the
+ * toggle leaves alone still gives the actor the status.
+ * @throws {Error} What `stopIfCancelled` throws.
  */
-export async function removeCondition(token, id, note) {
+export async function removeCondition(token, id, note, stopIfCancelled) {
    /** @type {string[]} The effects Foundry's own toggle deletes. */
    const doomed = toggleDeleted(token.actor, id).map((effect) => effect.uuid);
    /** @type {string[]} The actor's effects and items before the next run. */
@@ -132,8 +137,11 @@ export async function removeCondition(token, id, note) {
       const deleted = before.filter((uuid) => !after.includes(uuid));
       note(deleted);
       if (answer !== false || deleted.length === 0) {
-         return answer !== false && !doomed.some((uuid) => after.includes(uuid));
+         return answer !== false
+            && !doomed.some((uuid) => after.includes(uuid))
+            && !token.actor.statuses.has(id);
       }
       before = after;
+      stopIfCancelled();
    }
 }

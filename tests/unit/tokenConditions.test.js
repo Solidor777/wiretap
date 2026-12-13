@@ -108,7 +108,12 @@ describe('turning a condition off', () => {
    const coreToggle = async () => undefined;
 
    beforeEach(() => {
-      globalThis.CONFIG = { statusEffects: { prone: { id: 'prone' } } };
+      globalThis.CONFIG = {
+         statusEffects: {
+            prone: { id: 'prone' },
+            stunned: { id: 'stunned' },
+         },
+      };
       globalThis.foundry = { documents: { Actor: { prototype: { toggleStatusEffect: coreToggle } } } };
    });
 
@@ -135,6 +140,9 @@ describe('turning a condition off', () => {
             ]
             : [],
          items: [{ uuid: 'Actor.MOCK.Item.OLD' }],
+         get statuses() {
+            return new Set(this.effects.flatMap((effect) => [...effect.statuses]));
+         },
          toggleStatusEffect: toggle,
       };
    }
@@ -155,6 +163,40 @@ describe('turning a condition off', () => {
       expect(mayReplaceCondition(makeActor(true, async () => true), 'prone')).toBe(false);
    });
 
+   it('replaces nothing when the condition is already on beside another one', () => {
+      const actor = makeActor(true, async () => true);
+      actor.effects.push({
+         id: 'STUNNED',
+         uuid: 'Actor.MOCK.ActiveEffect.STUNNED',
+         statuses: new Set(['stunned']),
+      });
+      expect(mayReplaceCondition(actor, 'prone')).toBe(false);
+   });
+
+   it('is not removed when an effect the toggle leaves alone still gives the condition', async () => {
+      const actor = makeActor(true, coreToggle);
+      actor.effects[0].statuses.add('stunned');
+      expect(await removeCondition({ actor }, 'prone', vi.fn(), vi.fn())).toBe(false);
+   });
+
+   it('stops before the next copy when the call was cancelled', async () => {
+      const note = vi.fn();
+      const actor = makeActor(false, async () => {
+         actor.items = actor.items.slice(1);
+         return false;
+      });
+      actor.items = [
+         { uuid: 'Actor.MOCK.Item.A' },
+         { uuid: 'Actor.MOCK.Item.B' },
+      ];
+      const stop = vi.fn(() => {
+         throw new Error('cancelled');
+      });
+      await expect(removeCondition({ actor }, 'prone', note, stop)).rejects.toThrow('cancelled');
+      expect(actor.items).toHaveLength(1);
+      expect(note.mock.calls.flat(2)).toEqual(['Actor.MOCK.Item.A']);
+   });
+
    it('notes the item a game system keeps the condition as', async () => {
       const note = vi.fn();
       const actor = makeActor(false, async () => {
@@ -164,7 +206,7 @@ describe('turning a condition off', () => {
          actor.items = [];
          return false;
       });
-      expect(await removeCondition({ actor }, 'prone', note)).toBe(true);
+      expect(await removeCondition({ actor }, 'prone', note, vi.fn())).toBe(true);
       expect(note.mock.calls.flat(2)).toEqual(['Actor.MOCK.Item.OLD']);
    });
 
@@ -181,7 +223,7 @@ describe('turning a condition off', () => {
          { uuid: 'Actor.MOCK.Item.A' },
          { uuid: 'Actor.MOCK.Item.B' },
       ];
-      expect(await removeCondition({ actor }, 'prone', note)).toBe(true);
+      expect(await removeCondition({ actor }, 'prone', note, vi.fn())).toBe(true);
       expect(note.mock.calls.flat(2)).toEqual([
          'Actor.MOCK.Item.A',
          'Actor.MOCK.Item.B',
@@ -198,13 +240,13 @@ describe('turning a condition off', () => {
          { uuid: 'Actor.MOCK.Item.A' },
          { uuid: 'Actor.MOCK.Item.B' },
       ];
-      expect(await removeCondition({ actor }, 'prone', note)).toBe(false);
+      expect(await removeCondition({ actor }, 'prone', note, vi.fn())).toBe(false);
       expect(note.mock.calls.flat(2)).toEqual(['Actor.MOCK.Item.A']);
    });
 
    it('is removed with nothing noted when the actor did not have it', async () => {
       const note = vi.fn();
-      expect(await removeCondition({ actor: makeActor(false, coreToggle) }, 'prone', note)).toBe(true);
+      expect(await removeCondition({ actor: makeActor(false, coreToggle) }, 'prone', note, vi.fn())).toBe(true);
       expect(note.mock.calls.flat(2)).toEqual([]);
    });
 });
