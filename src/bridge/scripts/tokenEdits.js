@@ -514,9 +514,9 @@ function failureOf(token, error) {
  * through `addToCombat`, and removals delete the tokens' combatants from their combats. A failed condition or combat
  * write of one token is recorded and the rest go on. A token a spread finds no space for fails with `NO_SPACE`, and a
  * patched token Foundry did not update, though its cleaned changes differ from its source, fails with
- * `WRITE_NOT_APPLIED`. The failures are keyed by `token`, not `uuid`, so the write log does not list a failed token
- * as written; the uuid of every document the call did write goes into the result's written-uuids list
- * (`WRITTEN_UUIDS_KEY`) for the write log.
+ * `WRITE_NOT_APPLIED`, as does a token whose condition effect or combatant Foundry did not delete. The failures are
+ * keyed by `token`, not `uuid`, so the write log does not list a failed token as written; the uuid of every document
+ * the call did write goes into the result's written-uuids list (`WRITTEN_UUIDS_KEY`) for the write log.
  * @param {object} params - What to change.
  * @param {string} params.scene - The world scene id.
  * @param {string} [params.level] - The level id; the scene's initial level by default.
@@ -727,9 +727,15 @@ export async function editTokens({
                   note([effect.uuid]);
                }
                // A hook can keep an effect, and the toggle does not say so: one the actor still has was not deleted.
-               note(doomed
-                  .filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id))
-                  .map((entry) => entry.uuid));
+               /** @type {object[]} */
+               const deleted = doomed.filter((entry) => !token.actor.effects.some((kept) => kept.id === entry.id));
+               note(deleted.map((entry) => entry.uuid));
+               if (deleted.length < doomed.length) {
+                  record(token.id, new ScriptError(
+                     'WRITE_NOT_APPLIED',
+                     `Foundry did not delete the effect of condition ${id}.`,
+                  ));
+               }
             } catch (error) {
                record(token.id, error);
             }
@@ -763,6 +769,16 @@ export async function editTokens({
             list.map((combatant) => combatant.id),
          );
          note(deleted.map((combatant) => combatant.uuid));
+         /** @type {Set<string>} The uuids of the deleted combatants. */
+         const gone = new Set(deleted.map((combatant) => combatant.uuid));
+         for (const combatant of list) {
+            if (!gone.has(combatant.uuid)) {
+               record(combatant.tokenId, new ScriptError(
+                  'WRITE_NOT_APPLIED',
+                  'Foundry did not remove the token from combat.',
+               ));
+            }
+         }
       } catch (error) {
          for (const combatant of list) {
             record(combatant.tokenId, error);
