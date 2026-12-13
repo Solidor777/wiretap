@@ -45,6 +45,8 @@
   already written (the first 20 uuids and the full count). The GM client sends them beside the error, for the log only;
   the agent sees the same error as before. A call whose GM client never answers cannot name its writes, and neither can
   a failed batch name a compendium write.
+- edit_tokens reports a token as failed (WRITE_NOT_APPLIED), no longer as changed, when a module stops the removal of
+  its condition or of its combatant.
 - The allowFileUpload setting describes only data URIs in written values; it no longer names a file upload tool, which
   does not exist.
 
