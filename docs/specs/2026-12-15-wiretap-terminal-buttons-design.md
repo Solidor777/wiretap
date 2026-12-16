@@ -41,8 +41,8 @@ the running terminal session, so nothing starts a second Claude.
 
 - **Claude Code hooks (picked by the owner).** Claude sends each question to the sidecar as data and takes the answer
   back. Real labels; most work.
-- **Read the terminal screen and type numbers.** No sidecar change, but it depends on how Claude Code draws its screen and
-  could press the wrong answer.
+- **Read the terminal screen and type numbers.** No sidecar change, but it depends on how Claude Code draws its screen
+  and could press the wrong answer.
 - **Fixed number keys.** Simple, but without labels.
 
 ## Measured with the real claude (2.1.348, 2026-12-15, throwaway test, one run per case)
@@ -68,8 +68,8 @@ the running terminal session, so nothing starts a second Claude.
   reconnects gets the open questions again. Several at once queue, oldest first.
 - **Client:** the panel also disappears when the GM presses Enter, Esc or a number in the terminal, because
   `PostToolUse` arrives only after the tool has finished.
-- **Text:** hidden characters in a request are shown as escapes with the existing helper in `shared/logText.js`, and long
-  text scrolls.
+- **Text:** hidden characters in a request are shown as escapes with the existing helper in `shared/logText.js`, and
+  long text scrolls.
 - **Saved prompts:** pasted through xterm's own paste, so a prompt of several lines does not send itself early.
 - **Failure:** when the sidecar is gone or the hook times out, the question is still answered in the terminal.
 
