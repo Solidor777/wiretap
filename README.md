@@ -75,15 +75,18 @@ stays fully usable: every question can be answered there or with a button, which
 - **Stop** types Esc, which stops what Claude is doing.
 - **Compact** types `/compact` and Enter.
 - **New session** asks "Are you sure?" and, on yes, types `/clear` and Enter. Claude forgets the conversation.
-- **Saved prompts** is a list of your own prompts. Picking one pastes it into Claude's input box without sending it, so
-  you can change it and press Enter. The pencil button opens a window to add, edit, reorder and remove prompts. Saved
-  prompts are kept per browser (the hidden client setting `savedPrompts`), not in the world.
+- **Saved prompts** is a list of your own prompts. Picking one pastes it into Claude's input box as one bracketed
+  paste, without sending it, so you can change it and press Enter. The paste markers are always sent, also in a
+  terminal view that did not see Claude switch bracketed paste on (after a reload, a reconnect or a pop-out), so a
+  prompt of several lines never sends its first line by itself. The pencil button opens a window to add, edit, reorder
+  and remove prompts. Saved prompts are kept per browser (the hidden client setting `savedPrompts`), not in the world.
 - **The panel** shows Claude's oldest open question or permission request. A question with one question and one answer
   is answered by clicking an option. A question with several questions, or one that allows several answers, has radio
   buttons or checkboxes and a Submit button, which stays off until every question has a pick. A request to use a tool
   shows the tool name and its input, with Allow and Deny. Deny tells Claude the GM denied it. Several open requests
-  show one at a time, oldest first. While a request is shown, Compact and New session are off, so they cannot be
-  typed into a question.
+  show one at a time, oldest first. While the panel shows a request, Compact and New session are off. They can
+  still type into a prompt the panel does not show: plan approval, a command with its own `--settings`, or a request
+  hidden by a key pressed in the terminal.
 - **Stays in the terminal:** free-text answers, "don't ask again" choices and plan approval. Answer these there; the
   panel shows nothing for them.
 
@@ -95,7 +98,9 @@ Known limits:
 - A command that passes its own `--settings` gets no answer buttons (see [MCP modes](#mcp-modes)).
 - A tool approved in the terminal and then cancelled with Esc sends no finish report, so its request can stay on
   other or reconnected browsers for up to 600 s (from the Claude Code documentation, not measured).
-- A digit that only toggles one option of a several-answers question in the terminal hides the panel in that browser.
+- A digit that only toggles one option of a several-answers question in the terminal hides the panel in that browser,
+  and so does answering the first of several questions there with a digit or Enter, although Claude's prompt is still
+  open.
 - With two equal calls open at once, answering one with a button removes the other's panel when the first one finishes;
   answer the other in the terminal.
 - An unquoted `claude -p ...` launch has no terminal prompt, so a permission request there waits for a button for up to

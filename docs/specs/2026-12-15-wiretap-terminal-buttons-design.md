@@ -72,7 +72,8 @@ the running terminal session, so nothing starts a second Claude.
   `PostToolUse` arrives only after the tool has finished.
 - **Text:** hidden characters in a request are shown as escapes with the existing helper in `shared/logText.js`, and
   long text scrolls.
-- **Saved prompts:** pasted through xterm's own paste, so a prompt of several lines does not send itself early.
+- **Saved prompts:** pasted as one bracketed paste. xterm's own paste is used when the terminal saw Claude switch
+  bracketed paste on; otherwise the markers are sent by hand, so a prompt of several lines does not send itself early.
 - **Failure:** when the sidecar is gone or the hook times out, the question is still answered in the terminal.
 
 ## Measured before the plan (2.1.348, 2026-12-16, one run per case)

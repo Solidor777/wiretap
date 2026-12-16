@@ -65,7 +65,9 @@ reference is the `wiretap:wiretap-sidecar` skill, `references/answer-buttons.md`
   `default`): a saved prompt makes Claude ask a question, one click on Wood answers it and Claude replies with it; a
   typed prompt makes Claude ask to run a shell command, Allow runs it, and New session clears the chat. Both passed on
   every run after the last fixes (the run of 2026-12-16: 2 passed in 1.4 minutes). A pasted prompt reached the terminal
-  in 10 of 10 early pastes within 6 to 474 ms, so the spec waits on Claude's own drawing, not on a fixed time.
+  in 10 of 10 early pastes within 6 to 474 ms, so the spec waits on Claude's own drawing, not on a fixed time. A saved
+  prompt is always sent as one bracketed paste (markers always sent): without them a terminal view that missed the
+  switch submitted the first line of a multi-line prompt by itself.
 - **Suite** (2026-12-16, `npm test`): 233 test files, 4,531 tests passed, 3 skipped. `npm run typecheck` and `npx eslint
   shared src tests` exit 0. `graphify update .` exit 0. `npm run build`, recycling the four e2e leftovers of `dist/` and
   `npm run check:release` pass.

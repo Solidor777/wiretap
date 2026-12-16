@@ -4,7 +4,8 @@
 
 - Terminal buttons: while the terminal runs `claude`, a second row of buttons types Stop (Esc), Compact (`/compact`) and
   New session (`/clear`, after a confirmation), and a list of saved prompts pastes the picked prompt into Claude's
-  input box. The prompts are edited in their own window and kept per browser.
+  input box as one bracketed paste (the markers are always sent). The prompts are edited in their own window and kept
+  per browser.
 - Answer panel: Claude's questions and permission requests reach the Wiretap tab through hooks the sidecar adds to a
   wired `claude` launch (`.wiretap/claude-settings-<mcpPort>.json`, the route `/claude-hook`). An option, a Submit or
   Allow and Deny answers them; the terminal can answer them too, whichever comes first. A command that passes its own
