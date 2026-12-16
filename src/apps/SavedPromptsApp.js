@@ -19,6 +19,7 @@ export default class SavedPromptsApp extends foundry.applications.api.Applicatio
     * @type {object}
     */
    static DEFAULT_OPTIONS = {
+      id: 'wiretap-saved-prompts',
       classes: ['wiretap-saved-prompts'],
       window: {
          title: 'WIRETAP.SavedPrompts.Title',
@@ -82,9 +83,16 @@ export default class SavedPromptsApp extends foundry.applications.api.Applicatio
 }
 
 /**
- * Open a new saved prompts window.
- * @returns {Promise<SavedPromptsApp>} The rendered window.
+ * Open the saved prompts window. While one is open, it is brought to the front with its draft instead of a second
+ * window opening, so a Save can never overwrite the edits of another window.
+ * @returns {Promise<SavedPromptsApp>} The open window.
  */
-export function openSavedPrompts() {
+export async function openSavedPrompts() {
+   /** @type {SavedPromptsApp | undefined} The open window, found by its fixed application id. */
+   const open = foundry.applications.instances.get(SavedPromptsApp.DEFAULT_OPTIONS.id);
+   if (open) {
+      open.bringToFront();
+      return open;
+   }
    return new SavedPromptsApp().render({ force: true });
 }

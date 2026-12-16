@@ -36,7 +36,7 @@ describe('TerminalConnection', () => {
       fire('connect');
       expect(conn.status).toBe('connected');
       expect(conn.running).toBe(false);
-      fire('terminal:state', { running: true, cols: 80, rows: 24 });
+      fire('terminal:state', { running: true, claude: false, cols: 80, rows: 24 });
       expect(conn.running).toBe(true);
       fire('terminal:exit', { code: 0 });
       expect(conn.running).toBe(false);
@@ -101,7 +101,7 @@ describe('TerminalConnection', () => {
       const conn = new TerminalConnection();
       conn.connect('http://127.0.0.1:31416', () => socket);
       fire('connect');
-      fire('terminal:state', { running: true, cols: 80, rows: 24 });
+      fire('terminal:state', { running: true, claude: false, cols: 80, rows: 24 });
       conn.restart('claude');
       let events = sent.map((s) => s.event);
       expect(events).toContain(TERMINAL_CLOSE);

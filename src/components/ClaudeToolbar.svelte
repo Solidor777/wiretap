@@ -44,12 +44,10 @@
    function pick(event) {
       /** @type {HTMLSelectElement} The prompt list. */
       const select = event.currentTarget;
-      /** @type {string | undefined} The picked prompt; undefined when the label is selected. */
+      /** @type {string} The picked prompt. */
       const text = savedPrompts.list[Number(select.value)];
       select.value = '';
-      if (text !== undefined) {
-         terminalController.paste(text);
-      }
+      terminalController.paste(text);
    }
 </script>
 
@@ -87,7 +85,7 @@
       >
          {game.i18n.localize('WIRETAP.Claude.SavedPrompts')}
       </option>
-      {#each savedPrompts.list as text, index (index)}
+      {#each savedPrompts.list as text, index}
          <option value={String(index)}>{promptLabel(text)}</option>
       {/each}
    </select>
@@ -120,6 +118,16 @@
          width: auto;
          height: 24px;
          padding: 0 $wiretap-padding;
+         border: 1px solid $wiretap-accent;
+      }
+
+      &__tool {
+         flex: 0 0 auto;
+         width: 24px;
+         height: 24px;
+         display: inline-flex;
+         align-items: center;
+         justify-content: center;
          border: 1px solid $wiretap-accent;
       }
 

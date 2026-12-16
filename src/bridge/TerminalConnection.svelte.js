@@ -130,7 +130,7 @@ export class TerminalConnection {
       });
       socket.on(TERMINAL_STATE, (state) => {
          this.running = state.running;
-         this.claude = state.claude === true;
+         this.claude = state.claude;
          if (!state.running) {
             this.#output = '';
          }
