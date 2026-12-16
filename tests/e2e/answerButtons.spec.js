@@ -92,7 +92,7 @@ test.describe('answering claude with buttons', () => {
       /** @type {import('@playwright/test').Locator} The panel of open requests. */
       const panel = tab.locator('.wiretap__panel');
       await expect(panel.getByRole('button', { name: 'Wood' })).toBeVisible({ timeout: CLAUDE_TURN_MS });
-      await expect(tab.locator('.xterm-rows')).toContainText(/\d\.\s*Wood/, { timeout: PAGE_MS });
+      await expect(tab.locator('.xterm-rows')).toContainText(/\d\.\s*Wood/, { timeout: CLAUDE_TURN_MS });
       await panel.getByRole('button', { name: 'Wood' }).click();
       await expect(panel).toHaveCount(0, { timeout: PAGE_MS });
       await expect(tab.locator('.xterm-rows')).toContainText(/PICKED\W+Wood/, { timeout: CLAUDE_TURN_MS });
@@ -105,6 +105,9 @@ test.describe('answering claude with buttons', () => {
       const tab = page.locator('#sidebar section.wiretap');
       await page.locator('#sidebar section.wiretap .xterm-helper-textarea').focus();
       await page.keyboard.type(PERMISSION_PROMPT);
+      // Enter is pressed only once claude's own input box shows all of the prompt, so no key is lost to a box that is
+      // not ready yet. The terminal is narrow, so the prompt wraps over several rows: only its last word is matched.
+      await expect(tab.locator('.xterm-rows')).toContainText(/123456\+654321/, { timeout: CLAUDE_TURN_MS });
       await page.keyboard.press('Enter');
 
       /** @type {import('@playwright/test').Locator} The panel of open requests. */
@@ -119,6 +122,8 @@ test.describe('answering claude with buttons', () => {
 
       await tab.getByRole('button', { name: 'New session' }).click();
       await page.locator('button[data-action="yes"]').click();
+      // Only a live claude echoes the typed command, so a dead or blank terminal cannot pass the next check.
+      await expect(tab.locator('.xterm-rows')).toContainText('/clear', { timeout: CLAUDE_TURN_MS });
       await expect(tab.locator('.xterm-rows')).not.toContainText('777777', { timeout: CLAUDE_TURN_MS });
    });
 });
