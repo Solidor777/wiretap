@@ -35,6 +35,7 @@ document, so none are stated here; the count at the time this file was written i
 | M25 Multi-level markup (add-on wiretap-markup, its M2) | Done 2026-12-10 | 2026-12-10 | In the wiretap-markup repository: `ac6b48a`, `c650192`, `4614f81`, `df9e5b1`, `118906c` (design, owner calls and plan); `66d4f32`, `40f5254`, `4cd8aa9`, `ef707f5`, `0acb6ca`, `4d51b26`, `6a2f559`, `bad3481` (failing tests first); `0ceb7bb`, `d9ac53c`, `701d175`, `35659c0`, `979c48e`, `b147b54` (features and guide skill); `2dd7fcc`, `57851bc`, `81c1bd7`, `6c07b9b`, `b597c0e`, `a32e6c2`, `c65c261`, `620d926`, `1f4321f` (fixes of the bugs the full runs found and their logs); `603cb09` (README, progress and TODO); `cc44dea`, `3fa4e6b`, `b7abc6a`, `f6665cb` (the bugs the final review's rounds found and their logs); `0233036` (progress, TODO and guide reference after the final review). In Wiretap: `docs: M25 multi-level markup in the plan and progress`, `docs: M25 done after the final review` | [`wiretap-markup/docs/specs/2026-12-05-wiretap-markup-m2-multilevel-design.md`](../../wiretap-markup/docs/specs/2026-12-05-wiretap-markup-m2-multilevel-design.md), [`wiretap-markup/docs/plans/2026-12-10-wiretap-markup-m2-multilevel.md`](../../wiretap-markup/docs/plans/2026-12-10-wiretap-markup-m2-multilevel.md); level links committed as `changeLevel` regions, shared walls by home level, the `map_check` link and shared rows with the Merge tolerance setting (grid spaces, default 0.5), `map_view` on the core renderer with markup's renderer removed; no Wiretap code change. MEASURED (2026-12-10): markup `npm test` 44 files, 350 passed; markup eslint exit 0; markup headless e2e 24 passed (four multi-level tests included); Wiretap `npm test` 221 files, 4,260 passed, 3 skipped; `npm run build` and `npm run check:release` exit 0 in both repositories. Seven bugs fixed in the milestone (markup `CLOSED_BUGS.md`): `map_edit`'s listed definition over the 800 B guideline with an uncapped `levels` list, the guide `SKILL.md` and then `reference.md` over the 8,000 B `read_skill` cap, an e2e test missing the `links` count, the `map_commit` note after a delete that stopped partway (it now says a failed delete may already have removed some of the old walls and regions and the counts cover only the delete chunks that finished), the `map_commit` description naming only stair regions, a stale comment in the e2e wall helpers. Deferred (markup `TODO.md`): after a delete stops partway through a chunk holding walls and regions, the kept counts report deleted walls as kept |
 | M26 Lighting add-on wiretap-lumen | Complete 2026-12-10 | 2026-12-10 | "M26 status" | "M26 status" |
 | M12 Live e2e matrix and documentation | Done 2026-12-13 | 2026-12-13 | `485c71e`, `eaae3c6`, `81535c6`, `7e0c04b` and `docs: M12 done` | [`specs/2026-12-13-wiretap-m12-live-matrix-design.md`](specs/2026-12-13-wiretap-m12-live-matrix-design.md), [`plans/2026-12-13-wiretap-m12-live-matrix.md`](plans/2026-12-13-wiretap-m12-live-matrix.md), [`experiments/2026-12-m12-token-calibration.md`](experiments/2026-12-m12-token-calibration.md) |
+| Terminal buttons and answer buttons | Done 2026-12-16 | 2026-12-15 to 2026-12-16 | `ba00526`, `ed0505a`, `9baa23a`, `e301916` (design, measurements and approval); `43ca0c3` (plan); `35deb54` (launch with the answer hooks, the `claude` terminal state); `96b463f`, `fd84cb8` (hook route and request store, deep-body fix); `b8243f4`, `0685f78`, `3c5fdb7` (second row, saved prompts and their fixes); `949885d`, `f8f9683` (answer panel and the test setup fix); `cbbc523`, `6f263c5`, `b9b5f31`, `f9aafd9`, `e9d14f4`, `74d9c5a` (live e2e and style); `docs: terminal buttons and answer buttons` | [`specs/2026-12-15-wiretap-terminal-buttons-design.md`](specs/2026-12-15-wiretap-terminal-buttons-design.md), [`plans/2026-12-16-wiretap-terminal-buttons-plan.md`](plans/2026-12-16-wiretap-terminal-buttons-plan.md); "Terminal buttons status" below; D44 |
 
 Current suite (MEASURED on 2026-12-13, on `m12-live-matrix`): `npm test` 227 test files, 4,418 tests passed, 3 skipped;
 headless e2e, full run, 171 passed and 1 skipped (the opt-in key-field measure) in 8.9 minutes, with a zero census.
@@ -49,6 +50,31 @@ until a frozen Settings window was closed; `delete_backup` now answers once the 
 choice; PLAN.md section 5 lists M16 next (D21 chose
 option (b)); M16 was built on 2026-11-29 (as-built notes below). In the order of PLAN.md section 5, M17 was dropped by
 D29 (revision 7), and M21 (added by D33, revision 8), M18, M15a and M7 are done.
+
+## Terminal buttons status
+
+Done 2026-12-16, on branch `terminal-buttons`. It added the second row of buttons, the answer panel and the sidecar
+route and store behind them (D44); no existing tool or bridge event changed, and the protocol version stays 7. The
+reference is the `wiretap:wiretap-sidecar` skill, `references/answer-buttons.md`.
+
+- **Measured with the real `claude` before the design was approved:** the `PermissionRequest` hook carries the question
+  and the permission request, and the answer returned through it reaches Claude; the largest image hook body was 675,945
+  bytes, under the 1,048,576-byte body cap; `claude -p` waits for the hook (with a short hook time-out the wait ended
+  and the request was denied).
+- **Live e2e** (`tests/e2e/answerButtons.spec.js`, headless, the real `claude` on the Haiku model in permission mode
+  `default`): a saved prompt makes Claude ask a question, one click on Wood answers it and Claude replies with it; a
+  typed prompt makes Claude ask to run a shell command, Allow runs it, and New session clears the chat. Both passed on
+  every run after the last fixes (the run of 2026-12-16: 2 passed in 1.4 minutes). A pasted prompt reached the terminal
+  in 10 of 10 early pastes within 6 to 474 ms, so the spec waits on Claude's own drawing, not on a fixed time.
+- **Suite** (2026-12-16, `npm test`): 233 test files, 4,531 tests passed, 3 skipped. `npm run typecheck` and `npx eslint
+  shared src tests` exit 0. `graphify update .` exit 0. `npm run build`, recycling the four e2e leftovers of `dist/` and
+  `npm run check:release` pass.
+- **Known limits** (stated in the skill reference; the first five reach a GM and are in the README): an approved tool
+  cancelled with Esc leaves its request on other browsers for up to 600 s; a digit toggling one option of a
+  several-answers question in the terminal hides the panel in that browser; two equal calls open at once share one
+  finish; an unquoted `claude -p` launch waits for a button up to 600 s; a command with its own `--settings` gets no
+  buttons. A finished call whose hook body is over 1,048,576 bytes does not clear its request; outside `default`
+  permission mode Claude seldom asks.
 
 ## M12 status
 
