@@ -8,6 +8,7 @@ import { resolveSpawn } from '../../server/spawnCommand.ts';
 import { createTerminalManager } from '../../server/terminal.ts';
 import {
    TERMINAL_DATA,
+   TERMINAL_EXIT,
    TERMINAL_LAUNCH,
    TERMINAL_STATE,
    TERMINAL_SCROLLBACK_DEFAULT,
@@ -668,6 +669,32 @@ describe('terminal state claude flag', () => {
       const { io, manager, handlers } = setup();
       handlers[TERMINAL_LAUNCH]({ command: 'node x.js', cols: 80, rows: 24 });
       expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, { running: true, claude: false, cols: 80, rows: 24 });
+      manager.dispose();
+   });
+});
+
+describe('terminal manager onEnd', () => {
+   it('calls onEnd when the PTY exits, before the exit is broadcast', () => {
+      const child = { onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() };
+      const io = { emit: vi.fn() };
+      const handlers = {};
+      /** @type {string[]} The events that had been broadcast when onEnd ran. */
+      const seen = [];
+      const onEnd = vi.fn(() => {
+         seen.push(...io.emit.mock.calls.map((call) => call[0]));
+      });
+      const manager = createTerminalManager(io, vi.fn(() => child), { onEnd });
+      manager.handleConnection({
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
+      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+      expect(onEnd).toHaveBeenCalledTimes(1);
+      expect(seen).not.toContain(TERMINAL_EXIT);
+      expect(io.emit.mock.calls.map((call) => call[0])).toContain(TERMINAL_EXIT);
       manager.dispose();
    });
 });

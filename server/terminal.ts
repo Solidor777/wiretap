@@ -63,8 +63,13 @@ export interface TerminalManagerOptions {
     * wired launch whose command passes no `--settings` of its own; defaults to `writeClaudeSettings`.
     */
    writeSettings?: (mcpPort: number, root?: string) => string;
-   /** The directory containing `.wiretap/`, for the MCP config and the skill folder; defaults to the module root. */
+   /**
+    * The directory containing `.wiretap/`, for the MCP config, the Claude settings file and the skill folder; defaults
+    * to the module root.
+    */
    configRoot?: string;
+   /** Called first when the PTY exits, before the exit is broadcast; the sidecar answers its open requests here. */
+   onEnd?: () => void;
 }
 
 interface ResizePayload {
@@ -112,12 +117,14 @@ export function createTerminalManager(
       noun: 'ignored terminal launch lines',
    });
    /**
-    * Auto-wire the MCP endpoint and the skill folder into an allowlisted `claude` command. The config file is
-    * (re)written and the skill folder ensured on every wired launch. Returns the command unchanged (and logs why when
-    * the cause is a skipped command line, an unquotable config path or a failed config write) when no MCP port is
-    * configured, the command is not `claude`, or the config file cannot be written or quoted; the skill folder is
-    * then not touched. Once the config is wired, a skill folder that cannot be created or quoted is logged and only
-    * `--mcp-config` is appended, so MCP wiring never depends on the skill folder.
+    * Auto-wire the MCP endpoint, the skill folder and the answer hooks into an allowlisted `claude` command. The
+    * config file is (re)written, the skill folder ensured and the Claude settings file (the answer hooks) written on
+    * every wired launch. Returns the command unchanged (and logs why when the cause is a skipped command line, an
+    * unquotable config path or a failed config write) when no MCP port is configured, the command is not `claude`, or
+    * the config file cannot be written or quoted; the skill folder and the settings file are then not touched. Once
+    * the config is wired, a skill folder that cannot be created or quoted is logged and only `--mcp-config` is
+    * appended, so MCP wiring never depends on the skill folder; `--settings` is appended last, and a settings file
+    * that cannot be written or quoted, or a command that passes its own `--settings`, leaves it out.
     * @param {string} command - The command line requested for launch.
     * @returns {string} The command line to spawn.
     */
@@ -309,6 +316,7 @@ export function createTerminalManager(
          io.emit(TERMINAL_DATA, { chunk });
       });
       child.onExit(({ exitCode, signal }) => {
+         options.onEnd?.();
          term = null;
          claudeRunning = false;
          scrollback = '';
@@ -352,7 +360,7 @@ export function createTerminalManager(
       /**
        * Tear down the manager: kill any running PTY and clear retained state. State is cleared even if the kill
        * throws (the kill error then propagates). Safe to call multiple times; a second call is a no-op. The MCP
-       * config file is left in place.
+       * config file and the Claude settings file are left in place.
        * @returns {void}
        */
       dispose(): void {
