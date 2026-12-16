@@ -3,7 +3,14 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultConfigRoot, ensureWiretapDir, refuseSymbolicLink, writeMcpConfig } from '../../server/mcpConfigFile.ts';
+import {
+   defaultConfigRoot,
+   ensureWiretapDir,
+   refuseSymbolicLink,
+   writeClaudeSettings,
+   writeMcpConfig,
+} from '../../server/mcpConfigFile.ts';
+import { buildClaudeSettings } from '../../server/mcpWiring.ts';
 
 /** @type {boolean} Whether the tests run on Windows, where POSIX file modes are not enforced. */
 const isWindows = process.platform === 'win32';
@@ -167,5 +174,25 @@ describe('writeMcpConfig', () => {
       fs.mkdirSync(path.dirname(blocker), { recursive: true });
       fs.writeFileSync(blocker, 'not a directory');
       expect(() => writeMcpConfig(31417, blocker)).toThrow();
+   });
+});
+
+describe('writeClaudeSettings', () => {
+   it('writes <root>/.wiretap/claude-settings-<port>.json and returns the path', () => {
+      const root = freshRoot('claude-settings');
+      const file = writeClaudeSettings(31417, root);
+      expect(file).toBe(path.join(root, '.wiretap', 'claude-settings-31417.json'));
+      expect(fs.readFileSync(file, 'utf8')).toBe(buildClaudeSettings(31417));
+   });
+
+   it('refuses a file path that is a symbolic link', () => {
+      const root = freshRoot('claude-settings-symlink');
+      const file = path.join(root, '.wiretap', 'claude-settings-31417.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const realLstat = fs.lstatSync;
+      vi.spyOn(fs, 'lstatSync').mockImplementation((target, ...rest) =>
+         target === file ? { isSymbolicLink: () => true } : realLstat(target, ...rest),
+      );
+      expect(() => writeClaudeSettings(31417, root)).toThrow(/claude-settings-31417\.json is a symbolic link/);
    });
 });

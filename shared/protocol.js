@@ -79,6 +79,7 @@ export function scrollbackChars(value) {
 /**
  * @typedef {object} TerminalState
  * @property {boolean} running - Whether a PTY is currently active.
+ * @property {boolean} claude - Whether the running command is claude; false when none runs.
  * @property {number} [cols] - Current column count, when running.
  * @property {number} [rows] - Current row count, when running.
  */
