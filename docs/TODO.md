@@ -11,8 +11,6 @@
 
 ## AI bridge roadmap (terminal-relay design)
 
-- [ ] (optional/future) structured chat UI — only viable via headless/programmatic mode
-      (Agent SDK / `claude -p`), which draws on the $200/mo Agent SDK credit + Commercial Terms
 - [x] dedicated Foundry MCP server for the user's `claude` to call — vertical slice: one create tool (now `create_documents`)
       (sidecar hosts MCP over Streamable HTTP on 127.0.0.1:31417; GM identify handshake routes tool
       calls to the GM browser; `Actor.create` round-trips the uuid back). See

@@ -1130,7 +1130,7 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
 - Offline LevelDB/compendium writes while the world is stopped; a Foundry REST layer.
 - True per-user execution for non-agent users via `User#query` (`actAs` stays advisory).
 - Rate limiting / quotas per MCP session.
-- Structured chat UI (existing TODO).
+- Structured chat UI: not planned; the terminal tab is the interface.
 - Dispatcher exposure mode (D19; already in `docs/TODO.md`).
 
 ## 9. Open questions
