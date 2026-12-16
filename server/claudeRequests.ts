@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Server, Socket } from 'socket.io';
 import { TERMINAL_ANSWER, TERMINAL_REQUESTS } from '../shared/protocol.js';
+import { schemaProcessProblem } from '../shared/schemaValidate.js';
 
 // The one line logged for an answer that does not fit the open request; it carries no payload text.
 const ANSWER_IGNORED_LINE: string =
@@ -257,7 +258,10 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
             !isRecord(body) ||
             typeof body.session_id !== 'string' ||
             typeof body.tool_name !== 'string' ||
-            !isRecord(body.tool_input)
+            !isRecord(body.tool_input) ||
+            // A tool input nested too deep for Socket.IO to serialize would make every later broadcast throw; the walk
+            // is bounded by SCHEMA_PROCESS_DEPTH_MAX, so it does not recurse over the untrusted depth.
+            schemaProcessProblem(body.tool_input) !== null
          ) {
             respond({});
             return () => undefined;

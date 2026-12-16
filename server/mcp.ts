@@ -889,7 +889,8 @@ function sessionIdOf(req: http.IncomingMessage): string | undefined {
  * requests and DELETE ends the session. The tool set of a session is the built-in tools, the caller's tools and the
  * tools registered by the Foundry endpoint it routes to; when those change, the session is sent one debounced
  * `notifications/tools/list_changed`. Sessions expire after an idle period; their number is not capped, and a log line
- * warns past `MCP_SESSIONS_MAX`.
+ * warns past `MCP_SESSIONS_MAX`. Besides `/mcp`, the server answers POSTs to the Claude hook route (`CLAUDE_HOOK_PATH`)
+ * when `options.claudeRequests` is given; every other path gets 404.
  * @param {FoundryBridge} bridge - The Foundry bridge the tools execute against.
  * @param {number} port - The TCP port to listen on.
  * @param {McpServerOptions} [options] - Extra tools, the server instructions, a handle store, session settings, HTTP
@@ -1426,7 +1427,7 @@ export function startMcpServer(
             rejectRequest(req, res, 403);
             return;
          }
-         // The request URL; a path other than `/mcp` is not served.
+         // The request URL; only `/mcp` is served, and the Claude hook route when a request store is given.
          let url: URL;
          try {
             url = new URL(req.url ?? '/', 'http://127.0.0.1');

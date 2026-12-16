@@ -68,14 +68,7 @@ function postText(port, text, headers = {}) {
             res.on('end', () => resolve({ status: res.statusCode }));
          },
       );
-      req.on('error', (error) => {
-         // The server may close the connection after a refusal before the whole body is sent.
-         if (error.code === 'ECONNRESET' || error.code === 'EPIPE') {
-            resolve({ status: 413 });
-            return;
-         }
-         reject(error);
-      });
+      req.on('error', reject);
       req.end(text);
    });
 }
@@ -207,7 +200,7 @@ describe('claude hook route', () => {
       });
       const foreign = await raw(mcpPort, { path: '/claude-hook', body: BASH, headers: { Host: 'evil.example' } });
       const get = await raw(mcpPort, { method: 'GET', path: '/claude-hook' });
-      const big = await postText(mcpPort, JSON.stringify({ pad: 'x'.repeat(1_048_576) }));
+      const big = await raw(mcpPort, { path: '/claude-hook', body: { pad: 'x'.repeat(1_048_576) } });
       const bad = await postText(mcpPort, '{not json');
       expect([hostile.status, foreign.status, get.status, big.status, bad.status]).toEqual([403, 403, 405, 413, 400]);
       expect(get.headers.allow).toBe('POST');
