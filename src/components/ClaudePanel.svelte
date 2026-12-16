@@ -218,8 +218,11 @@
          overflow: auto;
       }
 
+      // Foundry draws headings in a large display font, which takes the narrow tab's height from the terminal.
       &__panel-title {
          margin: 0;
+         font: inherit;
+         font-weight: bold;
       }
 
       &__input {
@@ -244,6 +247,7 @@
          align-items: flex-start;
          width: auto;
          height: auto;
+         margin-bottom: 4px;
          text-align: left;
       }
 
