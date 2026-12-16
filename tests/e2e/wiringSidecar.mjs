@@ -2,7 +2,10 @@
 // bridge, MCP on the default port, scratch stores, default skill folder under the module root) plus two changes made
 // before it starts. First, every environment variable that starts with CLAUDE, except CLAUDE_CONFIG_DIR, is removed
 // from this process, because the terminal passes this process's environment to the command it spawns and a test run
-// started from inside Claude Code would otherwise hand its own session variables to the launched `claude`. Second, a
+// started from inside Claude Code would otherwise hand its own session variables to the launched `claude`; then two
+// documented variables are set for the launched `claude`: CLAUDE_CODE_DISABLE_FEATURE_FLAGS=1 keeps Remote Control
+// off without a `--settings` argument, which would turn the answer buttons off, and CLAUDE_CODE_SKIP_PROMPT_HISTORY=1
+// keeps the test chats out of the Claude projects folder. Second, a
 // `diagnostics_channel` subscriber reads the JSON-RPC method names of each POST to `/mcp` without changing the server:
 // it wraps that one request's `push`, which the HTTP parser calls with each body chunk, and passes every chunk on
 // unchanged. The loopback observer on `GATE_OBSERVER_PORT` answers `GET /` with `{ requests }`, one row per POST in
@@ -65,6 +68,8 @@ for (const name of Object.keys(process.env)) {
       delete process.env[name];
    }
 }
+process.env.CLAUDE_CODE_DISABLE_FEATURE_FLAGS = '1';
+process.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY = '1';
 
 // The composition starts when this import is evaluated, so the subscriber above is in place before any request.
 await import('./fullSidecar.mjs');
