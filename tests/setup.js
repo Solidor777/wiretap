@@ -24,7 +24,8 @@ function mergeObject(original, other = {}) {
 
 /**
  * Minimal stand-in for foundry.applications.api.ApplicationV2. A render calls _renderHTML then _replaceHTML over a
- * content element attached to the document; a close calls _onClose and detaches the content.
+ * content element attached to the document and registers the window in foundry.applications.instances; a close calls
+ * _onClose, detaches the content and unregisters the window.
  */
 class MockApplicationV2 {
    /** @type {HTMLElement} The content element the application mounts into. */
@@ -38,7 +39,18 @@ class MockApplicationV2 {
     * @param {object} [options] - The options the application was built with.
     */
    constructor(options = {}) {
-      this.options = options;
+      this.options = {
+         ...this.constructor.DEFAULT_OPTIONS,
+         ...options,
+      };
+   }
+
+   /**
+    * The application id; Foundry keys its open windows by it.
+    * @returns {string | undefined} The id option.
+    */
+   get id() {
+      return this.options.id;
    }
 
    /**
@@ -55,6 +67,7 @@ class MockApplicationV2 {
       document.body.append(this.#content);
       this._replaceHTML(result, this.#content, renderOptions);
       this.#rendered = true;
+      globalThis.foundry.applications.instances.set(this.id, this);
       return this;
    }
 
@@ -66,6 +79,7 @@ class MockApplicationV2 {
    async close(options = {}) {
       this._onClose(options);
       this.#content.remove();
+      globalThis.foundry.applications.instances.delete(this.id);
       return this;
    }
 
@@ -80,7 +94,7 @@ class MockApplicationV2 {
 globalThis.foundry = {
    abstract: { Document: MockDocument },
    utils: { mergeObject },
-   applications: { api: { ApplicationV2: MockApplicationV2 } },
+   applications: { api: { ApplicationV2: MockApplicationV2 }, instances: new Map() },
 };
 
 // Minimal game mock: i18n.localize/format return the key so components render deterministically in tests;

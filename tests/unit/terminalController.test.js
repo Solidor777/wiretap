@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { Terminal } from '@xterm/xterm';
 import { terminalController } from '~/components/terminalController.js';
 
 /**
@@ -43,6 +44,47 @@ describe('terminalController', () => {
       terminalController.term = term;
       terminalController.clear();
       expect(term.cleared).toBe(true);
+   });
+
+   describe('paste()', () => {
+      /** The one block Claude must receive for the text a\nb: the markers, a carriage return for the line break. */
+      const MARKED_BLOCK = '\x1b[200~a\rb\x1b[201~';
+
+      /**
+       * Build a real xterm terminal that records what it sends to the PTY.
+       * @param {boolean} sawSwitch - Whether the terminal saw the program switch bracketed paste on.
+       * @returns {Promise<{ term: Terminal, sent: string[] }>} The terminal and the data it sent.
+       */
+      async function makeTerm(sawSwitch) {
+         const term = new Terminal();
+         term.open(document.body.appendChild(document.createElement('div')));
+         const sent = [];
+         term.onData((data) => sent.push(data));
+         if (sawSwitch) {
+            await new Promise((resolve) => term.write('\x1b[?2004h', resolve));
+         }
+         terminalController.term = term;
+         return { term, sent };
+      }
+
+      it('sends one marked block in a terminal that never saw the switch', async () => {
+         const { sent } = await makeTerm(false);
+         terminalController.paste('a\nb');
+         expect(sent.join('')).toBe(MARKED_BLOCK);
+      });
+
+      it('sends the same one marked block in a terminal that saw the switch', async () => {
+         const { sent } = await makeTerm(true);
+         terminalController.paste('a\nb');
+         expect(sent.join('')).toBe(MARKED_BLOCK);
+      });
+
+      it('focuses the terminal afterwards', async () => {
+         const { term } = await makeTerm(false);
+         const focus = vi.spyOn(term, 'focus');
+         terminalController.paste('a');
+         expect(focus).toHaveBeenCalledTimes(1);
+      });
    });
 
    it('clear() is a no-op when no terminal is registered', () => {

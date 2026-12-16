@@ -66,6 +66,46 @@ four per-client terminal settings (sidecar URL, terminal command, theme, font si
 process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not stopped; the
 check in the browser closes the normal route.
 
+## Terminal buttons
+
+While the command running in the terminal is `claude`, the tab shows a second row of buttons under the terminal's own
+row, and a panel for Claude's questions. Both disappear when another command runs or the terminal ends. The terminal
+stays fully usable: every question can be answered there or with a button, whichever comes first.
+
+- **Stop** types Esc, which stops what Claude is doing.
+- **Compact** types `/compact` and Enter.
+- **New session** asks "Are you sure?" and, on yes, types `/clear` and Enter. Claude forgets the conversation.
+- **Saved prompts** is a list of your own prompts. Picking one pastes it into Claude's input box as one bracketed
+  paste, without sending it, so you can change it and press Enter. The paste markers are always sent, also in a
+  terminal view that did not see Claude switch bracketed paste on (after a reload, a reconnect or a pop-out), so a
+  prompt of several lines never sends its first line by itself. The pencil button opens a window to add, edit, reorder
+  and remove prompts. Saved prompts are kept per browser (the hidden client setting `savedPrompts`), not in the world.
+- **The panel** shows Claude's oldest open question or permission request. A question with one question and one answer
+  is answered by clicking an option. A question with several questions, or one that allows several answers, has radio
+  buttons or checkboxes and a Submit button, which stays off until every question has a pick. A request to use a tool
+  shows the tool name and its input, with Allow and Deny. Deny tells Claude the GM denied it. Several open requests
+  show one at a time, oldest first. While the panel shows a request, Compact and New session are off. They can
+  still type into a prompt the panel does not show: plan approval, a command with its own `--settings`, or a request
+  hidden by a key pressed in the terminal.
+- **Stays in the terminal:** free-text answers, "don't ask again" choices and plan approval. Answer these there; the
+  panel shows nothing for them.
+
+A permission request appears only when Claude asks for one. In its `auto` permission mode, and when a tool is already
+allowed, Claude seldom asks, so the Allow and Deny panel seldom shows.
+
+Known limits:
+
+- A command that passes its own `--settings` gets no answer buttons (see [MCP modes](#mcp-modes)).
+- A tool approved in the terminal and then cancelled with Esc sends no finish report, so its request can stay on
+  other or reconnected browsers for up to 600 s (from the Claude Code documentation, not measured).
+- A digit that only toggles one option of a several-answers question in the terminal hides the panel in that browser,
+  and so does answering the first of several questions there with a digit or Enter, although Claude's prompt is still
+  open.
+- With two equal calls open at once, answering one with a button removes the other's panel when the first one finishes;
+  answer the other in the terminal.
+- An unquoted `claude -p ...` launch has no terminal prompt, so a permission request there waits for a button for up to
+  600 s and is then denied.
+
 ## MCP modes
 
 The sidecar hosts a Streamable-HTTP MCP endpoint (default `http://127.0.0.1:31417/mcp`, loopback only; override the
@@ -81,6 +121,12 @@ port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a G
   `claude --append-system-prompt "..."` is not wired). The same applies if the config file cannot be written. The config
   file is rewritten on every wired launch (a symbolic link at the file path is refused) and is never deleted by the
   sidecar; a failed write is logged and the command is launched unchanged.
+- **Answer buttons:** on the same wired launch the sidecar also writes `.wiretap/claude-settings-<mcpPort>.json` (same
+  modes, same rules) and appends `--settings "<path>"`. The file holds three HTTP hooks that post to
+  `http://127.0.0.1:<mcpPort>/claude-hook`: `PermissionRequest` (600 s), `PostToolUse` and `PostToolUseFailure` (5 s
+  each). They feed the [terminal buttons](#terminal-buttons). A command that passes its own `--settings` is not given
+  the file (one warning line is logged) and gets no answer buttons; its MCP wiring is unchanged. A settings file that
+  cannot be written drops only the buttons.
 - **Standalone (`mcp-only` mode):** run the sidecar without the terminal relay and attach any MCP client:
 
   ```
@@ -1468,9 +1514,9 @@ connection it says so.
 ## Settings and risk gates
 
 Wiretap registers its settings in Foundry's module settings. The client-scope settings (sidecar URL, terminal command,
-theme, font size, endpoint kind) belong to each browser; a player's Configure Settings does not show the first four. The
-risk gates are world-scope, GM-only (`restricted`) settings, all off by default; each unlocks a class of dangerous
-operation for agents:
+theme, font size, endpoint kind, and the hidden saved prompts `savedPrompts`) belong to each browser; a player's
+Configure Settings does not show the first four. The risk gates are world-scope, GM-only (`restricted`) settings, all
+off by default; each unlocks a class of dangerous operation for agents:
 
 - `allowMacroExecution`: Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro
   `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script

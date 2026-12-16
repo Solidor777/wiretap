@@ -29,6 +29,8 @@ import {
 import { createLogThrottle } from './logThrottle.ts';
 import { describeCause } from './logText.ts';
 import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
+import { CLAUDE_HOOK_PATH } from './mcpWiring.ts';
+import type { ClaudeRequests } from './claudeRequests.ts';
 import {
    failureResult,
    spillResultKey,
@@ -156,6 +158,8 @@ export interface McpServerOptions {
    agentScripts?: AgentScriptStoreOptions;
    /** The write log that receives one line per mutating call; absent, nothing is logged. */
    writeLog?: WriteLog;
+   /** The store behind the Claude hook route; absent, that route is not served and answers 404. */
+   claudeRequests?: ClaudeRequests;
 }
 
 /** The arguments of `read_handle`. */
@@ -885,7 +889,8 @@ function sessionIdOf(req: http.IncomingMessage): string | undefined {
  * requests and DELETE ends the session. The tool set of a session is the built-in tools, the caller's tools and the
  * tools registered by the Foundry endpoint it routes to; when those change, the session is sent one debounced
  * `notifications/tools/list_changed`. Sessions expire after an idle period; their number is not capped, and a log line
- * warns past `MCP_SESSIONS_MAX`.
+ * warns past `MCP_SESSIONS_MAX`. Besides `/mcp`, the server answers POSTs to the Claude hook route (`CLAUDE_HOOK_PATH`)
+ * when `options.claudeRequests` is given; every other path gets 404.
  * @param {FoundryBridge} bridge - The Foundry bridge the tools execute against.
  * @param {number} port - The TCP port to listen on.
  * @param {McpServerOptions} [options] - Extra tools, the server instructions, a handle store, session settings, HTTP
@@ -965,6 +970,8 @@ export function startMcpServer(
    });
    // The write log of the mutating calls; absent, nothing is logged.
    const writeLog: WriteLog | undefined = options.writeLog;
+   // The store of Claude's hook requests; absent, the hook route is not served.
+   const claudeRequests: ClaudeRequests | undefined = options.claudeRequests;
 
    /**
     * Build the call handler of a listed saved tool in a session: the agent script route, which writes one write log
@@ -1363,6 +1370,42 @@ export function startMcpServer(
       sendError(req, res, 400, -32700, 'Parse error');
    }
 
+   /**
+    * Serve one Claude hook post: the body goes to the request store, and the response is held until the store answers
+    * (a client's answer, the end of the call or the end of the terminal) or Claude hangs up. The response's `close`
+    * event fires on both a hang-up and a normal answer, and drops the request only when it is still open.
+    * @param {ClaudeRequests} requests - The request store.
+    * @param {http.IncomingMessage} req - The request.
+    * @param {http.ServerResponse} res - The response.
+    * @returns {Promise<void>} Resolves when the body was handed to the store or refused.
+    */
+   async function serveClaudeHook(
+      requests: ClaudeRequests,
+      req: http.IncomingMessage,
+      res: http.ServerResponse,
+   ): Promise<void> {
+      if (req.method !== 'POST') {
+         rejectRequest(req, res, 405, { Allow: 'POST' });
+         return;
+      }
+      const read: BodyResult = await readJsonBody(req, bodyMaxBytes);
+      if (!read.ok) {
+         refuseBody(req, res, read);
+         return;
+      }
+      // Sends the hook's answer once; a response that was closed has nobody to read it.
+      const respond = (answer: object): void => {
+         if (res.headersSent || res.destroyed) {
+            return;
+         }
+         res.writeHead(200, { 'Content-Type': 'application/json' });
+         res.end(JSON.stringify(answer));
+      };
+      // Drops the request from the store when the response closes.
+      const drop: () => void = requests.receive(read.body, respond);
+      res.once('close', drop);
+   }
+
    // The number of requests in flight on each connection.
    const inFlight: WeakMap<net.Socket, number> = new WeakMap();
    // The loopback HTTP server that receives MCP requests.
@@ -1384,12 +1427,20 @@ export function startMcpServer(
             rejectRequest(req, res, 403);
             return;
          }
-         // The request URL; a path other than `/mcp` is not served.
+         // The request URL; only `/mcp` is served, and the Claude hook route when a request store is given.
          let url: URL;
          try {
             url = new URL(req.url ?? '/', 'http://127.0.0.1');
          } catch {
             rejectRequest(req, res, 400);
+            return;
+         }
+         if (claudeRequests !== undefined && url.pathname === CLAUDE_HOOK_PATH) {
+            try {
+               await serveClaudeHook(claudeRequests, req, res);
+            } catch {
+               sendError(req, res, 500, -32603, 'Internal error');
+            }
             return;
          }
          if (url.pathname !== '/mcp') {

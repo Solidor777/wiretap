@@ -4,6 +4,7 @@ import { Server } from 'socket.io';
 import { createTerminalManager } from './terminal.ts';
 import { createFoundryBridge } from './foundryBridge.ts';
 import { startMcpServer } from './mcp.ts';
+import { createClaudeRequests, type ClaudeRequests } from './claudeRequests.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { ALLOWED_ORIGINS, isOriginAllowed } from './origins.ts';
@@ -37,8 +38,11 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
  * (its start sync empties it and recycles what an earlier run left in its holding area; while no GM endpoint is
  * reachable, or the reachable one has not pushed its skills since it identified, it keeps the last set; an unwanted
  * skill moves at once to the holding area outside the add-dir path and is recycled in the background), and the terminal
- * manager wires the same root's MCP config and skill folder into a launched `claude`. In `mcp-only` mode no terminal
- * manager, skill folder or mirror is created and terminal events are not handled. With `options.agent`, once both ports
+ * manager wires the same root's MCP config and skill folder into a launched `claude`. In `full` mode one store also
+ * holds the questions and permission requests the answer hooks of that `claude` post to the MCP server's hook route;
+ * every client is sent them and the first answer is returned to Claude, and the end of the terminal answers each with
+ * no decision. In `mcp-only` mode no terminal manager, skill folder, mirror or request store is created, the hook route
+ * answers 404 and terminal events are not handled. With `options.agent`, once both ports
  * are bound and unless `dispose` already ran, the agent file is read and the agent runner started (`startAgent`);
  * without it nothing reads the agent file.
  * @param {number} port - The TCP port the Socket.IO server listens on, on 127.0.0.1 only (0 selects an ephemeral port,
@@ -117,12 +121,16 @@ export function createWiretapServer(
       },
    });
 
-   // The terminal relay; absent in `mcp-only` mode. It shares the skill folder's root for the MCP config.
+   // The questions and permission requests of the running claude, offered to every client; absent in `mcp-only` mode.
+   const claudeRequests: ClaudeRequests | undefined = mode === 'full' ? createClaudeRequests(io) : undefined;
+   // The terminal relay; absent in `mcp-only` mode. It shares the skill folder's root for the MCP config, and the end
+   // of the terminal answers every open request with no decision.
    const terminal: ReturnType<typeof createTerminalManager> | undefined =
       mode === 'full'
          ? createTerminalManager(io, undefined, {
             mcpPort,
             configRoot: options.skills?.root,
+            onEnd: (): void => claudeRequests?.clear(),
          })
          : undefined;
    // The write log of mutating calls: the MCP server appends to it and the bridge answers the GM window's reads.
@@ -147,6 +155,7 @@ export function createWiretapServer(
       backups: options.backups,
       agentScripts: options.agentScripts,
       writeLog,
+      claudeRequests,
    });
    // Resolves once both the Socket.IO and MCP ports are bound; rejects with the first bind failure.
    const ready: Promise<void> = Promise.all([socketReady, mcp.ready]).then(() => undefined);
@@ -176,6 +185,7 @@ export function createWiretapServer(
    io.on('connection', (socket) => {
       console.log(`Wiretap sidecar | client connected: ${socket.id}`);
       terminal?.handleConnection(socket);
+      claudeRequests?.handleConnection(socket);
       bridge.handleConnection(socket);
       socket.on('disconnect', (reason) => {
          console.log(`Wiretap sidecar | client disconnected: ${socket.id} (${reason})`);

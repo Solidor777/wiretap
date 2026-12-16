@@ -14,8 +14,16 @@ import {
 } from '../shared/protocol.js';
 import { resolvePtyOptions } from './ptyOptions.ts';
 import { resolveSpawn } from './spawnCommand.ts';
-import { isSafeConfigPath, planMcpWiring, wireMcpConfig, type McpWiringPlan } from './mcpWiring.ts';
-import { writeMcpConfig } from './mcpConfigFile.ts';
+import {
+   isClaudeCommand,
+   isSafeConfigPath,
+   passesSettings,
+   planMcpWiring,
+   wireClaudeSettings,
+   wireMcpConfig,
+   type McpWiringPlan,
+} from './mcpWiring.ts';
+import { writeClaudeSettings, writeMcpConfig } from './mcpConfigFile.ts';
 import { ensureSkillsDir } from './skillFolder.ts';
 import { createLogThrottle } from './logThrottle.ts';
 
@@ -50,8 +58,18 @@ export interface TerminalManagerOptions {
     * wired launch once the MCP config is written; defaults to `ensureSkillsDir` of `server/skillFolder.ts`.
     */
    ensureSkillsDir?: (mcpPort: number, root?: string) => string;
-   /** The directory containing `.wiretap/`, for the MCP config and the skill folder; defaults to the module root. */
+   /**
+    * Writes the Claude settings file (the answer hooks) for a port under a root and returns its path; called on every
+    * wired launch whose command passes no `--settings` of its own; defaults to `writeClaudeSettings`.
+    */
+   writeSettings?: (mcpPort: number, root?: string) => string;
+   /**
+    * The directory containing `.wiretap/`, for the MCP config, the Claude settings file and the skill folder; defaults
+    * to the module root.
+    */
    configRoot?: string;
+   /** Called first when the PTY exits, before the exit is broadcast; the sidecar answers its open requests here. */
+   onEnd?: () => void;
 }
 
 interface ResizePayload {
@@ -81,6 +99,9 @@ export function createTerminalManager(
 ): { handleConnection: (socket: Socket) => void; dispose: () => void } {
    // The running PTY, or null when none is running.
    let term: pty.IPty | null = null;
+   // Whether the running command is `claude`; judged on the command the client asked for, before wiring, and false
+   // whenever no PTY runs.
+   let claudeRunning: boolean = false;
    // Recent PTY output replayed to a reattaching client.
    let scrollback: string = '';
    // Characters of output kept in `scrollback`, set by each launch from the GM's scrollback setting.
@@ -96,12 +117,14 @@ export function createTerminalManager(
       noun: 'ignored terminal launch lines',
    });
    /**
-    * Auto-wire the MCP endpoint and the skill folder into an allowlisted `claude` command. The config file is
-    * (re)written and the skill folder ensured on every wired launch. Returns the command unchanged (and logs why when
-    * the cause is a skipped command line, an unquotable config path or a failed config write) when no MCP port is
-    * configured, the command is not `claude`, or the config file cannot be written or quoted; the skill folder is
-    * then not touched. Once the config is wired, a skill folder that cannot be created or quoted is logged and only
-    * `--mcp-config` is appended, so MCP wiring never depends on the skill folder.
+    * Auto-wire the MCP endpoint, the skill folder and the answer hooks into an allowlisted `claude` command. The
+    * config file is (re)written, the skill folder ensured and the Claude settings file (the answer hooks) written on
+    * every wired launch. Returns the command unchanged (and logs why when the cause is a skipped command line, an
+    * unquotable config path or a failed config write) when no MCP port is configured, the command is not `claude`, or
+    * the config file cannot be written or quoted; the skill folder and the settings file are then not touched. Once
+    * the config is wired, a skill folder that cannot be created or quoted is logged and only `--mcp-config` is
+    * appended, so MCP wiring never depends on the skill folder; `--settings` is appended last, and a settings file
+    * that cannot be written or quoted, or a command that passes its own `--settings`, leaves it out.
     * @param {string} command - The command line requested for launch.
     * @returns {string} The command line to spawn.
     */
@@ -129,7 +152,7 @@ export function createTerminalManager(
             console.warn('Wiretap sidecar | MCP auto-wiring skipped: the config path cannot be safely quoted');
             return command;
          }
-         return withSkillFolder(command, mcpPort, file);
+         return withClaudeSettings(withSkillFolder(command, mcpPort, file), command, mcpPort);
       } catch (error) {
          console.error('Wiretap sidecar | could not write the MCP config file; launching claude without it:', error);
          return command;
@@ -162,6 +185,40 @@ export function createTerminalManager(
          return wireMcpConfig(command, configPath);
       }
       return wireMcpConfig(command, configPath, addDir);
+   }
+
+   /**
+    * Append `--settings` of the Claude settings file to a wired command. A command that already passes `--settings`
+    * is left as it is and the file is not written; a settings file that cannot be written or safely quoted is logged
+    * and the command is returned as it came, so the MCP wiring never depends on the answer hooks.
+    * @param {string} wired - The command line with the MCP config (and skill folder) wired in.
+    * @param {string} command - The command line the client asked for, judged for its own `--settings`.
+    * @param {number} mcpPort - The configured MCP port.
+    * @returns {string} The command line to spawn.
+    */
+   function withClaudeSettings(wired: string, command: string, mcpPort: number): string {
+      if (passesSettings(command)) {
+         console.warn('Wiretap sidecar | answer buttons off: the command already passes --settings');
+         return wired;
+      }
+      // The settings writer; defaults to the module-local owner-only writer.
+      const writeSettings: (port: number, root?: string) => string = options.writeSettings ?? writeClaudeSettings;
+      // The settings file path, rewritten on every wired launch.
+      let settingsPath: string;
+      try {
+         settingsPath = writeSettings(mcpPort, options.configRoot);
+      } catch (error) {
+         console.error(
+            'Wiretap sidecar | could not write the Claude settings file; launching claude without answer buttons:',
+            error,
+         );
+         return wired;
+      }
+      if (!isSafeConfigPath(settingsPath)) {
+         console.warn('Wiretap sidecar | answer buttons off: the settings path cannot be safely quoted');
+         return wired;
+      }
+      return wireClaudeSettings(wired, settingsPath);
    }
 
    /**
@@ -224,8 +281,10 @@ export function createTerminalManager(
          console.warn('Wiretap sidecar | terminal launch ignored: the payload size is invalid');
          return;
       }
+      // The command line the client asked for.
+      const requested: string = payload.command ?? 'claude';
       // The command line to spawn, with the MCP config wired in when applicable.
-      const command: string = withMcpWiring(payload.command ?? 'claude');
+      const command: string = withMcpWiring(requested);
       size = { cols: payload.cols ?? size.cols, rows: payload.rows ?? size.rows };
       scrollback = '';
       scrollbackLimit = scrollbackChars(payload.scrollback);
@@ -251,23 +310,31 @@ export function createTerminalManager(
          ...resolvePtyOptions(process.platform, process.env),
       });
       term = child;
+      claudeRunning = isClaudeCommand(requested);
       child.onData((chunk) => {
          appendScrollback(chunk);
          io.emit(TERMINAL_DATA, { chunk });
       });
       child.onExit(({ exitCode, signal }) => {
+         options.onEnd?.();
          term = null;
+         claudeRunning = false;
          scrollback = '';
          io.emit(TERMINAL_EXIT, { code: exitCode, signal: signal ? String(signal) : undefined });
-         io.emit(TERMINAL_STATE, { running: false });
+         io.emit(TERMINAL_STATE, { running: false, claude: false });
       });
-      io.emit(TERMINAL_STATE, { running: true, cols: size.cols, rows: size.rows });
+      io.emit(TERMINAL_STATE, { running: true, claude: claudeRunning, cols: size.cols, rows: size.rows });
    }
 
    return {
       handleConnection(socket: Socket): void {
          // Report current state and replay scrollback so a fresh/reconnecting client reattaches.
-         socket.emit(TERMINAL_STATE, { running: term !== null, cols: size.cols, rows: size.rows });
+         socket.emit(TERMINAL_STATE, {
+            running: term !== null,
+            claude: claudeRunning,
+            cols: size.cols,
+            rows: size.rows,
+         });
          if (term && scrollback) {
             socket.emit(TERMINAL_DATA, { chunk: scrollback });
          }
@@ -293,7 +360,7 @@ export function createTerminalManager(
       /**
        * Tear down the manager: kill any running PTY and clear retained state. State is cleared even if the kill
        * throws (the kill error then propagates). Safe to call multiple times; a second call is a no-op. The MCP
-       * config file is left in place.
+       * config file and the Claude settings file are left in place.
        * @returns {void}
        */
       dispose(): void {
@@ -301,6 +368,7 @@ export function createTerminalManager(
             term?.kill();
          } finally {
             term = null;
+            claudeRunning = false;
             scrollback = '';
          }
       },

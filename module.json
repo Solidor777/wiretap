@@ -4,7 +4,7 @@
    "description": "Adds a tab and bridge for AI agents inside Foundry VTT.",
    "version": "0.0.2",
    "compatibility": {
-      "minimum": "13",
+      "minimum": "14",
       "verified": "14",
       "maximum": "14"
    },

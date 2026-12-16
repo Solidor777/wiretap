@@ -6,6 +6,8 @@ import {
    TERMINAL_DATA,
    TERMINAL_STATE,
    TERMINAL_EXIT,
+   TERMINAL_REQUESTS,
+   TERMINAL_ANSWER,
    TERMINAL_SCROLLBACK_DEFAULT,
    scrollbackChars,
 } from '$shared/protocol.js';
@@ -32,6 +34,18 @@ export class TerminalConnection {
     * @type {boolean}
     */
    running = $state(false);
+
+   /**
+    * Whether the command running in the PTY is `claude`, as the sidecar reports it with each terminal state.
+    * @type {boolean}
+    */
+   claude = $state(false);
+
+   /**
+    * The open requests of Claude (questions and permission requests) that this client has not hidden, oldest first.
+    * @type {import('$shared/protocol.js').ClaudeRequest[]}
+    */
+   requests = $state.raw([]);
 
    /**
     * The active Socket.IO socket, or null when not connected.
@@ -69,6 +83,18 @@ export class TerminalConnection {
     * @type {string | null}
     */
    #pendingRelaunch = null;
+
+   /**
+    * Every open request in the last list the sidecar sent, oldest first, hidden ones included.
+    * @type {import('$shared/protocol.js').ClaudeRequest[]}
+    */
+   #openRequests = [];
+
+   /**
+    * The ids of the requests this client hides: answered here, or answered in the terminal.
+    * @type {Set<string>}
+    */
+   #hiddenIds = new Set();
 
    /**
     * Active terminal output sinks — one per mounted terminal view (the docked tab and any pop-out).
@@ -115,6 +141,9 @@ export class TerminalConnection {
       socket.on('connect', () => {
          this.status = 'connected';
          this.#output = '';
+         this.#openRequests = [];
+         this.#hiddenIds.clear();
+         this.#showRequests();
       });
       socket.on('disconnect', () => {
          this.status = 'disconnected';
@@ -124,9 +153,14 @@ export class TerminalConnection {
       });
       socket.on(TERMINAL_STATE, (state) => {
          this.running = state.running;
+         this.claude = state.claude;
          if (!state.running) {
             this.#output = '';
          }
+      });
+      socket.on(TERMINAL_REQUESTS, ({ requests }) => {
+         this.#openRequests = requests;
+         this.#showRequests();
       });
       socket.on(TERMINAL_DATA, ({ chunk }) => {
          this.#output += chunk;
@@ -137,6 +171,7 @@ export class TerminalConnection {
       });
       socket.on(TERMINAL_EXIT, () => {
          this.running = false;
+         this.claude = false;
          if (this.#pendingRelaunch !== null) {
             const command = this.#pendingRelaunch;
             this.#pendingRelaunch = null;
@@ -228,12 +263,49 @@ export class TerminalConnection {
    }
 
    /**
-    * Send input to the PTY.
+    * Send input to the PTY. Enter, Esc or a digit answers Claude's open request in the terminal, and Claude reports
+    * the finished call only after the tool has run, so the oldest shown request is hidden at once.
     * @param {string} data - Raw input bytes.
     * @returns {void}
     */
    sendInput(data) {
       this.#socket?.emit(TERMINAL_INPUT, { data });
+      if (data === '\r' || data === '\x1b' || /^\d$/.test(data)) {
+         this.#hideOldest();
+      }
+   }
+
+   /**
+    * Send the GM's answer to an open request and hide the request on this client; the sidecar's next list removes it
+    * everywhere.
+    * @param {import('$shared/protocol.js').ClaudeAnswer} answer - The answer to send.
+    * @returns {void}
+    */
+   answer(answer) {
+      this.#socket?.emit(TERMINAL_ANSWER, answer);
+      this.#hiddenIds.add(answer.id);
+      this.#showRequests();
+   }
+
+   /**
+    * Hide the oldest request that is shown, when there is one.
+    * @returns {void}
+    */
+   #hideOldest() {
+      /** @type {import('$shared/protocol.js').ClaudeRequest | undefined} The oldest shown request. */
+      const oldest = this.requests[0];
+      if (oldest) {
+         this.#hiddenIds.add(oldest.id);
+         this.#showRequests();
+      }
+   }
+
+   /**
+    * Publish the open requests that are not hidden.
+    * @returns {void}
+    */
+   #showRequests() {
+      this.requests = this.#openRequests.filter((request) => !this.#hiddenIds.has(request.id));
    }
 
    /**

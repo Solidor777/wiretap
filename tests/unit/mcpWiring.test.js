@@ -6,6 +6,11 @@ import {
    planMcpWiring,
    wireMcpConfig,
    isSafeConfigPath,
+   isClaudeCommand,
+   passesSettings,
+   buildClaudeSettings,
+   claudeSettingsFileName,
+   wireClaudeSettings,
 } from '../../server/mcpWiring.ts';
 
 describe('buildMcpConfig', () => {
@@ -141,4 +146,41 @@ describe('isSafeConfigPath', () => {
       expect(isSafeConfigPath(`/tmp/a${bad}b`, 'linux')).toBe(false);
       expect(isSafeConfigPath(`C:\\a${bad}b`, 'win32')).toBe(true);
    });
+});
+
+describe('isClaudeCommand', () => {
+   it.each(['claude', '  claude --model opus ', 'claude --append-system-prompt "hi"'])('is true for %j', (command) => {
+      expect(isClaudeCommand(command)).toBe(true);
+   });
+
+   it.each(['', 'node x.js', 'claude-code', 'claude.exe', 'echo claude'])('is false for %j', (command) => {
+      expect(isClaudeCommand(command)).toBe(false);
+   });
+});
+
+it('buildClaudeSettings posts the three hooks to the hook route of the port', () => {
+   const url = 'http://127.0.0.1:31417/claude-hook';
+   const hook = (timeout) => [{ hooks: [{ type: 'http', url, timeout }] }];
+   expect(JSON.parse(buildClaudeSettings(31417))).toEqual({
+      hooks: {
+         PermissionRequest: hook(600),
+         PostToolUse: hook(5),
+         PostToolUseFailure: hook(5),
+      },
+   });
+});
+
+it('claudeSettingsFileName derives the name from the port', () => {
+   expect(claudeSettingsFileName(31417)).toBe('claude-settings-31417.json');
+});
+
+it('passesSettings finds --settings in either form and nothing else', () => {
+   expect(passesSettings('claude --settings a.json')).toBe(true);
+   expect(passesSettings('claude --settings=a.json')).toBe(true);
+   expect(passesSettings('claude --setting-sources project')).toBe(false);
+});
+
+it('wireClaudeSettings appends a double-quoted --settings', () => {
+   expect(wireClaudeSettings('claude --mcp-config "a b"', '/tmp/some user/s.json'))
+      .toBe('claude --mcp-config "a b" --settings "/tmp/some user/s.json"');
 });

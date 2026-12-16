@@ -8,7 +8,9 @@ import { resolveSpawn } from '../../server/spawnCommand.ts';
 import { createTerminalManager } from '../../server/terminal.ts';
 import {
    TERMINAL_DATA,
+   TERMINAL_EXIT,
    TERMINAL_LAUNCH,
+   TERMINAL_STATE,
    TERMINAL_SCROLLBACK_DEFAULT,
    TERMINAL_SCROLLBACK_WARN,
 } from '$shared/protocol.js';
@@ -317,15 +319,17 @@ describe('terminal manager MCP auto-wiring', () => {
     * Launch a command through a manager with a fake spawner and return the spies.
     * @param {unknown} command - The launch command (undefined uses the default).
     * @param {object} [options] - The manager options.
-    * @returns {{ spawn: Function, writeConfig: Function, ensureSkillsDir: Function, commandLine: Function }} The spies
-    * and the spawned command line getter.
+    * @returns {{ spawn: Function, writeConfig: Function, ensureSkillsDir: Function, writeSettings: Function,
+    * commandLine: Function }} The spies and the spawned command line getter.
     */
    function launchWith(command, options) {
       const writeConfig = vi.fn(() => '/tmp/mcp-31417.json');
       const ensureSkillsDir = vi.fn(() => '/tmp/.wiretap/skills-31417');
+      const writeSettings = vi.fn(() => '/tmp/claude-settings-31417.json');
       const { spawn, handlers } = createManager({
          writeConfig,
          ensureSkillsDir,
+         writeSettings,
          ...options,
       });
       handlers[TERMINAL_LAUNCH]({ command, cols: 80, rows: 24 });
@@ -337,11 +341,12 @@ describe('terminal manager MCP auto-wiring', () => {
          spawn,
          writeConfig,
          ensureSkillsDir,
+         writeSettings,
          commandLine,
       };
    }
 
-   it('spawns the wired command with both flags as a verbatim string on win32', () => {
+   it('spawns the wired command with all three flags as a verbatim string on win32', () => {
       usePlatform('win32');
       const cfg = String.raw`C:\Users\Some User\wiretap\.wiretap\mcp-31417.json`;
       const dir = String.raw`C:\Users\Some User\wiretap\.wiretap\skills-31417`;
@@ -354,10 +359,12 @@ describe('terminal manager MCP auto-wiring', () => {
       });
       expect(writeConfig).toHaveBeenCalledWith(31417, root);
       expect(ensureSkillsDir).toHaveBeenCalledWith(31417, root);
-      expect(spawn.mock.calls[0][1]).toBe(`/c claude --mcp-config "${cfg}" --add-dir "${dir}"`);
+      expect(spawn.mock.calls[0][1]).toBe(
+         `/c claude --mcp-config "${cfg}" --add-dir "${dir}" --settings "/tmp/claude-settings-31417.json"`,
+      );
    });
 
-   it('spawns the wired command with both flags as an sh -c argument array on POSIX', () => {
+   it('spawns the wired command with all three flags as an sh -c argument array on POSIX', () => {
       usePlatform('linux');
       const cfg = '/tmp/some user/.wiretap/mcp-31417.json';
       const dir = '/tmp/some user/.wiretap/skills-31417';
@@ -369,28 +376,32 @@ describe('terminal manager MCP auto-wiring', () => {
       expect(spawn.mock.calls[0][0]).toBe('/bin/sh');
       expect(spawn.mock.calls[0][1]).toEqual([
          '-c',
-         `claude --mcp-config "${cfg}" --add-dir "${dir}"`,
+         `claude --mcp-config "${cfg}" --add-dir "${dir}" --settings "/tmp/claude-settings-31417.json"`,
       ]);
    });
 
-   it('wires a command that passes its own --add-dir, appending both flags after it', () => {
+   it('wires a command that passes its own --add-dir, appending all three flags after it', () => {
       const { commandLine } = launchWith('claude --add-dir ../mine', { mcpPort: 31417 });
       expect(commandLine()).toMatch(/claude --add-dir \.\.\/mine --mcp-config "\/tmp\/mcp-31417\.json" --add-dir /);
-      expect(commandLine()).toMatch(/--add-dir "\/tmp\/\.wiretap\/skills-31417"$/);
+      expect(commandLine()).toMatch(
+         /--add-dir "\/tmp\/\.wiretap\/skills-31417" --settings "\/tmp\/claude-settings-31417\.json"$/,
+      );
    });
 
-   it('spawns only --mcp-config and logs when the skill folder path cannot be quoted safely', () => {
+   it('spawns no --add-dir and logs when the skill folder path cannot be quoted', () => {
       const { commandLine } = launchWith('claude', {
          mcpPort: 31417,
          ensureSkillsDir: vi.fn(() => '/tmp/50%/.wiretap/skills-31417'),
       });
-      expect(commandLine()).toMatch(/claude --mcp-config "\/tmp\/mcp-31417\.json"$/);
+      expect(commandLine()).toMatch(
+         /claude --mcp-config "\/tmp\/mcp-31417\.json" --settings "\/tmp\/claude-settings-31417\.json"$/,
+      );
       expect(warnSpy).toHaveBeenCalledWith(
          'Wiretap sidecar | --add-dir skipped: the skill folder path cannot be safely quoted',
       );
    });
 
-   it('spawns only --mcp-config and logs the error when the skill folder cannot be created', () => {
+   it('spawns no --add-dir and logs the error when the skill folder cannot be created', () => {
       /** @type {Error} The failure the folder creator throws. */
       const failure = new Error('junction at .wiretap');
       const { commandLine } = launchWith('claude', {
@@ -399,7 +410,9 @@ describe('terminal manager MCP auto-wiring', () => {
             throw failure;
          }),
       });
-      expect(commandLine()).toMatch(/claude --mcp-config "\/tmp\/mcp-31417\.json"$/);
+      expect(commandLine()).toMatch(
+         /claude --mcp-config "\/tmp\/mcp-31417\.json" --settings "\/tmp\/claude-settings-31417\.json"$/,
+      );
       expect(errorSpy).toHaveBeenCalledWith(
          'Wiretap sidecar | could not create the skill folder; launching claude without --add-dir:',
          failure,
@@ -424,6 +437,57 @@ describe('terminal manager MCP auto-wiring', () => {
       });
       expect(commandLine()).toMatch(/claude$/);
       expect(ensureSkillsDir).not.toHaveBeenCalled();
+   });
+
+   it('appends --settings last on a wired launch', () => {
+      const { commandLine, writeSettings } = launchWith('claude', { mcpPort: 31417 });
+      expect(commandLine()).toMatch(/--add-dir "[^"]+" --settings "\/tmp\/claude-settings-31417\.json"$/);
+      expect(writeSettings).toHaveBeenCalledWith(31417, root);
+   });
+
+   it('leaves a command that passes its own --settings without a second one', () => {
+      const { commandLine, writeSettings } = launchWith('claude --settings mine.json', { mcpPort: 31417 });
+      expect(writeSettings).not.toHaveBeenCalled();
+      expect(commandLine()).toContain('--mcp-config');
+      expect(commandLine().match(/--settings/g)).toHaveLength(1);
+      expect(warnSpy).toHaveBeenCalledWith(
+         'Wiretap sidecar | answer buttons off: the command already passes --settings',
+      );
+   });
+
+   it('keeps the MCP wiring when the settings file cannot be written', () => {
+      /** @type {Error} The failure the settings writer throws. */
+      const failure = new Error('disk full');
+      const { commandLine } = launchWith('claude', {
+         mcpPort: 31417,
+         writeSettings: vi.fn(() => {
+            throw failure;
+         }),
+      });
+      expect(commandLine()).toContain('--mcp-config');
+      expect(commandLine()).toContain('--add-dir');
+      expect(commandLine()).not.toContain('--settings');
+      expect(errorSpy).toHaveBeenCalledWith(
+         'Wiretap sidecar | could not write the Claude settings file; launching claude without answer buttons:',
+         failure,
+      );
+   });
+
+   it('keeps the MCP wiring when the settings path cannot be quoted', () => {
+      const { commandLine } = launchWith('claude', {
+         mcpPort: 31417,
+         writeSettings: vi.fn(() => '/tmp/50%/s.json'),
+      });
+      expect(commandLine()).toContain('--mcp-config');
+      expect(commandLine()).not.toContain('--settings');
+      expect(warnSpy).toHaveBeenCalledWith(
+         'Wiretap sidecar | answer buttons off: the settings path cannot be safely quoted',
+      );
+   });
+
+   it.each(['node --version', 'claude --append-system-prompt "hi"'])('writes no settings file for %j', (command) => {
+      const { writeSettings } = launchWith(command, { mcpPort: 31417 });
+      expect(writeSettings).not.toHaveBeenCalled();
    });
 
    it('gives a command with a quoted argument neither flag', () => {
@@ -566,5 +630,71 @@ describe('terminal manager MCP auto-wiring', () => {
       const { spawn, handlers } = createManager({ mcpPort: 31417 });
       expect(() => handlers[TERMINAL_LAUNCH](payload)).not.toThrow();
       expect(spawn).not.toHaveBeenCalled();
+   });
+});
+
+describe('terminal state claude flag', () => {
+   /**
+    * Create a manager over a fake io whose PTY records its exit callback.
+    * @returns {{ io: object, manager: object, handlers: object, child: object }} The fakes.
+    */
+   function setup() {
+      const child = { onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() };
+      const io = { emit: vi.fn() };
+      const handlers = {};
+      const manager = createTerminalManager(io, vi.fn(() => child));
+      manager.handleConnection({
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      return { io, manager, handlers, child };
+   }
+
+   it('names claude in the launch, reattach and exit state payloads', () => {
+      const { io, manager, handlers, child } = setup();
+      // Launch 'claude' without an MCP port: the flag names the running program, not the wiring.
+      handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
+      expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, { running: true, claude: true, cols: 80, rows: 24 });
+      const second = { emit: vi.fn(), on: vi.fn() };
+      manager.handleConnection(second);
+      expect(second.emit).toHaveBeenCalledWith(TERMINAL_STATE, { running: true, claude: true, cols: 80, rows: 24 });
+      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+      expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, { running: false, claude: false });
+      manager.dispose();
+   });
+
+   it('is false while another command runs', () => {
+      const { io, manager, handlers } = setup();
+      handlers[TERMINAL_LAUNCH]({ command: 'node x.js', cols: 80, rows: 24 });
+      expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, { running: true, claude: false, cols: 80, rows: 24 });
+      manager.dispose();
+   });
+});
+
+describe('terminal manager onEnd', () => {
+   it('calls onEnd when the PTY exits, before the exit is broadcast', () => {
+      const child = { onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() };
+      const io = { emit: vi.fn() };
+      const handlers = {};
+      /** @type {string[]} The events that had been broadcast when onEnd ran. */
+      const seen = [];
+      const onEnd = vi.fn(() => {
+         seen.push(...io.emit.mock.calls.map((call) => call[0]));
+      });
+      const manager = createTerminalManager(io, vi.fn(() => child), { onEnd });
+      manager.handleConnection({
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
+      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+      expect(onEnd).toHaveBeenCalledTimes(1);
+      expect(seen).not.toContain(TERMINAL_EXIT);
+      expect(io.emit.mock.calls.map((call) => call[0])).toContain(TERMINAL_EXIT);
+      manager.dispose();
    });
 });
