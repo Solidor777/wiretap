@@ -1,6 +1,8 @@
 # Terminal buttons and answer buttons
 
-Status: waiting for the owner's approval.
+Status: approved by the owner on 2026-12-16.
+
+Execution method: one task at a time (subagent-driven).
 
 ## What and why
 
@@ -73,12 +75,17 @@ the running terminal session, so nothing starts a second Claude.
 - **Saved prompts:** pasted through xterm's own paste, so a prompt of several lines does not send itself early.
 - **Failure:** when the sidecar is gone or the hook times out, the question is still answered in the terminal.
 
-## To measure first in the build
+## Measured before the plan (2.1.348, 2026-12-16, one run per case)
 
-- The answer format for a question that allows several answers (the docs and community reports disagree).
-- That `/compact` and `/clear` send reliably when typed with Enter in one go.
-- That a hook time-out leaves the terminal prompt usable.
-- That a late `deny` changes nothing, as a late `allow` does.
+- A question that allows several answers takes the picks joined with a comma and a space ("Wood, Cave"), or an array that
+  Claude joins the same way. Two questions in one request work, keyed by the question text.
+- `/compact` and `/clear` typed with Enter in one write both ran (`PreCompact` manual, `SessionEnd` clear).
+- When the hook times out, Claude closes the connection and the terminal prompt still takes an answer.
+- A late `deny` sent after the terminal had said yes changed nothing.
+- A bracketed paste of two lines stayed in the input box and was not sent.
+- A `PermissionRequest` carries no call id. Its keys are `session_id`, `tool_name`, `tool_input`, `prompt_id` and others,
+  so `PostToolUse` is matched by session, tool name and input. The `PostToolUse` input of a question has an added
+  `answers` field, so a question is matched by its `questions`.
 
 ## Left to the builder
 
