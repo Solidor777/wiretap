@@ -83,16 +83,13 @@ export default class SavedPromptsApp extends foundry.applications.api.Applicatio
 }
 
 /**
- * Open the saved prompts window. While one is open, it is brought to the front with its draft instead of a second
- * window opening, so a Save can never overwrite the edits of another window.
+ * Open the saved prompts window. While one is open, a forced render shows it again, maximized if it was minimized,
+ * and brings it to the front. Only the first render mounts the component, so the draft is kept and a second window
+ * never opens, which means a Save can never overwrite the edits of another window.
  * @returns {Promise<SavedPromptsApp>} The open window.
  */
 export async function openSavedPrompts() {
-   /** @type {SavedPromptsApp | undefined} The open window, found by its fixed application id. */
-   const open = foundry.applications.instances.get(SavedPromptsApp.DEFAULT_OPTIONS.id);
-   if (open) {
-      open.bringToFront();
-      return open;
-   }
-   return new SavedPromptsApp().render({ force: true });
+   /** @type {SavedPromptsApp} The open window, found by its fixed application id, or a new one. */
+   const app = foundry.applications.instances.get(SavedPromptsApp.DEFAULT_OPTIONS.id) ?? new SavedPromptsApp();
+   return app.render({ force: true });
 }

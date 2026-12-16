@@ -168,4 +168,5 @@ class HooksMock {
 // Fresh Hooks per test so subscriber registrations never leak across tests.
 beforeEach(() => {
    globalThis.Hooks = new HooksMock();
+   globalThis.foundry.applications.instances.clear();
 });

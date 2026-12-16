@@ -34,13 +34,14 @@ afterEach(() => {
 });
 
 describe('SavedPromptsApp', () => {
-   it('opens one window: a second open brings it to the front and keeps its draft', async () => {
+   it('opens one window: a second open renders the open window with force and keeps its draft', async () => {
       const first = await openSavedPrompts();
-      const bringToFront = vi.spyOn(first, 'bringToFront');
+      const render = vi.spyOn(first, 'render');
       await fireEvent.input(screen.getAllByRole('textbox')[0], { target: { value: 'Draft' } });
       const second = await openSavedPrompts();
       expect(second).toBe(first);
-      expect(bringToFront).toHaveBeenCalledTimes(1);
+      expect(render).toHaveBeenCalledTimes(1);
+      expect(render).toHaveBeenCalledWith({ force: true });
       expect(mount).toHaveBeenCalledTimes(1);
       expect(screen.getAllByRole('textbox')[0].value).toBe('Draft');
       await first.close();
