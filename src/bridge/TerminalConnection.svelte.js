@@ -160,12 +160,6 @@ export class TerminalConnection {
       });
       socket.on(TERMINAL_REQUESTS, ({ requests }) => {
          this.#openRequests = requests;
-         // A hidden id leaves the set once its request is gone, so the set never outgrows the open list.
-         for (const id of this.#hiddenIds) {
-            if (!requests.some((request) => request.id === id)) {
-               this.#hiddenIds.delete(id);
-            }
-         }
          this.#showRequests();
       });
       socket.on(TERMINAL_DATA, ({ chunk }) => {
