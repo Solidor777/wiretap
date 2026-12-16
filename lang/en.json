@@ -20,7 +20,12 @@
          "NewSession": "New session",
          "NewSessionConfirm": "Are you sure? Claude forgets this conversation and starts a new one.",
          "SavedPrompts": "Saved prompts",
-         "EditPrompts": "Edit saved prompts"
+         "EditPrompts": "Edit saved prompts",
+         "Question": "Claude asks",
+         "Permission": "Claude asks to use",
+         "Allow": "Allow",
+         "Deny": "Deny",
+         "Submit": "Submit"
       },
       "SavedPrompts": {
          "Title": "Saved prompts",

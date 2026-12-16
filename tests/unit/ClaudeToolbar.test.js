@@ -81,4 +81,13 @@ describe('ClaudeToolbar', () => {
       await fireEvent.click(screen.getByRole('button', { name: 'WIRETAP.Claude.EditPrompts' }));
       expect(openSavedPrompts).toHaveBeenCalledTimes(1);
    });
+
+   it('Compact and New session are disabled while a request is shown', () => {
+      connection.requests = [{ id: 'a', kind: 'permission', toolName: 'Bash', input: {} }];
+      render(ClaudeToolbar);
+      expect(screen.getByRole('button', { name: 'WIRETAP.Claude.Compact' }).disabled).toBe(true);
+      expect(screen.getByRole('button', { name: 'WIRETAP.Claude.NewSession' }).disabled).toBe(true);
+      expect(screen.getByRole('button', { name: 'WIRETAP.Claude.Stop' }).disabled).toBe(false);
+      connection.requests = [];
+   });
 });

@@ -5,7 +5,26 @@ import {
    TERMINAL_INPUT,
    TERMINAL_CLOSE,
    TERMINAL_SCROLLBACK_DEFAULT,
+   TERMINAL_REQUESTS,
+   TERMINAL_ANSWER,
 } from '$shared/protocol.js';
+
+/** The two open requests the claude request tests use. */
+const REQUEST_A = { id: 'a', kind: 'permission', toolName: 'Bash', input: {} };
+const REQUEST_B = { id: 'b', kind: 'permission', toolName: 'Bash', input: {} };
+
+/**
+ * Build a connected connection with the two requests open.
+ * @returns {{ conn: TerminalConnection, fire: Function, sent: object[] }} The connection and the socket helpers.
+ */
+function connectedWithRequests() {
+   const { socket, fire, sent } = makeFakeSocket();
+   const conn = new TerminalConnection();
+   conn.connect('http://127.0.0.1:31416', () => socket);
+   fire('connect');
+   fire(TERMINAL_REQUESTS, { requests: [REQUEST_A, REQUEST_B] });
+   return { conn, fire, sent };
+}
 
 /**
  * Build a controllable fake Socket.IO socket.
@@ -179,5 +198,43 @@ describe('TerminalConnection', () => {
       conn.restart('claude');
       const events = sent.map((s) => s.event);
       expect(events).toContain(TERMINAL_LAUNCH);
+   });
+});
+
+describe('TerminalConnection requests', () => {
+   it('shows the open requests the sidecar sends', () => {
+      const { conn } = connectedWithRequests();
+      expect(conn.requests).toEqual([REQUEST_A, REQUEST_B]);
+   });
+
+   it('answer sends the answer and hides the request', () => {
+      const { conn, fire, sent } = connectedWithRequests();
+      conn.answer({ id: 'a', allow: true });
+      expect(sent.at(-1)).toEqual({ event: TERMINAL_ANSWER, payload: { id: 'a', allow: true } });
+      expect(conn.requests).toEqual([REQUEST_B]);
+      fire(TERMINAL_REQUESTS, { requests: [REQUEST_A, REQUEST_B] });
+      expect(conn.requests).toEqual([REQUEST_B]);
+   });
+
+   it.each(['\r', '\x1b', '0', '1', '9'])('hides the oldest request on %j', (key) => {
+      const { conn, sent } = connectedWithRequests();
+      conn.sendInput(key);
+      expect(sent.at(-1)).toEqual({ event: TERMINAL_INPUT, payload: { data: key } });
+      expect(conn.requests).toEqual([REQUEST_B]);
+   });
+
+   it.each(['a', '\x1b[A', '/compact\r', '12'])('keeps the requests on %j', (key) => {
+      const { conn } = connectedWithRequests();
+      conn.sendInput(key);
+      expect(conn.requests).toEqual([REQUEST_A, REQUEST_B]);
+   });
+
+   it('a reconnect shows a hidden request again', () => {
+      const { conn, fire } = connectedWithRequests();
+      conn.answer({ id: 'a', allow: false });
+      fire('connect');
+      expect(conn.requests).toEqual([]);
+      fire(TERMINAL_REQUESTS, { requests: [REQUEST_A] });
+      expect(conn.requests).toEqual([REQUEST_A]);
    });
 });
