@@ -20,6 +20,7 @@ describe('ClaudeToolbar', () => {
    });
 
    afterEach(() => {
+      connection.requests = [];
       vi.restoreAllMocks();
       vi.mocked(openSavedPrompts).mockClear();
    });
@@ -88,6 +89,5 @@ describe('ClaudeToolbar', () => {
       expect(screen.getByRole('button', { name: 'WIRETAP.Claude.Compact' }).disabled).toBe(true);
       expect(screen.getByRole('button', { name: 'WIRETAP.Claude.NewSession' }).disabled).toBe(true);
       expect(screen.getByRole('button', { name: 'WIRETAP.Claude.Stop' }).disabled).toBe(false);
-      connection.requests = [];
    });
 });

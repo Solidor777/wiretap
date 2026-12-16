@@ -21,6 +21,7 @@ const originalGet = globalThis.game.settings.get;
 const originalSet = globalThis.game.settings.set;
 
 beforeEach(() => {
+   globalThis.foundry.applications.instances.clear();
    globalThis.game.settings.get = vi.fn(() => ['One', 'Two']);
    globalThis.game.settings.set = vi.fn(async () => {});
 });

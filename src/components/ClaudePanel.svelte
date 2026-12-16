@@ -150,17 +150,19 @@
                               {/if}
                            </button>
                         {:else}
-                           <label class="wiretap__option">
+                           <label class="wiretap__option wiretap__option--choice">
                               <input
                                  type={asked.multiSelect ? 'checkbox' : 'radio'}
                                  name={`wiretap-question-${questionIndex}`}
                                  checked={picks[questionIndex]?.includes(optionIndex) ?? false}
                                  onchange={() => pick(questionIndex, optionIndex, asked.multiSelect)}
                               />
-                              <span>{escapeHidden(option.label)}</span>
-                              {#if option.description !== ''}
-                                 <small>{escapeHidden(option.description)}</small>
-                              {/if}
+                              <span class="wiretap__option-text">
+                                 <span>{escapeHidden(option.label)}</span>
+                                 {#if option.description !== ''}
+                                    <small>{escapeHidden(option.description)}</small>
+                                 {/if}
+                              </span>
                            </label>
                         {/if}
                      {/each}
@@ -243,6 +245,18 @@
          width: auto;
          height: auto;
          text-align: left;
+      }
+
+      // A radio or checkbox stands beside its label; the description sits under the label.
+      &__option--choice {
+         flex-direction: row;
+         align-items: flex-start;
+         gap: 4px;
+      }
+
+      &__option-text {
+         display: flex;
+         flex-direction: column;
       }
 
       &__panel-actions {
