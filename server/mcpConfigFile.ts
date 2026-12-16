@@ -3,7 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildClaudeSettings, buildMcpConfig, claudeSettingsFileName, mcpConfigFileName } from './mcpWiring.ts';
 
-// Name of the module-local directory holding the MCP config file, relative to the config root.
+// Name of the module-local directory holding the MCP config file, the Claude settings file and the other Wiretap files
+// (backups, skill folders, logs), relative to the config root.
 const CONFIG_DIR_NAME: string = '.wiretap';
 
 /**

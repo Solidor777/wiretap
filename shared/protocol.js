@@ -90,6 +90,66 @@ export function scrollbackChars(value) {
  * @property {string} [signal] - Terminating signal, if any.
  */
 
+// Server → client: every open request of the running claude, oldest first; sent on connect and on every change. The
+// payload is `{ requests: ClaudeRequest[] }`.
+export const TERMINAL_REQUESTS = 'terminal:requests';
+
+// Client → server: the GM's answer to one open request. The payload is a `ClaudeAnswer`.
+export const TERMINAL_ANSWER = 'terminal:answer';
+
+/**
+ * @typedef {object} ClaudeOption
+ * @property {string} label - The text of the option.
+ * @property {string} description - Claude's description of the option; '' when Claude gave none.
+ */
+
+/**
+ * @typedef {object} ClaudeQuestion
+ * @property {string} question - The question text.
+ * @property {boolean} multiSelect - Whether more than one option may be picked.
+ * @property {ClaudeOption[]} options - The options, in Claude's order.
+ */
+
+/**
+ * @typedef {object} ClaudeQuestionRequest
+ * @property {string} id - The id of the request.
+ * @property {'question'} kind - A question Claude asks the GM.
+ * @property {ClaudeQuestion[]} questions - The questions, in Claude's order.
+ */
+
+/**
+ * @typedef {object} ClaudePermissionRequest
+ * @property {string} id - The id of the request.
+ * @property {'permission'} kind - A permission request for a tool call.
+ * @property {string} toolName - The name of the tool Claude wants to run.
+ * @property {Record<string, unknown>} input - The input of the tool call.
+ */
+
+/**
+ * @typedef {ClaudeQuestionRequest | ClaudePermissionRequest} ClaudeRequest
+ */
+
+/**
+ * @typedef {object} ClaudeRequestList
+ * @property {ClaudeRequest[]} requests - The open requests, oldest first.
+ */
+
+/**
+ * @typedef {object} ClaudeQuestionAnswer
+ * @property {string} id - The id of the request being answered.
+ * @property {number[][]} picks - Per question, the indexes of the picked options.
+ */
+
+/**
+ * @typedef {object} ClaudePermissionAnswer
+ * @property {string} id - The id of the request being answered.
+ * @property {boolean} allow - True to allow the tool call, false to deny it.
+ */
+
+/**
+ * @typedef {ClaudeQuestionAnswer | ClaudePermissionAnswer} ClaudeAnswer
+ */
+
 // --- Foundry bridge events (MCP tool execution) ---
 
 // Bridge protocol version carried by every identify; the sidecar refuses any other value (no translation of older

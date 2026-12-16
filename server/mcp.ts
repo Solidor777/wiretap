@@ -29,6 +29,8 @@ import {
 import { createLogThrottle } from './logThrottle.ts';
 import { describeCause } from './logText.ts';
 import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
+import { CLAUDE_HOOK_PATH } from './mcpWiring.ts';
+import type { ClaudeRequests } from './claudeRequests.ts';
 import {
    failureResult,
    spillResultKey,
@@ -156,6 +158,8 @@ export interface McpServerOptions {
    agentScripts?: AgentScriptStoreOptions;
    /** The write log that receives one line per mutating call; absent, nothing is logged. */
    writeLog?: WriteLog;
+   /** The store behind the Claude hook route; absent, that route is not served and answers 404. */
+   claudeRequests?: ClaudeRequests;
 }
 
 /** The arguments of `read_handle`. */
@@ -965,6 +969,8 @@ export function startMcpServer(
    });
    // The write log of the mutating calls; absent, nothing is logged.
    const writeLog: WriteLog | undefined = options.writeLog;
+   // The store of Claude's hook requests; absent, the hook route is not served.
+   const claudeRequests: ClaudeRequests | undefined = options.claudeRequests;
 
    /**
     * Build the call handler of a listed saved tool in a session: the agent script route, which writes one write log
@@ -1363,6 +1369,42 @@ export function startMcpServer(
       sendError(req, res, 400, -32700, 'Parse error');
    }
 
+   /**
+    * Serve one Claude hook post: the body goes to the request store, and the response is held until the store answers
+    * (a client's answer, the end of the call or the end of the terminal) or Claude hangs up. The response's `close`
+    * event fires on both a hang-up and a normal answer, and drops the request only when it is still open.
+    * @param {ClaudeRequests} requests - The request store.
+    * @param {http.IncomingMessage} req - The request.
+    * @param {http.ServerResponse} res - The response.
+    * @returns {Promise<void>} Resolves when the body was handed to the store or refused.
+    */
+   async function serveClaudeHook(
+      requests: ClaudeRequests,
+      req: http.IncomingMessage,
+      res: http.ServerResponse,
+   ): Promise<void> {
+      if (req.method !== 'POST') {
+         rejectRequest(req, res, 405, { Allow: 'POST' });
+         return;
+      }
+      const read: BodyResult = await readJsonBody(req, bodyMaxBytes);
+      if (!read.ok) {
+         refuseBody(req, res, read);
+         return;
+      }
+      // Sends the hook's answer once; a response that was closed has nobody to read it.
+      const respond = (answer: object): void => {
+         if (res.headersSent || res.destroyed) {
+            return;
+         }
+         res.writeHead(200, { 'Content-Type': 'application/json' });
+         res.end(JSON.stringify(answer));
+      };
+      // Drops the request from the store when the response closes.
+      const drop: () => void = requests.receive(read.body, respond);
+      res.once('close', drop);
+   }
+
    // The number of requests in flight on each connection.
    const inFlight: WeakMap<net.Socket, number> = new WeakMap();
    // The loopback HTTP server that receives MCP requests.
@@ -1390,6 +1432,14 @@ export function startMcpServer(
             url = new URL(req.url ?? '/', 'http://127.0.0.1');
          } catch {
             rejectRequest(req, res, 400);
+            return;
+         }
+         if (claudeRequests !== undefined && url.pathname === CLAUDE_HOOK_PATH) {
+            try {
+               await serveClaudeHook(claudeRequests, req, res);
+            } catch {
+               sendError(req, res, 500, -32603, 'Internal error');
+            }
             return;
          }
          if (url.pathname !== '/mcp') {
