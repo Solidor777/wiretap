@@ -62,6 +62,7 @@
    <button
       type="button"
       class="wiretap__action"
+      disabled={connection.requests.length > 0}
       onclick={compact}
    >
       {game.i18n.localize('WIRETAP.Claude.Compact')}
@@ -69,6 +70,7 @@
    <button
       type="button"
       class="wiretap__action"
+      disabled={connection.requests.length > 0}
       onclick={newSession}
    >
       {game.i18n.localize('WIRETAP.Claude.NewSession')}

@@ -6,6 +6,7 @@
    import SidecarOffline from '~/components/SidecarOffline.svelte';
    import TerminalToolbar from '~/components/TerminalToolbar.svelte';
    import ClaudeToolbar from '~/components/ClaudeToolbar.svelte';
+   import ClaudePanel from '~/components/ClaudePanel.svelte';
 
    /** @type {{ foundryApp: { isPopout?: boolean } }} */
    let { foundryApp } = $props();
@@ -63,6 +64,7 @@
       <TerminalToolbar />
       {#if connection.claude}
          <ClaudeToolbar />
+         <ClaudePanel />
       {/if}
       <TerminalView />
    {:else}
