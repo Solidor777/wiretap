@@ -49,6 +49,18 @@ describe('ClaudeToolbar', () => {
       expect(connection.sendInput).toHaveBeenCalledWith('/clear\r');
    });
 
+   it('New session sends nothing when a request arrives while the dialog is open', async () => {
+      let answer;
+      foundry.applications.api.DialogV2.confirm.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+      render(ClaudeToolbar);
+      await fireEvent.click(screen.getByRole('button', { name: 'WIRETAP.Claude.NewSession' }));
+      connection.requests = [{ id: 'a', kind: 'permission', toolName: 'Bash', input: {} }];
+      answer(true);
+      await vi.waitFor(() => expect(foundry.applications.api.DialogV2.confirm).toHaveBeenCalledTimes(1));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(connection.sendInput).not.toHaveBeenCalled();
+   });
+
    it.each([false, null])('New session sends nothing on no or a closed dialog', async (answer) => {
       foundry.applications.api.DialogV2.confirm.mockResolvedValue(answer);
       render(ClaudeToolbar);

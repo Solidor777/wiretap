@@ -54,12 +54,6 @@ class MockApplicationV2 {
    }
 
    /**
-    * Bring the window in front of the others. A test observes the call with a spy.
-    * @returns {void}
-    */
-   bringToFront() {}
-
-   /**
     * Render the application: build the props, then mount them into the content element.
     * @param {object} [options] - The render options bag.
     * @returns {Promise<MockApplicationV2>} This application.

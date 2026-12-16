@@ -21,7 +21,8 @@
    }
 
    /**
-    * Ask the GM to confirm, then type /clear and Enter in one write. Nothing is sent on no or a closed dialog.
+    * Ask the GM to confirm, then type /clear and Enter in one write. Nothing is sent on no or a closed dialog, or when
+    * a request from Claude is open once the GM confirms: the Enter would accept its highlighted choice.
     * @returns {Promise<void>} Resolves once the dialog is answered.
     */
    async function newSession() {
@@ -30,7 +31,7 @@
          window: { title: game.i18n.localize('WIRETAP.Claude.NewSession') },
          content: `<p>${game.i18n.localize('WIRETAP.Claude.NewSessionConfirm')}</p>`,
       });
-      if (confirmed === true) {
+      if (confirmed === true && connection.requests.length === 0) {
          connection.sendInput('/clear\r');
       }
    }
