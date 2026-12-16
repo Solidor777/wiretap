@@ -85,7 +85,8 @@ test.describe('answering claude with buttons', () => {
       await expect(editWindow).toHaveCount(0, { timeout: PAGE_MS });
 
       await tab.locator('select.wiretap__prompts').selectOption({ index: 1 });
-      await expect(tab.locator('.xterm-rows')).toContainText('PICKED', { timeout: PAGE_MS });
+      // claude draws the pasted text itself, and is slow to while it starts.
+      await expect(tab.locator('.xterm-rows')).toContainText('PICKED', { timeout: CLAUDE_TURN_MS });
       await page.locator('#sidebar section.wiretap .xterm-helper-textarea').focus();
       await page.keyboard.press('Enter');
 
