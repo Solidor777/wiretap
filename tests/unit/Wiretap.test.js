@@ -31,6 +31,7 @@ describe('Wiretap.svelte', () => {
    afterEach(() => {
       popoutState.open = false;
       connection.status = 'disconnected';
+      connection.claude = false;
    });
 
    it('renders the title header', () => {
@@ -75,6 +76,17 @@ describe('Wiretap.svelte', () => {
       connection.status = 'connected';
       render(Wiretap, { props: { foundryApp: {} } });
       expect(screen.getByRole('button', { name: 'WIRETAP.Toolbar.Clear' })).toBeTruthy();
+   });
+
+   it('shows the claude buttons only while the running command is claude', () => {
+      connection.status = 'connected';
+      connection.claude = true;
+      const { unmount } = render(Wiretap, { props: { foundryApp: {} } });
+      expect(screen.getByRole('button', { name: 'WIRETAP.Claude.Stop' })).toBeTruthy();
+      unmount();
+      connection.claude = false;
+      render(Wiretap, { props: { foundryApp: {} } });
+      expect(screen.queryByRole('button', { name: 'WIRETAP.Claude.Stop' })).toBeNull();
    });
 
    it('hides the terminal toolbar when the sidecar is disconnected', () => {

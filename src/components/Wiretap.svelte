@@ -5,6 +5,7 @@
    import TerminalView from '~/components/TerminalView.svelte';
    import SidecarOffline from '~/components/SidecarOffline.svelte';
    import TerminalToolbar from '~/components/TerminalToolbar.svelte';
+   import ClaudeToolbar from '~/components/ClaudeToolbar.svelte';
 
    /** @type {{ foundryApp: { isPopout?: boolean } }} */
    let { foundryApp } = $props();
@@ -60,6 +61,9 @@
       <p class="wiretap__popped-out">{game.i18n.localize('WIRETAP.PoppedOut')}</p>
    {:else if connection.status === 'connected'}
       <TerminalToolbar />
+      {#if connection.claude}
+         <ClaudeToolbar />
+      {/if}
       <TerminalView />
    {:else}
       <SidecarOffline />

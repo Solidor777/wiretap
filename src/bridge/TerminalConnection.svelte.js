@@ -34,6 +34,12 @@ export class TerminalConnection {
    running = $state(false);
 
    /**
+    * Whether the command running in the PTY is `claude`, as the sidecar reports it with each terminal state.
+    * @type {boolean}
+    */
+   claude = $state(false);
+
+   /**
     * The active Socket.IO socket, or null when not connected.
     * @type {object | null}
     */
@@ -124,6 +130,7 @@ export class TerminalConnection {
       });
       socket.on(TERMINAL_STATE, (state) => {
          this.running = state.running;
+         this.claude = state.claude === true;
          if (!state.running) {
             this.#output = '';
          }
@@ -137,6 +144,7 @@ export class TerminalConnection {
       });
       socket.on(TERMINAL_EXIT, () => {
          this.running = false;
+         this.claude = false;
          if (this.#pendingRelaunch !== null) {
             const command = this.#pendingRelaunch;
             this.#pendingRelaunch = null;

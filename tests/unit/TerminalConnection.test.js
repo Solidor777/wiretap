@@ -42,6 +42,19 @@ describe('TerminalConnection', () => {
       expect(conn.running).toBe(false);
    });
 
+   it('tracks whether the running command is claude', () => {
+      const { socket, fire } = makeFakeSocket();
+      const conn = new TerminalConnection();
+      conn.connect('http://127.0.0.1:31416', () => socket);
+      fire('connect');
+      fire('terminal:state', { running: true, claude: true, cols: 80, rows: 24 });
+      expect(conn.claude).toBe(true);
+      fire('terminal:exit', { code: 0 });
+      expect(conn.claude).toBe(false);
+      fire('terminal:state', { running: true, claude: false, cols: 80, rows: 24 });
+      expect(conn.claude).toBe(false);
+   });
+
    it('buffers output and replays it to a newly attached sink', () => {
       const { socket, fire } = makeFakeSocket();
       const conn = new TerminalConnection();
