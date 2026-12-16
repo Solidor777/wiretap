@@ -65,8 +65,9 @@ and the tests found no product defect.
 - **Token calibration:** 1.97 bytes per token plus about 75 tokens per call, from five `claude -p` runs on Haiku; the
   bytes / 2 estimate and every budget stay.
 - **Known effects of the auto-wiring test:** it ends the `claude` it launched by stopping its process, after which the
-  next start showed Claude Code's "fullscreen renderer didn't finish starting last time" notice once; with Remote
-  Control on by default, each run may leave an empty session in the account's session list (not checked).
+  next start showed Claude Code's "fullscreen renderer didn't finish starting last time" notice once. It launches with
+  Remote Control off (`tests/e2e/claudeSettings.json`), because a user setting that connects it at startup would leave an
+  offline session in the claude.ai list after each run; a run on 2026-12-15 left none.
 - **Live bridge e2e:** already covered by `tests/e2e/scripts.spec.js`, so its `TODO.md` entry is closed.
 
 ## M26 status
