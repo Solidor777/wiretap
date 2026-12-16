@@ -11,8 +11,6 @@
 
 ## AI bridge roadmap (terminal-relay design)
 
-- [ ] (optional/future) structured chat UI — only viable via headless/programmatic mode
-      (Agent SDK / `claude -p`), which draws on the $200/mo Agent SDK credit + Commercial Terms
 - [x] dedicated Foundry MCP server for the user's `claude` to call — vertical slice: one create tool (now `create_documents`)
       (sidecar hosts MCP over Streamable HTTP on 127.0.0.1:31417; GM identify handshake routes tool
       calls to the GM browser; `Actor.create` round-trips the uuid back). See
@@ -199,6 +197,14 @@ Wiretap is done.
       basis (`_stats.modifiedTime`) is unverified
 
 - [ ] Settings menu beyond serverUrl/terminalCommand, keybindings, fonts, compendium packs
+
+## Terminal buttons (known limits to improve)
+
+- [ ] Answer panel limits (README "Terminal buttons", `wiretap-sidecar` references/answer-buttons.md): a key typed in
+      the terminal hides the panel although Claude's prompt is still open (several answers in one question, or the first
+      of several questions); two equal calls open at once, one answered by button, lose the other's panel; a tool
+      approved in the terminal and cancelled with Esc leaves its request in other browsers for up to 600 s; a finished
+      call whose hook body is over 1,048,576 bytes is refused and does not clear its request
 
 ## Add-on skills (optional later work)
 

@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildMcpConfig, mcpConfigFileName } from './mcpWiring.ts';
+import { buildClaudeSettings, buildMcpConfig, claudeSettingsFileName, mcpConfigFileName } from './mcpWiring.ts';
 
-// Name of the module-local directory holding the MCP config file, relative to the config root.
+// Name of the module-local directory holding the MCP config file, the Claude settings file and the other Wiretap files
+// (backups, skill folders, logs), relative to the config root.
 const CONFIG_DIR_NAME: string = '.wiretap';
 
 /**
@@ -51,13 +52,33 @@ export function ensureWiretapDir(root: string = defaultConfigRoot()): string {
 }
 
 /**
- * Write the Wiretap MCP config file for the given port to `<root>/.wiretap/mcp-<port>.json` and return its path.
- * The directory is created recursively with mode 0o700 and the file is written with mode 0o600 and overwritten on
- * every call (Windows ignores POSIX modes and relies on the module directory ACL). The modes apply only when the
- * directory or file is created; an existing directory or file keeps its mode. The `.wiretap` directory and the file
- * path are each checked with `lstat` and refused when they are symbolic links. Residual risk: the check and the
- * write are separate calls (time-of-check to time-of-use), so a link swapped in between is not caught; no
- * `O_NOFOLLOW` open is used. Nothing is ever removed.
+ * Write a file under `<root>/.wiretap` and return its path. The directory is created recursively with mode 0o700 and
+ * the file is written with mode 0o600 and overwritten on every call (Windows ignores POSIX modes and relies on the
+ * module directory ACL). The modes apply only when the directory or file is created; an existing directory or file
+ * keeps its mode. The `.wiretap` directory and the file path are each checked with `lstat` and refused when they are
+ * symbolic links. Residual risk: the check and the write are separate calls (time-of-check to time-of-use), so a link
+ * swapped in between is not caught; no `O_NOFOLLOW` open is used. Nothing is ever removed.
+ * @param {string} root - The directory that contains `.wiretap/`.
+ * @param {string} name - The file name inside `.wiretap/`.
+ * @param {string} text - The file content.
+ * @param {string} purpose - What the write is for, for the symbolic link message (for example `write the MCP config`).
+ * @returns {string} The absolute path of the written file.
+ * @throws {Error} When `.wiretap` or the file path is a symbolic link, or the directory cannot be created or the file
+ *         written.
+ */
+function writeOwnerOnlyFile(root: string, name: string, text: string, purpose: string): string {
+   // The directory that holds the file.
+   const dir: string = ensureWiretapDir(root);
+   // The file path.
+   const file: string = path.join(dir, name);
+   refuseSymbolicLink(file, purpose);
+   fs.writeFileSync(file, text, { mode: 0o600 });
+   return file;
+}
+
+/**
+ * Write the Wiretap MCP config file for the given port to `<root>/.wiretap/mcp-<port>.json` and return its path, by
+ * the rules of `writeOwnerOnlyFile`.
  * @param {number} mcpPort - The loopback port the Wiretap MCP server listens on.
  * @param {string} [root] - The directory that contains `.wiretap/`; defaults to the module root.
  * @returns {string} The absolute path of the written config file.
@@ -65,11 +86,23 @@ export function ensureWiretapDir(root: string = defaultConfigRoot()): string {
  *         written.
  */
 export function writeMcpConfig(mcpPort: number, root: string = defaultConfigRoot()): string {
-   // The directory that holds the config file.
-   const dir: string = ensureWiretapDir(root);
-   // The config file path.
-   const file: string = path.join(dir, mcpConfigFileName(mcpPort));
-   refuseSymbolicLink(file, 'write the MCP config');
-   fs.writeFileSync(file, buildMcpConfig(mcpPort), { mode: 0o600 });
-   return file;
+   return writeOwnerOnlyFile(root, mcpConfigFileName(mcpPort), buildMcpConfig(mcpPort), 'write the MCP config');
+}
+
+/**
+ * Write the Claude settings file (the answer hooks) for the given port to
+ * `<root>/.wiretap/claude-settings-<port>.json` and return its path, by the rules of `writeOwnerOnlyFile`.
+ * @param {number} mcpPort - The loopback port the Wiretap MCP server listens on.
+ * @param {string} [root] - The directory that contains `.wiretap/`; defaults to the module root.
+ * @returns {string} The absolute path of the written settings file.
+ * @throws {Error} When `.wiretap` or the file path is a symbolic link, or the directory cannot be created or the file
+ *         written.
+ */
+export function writeClaudeSettings(mcpPort: number, root: string = defaultConfigRoot()): string {
+   return writeOwnerOnlyFile(
+      root,
+      claudeSettingsFileName(mcpPort),
+      buildClaudeSettings(mcpPort),
+      'write the Claude settings',
+   );
 }

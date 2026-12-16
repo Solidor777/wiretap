@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import onceInit from '~/hooks/OnceInit.js';
 import { bridgeState, reidentifyBridge } from '~/bridge/foundryBridge.js';
 import { GATES } from '$shared/gates.js';
+import { savedPrompts } from '~/components/savedPrompts.svelte.js';
 import { WRITE_PERMISSIONS } from '$shared/writePermissions.js';
 
 // The real tab class extends a Foundry global at import time, which the unit environment does not provide.
@@ -74,6 +75,18 @@ describe('onceInit settings registration', () => {
       expect(config.type).toBe(String);
       expect(Object.keys(config.choices)).toEqual(['human', 'agent']);
       expect(config.default).toBe('human');
+   });
+
+   it('registers the saved prompts as a hidden client setting that feeds the list', () => {
+      onceInit();
+      expect(registered.get('savedPrompts')).toMatchObject({
+         scope: 'client',
+         config: false,
+         type: Array,
+         default: [],
+      });
+      registered.get('savedPrompts').onChange(['One']);
+      expect(savedPrompts.list).toEqual(['One']);
    });
 
    it('registers every gate of the shared registry as a world-scope restricted setting', () => {

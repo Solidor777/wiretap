@@ -31,6 +31,8 @@ describe('Wiretap.svelte', () => {
    afterEach(() => {
       popoutState.open = false;
       connection.status = 'disconnected';
+      connection.claude = false;
+      connection.requests = [];
    });
 
    it('renders the title header', () => {
@@ -75,6 +77,32 @@ describe('Wiretap.svelte', () => {
       connection.status = 'connected';
       render(Wiretap, { props: { foundryApp: {} } });
       expect(screen.getByRole('button', { name: 'WIRETAP.Toolbar.Clear' })).toBeTruthy();
+   });
+
+   it('shows the claude buttons only while the running command is claude', () => {
+      connection.status = 'connected';
+      connection.claude = true;
+      const { unmount } = render(Wiretap, { props: { foundryApp: {} } });
+      expect(screen.getByRole('button', { name: 'WIRETAP.Claude.Stop' })).toBeTruthy();
+      unmount();
+      connection.claude = false;
+      render(Wiretap, { props: { foundryApp: {} } });
+      expect(screen.queryByRole('button', { name: 'WIRETAP.Claude.Stop' })).toBeNull();
+   });
+
+   it('shows the panel above the terminal while claude asks', () => {
+      connection.status = 'connected';
+      connection.claude = true;
+      connection.requests = [{ id: 'a', kind: 'permission', toolName: 'Bash', input: {} }];
+      const { container, unmount } = render(Wiretap, { props: { foundryApp: {} } });
+      const panel = container.querySelector('.wiretap__panel');
+      const terminal = container.querySelector('.wiretap__terminal');
+      expect(panel).toBeTruthy();
+      expect(panel.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      unmount();
+      connection.claude = false;
+      const plain = render(Wiretap, { props: { foundryApp: {} } });
+      expect(plain.container.querySelector('.wiretap__panel')).toBeNull();
    });
 
    it('hides the terminal toolbar when the sidecar is disconnected', () => {
