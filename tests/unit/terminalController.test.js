@@ -45,6 +45,13 @@ describe('terminalController', () => {
       expect(term.cleared).toBe(true);
    });
 
+   it('paste() pastes through xterm and focuses the terminal', () => {
+      terminalController.term = { paste: vi.fn(), focus: vi.fn() };
+      terminalController.paste('a\nb');
+      expect(terminalController.term.paste).toHaveBeenCalledWith('a\nb');
+      expect(terminalController.term.focus).toHaveBeenCalledTimes(1);
+   });
+
    it('clear() is a no-op when no terminal is registered', () => {
       terminalController.term = null;
       expect(() => terminalController.clear()).not.toThrow();

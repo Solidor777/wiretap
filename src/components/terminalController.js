@@ -20,6 +20,17 @@ class TerminalController {
    }
 
    /**
+    * Paste text into the terminal through xterm, so a text of several lines is bracketed as one paste and does not
+    * send itself, then focus the terminal so Enter sends it.
+    * @param {string} text - The text to paste.
+    * @returns {void}
+    */
+   paste(text) {
+      this.term?.paste(text);
+      this.term?.focus();
+   }
+
+   /**
     * Copy the current selection to the clipboard, or the whole buffer when nothing is selected.
     * @returns {Promise<void>} Resolves once the copy attempt completes.
     */

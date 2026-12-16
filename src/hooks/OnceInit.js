@@ -5,6 +5,7 @@ import { registerBridgeSettings } from '~/settings/bridgeSettings.js';
 import { registerSkillReviewMenu } from '~/settings/skillReviewMenu.js';
 import { registerWriteLogMenu } from '~/settings/writeLogMenu.js';
 import { registerTerminalSettings } from '~/settings/terminalSettings.js';
+import { registerSavedPromptsSetting } from '~/settings/savedPrompts.js';
 import { registerSheetQueries } from '~/bridge/sheetQuery.js';
 import { TERMINAL_THEME_CHOICES, terminalTheme } from '~/components/terminalThemes.svelte.js';
 import {
@@ -86,6 +87,9 @@ export default function onceInit() {
 
    // The GM-only world setting for the terminal scrollback size, applied to the shared terminal connection.
    registerTerminalSettings();
+
+   // The hidden client setting holding the GM's saved prompts, which feeds the Claude toolbar's list.
+   registerSavedPromptsSetting();
 
    // The risk gates: one GM-only world setting per entry of the shared GATES registry, all closed by default.
    registerGateSettings();
