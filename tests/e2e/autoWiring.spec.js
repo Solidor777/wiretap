@@ -4,8 +4,15 @@ import { openTab } from './fixtures.js';
 import { GATE_OBSERVER_PORT } from './ports.js';
 import { startWiringSidecar, stopSidecar } from './sidecar.js';
 
-/** @type {string} The command the Launch button runs: the real Claude Code, with no prompt typed. */
+/** @type {string} The real Claude Code executable, looked up on the PATH. */
 const CLAUDE_COMMAND = 'claude';
+
+/**
+ * @type {string} The command the Launch button runs, with no prompt typed. The settings file (relative to the repo root,
+ * the sidecar's working directory) turns Remote Control off: a user setting that connects it at startup would leave an
+ * offline session in the claude.ai session list after every run.
+ */
+const LAUNCH_COMMAND = `${CLAUDE_COMMAND} --settings tests/e2e/claudeSettings.json`;
 
 /** @type {number} The longest wait for the launched claude to connect, in milliseconds: a process starting. */
 const CONNECT_MS = 30_000;
@@ -55,7 +62,7 @@ test.describe('auto wiring of a claude launched from the tab', () => {
 
    test('a claude launched from the tab initializes and asks for the tool list', async ({ page }) => {
       test.setTimeout(TEST_LIMIT_MS);
-      await openTab(page, CLAUDE_COMMAND);
+      await openTab(page, LAUNCH_COMMAND);
       /** @type {number} The requests seen before the launch; they belong to other clients on this machine. */
       const before = (await observedRequests()).length;
       try {
