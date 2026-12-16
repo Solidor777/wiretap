@@ -1,7 +1,7 @@
 import { screen, fireEvent } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
-import SavedPromptsApp from '~/apps/SavedPromptsApp.js';
+import SavedPromptsApp, { openSavedPrompts } from '~/apps/SavedPromptsApp.js';
 
 // Svelte's mount and unmount are observed through spies that still run the real functions.
 vi.mock('svelte', async (importOriginal) => {
@@ -34,6 +34,21 @@ afterEach(() => {
 });
 
 describe('SavedPromptsApp', () => {
+   it('opens one window: a second open brings it to the front and keeps its draft', async () => {
+      const first = await openSavedPrompts();
+      const bringToFront = vi.spyOn(first, 'bringToFront');
+      await fireEvent.input(screen.getAllByRole('textbox')[0], { target: { value: 'Draft' } });
+      const second = await openSavedPrompts();
+      expect(second).toBe(first);
+      expect(bringToFront).toHaveBeenCalledTimes(1);
+      expect(mount).toHaveBeenCalledTimes(1);
+      expect(screen.getAllByRole('textbox')[0].value).toBe('Draft');
+      await first.close();
+      const third = await openSavedPrompts();
+      expect(third).not.toBe(first);
+      await third.close();
+   });
+
    it('shows one text box per saved prompt and unmounts on close', async () => {
       expect(SavedPromptsApp.DEFAULT_OPTIONS.window.title).toBe('WIRETAP.SavedPrompts.Title');
       const app = new SavedPromptsApp();

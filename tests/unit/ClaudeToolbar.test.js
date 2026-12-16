@@ -62,8 +62,7 @@ describe('ClaudeToolbar', () => {
       render(ClaudeToolbar);
       const select = screen.getByRole('combobox');
       const labels = [...select.options].map((option) => option.textContent.trim());
-      expect(labels).toContain('One');
-      expect(labels).toContain('Three');
+      expect(labels).toEqual(['WIRETAP.Claude.SavedPrompts', 'One', 'Three']);
       select.value = '0';
       await fireEvent.change(select);
       expect(terminalController.paste).toHaveBeenCalledTimes(1);
