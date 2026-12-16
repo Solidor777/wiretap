@@ -235,6 +235,19 @@ describe('claude requests store', () => {
          expect(respond).toHaveBeenCalledWith({});
          expect(io.emit).not.toHaveBeenCalled();
       });
+
+      it('gives no decision at once for a tool input nested too deep to send, and offers the next request', () => {
+         let nested = {};
+         for (let depth = 0; depth < 4000; depth += 1) {
+            nested = { next: nested };
+         }
+         store.receive({ ...BASH, tool_input: nested }, respond);
+         expect(respond).toHaveBeenCalledTimes(1);
+         expect(respond).toHaveBeenCalledWith({});
+         expect(io.emit).not.toHaveBeenCalled();
+         store.receive(BASH, vi.fn());
+         expect(lastList()).toHaveLength(1);
+      });
    });
 
    describe('a finished call', () => {
