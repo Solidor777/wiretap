@@ -29,6 +29,7 @@ class TerminalController {
     * @returns {void}
     */
    paste(text) {
+      /** @type {object | null} The terminal to paste into. */
       const term = this.term;
       if (!term) {
          return;
