@@ -106,8 +106,9 @@ test.describe('answering claude with buttons', () => {
       const tab = page.locator('#sidebar section.wiretap');
       await page.locator('#sidebar section.wiretap .xterm-helper-textarea').focus();
       await page.keyboard.type(PERMISSION_PROMPT);
-      // Enter is pressed only once claude's own input box shows all of the prompt, so no key is lost to a box that is
-      // not ready yet. The terminal is narrow, so the prompt wraps over several rows: only its last word is matched.
+      // Enter is pressed only once claude's own input box shows the last word of the prompt, so no key is lost to a
+      // box that is not ready yet. The check does not match all of the prompt: the terminal is narrow, so the prompt
+      // wraps over several rows.
       await expect(tab.locator('.xterm-rows')).toContainText(/123456\+654321/, { timeout: CLAUDE_TURN_MS });
       await page.keyboard.press('Enter');
 
@@ -123,8 +124,9 @@ test.describe('answering claude with buttons', () => {
 
       await tab.getByRole('button', { name: 'New session' }).click();
       await page.locator('button[data-action="yes"]').click();
-      // Only a live claude echoes the typed command, so a dead or blank terminal cannot pass the next check.
-      await expect(tab.locator('.xterm-rows')).toContainText('/clear', { timeout: CLAUDE_TURN_MS });
+      // Only a live claude echoes the typed command at its prompt, so a dead or blank terminal cannot pass the next
+      // check.
+      await expect(tab.locator('.xterm-rows')).toContainText(/❯\s*\/clear/, { timeout: CLAUDE_TURN_MS });
       await expect(tab.locator('.xterm-rows')).not.toContainText('777777', { timeout: CLAUDE_TURN_MS });
    });
 });
