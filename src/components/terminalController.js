@@ -20,14 +20,25 @@ class TerminalController {
    }
 
    /**
-    * Paste text into the terminal through xterm, so a text of several lines is bracketed as one paste and does not
-    * send itself, then focus the terminal so Enter sends it.
+    * Paste text into the terminal as one bracketed paste, so a text of several lines does not send itself, then focus
+    * the terminal so Enter sends it. xterm brackets a paste only after it has seen the program switch bracketed paste
+    * on, and a terminal view built after a reload, a reconnect or a pop-out may have missed that switch in a trimmed
+    * replay. The saved prompts row exists only for claude, which reads brackets, so the markers are sent here when
+    * xterm would leave them out. Line breaks go as carriage returns, as xterm's own paste sends them.
     * @param {string} text - The text to paste.
     * @returns {void}
     */
    paste(text) {
-      this.term?.paste(text);
-      this.term?.focus();
+      const term = this.term;
+      if (!term) {
+         return;
+      }
+      if (term.modes.bracketedPasteMode) {
+         term.paste(text);
+      } else {
+         term.input(`\x1b[200~${text.replace(/\r?\n/g, '\r')}\x1b[201~`);
+      }
+      term.focus();
    }
 
    /**
