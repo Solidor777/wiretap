@@ -4,6 +4,8 @@
  * equal its stored values from one whose changes Foundry refused.
  */
 
+import { foldListPaths } from '~/bridge/scripts/writePaths.js';
+
 /**
  * Nest dotted paths into the expanded object Foundry's backend passes to `updateSource`: `cleanData` expands dotted
  * keys by default (`common/abstract/data.mjs:320`, called at `client/data/client-backend.mjs:234-238`), and a
@@ -41,7 +43,7 @@ function expandChanges(changes) {
 export function unchangedByFoundry(document, changes) {
    try {
       /** @type {object} The differences of the cleaned changes from the source. */
-      const diff = document.updateSource(expandChanges(changes), {
+      const diff = document.updateSource(expandChanges(foldListPaths(document, changes).changes), {
          clean: true,
          dryRun: true,
          fallback: false,

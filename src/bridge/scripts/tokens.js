@@ -27,6 +27,7 @@ import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailur
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
+import { foldListPaths } from '~/bridge/scripts/writePaths.js';
 import { createDocuments } from '~/bridge/scripts/writes.js';
 import { onLevel } from '~/bridge/view/numbers.js';
 import { resolveTarget } from '~/bridge/view/target.js';
@@ -263,6 +264,17 @@ export async function placeTokens({ scene, level, groups, approval }) {
                + 'change them with update_documents.',
          );
       }
+      // A value that goes into a list of the actor becomes the whole list: the delta replaces the actor's list. The
+      // token is built from the world copy of a compendium actor when there is one, so the list is read from it.
+      entry.values = Object.entries(foldListPaths(importedCopyOf(actor) ?? actor, Object.fromEntries(
+         entry.values.map((value) => [
+            value.path,
+            value.value,
+         ]),
+      )).changes).map(([path, value]) => ({
+         path,
+         value,
+      }));
       guardWrite({
          documentName: 'Token',
          action: 'create',

@@ -219,6 +219,49 @@ export function reachesEmbedded(model, source, names, depth = 0) {
 }
 
 /**
+ * Tell whether a path names an embedded collection, at any depth. The path is resolved one prefix at a time, as
+ * `reachesEmbedded` resolves it.
+ * @param {{ schema: { getField: Function } }} model - The document class (or data model) the path is relative to.
+ * @param {object | undefined} source - The source data of the document, for the type of its system data.
+ * @param {string[]} names - The segments of the path.
+ * @returns {boolean} True when the path ends at an `EmbeddedCollectionField`.
+ */
+export function isEmbeddedCollectionPath(model, source, names) {
+   for (let length = 1; length <= names.length; length += 1) {
+      /** @type {object | undefined} The field the first `length` segments name. */
+      const field = model.schema.getField(names.slice(0, length), { source });
+      if (isKind(field, 'EmbeddedCollectionField')) {
+         if (length === names.length) {
+            return true;
+         }
+         /** @type {unknown} The stored members of the collection. */
+         const members = valueAt(source, names.slice(0, length));
+         return isEmbeddedCollectionPath(
+            field.model,
+            Array.isArray(members) ? members.find((member) => member?._id === names[length]) : undefined,
+            names.slice(length + 1),
+         );
+      }
+      if (isKind(field, 'EmbeddedDataField') && length < names.length) {
+         return isEmbeddedCollectionPath(field.model, valueAt(source, names.slice(0, length)), names.slice(length));
+      }
+   }
+   return false;
+}
+
+/**
+ * Tell whether a path names a list whose entries are whole documents, such as the content lists of an Adventure
+ * (`SetField` of `EmbeddedDataField`, `common/documents/adventure.mjs:41-50`).
+ * @param {{ schema: { getField: Function } }} model - The document class the path is relative to.
+ * @param {object | undefined} source - The source data of the document, for the type of its system data.
+ * @param {string[]} names - The segments of the path.
+ * @returns {boolean} True when the entries are data of a document class.
+ */
+export function isDocumentList(model, source, names) {
+   return model.schema.getField(names, { source })?.element?.model?.documentName !== undefined;
+}
+
+/**
  * Tell whether an operator at a path rewrites the reserved flag scope: it sits on a `flags` object (of the document or
  * of an embedded one, at any depth) or on the `wiretap` scope inside one.
  * @param {string[]} names - The segments of the path.
