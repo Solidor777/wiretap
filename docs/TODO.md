@@ -16,8 +16,6 @@
       calls to the GM browser; `Actor.create` round-trips the uuid back). See
       `docs/specs/2026-06-02-wiretap-mcp-bridge-design.md`.
 
-- [ ] Late-ack logging: when an endpoint acks an invocation after the sidecar already answered ENDPOINT_TIMEOUT, log
-      the ack with its `requestId`, so an operator can tell whether a timed-out mutation applied
 - [ ] Retry idempotent ops after an ENDPOINT_TIMEOUT: needs a sidecar-trusted `mutates: false` flag on shipped ops only
       (never client-declared), so a read can move to another endpoint and a mutation is still sent exactly once (M7)
 - [ ] Raw-socket executor (docs/PLAN.md M11, dropped by D27): reads of stored source data only, for when no client
