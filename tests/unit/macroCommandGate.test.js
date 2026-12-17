@@ -456,14 +456,16 @@ describe('writing Macro code needs allowMacroExecution', () => {
       expect(adventure.update).not.toHaveBeenCalled();
    });
 
-   it('update of an Adventure at a dotted path into its macros is denied while the gate is closed', async () => {
-      // The raw patch key is dotted and the cleaned change expands it into a `macros` object; both count as macros.
+   it('update of an Adventure at a dotted path into its macros is refused, whatever the gate', async () => {
       /** @type {object} A live Adventure inside the pack. */
       const adventure = world.add(
          'Adventure',
          {
             name: 'MOCK_adventure',
-            macros: [],
+            macros: [{
+               name: 'MOCK_macro',
+               command: 'y',
+            }],
          },
          { pack: ADVENTURE_PACK },
       );
@@ -476,7 +478,7 @@ describe('writing Macro code needs allowMacroExecution', () => {
             }],
          }],
       }));
-      expectMacroDenial(error);
+      expect(error.code).toBe('PATH_INVALID');
       expect(adventure.update).not.toHaveBeenCalled();
    });
 

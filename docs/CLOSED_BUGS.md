@@ -1,5 +1,21 @@
 # Closed bugs
 
+## A path into one entry of a list erased the other entries
+
+- **Was:** `update_documents` and `batch` with a path such as `system.attack.1.damage` left only that entry in the list,
+  and so did `update_matching` and the `values` of `place_tokens` and `edit_tokens`. No error was reported.
+- **Cause (measured in Node with Foundry's own code):** Foundry replaces an array whole, and the path went to it as
+  given.
+- **Fixed:** `foldListPaths` (`src/bridge/scripts/writePaths.js`) turns the path into a write of the whole list with the
+  one entry changed. A position the list lacks and the deletion of an entry are `PATH_INVALID`. Tests:
+  `writeListPaths` and `placeTokens` unit tests, and `writeTools.spec.js` in a live world.
+
+## A dropped path was reported as changed
+
+- **Was:** a misspelled path was listed in `changed` when another path of the same document was applied.
+- **Cause (read):** every path of a document counted as applied once Foundry returned the document.
+- **Fixed:** `watchPaths` compares the stored value of each path before and after the write. Tests as above.
+
 ## Two conditions that exclude each other in one call reported no failure
 
 - **Was:** when one `edit_tokens` or `place_tokens` call turned on two conditions the game system lets an actor have only

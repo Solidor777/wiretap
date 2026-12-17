@@ -617,6 +617,29 @@ describe('placeTokens token data', () => {
       const data = scene.createEmbeddedDocuments.mock.calls[0][1][0];
       expect(data.delta.system.hp.value).toBe(7);
    });
+
+   it('writes a value into one entry of a list and keeps the other entries of the actor\'s list', async () => {
+      goblin._source = { system: { attack: [{ damage: 1 }, { damage: 2 }] } };
+      // The path names no embedded collection, so the document class finds no such field.
+      goblin.constructor = { schema: { getField: () => undefined } };
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            exactGroup(goblin, 1, {
+               values: [
+                  {
+                     path: 'system.attack.1.damage',
+                     value: '7',
+                  },
+               ],
+            }),
+         ],
+      });
+      /** @type {Record<string, unknown>} The data of the one created token. */
+      const data = scene.createEmbeddedDocuments.mock.calls[0][1][0];
+      expect(data.delta.system.attack).toEqual([{ damage: 1 }, { damage: 7 }]);
+   });
 });
 
 describe('placeTokens refusals', () => {
@@ -1226,6 +1249,40 @@ describe('placeTokens result, actors, conditions and combat', () => {
       expect(game.actors.importFromCompendium).not.toHaveBeenCalled();
       expect(imported.getTokenDocument).toHaveBeenCalled();
       expect(packActor.getTokenDocument).not.toHaveBeenCalled();
+   });
+
+   it('reads the list of a value from the world copy of a compendium actor, whose data the token gets', async () => {
+      game.actors = collection([
+         goblin,
+         imported,
+      ]);
+      imported._source = { system: { attack: [{ damage: 5 }, { damage: 6 }] } };
+      imported.constructor = { schema: { getField: () => undefined } };
+      await placeTokens({
+         scene: SCENE_ID,
+         level: L1,
+         groups: [
+            {
+               actor: PACK_UUID,
+               positions: [
+                  {
+                     x: 100,
+                     y: 200,
+                  },
+               ],
+               values: [
+                  {
+                     path: 'system.attack.1.damage',
+                     value: '7',
+                  },
+               ],
+            },
+         ],
+      });
+      expect(scene.createEmbeddedDocuments.mock.calls[0][1][0].delta.system.attack).toEqual([
+         { damage: 5 },
+         { damage: 7 },
+      ]);
    });
 
    it('imports a compendium actor once, at the world root, for two groups of it', async () => {
