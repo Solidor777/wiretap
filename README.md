@@ -127,12 +127,19 @@ port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a G
   each). They feed the [terminal buttons](#terminal-buttons). A command that passes its own `--settings` is not given
   the file (one warning line is logged) and gets no answer buttons; its MCP wiring is unchanged. A settings file that
   cannot be written drops only the buttons.
-- **Standalone (`mcp-only` mode):** run the sidecar without the terminal relay and attach any MCP client:
+- **Agents outside Wiretap:** any MCP client on this machine can use the same tools, in both modes, while the sidecar
+  runs and a GM has the world open (or the [headless agent](#headless-agent) runs). Point it at
+  `http://127.0.0.1:31417/mcp` with the Streamable HTTP transport; there is no key. For every Claude Code session of
+  your account, register it once:
 
   ```
-  npm run server:mcp
-  claude mcp add --transport http wiretap http://127.0.0.1:31417/mcp
+  claude mcp add --scope user --transport http wiretap http://127.0.0.1:31417/mcp
   ```
+
+  Start the sidecar before the agent's session; in a Claude Code session that was open earlier, `/mcp` reconnects. The
+  agent reads the Wiretap guide with `read_skill`. The write permissions, gates and approval window apply to it as to
+  the agent in the terminal.
+- **Standalone (`mcp-only` mode):** run the sidecar without the terminal relay: `npm run server:mcp`.
 
   `--mcp-only` on the command line or `WIRETAP_MODE=mcp-only` selects this mode (the argument wins; `full` is the
   default and any other `WIRETAP_MODE` value exits with an error). The Socket.IO server and the Foundry bridge stay
@@ -359,7 +366,12 @@ method `405`.
   `replace` or `delete`), `dryRun` and `paths`; entries with one uuid form that document's update, paths such as
   `items.<_id>.system.x` are grouped into one `updateEmbeddedDocuments` call per collection, `replace` and `delete`
   become Foundry's `_replace` and `_del` operators, wildcards and conflicting paths are refused with their `PATH_*`
-  code, and it returns `{uuid, changed}` per document (`changed` is empty when Foundry applied nothing).
+  code, and it returns `{uuid, changed}` per document. `changed` lists the paths whose stored value changed: a path is
+  left out when the value was the same already, Foundry has no such field, or a hook stopped it. A path into a plain
+  list names an entry by position (`system.attack.1.damage`, from 0); Foundry can only replace a list whole, so Wiretap
+  writes the whole list with that entry changed. A position the list does not have, and the deletion of an entry, are
+  `PATH_INVALID`, and so is a path into an Adventure's lists of documents: write the whole list instead. `batch`,
+  `update_matching` and the `values` of the token tools follow the same rules.
   `delete_documents` takes `uuids` (one or more) and `dryRun`; a dry run returns `{dryRun, rows: [uuid, name, type][],
   total, cut?}` including embedded cascades within 8,000 bytes, and a compendium pack itself cannot be deleted with it
   (`delete_pack` does that). Deletion is irreversible and is judged by the [write permissions](#write-permissions) (Ask
@@ -542,7 +554,7 @@ method `405`.
   a dry run too: narrow the filters. A dry run returns `count` and the first 10 `names` and asks nothing. A real run
   asks once with the count, the changes and the filters, searches again after the answer and refuses a different set of
   matches with `APPROVAL_STALE`, then writes every match through the `update_documents` checks, one parent at a time and
-  not atomically. It returns `changed`, `rows` (each match's uuid and the paths Foundry applied) and, when any failed,
+  not atomically. It returns `changed`, `rows` (each match's uuid and the paths that changed) and, when any failed,
   `failed` and the first 10 `failures`. When that result is over its 4,000-byte budget, `changed`, `failed` and
   `failures` stay in the result and only `rows` is put behind a handle (`{ handle, bytes, summary }`), read with
   `read_handle`; in the rare case that the failures alone are over the budget, the whole result, counts included, goes

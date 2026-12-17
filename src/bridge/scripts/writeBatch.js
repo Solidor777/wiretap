@@ -24,6 +24,7 @@ import { resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { createId } from '~/bridge/scripts/writeArgs.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { confirmAfterFailure, incomplete, isComplete, settle } from '~/bridge/scripts/writeBatchSettle.js';
+import { watchPaths } from '~/bridge/scripts/writePaths.js';
 import {
    deletionRows,
    groupDeletions,
@@ -184,16 +185,35 @@ export function buildOperations(creates, updates, deleted) {
 }
 
 /**
+ * Remember the stored values of every path the updates of a batch write, before it is sent.
+ * @param {import('~/bridge/scripts/writes.js').UpdatePlan[]} plans - The update plans.
+ * @returns {Map<object, ReturnType<typeof watchPaths>>} Tells the changed paths, by the live document that is updated.
+ */
+function watchUpdates(plans) {
+   return new Map(plans.flatMap((plan) => [
+      [
+         plan.document,
+         watchPaths(plan.document, plan.paths),
+      ],
+      ...plan.embedded.flatMap((group) => group.entries.map((item) => [
+         item.document,
+         watchPaths(item.document, item.paths, `${group.collection}.${item._id}.`),
+      ])),
+   ]));
+}
+
+/**
  * Build the acknowledgement of an applied batch from what Foundry reported.
  * @param {BatchOperation[]} operations - The operations that were sent.
  * @param {import('~/bridge/scripts/writeBatchSettle.js').OperationResult[]} states - What became of each operation.
  * @param {object[]} deleted - The documents deleted.
+ * @param {ReturnType<typeof watchUpdates>} watched - Tells the changed paths of each updated document.
  * @returns {{ created: object[], updated: object[], deleted: object[] }} The rows by kind.
  */
-function acknowledge(operations, states, deleted) {
+function acknowledge(operations, states, deleted, watched) {
    /** @type {object[]} The created rows. */
    const created = [];
-   /** @type {Map<object, Set<string>>} The paths applied per update plan. */
+   /** @type {Map<object, Set<string>>} The paths changed per update plan. */
    const applied = new Map();
    for (const [index, entry] of operations.entries()) {
       if (entry.kind === 'create') {
@@ -207,21 +227,20 @@ function acknowledge(operations, states, deleted) {
          if (!applied.has(entry.plan)) {
             applied.set(entry.plan, new Set());
          }
-         /** @type {Set<string>} The ids Foundry reported updated. */
-         const ids = new Set(states[index].documents.map((document) => document.id));
-         if (entry.collection === undefined) {
-            if (ids.has(entry.plan.document.id)) {
-               for (const path of entry.plan.paths) {
-                  applied.get(entry.plan).add(path);
-               }
-            }
-         } else {
-            for (const group of entry.plan.embedded.filter((candidate) => candidate.collection === entry.collection)) {
-               for (const item of group.entries.filter((candidate) => ids.has(candidate._id))) {
-                  for (const path of item.paths) {
-                     applied.get(entry.plan).add(path);
-                  }
-               }
+         /** @type {Map<string, object>} The documents Foundry reported updated, by id. */
+         const byId = new Map(states[index].documents.map((document) => [
+            document.id,
+            document,
+         ]));
+         /** @type {object[]} The live documents the operation addresses. */
+         const targets = entry.collection === undefined
+            ? [entry.plan.document]
+            : entry.plan.embedded
+               .filter((group) => group.collection === entry.collection)
+               .flatMap((group) => group.entries.map((item) => item.document));
+         for (const target of targets.filter((candidate) => byId.has(candidate.id))) {
+            for (const path of watched.get(target)(byId.get(target.id))) {
+               applied.get(entry.plan).add(path);
             }
          }
       }
@@ -321,6 +340,8 @@ export async function batchDocuments({
       };
    }
    approval?.stopIfCancelled();
+   /** @type {ReturnType<typeof watchUpdates>} Tells the changed paths of each updated document. */
+   const watched = watchUpdates(updatePlans);
    /** @type {object[][]} The documents Foundry reported per answered request. */
    const results = await foundry.documents.modifyBatch(operations.map((entry) => entry.operation));
    /** @type {ReturnType<typeof settle>} What became of each operation. */
@@ -344,7 +365,7 @@ export async function batchDocuments({
       throw incomplete(states);
    }
    return {
-      ...acknowledge(operations, states, deleted),
+      ...acknowledge(operations, states, deleted, watched),
       ...warned,
    };
 }

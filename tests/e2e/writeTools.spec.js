@@ -903,6 +903,7 @@ test.describe('wiretap core write tools', () => {
             {
                name: `${E2E_PREFIX}Embedded ${Date.now()}`,
                type: actorType,
+               flags: { wiretapE2e: { a: 1 } },
             },
          ]),
       );
@@ -998,6 +999,116 @@ test.describe('wiretap core write tools', () => {
          await page.evaluate((uuid) => fromUuid(uuid).then((live) => live.flags.wiretapE2e), sword.uuid),
       ).toEqual({ c: 3 });
       await callJson('delete_documents', { uuids: [owner.uuid] });
+   });
+
+   test('changes one entry of a list, keeps the other entries and leaves a dropped path out of changed', async ({
+      page,
+   }) => {
+      const actorType = await firstSubtype(page, 'Actor');
+      const list = [
+         {
+            label: 'MOCK_cut',
+            damage: 1,
+         },
+         {
+            label: 'MOCK_stab',
+            damage: 2,
+         },
+      ];
+      const [actor] = await callJson('create_documents', createArguments('Actor', [{
+         name: `${E2E_PREFIX}List ${Date.now()}`,
+         type: actorType,
+         flags: { wiretapE2e: { list } },
+         effects: [{
+            name: `${E2E_PREFIX}Effect`,
+            statuses: ['MOCK_a', 'MOCK_b', 'MOCK_c'],
+         }],
+      }]));
+      await record(page, 'Actor', actor.uuid);
+      // The refusal of a path into a list of whole documents reads the class of the list's entries from the schema.
+      expect(await page.evaluate(
+         () => CONFIG.Adventure.documentClass.schema.getField(['actors']).element.model.documentName,
+      )).toBe('Actor');
+      const effectId = await page.evaluate(
+         (uuid) => fromUuid(uuid).then((live) => live.effects.contents[0].id),
+         actor.uuid,
+      );
+      const stored = () => page.evaluate((uuid) => fromUuid(uuid).then((live) => ({
+         list: live._source.flags.wiretapE2e.list,
+         statuses: live.effects.contents[0]._source.statuses,
+      })), actor.uuid);
+      const listPath = 'flags.wiretapE2e.list.1.damage';
+      const statusPath = `effects.${effectId}.statuses.1`;
+      for (const [tool, damage, status] of [
+         ['update_documents', 8, 'MOCK_x'],
+         ['batch', 9, 'MOCK_y'],
+      ]) {
+         const result = await callJson(tool, {
+            updates: [
+               patch(actor.uuid, listPath, damage),
+               patch(actor.uuid, statusPath, status),
+               patch(actor.uuid, 'nmae', 'MOCK_misspelled'),
+            ],
+         });
+         expect(tool === 'batch' ? result.updated : result).toEqual([{
+            uuid: actor.uuid,
+            changed: [
+               listPath,
+               statusPath,
+            ],
+         }]);
+         expect(await stored()).toEqual({
+            list: [
+               list[0],
+               {
+                  ...list[1],
+                  damage,
+               },
+            ],
+            statuses: ['MOCK_a', status, 'MOCK_c'],
+         });
+      }
+      const refused = await callText('update_documents', {
+         updates: [patch(actor.uuid, 'flags.wiretapE2e.list.2.damage', 1)],
+      });
+      expect(refused.text).toContain('PATH_INVALID');
+
+      // The token delta stores no list of its own yet, so the entry is written into the list of the token's actor.
+      const [scene] = await callJson('create_documents', createArguments('Scene', [{
+         name: `${E2E_PREFIX}List scene ${Date.now()}`,
+         active: false,
+      }]));
+      await record(page, 'Scene', scene.uuid);
+      const [token] = await callJson('create_documents', createArguments('Token', [{
+         name: `${E2E_PREFIX}Token`,
+         actorId: idOf(actor.uuid),
+         actorLink: false,
+         x: 0,
+         y: 0,
+      }], { parentUuid: scene.uuid }));
+      const deltaPath = `tokens.${idOf(token.uuid)}.delta.${listPath}`;
+      const [row] = await callJson('update_documents', { updates: [patch(scene.uuid, deltaPath, 5)] });
+      expect(row.changed).toEqual([deltaPath]);
+      expect(await page.evaluate(
+         (uuid) => fromUuid(uuid).then((live) => live.actor.flags.wiretapE2e.list.map((entry) => entry.damage)),
+         token.uuid,
+      )).toEqual([1, 5]);
+      const [other] = await callJson('create_documents', createArguments('Token', [{
+         name: `${E2E_PREFIX}Token delta`,
+         actorId: idOf(actor.uuid),
+         actorLink: false,
+         x: 0,
+         y: 0,
+      }], { parentUuid: scene.uuid }));
+      const deltaUuid = await page.evaluate((uuid) => fromUuid(uuid).then((live) => live.delta.uuid), other.uuid);
+      await callJson('update_documents', { updates: [patch(deltaUuid, listPath, 7)] });
+      expect(await page.evaluate(
+         (uuid) => fromUuid(uuid).then((live) => live.actor.flags.wiretapE2e.list.map((entry) => entry.damage)),
+         other.uuid,
+      )).toEqual([1, 7]);
+      const synthetic = await page.evaluate((uuid) => fromUuid(uuid).then((live) => live.actor.uuid), token.uuid);
+      const [own] = await callJson('update_documents', { updates: [patch(synthetic, listPath, 6)] });
+      expect(own.changed).toEqual([listPath]);
    });
 
    test('reports an unchanged and a hook-cancelled update as empty changed and names a cancelled operation', async ({

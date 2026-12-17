@@ -1240,9 +1240,9 @@ describe('updateMatching changes', () => {
       /** @type {object} The embedded match Foundry leaves out of its answer. */
       const skipped = addChildItem(actor, 'MOCK_item_b', 200);
       iterateValues(actor.items);
-      actor.updateEmbeddedDocuments.mockImplementation(async (name, updates) => updates
+      actor.updateEmbeddedDocuments.mockImplementation(async (name, updates) => Promise.all(updates
          .filter((update) => update._id !== skipped.id)
-         .map((update) => actor.items.get(update._id)));
+         .map(({ _id, ...changes }) => actor.items.get(_id).update(changes))));
       expect(await updateMatching({
          ...PRICED,
          parentType: 'Actor',

@@ -39,9 +39,10 @@ keeps: `reference.md`). **Build an actor** in two calls: the Actor, its items an
 - **Update documents.** `mcp__wiretap__update_documents` takes `updates`, one patch per entry: `uuid`, `path`, `value`
 (JSON text, so a string is `"\"x\""`) and `op`: `set` merges (default), `replace` swaps the whole value, `delete`
 removes the field (no value). Entries with one uuid form one update; embedded ones use `items.<_id>.system.x` (ids from
-`get_document`; no wildcards; `_id` itself is never a path). Ack: `{uuid, changed}`; `changed: []`: Foundry applied
-nothing (no change, or a hook cancelled it). `dryRun: true` on a write previews it (even with every gate closed); on
-`mcp__wiretap__delete_documents` (irreversible) it lists what would go.
+`get_document`; no wildcards; `_id` itself is never a path). A list entry goes by position from 0
+(`system.attack.1.damage`); to add or remove one, write the whole list. Ack: `{uuid, changed}`; a path not in `changed`
+did nothing: same value, no such field, or a hook stopped it. `dryRun: true` on a write previews it (even with every
+gate closed); on `mcp__wiretap__delete_documents` (irreversible) it lists what would go.
 - **Replace and batch.** `mcp__wiretap__replace_document` takes `uuid` and `data`, the JSON text of a full read,
 changed: each top-level field is replaced, so one left out resets to its default (omit `items`: they go; omit `flags`:
 other modules' flags go). Leave `ownership` out; `_id`, `sort`, `folder` stay. Not for Users: use `update_documents`.
