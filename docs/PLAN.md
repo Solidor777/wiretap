@@ -1133,7 +1133,8 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
 
 ## 8. Out of scope / deferred (each logged in `docs/TODO.md`)
 
-- MCP stdio transport; MCP sampling (unsupported by Claude Code, MEASURED (coord.)).
+- MCP stdio transport: not planned; Streamable HTTP is the only transport.
+- MCP sampling (unsupported by Claude Code, MEASURED (coord.)).
 - Offline LevelDB/compendium writes while the world is stopped; a Foundry REST layer.
 - True per-user execution for non-agent users via `User#query` (`actAs` stays advisory).
 - Rate limiting / quotas per MCP session.
