@@ -16,8 +16,6 @@
       calls to the GM browser; `Actor.create` round-trips the uuid back). See
       `docs/specs/2026-06-02-wiretap-mcp-bridge-design.md`.
 
-- [ ] Retry idempotent ops after an ENDPOINT_TIMEOUT: needs a sidecar-trusted `mutates: false` flag on shipped ops only
-      (never client-declared), so a read can move to another endpoint and a mutation is still sent exactly once (M7)
 - [ ] Raw-socket executor (docs/PLAN.md M11, dropped by D27): reads of stored source data only, for when no client
       endpoint is live. M0 showed raw creates skip the system's pre-create logic and the server accepts invalid data;
       revisit only if a raw path is ever wanted
