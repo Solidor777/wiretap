@@ -36,6 +36,7 @@ import { checkActAs, resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { FLAGS_KEY } from '$shared/writeKeys.js';
 import { cleanChanges, dropStats } from '~/bridge/scripts/writeFields.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
+import { foldListPaths, watchPaths } from '~/bridge/scripts/writePaths.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 
 /**
@@ -788,8 +789,8 @@ async function createChecked({
 /**
  * @typedef {object} UpdatedRow
  * @property {string} uuid - The updated document.
- * @property {string[]} changed - The paths Foundry applied; empty when it applied none (the values were unchanged, or
- * a hook cancelled the update). For a dry run, the paths that would be written.
+ * @property {string[]} changed - The paths whose stored value the update changed. A path is left out when its value was
+ * the same already, Foundry has no such field, or a hook stopped it. For a dry run, the paths that would be written.
  * @property {boolean} [dryRun] - True when nothing was written.
  * @property {Record<string, unknown>} [exported] - The canonical export, only when read-back was requested.
  * @property {true} [partial] - Set with `exported` when the export left part of the document out at a redaction bound.
@@ -799,15 +800,17 @@ async function createChecked({
  * @typedef {object} EmbeddedPlan
  * @property {string} documentName - The embedded document class, for example `Item`.
  * @property {string} collection - The collection name as written in the paths, for example `items`.
- * @property {Array<{ _id: string, document: object, changes: Record<string, unknown>, paths: string[] }>} entries -
- * One entry per embedded document.
+ * @property {Array<{ _id: string, document: object, changes: Record<string, unknown>,
+ * judged: Record<string, unknown>, paths: string[] }>} entries - One entry per embedded document.
  */
 
 /**
  * @typedef {object} UpdatePlan
  * @property {object} document - The live document.
  * @property {UpdatePatch[]} patches - The patches in the order given.
- * @property {Record<string, unknown>} changes - The changes on the document itself, by dotted key.
+ * @property {Record<string, unknown>} changes - The changes on the document itself, by dotted key; a path into a plain
+ * list is a write of the whole list (`foldListPaths`).
+ * @property {Record<string, unknown>} judged - The changes the write guard judges (`foldListPaths`).
  * @property {string[]} paths - The paths of the changes on the document itself.
  * @property {EmbeddedPlan[]} embedded - The changes on embedded documents, per collection.
  */
@@ -888,7 +891,7 @@ async function planUpdate(entry) {
          entries.push({
             _id: item._id,
             document: child,
-            changes: changeObject(item.changes),
+            ...foldListPaths(child, changeObject(item.changes)),
             paths: item.changes.map((change) => `${group.collection}.${item._id}.${change.path}`),
          });
       }
@@ -901,7 +904,7 @@ async function planUpdate(entry) {
    return {
       document,
       patches: entry.patches,
-      changes: changeObject(grouped.document),
+      ...foldListPaths(document, changeObject(grouped.document)),
       paths: grouped.document.map((change) => change.path),
       embedded,
    };
@@ -924,12 +927,12 @@ function guardUpdate(plan, dryRun, needs) {
    const targets = plan.embedded.flatMap((group) =>
       group.entries.map((item) => ({
          document: item.document,
-         changes: cleanChanges(item.document, item.changes),
+         changes: cleanChanges(item.document, item.judged),
       })));
    if (plan.paths.length > 0) {
       targets.unshift({
          document: plan.document,
-         changes: cleanChanges(plan.document, plan.changes),
+         changes: cleanChanges(plan.document, plan.judged),
       });
    }
    guardWrite({
@@ -993,31 +996,38 @@ function validateUpdate(plan, index, failures, prefix = '') {
 }
 
 /**
- * Apply one plan through the Foundry document APIs and report which paths Foundry applied. The approval records the
+ * Apply one plan through the Foundry document APIs and report which paths changed. The approval records the
  * plan's document when it or a document embedded in it was written, the name an acknowledgement row gives the write.
  * @param {UpdatePlan} plan - The resolved update plan of one document.
  * @param {import('~/bridge/approvals/callApproval.js').CallApproval | undefined} approval - The call's approval state;
  * a cancelled call writes nothing more.
  * @param {boolean} recordEmbedded - Record each written embedded document by its own uuid instead.
- * @returns {Promise<string[]>} The applied paths, in the order of the patches.
+ * @returns {Promise<string[]>} The paths whose stored value changed, in the order of the patches.
  * @throws {ScriptError} `APPROVAL_DENIED` when the call was cancelled before one of the writes.
  */
 async function applyUpdate(plan, approval, recordEmbedded) {
-   /** @type {Set<string>} The paths Foundry applied. */
+   /** @type {Set<string>} The paths whose stored value changed. */
    const applied = new Set();
    if (plan.paths.length > 0) {
       approval?.stopIfCancelled();
+      /** @type {ReturnType<typeof watchPaths>} Tells the changed paths of the document. */
+      const changedPaths = watchPaths(plan.document, plan.paths);
       /** @type {object | undefined} The updated document, or undefined when nothing was applied. */
       const updated = await plan.document.update(plan.changes);
       if (updated !== undefined) {
          approval?.recordWritten([plan.document.uuid]);
-         for (const path of plan.paths) {
+         for (const path of changedPaths(updated)) {
             applied.add(path);
          }
       }
    }
    for (const group of plan.embedded) {
       approval?.stopIfCancelled();
+      /** @type {Map<string, ReturnType<typeof watchPaths>>} Tells the changed paths of each child, by id. */
+      const watched = new Map(group.entries.map((item) => [
+         item._id,
+         watchPaths(item.document, item.paths, `${group.collection}.${item._id}.`),
+      ]));
       /** @type {object[]} The updated embedded documents. */
       const updated = await plan.document.updateEmbeddedDocuments(
          group.documentName,
@@ -1031,13 +1041,9 @@ async function applyUpdate(plan, approval, recordEmbedded) {
       if (changed.length > 0) {
          approval?.recordWritten(recordEmbedded ? changed.map((document) => document.uuid) : [plan.document.uuid]);
       }
-      /** @type {Set<string>} The ids Foundry updated. */
-      const ids = new Set(changed.map((document) => document.id));
-      for (const item of group.entries) {
-         if (ids.has(item._id)) {
-            for (const path of item.paths) {
-               applied.add(path);
-            }
+      for (const document of changed) {
+         for (const path of watched.get(document.id)?.(document) ?? []) {
+            applied.add(path);
          }
       }
    }

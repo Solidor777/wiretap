@@ -500,7 +500,7 @@ export function installWriteWorld(fn, options = {}) {
                   return undefined;
                }
                // A merge by default; `recursive: false` replaces every top-level field it names as a whole.
-               applyChanges(this._source, expandKeys(changes), options.recursive !== false);
+               applyChanges(this._source, cleanFor(documentName, changes), options.recursive !== false);
                return this;
             });
             this.delete = fn(async () => {
@@ -541,7 +541,12 @@ export function installWriteWorld(fn, options = {}) {
                if (cancel.cancelUpdate) {
                   return [];
                }
-               return updates.map((update) => this[children[name]].get(update._id));
+               return updates.map(({ _id, ...changes }) => {
+                  /** @type {object} The updated child. */
+                  const child = this[children[name]].get(_id);
+                  applyChanges(child._source, cleanFor(name, changes));
+                  return child;
+               });
             });
             this.deleteEmbeddedDocuments = fn(async (name, ids) => {
                calls.push(`${documentName}.deleteEmbeddedDocuments`);
@@ -769,6 +774,12 @@ export function installWriteWorld(fn, options = {}) {
          deepClone: (value) => cloneData(value),
          expandObject: (value) => expandKeys(value),
          isEmpty: (value) => Object.keys(value).length === 0,
+         mergeObject: (original, other) => {
+            /** @type {Record<string, unknown>} The merged copy; the originals stay as they are. */
+            const merged = cloneData(original);
+            applyChanges(merged, expandKeys(other));
+            return merged;
+         },
          equals: (a, b) => JSON.stringify(sortedKeys(a)) === JSON.stringify(sortedKeys(b)),
          diffObject: (original, other) =>
             Object.fromEntries(
@@ -870,7 +881,7 @@ export function installWriteWorld(fn, options = {}) {
          return operation.updates.map((update) => {
             const document = findTarget(operation, update._id);
             if (real) {
-               applyChanges(document._source, expandKeys(update));
+               applyChanges(document._source, cleanFor(operation.documentName, update));
                document._source._id = document.id;
                document.name = document._source.name;
             }
