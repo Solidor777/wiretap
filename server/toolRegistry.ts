@@ -83,6 +83,11 @@ export interface RegistryTool {
     * `USER_INTERACTION_TOOLS`.
     */
    requiresUserInteraction: boolean;
+   /**
+    * Whether the tool is listed as destructive: false only when the validated definition declared `destructive: false`,
+    * always true for an agent-saved tool.
+    */
+   destructive: boolean;
    /** A string that differs whenever any listed or routed property of the tool differs; used to detect changes. */
    signature: string;
    /** The argument schema as the SDK lists it; a call is refused when the picked endpoint declares another one. */
@@ -526,6 +531,7 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
       handleArgs,
       strictNested,
       requiresUserInteraction,
+      destructive: declaredDestructive,
    } = validated.definition;
    if (requires === 'none') {
       return {
@@ -569,6 +575,8 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
    // Whether the human is prompted before every call; forced by name so no client can list such a tool without it.
    const prompted: boolean =
       route.source !== 'agent' && (requiresUserInteraction === true || USER_INTERACTION_TOOLS.includes(name));
+   // Whether MCP clients are told the tool may destroy: only a registry definition can declare that it only adds.
+   const destructive: boolean = route.source === 'agent' || declaredDestructive !== false;
    // The change signature: an agent tool's saved entry is identified by its name, version and code hash.
    const signature: string =
       route.source === 'agent'
@@ -590,6 +598,7 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
               handleArgs ?? [],
               strictNested === true,
               prompted,
+              destructive,
            ]);
    return {
       ok: true,
@@ -606,6 +615,7 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
          gates,
          handleArgs: handleArgs ?? [],
          requiresUserInteraction: prompted,
+         destructive,
          signature,
          schemaSignature: JSON.stringify([
             listedSchema,

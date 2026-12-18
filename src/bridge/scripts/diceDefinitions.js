@@ -31,6 +31,7 @@ export const rollDefinition = {
    result: { budgetBytes: getBudget('ROLL_RESULT_MAX_BYTES').value },
    requires: 'api',
    mutates: true,
+   destructive: false,
 };
 
 /**

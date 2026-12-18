@@ -227,6 +227,7 @@ export const createDocumentsDefinition = {
    result: { budgetBytes: getBudget('ACK_BATCH_MAX_BYTES').value },
    requires: 'api',
    mutates: true,
+   destructive: false,
    handleArgs: ['data'],
 };
 

@@ -56,6 +56,11 @@
  * sidecar also sets it for every name in `USER_INTERACTION_TOOLS`, whatever the definition says. It is not part of the
  * definition size.
  *
+ * `destructive`: optional, only `false`, and only on a script with `mutates: true`. It says the script only adds to
+ * the world and never changes or removes what exists; the sidecar then lists the tool with `destructiveHint: false`
+ * beside `readOnlyHint: false`, where every other mutating tool keeps the MCP default (destructive). It is a hint for
+ * MCP clients only: no gate or approval reads it. It is not part of the definition size.
+ *
  * The total of `{name, description, inputSchema}` serialized, `DEFINITION_MAX_BYTES`, is a guideline: the listed form
  * is measured where it is listed (the client registry and the sidecar), with a warning.
  *
@@ -97,6 +102,8 @@ import { schemaProcessProblem } from './schemaValidate.js';
  * @property {string} [moduleId] - The owning module id of a plugin script.
  * @property {true} [requiresUserInteraction] - The MCP client prompts the human before every call (not listed in the
  * definition size).
+ * @property {false} [destructive] - The mutating script only adds, so MCP clients are told it is not destructive (not
+ * listed in the definition size).
  */
 
 /**
@@ -395,6 +402,8 @@ export function validateScriptDefinition(input, source) {
       const strictNested = ownValue(input, 'strictNested');
       /** @type {unknown} The untrusted user-interaction flag. */
       const requiresUserInteraction = ownValue(input, 'requiresUserInteraction');
+      /** @type {unknown} The untrusted not-destructive flag. */
+      const destructive = ownValue(input, 'destructive');
       if (source === 'plugin' && !isModuleId(moduleId)) {
          return refuse(
             'moduleId must be your module\'s id from module.json: one or more of A-Z, a-z, 0-9, _ and - '
@@ -458,6 +467,12 @@ export function validateScriptDefinition(input, source) {
       if (requiresUserInteraction !== undefined && requiresUserInteraction !== true) {
          return refuse('requiresUserInteraction may only be true');
       }
+      if (destructive !== undefined && destructive !== false) {
+         return refuse('destructive may only be false');
+      }
+      if (destructive === false && mutates !== true) {
+         return refuse('destructive: false needs mutates: true');
+      }
       if (
          gate !== undefined &&
          (typeof gate !== 'string' || !Object.hasOwn(GATES, gate) || gate === 'allowedPluginModules')
@@ -512,6 +527,7 @@ export function validateScriptDefinition(input, source) {
          ...(handleArgs === undefined ? {} : { handleArgs: [...handleArgs] }),
          ...(strictNested === undefined ? {} : { strictNested: true }),
          ...(requiresUserInteraction === undefined ? {} : { requiresUserInteraction: true }),
+         ...(destructive === undefined ? {} : { destructive: false }),
       };
       return {
          ok: true,

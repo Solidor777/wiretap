@@ -26,6 +26,20 @@ describe('SHIPPED_SCRIPTS', () => {
       });
    });
 
+   it('declares destructive: false on exactly create_documents, create_pack, place_tiles, place_tokens and roll',
+      () => {
+         const flagged = SHIPPED_SCRIPTS.filter((entry) => entry.definition.destructive === false)
+            .map((entry) => entry.definition.name).sort();
+         expect(flagged).toEqual([
+            'create_documents',
+            'create_pack',
+            'place_tiles',
+            'place_tokens',
+            'roll',
+         ]);
+      },
+   );
+
    it('ships place_tokens, edit_tokens, place_tiles and update_matching as mutating api scripts', () => {
       /** @type {Record<string, import('$shared/scripts.js').ScriptDefinition>} Each shipped definition by tool name. */
       const byName = Object.fromEntries(SHIPPED_SCRIPTS.map((entry) => [

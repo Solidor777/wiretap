@@ -1088,6 +1088,48 @@ describe('validateScriptDefinition: handleArgs', () => {
    });
 });
 
+describe('validateScriptDefinition: destructive', () => {
+   it('accepts destructive: false on a mutating script and keeps it in the normalized copy', () => {
+      const result = shipped(script('x', {
+         mutates: true,
+         destructive: false,
+      }));
+      expect(result.ok).toBe(true);
+      expect(result.definition.destructive).toBe(false);
+   });
+
+   it.each([
+      true,
+      'false',
+      0,
+      null,
+   ])('refuses destructive %j', (value) => {
+      const result = shipped(script('x', {
+         mutates: true,
+         destructive: value,
+      }));
+      expect(result).toMatchObject({
+         ok: false,
+         reason: 'destructive may only be false',
+      });
+   });
+
+   it('refuses destructive: false on a script that does not mutate', () => {
+      const result = shipped(script('x', {
+         mutates: false,
+         destructive: false,
+      }));
+      expect(result).toMatchObject({
+         ok: false,
+         reason: 'destructive: false needs mutates: true',
+      });
+   });
+
+   it('leaves destructive out of the normalized copy when the definition has none', () => {
+      expect(Object.hasOwn(shipped(script('x', { mutates: true })).definition, 'destructive')).toBe(false);
+   });
+});
+
 describe('validateScriptDefinition: requiresUserInteraction', () => {
    it('keeps requiresUserInteraction: true in the normalized definition and omits it otherwise', () => {
       const flagged = shipped(script('x', { requiresUserInteraction: true }));
