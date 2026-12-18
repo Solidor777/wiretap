@@ -101,8 +101,8 @@ describe('SkillReview.svelte', () => {
       const item = row('my-mod__a');
       expect(within(item).getByText('my-mod__a')).toBeTruthy();
       expect(within(item).getByText('WIRETAP.SkillReview.Module')).toBeTruthy();
-      expect(item.textContent).toContain(SKILL_POWER_REASONS['allowed-tools']);
-      expect(SKILL_POWER_REASONS['allowed-tools']).toBe('Pre-approves tools, so the agent can use them without asking');
+      expect(item.textContent).toContain('WIRETAP.SkillReview.Power.AllowedTools');
+      expect(item.textContent).not.toContain(SKILL_POWER_REASONS['allowed-tools']);
       expect(item.querySelector('code').textContent).toBe('allowed-tools: Read');
    });
 

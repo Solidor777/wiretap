@@ -153,6 +153,13 @@
             "Allowed": "Allowed (this version)",
             "Blocked": "Blocked"
          },
+         "Power": {
+            "Shell": "Runs a shell command on this computer when the skill loads",
+            "AllowedTools": "Pre-approves tools, so the agent can use them without asking",
+            "Hooks": "Adds hooks that run commands for the rest of the session",
+            "DescriptionHooks": "The description mentions hooks; the skill may add hooks that run commands",
+            "Yaml": "Uses YAML syntax Wiretap does not read, which can hide allowed-tools or hooks"
+         },
          "Allow": "Allow",
          "Block": "Block",
          "WriteFailed": "Wiretap could not save your skill choice. Try again.",
