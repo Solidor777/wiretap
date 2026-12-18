@@ -52,9 +52,10 @@ Wiretap is done.
 - [ ] Localize the sidebar connection badge: `src/components/Wiretap.svelte` shows the raw status word (`connected` and
       the others) in English in every language
 
-- [ ] Two style misses outside the backlog fixes: `npx eslint shared src tests` warns on the JSDoc block of `paste` in
-      `src/components/terminalController.js` line 23 (`jsdoc/require-description-complete-sentence`), and
-      `README.md` line 670 (agent-saved scripts, `runAgentScript`) is 134 columns wide
+- [ ] Two style misses outside the backlog fixes: `npx eslint shared src tests` warns on the JSDoc block of the `paste`
+      method in `src/components/terminalController.js` (`jsdoc/require-description-complete-sentence`: "Sentences should
+      start with an uppercase character"), and in `README.md` the "Calling a saved tool" paragraph of "Agent-saved
+      scripts", the line that opens "client with the `runAgentScript` operation", is 134 columns wide
 
 ## Terminal buttons (known limits to improve)
 
