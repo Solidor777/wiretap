@@ -42,10 +42,6 @@
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
       name them. Kept by the owner
-- [ ] `search_documents` still builds an ordering key for every readable document of the class on each call (a world
-      with tens of thousands of ChatMessages pays that cost per page, with yields) before the scan cap applies, and
-      `total` is only a count over the candidates examined. Add a persistent name index or a streaming order if a world
-      needs it; a compendium search reads the index only
 - [ ] Folders of type `ActiveEffect` and `Adventure` cannot be deleted through Foundry (client error in
       `Folders#_onModifyContents`, server error in `Folder#_preDelete`); e2e does not create them. If an agent
       creates one, only retyping it (`folder.update({ type: 'Item' })`) lets it be deleted. Consider refusing them in
