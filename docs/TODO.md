@@ -16,11 +16,6 @@
       calls to the GM browser; `Actor.create` round-trips the uuid back). See
       `docs/specs/2026-06-02-wiretap-mcp-bridge-design.md`.
 
-- [ ] Undo history (docs/PLAN.md M17, dropped by D29): revisit if agents damage world content in use. Designs weighed
-      on 2026-11-21: history held in the sidecar (not the executing client, which can reload or change between calls);
-      grouped by agent turn, with turn boundaries from Claude Code hooks or agent-called markers; a pre-write copy of
-      each document a turn touches. A lighter option: each update, replace or delete returns a handle to the
-      document's earlier version, restorable with the existing write tools
 - [ ] DOM scripts (docs/PLAN.md M15b, dropped by D37): `element_size`, `sheet_layout`, `inspect_sheet` and `screenshot`
       measure a rendered sheet on the agent endpoint; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
       Revisit if agents need to check how a sheet is drawn. A `screenshot` would capture through the agent browser
