@@ -10,7 +10,8 @@
 /**
  * Map each call of a node-pty spawn mock to the fields the tests check. The spawn options also hold `env`, the whole
  * environment of the test process, so assertions read calls through this map and never receive the options object or
- * the mock itself: a failure message of either prints every environment variable.
+ * the mock itself: a failure message of the mock, or of a full comparison of the options object, prints every
+ * environment variable.
  * @param {import('vitest').Mock} spawn - The spawn mock.
  * @returns {SpawnCall[]} One entry per call, in call order, without the environment.
  */
