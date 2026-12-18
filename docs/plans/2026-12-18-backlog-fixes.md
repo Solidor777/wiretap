@@ -622,8 +622,9 @@ tool. Agent-saved scripts never carry it.
 - `server/agentScripts.ts`: `'destructive'` joins `UNLISTED_ENTRY_FIELDS` (a saved entry that carries it is not listed,
   as for `requiresUserInteraction`).
 - Shipped scripts that get `destructive: false`: `create_documents`, `place_tiles`, `create_pack`, `roll` (none deletes
-  or overwrites existing content). `place_tokens` and `draw_table` stay destructive (it marks results drawn and can reset a table); every other
-  shipped mutating script stays destructive.
+  or overwrites existing content). `place_tokens` stays destructive (it can remove a condition a linked actor had), and
+  so does `draw_table` (it marks results drawn and can reset a table); every other shipped mutating script stays
+  destructive.
 
 - [ ] **Step 1: Write the failing tests.**
 
