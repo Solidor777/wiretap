@@ -22,6 +22,7 @@ describe('pack tool definitions', () => {
          version: '1.0.0',
          requires: 'api',
          mutates: true,
+         destructive: false,
       });
       expect(deletePackDefinition).toMatchObject({
          name: 'delete_pack',

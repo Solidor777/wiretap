@@ -129,6 +129,25 @@ describe('plugin API', () => {
       });
    });
 
+   it('copies destructive: false from the input', () => {
+      expect(api.registerTool(tool({
+         mutates: true,
+         destructive: false,
+      })).ok).toBe(true);
+      expect(registry.get('my-mod__echo').definition).toMatchObject({ destructive: false });
+   });
+
+   it('refuses destructive: true with the validator\'s reason', () => {
+      expect(api.registerTool(tool({
+         mutates: true,
+         destructive: true,
+      }))).toEqual({
+         ok: false,
+         reason: 'destructive may only be false',
+      });
+      expect(registry.get('my-mod__echo')).toBeUndefined();
+   });
+
    it('refuses a module that is not active in this world', () => {
       expect(api.registerTool(tool({ moduleId: 'sleeper' }))).toEqual({
          ok: false,

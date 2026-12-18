@@ -42,6 +42,7 @@ export const createPackDefinition = {
    result: { budgetBytes: getBudget('ACK_MAX_BYTES').value },
    requires: 'api',
    mutates: true,
+   destructive: false,
 };
 
 /**

@@ -108,6 +108,7 @@ const OPTIONAL_ENTRY_FIELDS: readonly string[] = Object.freeze([
 const UNLISTED_ENTRY_FIELDS: readonly string[] = Object.freeze([
    'handleArgs',
    'requiresUserInteraction',
+   'destructive',
 ]);
 
 /** A SHA-256 digest as 64 lowercase hex digits. */

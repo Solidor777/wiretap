@@ -1110,9 +1110,12 @@ export function startMcpServer(
                {
                   description: tool.description,
                   inputSchema: argumentSchema(tool),
-                  // A script that does not mutate is read-only. `destructiveHint` is left to the protocol default
-                  // (destructive) because nothing the client declares says a mutating script is not.
-                  annotations: { readOnlyHint: !tool.mutates },
+                  // A script that does not mutate is read-only. A mutating script is destructive by the protocol
+                  // default unless its definition declared `destructive: false` (it only adds).
+                  annotations: {
+                     readOnlyHint: !tool.mutates,
+                     ...(tool.destructive === false ? { destructiveHint: false } : {}),
+                  },
                   ...meta,
                },
                // A saved tool runs through the agent script route; a GM client's tool through `callTool`.

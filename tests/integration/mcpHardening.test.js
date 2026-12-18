@@ -779,6 +779,25 @@ describe('MCP HTTP hardening and session robustness', () => {
          expect(human.invokes).toEqual([]);
       });
 
+      it('answers TOOL_GONE when the picked endpoint now declares a different destructive flag', async () => {
+         await harness.start({ sessions: STALE });
+         const human = await harness.connectGm({ kind: 'human' });
+         await human.register([entry('adder', {
+            mutates: true,
+            destructive: false,
+         })]);
+         const { client } = await harness.connectClient();
+         expect(await harness.toolNames(client)).toContain('adder');
+         await human.register([entry('adder', { mutates: true })]);
+         const result = await client.callTool({
+            name: 'adder',
+            arguments: { text: 'go' },
+         });
+         expect(result.isError).toBe(true);
+         expect(result.content[0].text.startsWith(`${TOOL_GONE}: `)).toBe(true);
+         expect(human.invokes).toEqual([]);
+      });
+
       it('answers NO_ENDPOINT for a pinned session whose endpoint dropped, without falling back', async () => {
          await harness.start({ sessions: STALE });
          const agent = await harness.connectGm({ kind: 'agent' });

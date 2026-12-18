@@ -110,6 +110,29 @@ describe('sanitizeRegistry: accepted tools', () => {
       expect(flagged.schemaSignature).toBe(plain.schemaSignature);
    });
 
+   it('marks a tool whose definition declares destructive false', () => {
+      const { outcome } = run([entry({
+         mutates: true,
+         destructive: false,
+      })]);
+      expect(outcome.tools[0].destructive).toBe(false);
+   });
+
+   it('lists every other tool as destructive', () => {
+      expect(run([entry({ mutates: true })]).outcome.tools[0].destructive).toBe(true);
+      expect(run([entry()]).outcome.tools[0].destructive).toBe(true);
+   });
+
+   it('changes signature but not schemaSignature when destructive differs', () => {
+      const plain = run([entry({ mutates: true })]).outcome.tools[0];
+      const additive = run([entry({
+         mutates: true,
+         destructive: false,
+      })]).outcome.tools[0];
+      expect(additive.signature).not.toBe(plain.signature);
+      expect(additive.schemaSignature).toBe(plain.schemaSignature);
+   });
+
    it('does not reserve create_documents: it is a script like any other', () => {
       expect(run([entry({ name: 'create_documents' })]).outcome.tools.map((tool) => tool.name)).toEqual([
          'create_documents',
@@ -734,6 +757,10 @@ describe('sanitizeAgentDefinition', () => {
       const outcome = sanitizeAgentDefinition(script('agent__plain'), SHA);
       expect(outcome.tool.gates).toEqual([]);
       expect(outcome.tool.schemaSignature).toBe(run([entry()]).outcome.tools[0].schemaSignature);
+   });
+
+   it('lists a saved tool as destructive', () => {
+      expect(sanitizeAgentDefinition(script('agent__writer', { mutates: true }), SHA).tool.destructive).toBe(true);
    });
 
    it('accepts an array with no maxItems and refuses a keyword the converter does not support', () => {

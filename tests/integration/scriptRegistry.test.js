@@ -300,20 +300,30 @@ describe('scripts registered over the bridge', () => {
    });
 
    describe('tool annotations', () => {
-      it('lists readOnlyHint as the inverse of mutates and never claims the tool is non-destructive', async () => {
-         harness = createHarness();
-         await harness.start();
-         const gm = await harness.connectGm();
-         await gm.register([
-            entry('reader_tool', { mutates: false }),
-            entry('writer_tool', { mutates: true }),
-         ]);
-         const { client } = await harness.connectClient();
-         const { tools } = await client.listTools();
-         const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
-         expect(byName.reader_tool.annotations).toEqual({ readOnlyHint: true });
-         expect(byName.writer_tool.annotations).toEqual({ readOnlyHint: false });
-      });
+      it('lists destructiveHint false only for a mutating tool whose definition declares destructive false',
+         async () => {
+            harness = createHarness();
+            await harness.start();
+            const gm = await harness.connectGm();
+            await gm.register([
+               entry('reader_tool', { mutates: false }),
+               entry('writer_tool', { mutates: true }),
+               entry('adder_tool', {
+                  mutates: true,
+                  destructive: false,
+               }),
+            ]);
+            const { client } = await harness.connectClient();
+            const { tools } = await client.listTools();
+            const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
+            expect(byName.reader_tool.annotations).toEqual({ readOnlyHint: true });
+            expect(byName.writer_tool.annotations).toEqual({ readOnlyHint: false });
+            expect(byName.adder_tool.annotations).toEqual({
+               readOnlyHint: false,
+               destructiveHint: false,
+            });
+         },
+      );
 
       it('changes the listing, with one notification, when only mutates changes', async () => {
          harness = createHarness();

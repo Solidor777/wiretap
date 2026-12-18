@@ -1097,8 +1097,13 @@ export function createRouter(registry: EndpointRegistry, deps: RouterDeps): Rout
                'The endpoint declares different gates for this tool than the ones listed; list the tools again.',
             );
          }
-         if (declared.requires !== listed.requires || declared.mutates !== listed.mutates) {
-            // The caller routed on the listed requirements and told the client the listed read-only hint.
+         if (
+            declared.requires !== listed.requires ||
+            declared.mutates !== listed.mutates ||
+            declared.destructive !== listed.destructive
+         ) {
+            // The caller routed on the listed requirements and told the client the listed read-only and destructive
+            // hints.
             throw new BridgeError(
                TOOL_GONE,
                'The endpoint now declares different requirements for this tool; list the tools again.',

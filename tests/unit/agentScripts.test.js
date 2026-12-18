@@ -558,6 +558,10 @@ describe('createAgentScriptStore', () => {
          'requiresUserInteraction',
          true,
       ],
+      [
+         'destructive',
+         false,
+      ],
    ])('skips an entry that carries %s, logs it once and keeps the rest usable', (field, value) => {
       writeFile(root, formatAgentScriptsFile({
          version: 1,
