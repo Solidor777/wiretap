@@ -435,6 +435,32 @@ export function rowOf(document, dryRun) {
  */
 
 /**
+ * Refuse a Folder whose type is neither `Compendium` nor a world document collection: Foundry's server creates such a
+ * Folder but cannot delete it afterwards. An entry whose `type` is missing or not a string is left to Foundry
+ * validation.
+ * @param {string} documentName - The document class to create.
+ * @param {Record<string, unknown>[]} data - The data of each document.
+ * @returns {void}
+ * @throws {ScriptError} `ARGS_INVALID` naming the index and type of the first such Folder.
+ */
+function refuseUndeletableFolders(documentName, data) {
+   if (documentName !== 'Folder') {
+      return;
+   }
+   for (const [index, item] of data.entries()) {
+      /** @type {unknown} The document type the Folder holds. */
+      const type = item.type;
+      if (typeof type === 'string' && type !== 'Compendium' && game.collections.get(type) === undefined) {
+         throw new ScriptError(
+            'ARGS_INVALID',
+            `documents ${index}: a Folder of type '${cleanForLog(type, ECHO_MAX_BYTES)}' could not be deleted later; ` +
+               'use Compendium or a world document type.',
+         );
+      }
+   }
+}
+
+/**
  * Check, guard and validate the creation of documents of one class without writing. The whole call is judged before
  * any write: arguments, target, the write guard, the idempotency record, Foundry validation and the `actAs` check.
  * @param {object} params - What to create.
@@ -475,6 +501,7 @@ export async function prepareCreate({
    }
    /** @type {Awaited<ReturnType<typeof resolveCreateTarget>>} Where the documents land. */
    const target = await resolveCreateTarget(documentName, parentUuid, pack);
+   refuseUndeletableFolders(documentName, data);
    /** @type {boolean} Whether `_stats` was dropped from the agent's data, which Foundry keeps as its bookkeeping. */
    let statsDropped = false;
    if (agentData) {

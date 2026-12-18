@@ -255,6 +255,22 @@ describe('create_documents with fromUuids', () => {
       expect(world.calls).toEqual([]);
    });
 
+   it('refuses a fromUuids copy of a Folder of type ActiveEffect with ARGS_INVALID', async () => {
+      /** @type {object} The Folder copied. */
+      const source = world.add('Folder', {
+         name: 'MOCK_folder',
+         type: 'ActiveEffect',
+      });
+      /** @type {Error} The refusal of the copy. */
+      const error = await failure({
+         documentName: 'Folder',
+         fromUuids: [source.uuid],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toContain('ActiveEffect');
+      expect(world.calls).toEqual([]);
+   });
+
    it('copies a source with ownership, folder and sort with every gate closed', async () => {
       /** @type {object} The placed source. */
       const source = addActor('MOCK_placed', structuredClone(PLACED));
