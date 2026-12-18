@@ -62,9 +62,9 @@ A console window opens and stays up while the sidecar runs — its log shows `li
 once the sidecar is up; until then it shows a "Sidecar not running" panel.
 
 **GM only.** Only a GM user gets the Wiretap tab and its terminal, and a player's Configure Settings does not show the
-four per-client terminal settings (sidecar URL, terminal command, theme, font size). Limit: the sidecar trusts every
-process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not stopped; the
-check in the browser closes the normal route.
+five per-client terminal settings (sidecar URL, terminal command, terminal folder, theme, font size). Limit: the sidecar
+trusts every process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not
+stopped; the check in the browser closes the normal route.
 
 ## Terminal buttons
 
@@ -237,11 +237,13 @@ method `405`.
   with the Socket.IO event `bridge:registry`, whose payload is `{ apiVersion: 1, scripts: [...], skills: [...] }` (a
   plain array, or a payload without a `skills` array, is refused whole); each event replaces the endpoint's previous
   lists. A script definition is `{ name, version, description, inputSchema, result: { budgetBytes }, requires, mutates,
-  gate?, handleArgs?, strictNested?, requiresUserInteraction?, moduleId? }`, documented field by field in
+  destructive?, gate?, handleArgs?, strictNested?, requiresUserInteraction?, moduleId? }`, documented field by field in
   `shared/scripts.js`: `version` is a non-empty string (semver-like and at most 32 characters are best practices),
   `requires` is `'api'` (any client endpoint) or `'dom'` (a DOM-capable endpoint, see [Bridge
   routing](#bridge-routing-and-identify-protocol-v7)), `mutates` is required and never defaulted, and
-  `requiresUserInteraction` may only be `true`. A tool with that flag, and `delete_pack` whatever its definition says,
+  `requiresUserInteraction` may only be `true`. `destructive` may only be `false`, only on a script with `mutates:
+  true`, and the sidecar then lists the tool with `destructiveHint: false` beside `readOnlyHint: false` (a hint for MCP
+  clients; no gate or approval reads it). A tool with that flag, and `delete_pack` whatever its definition says,
   is listed with `_meta: { "anthropic/requiresUserInteraction": true }`, which the sidecar builds itself; a client
   cannot attach any other `_meta` to a tool. The sidecar judges every entry with the validator the client uses. An entry
   without `moduleId` is one of Wiretap's own tools and an entry with `moduleId` a plugin tool; past a per-tool guideline
@@ -270,8 +272,9 @@ method `405`.
   no cap on the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`,
   `create_pack`, `delete_pack`, `reset_fog`, `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are
   listed with `readOnlyHint` false; `open_sheet`, `close_sheet`, `browse_files`, `find_files` and `view_scene` with
-  true. A tool added during a `claude` session was deferred (found through `ToolSearch`) and callable in the same
-  session.
+  true. `create_documents`, `roll`, `create_pack` and `place_tiles` declare `destructive: false` and are listed with
+  `destructiveHint` false. A tool added during a `claude` session was deferred (found through `ToolSearch`) and
+  callable in the same session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -879,6 +882,10 @@ starts with `agent__` (a module whose id is `agent`) is refused: that prefix is 
 - `requiresUserInteraction`
   - Required: no
   - Meaning: Only `true`: Claude Code asks the human before every call
+- `destructive`
+  - Required: no
+  - Meaning: Only `false`, and only with `mutates: true`: the tool never deletes or overwrites existing content; listed
+    as `destructiveHint: false` beside `readOnlyHint: false` (a hint for MCP clients; no gate or approval reads it)
 
 The supported `inputSchema` subset is a root `object` whose properties are `string` (`enum`, `minLength`,
 `maxLength`), `number` and `integer` (`minimum`, `maximum`), `boolean`, `array` (`items`, `minItems`,
@@ -948,8 +955,9 @@ refuses every tool.
      `requires none scripts run on the sidecar; a client cannot register them`),
      `mutates must be declared as true or false`, `handler must be a function`,
      `gate must be a registered risk gate other than allowedPluginModules`, `strictNested may only be true`,
-     `requiresUserInteraction may only be true`, and the `handleArgs` rules (each name once, a declared text or list
-     of texts).
+     `requiresUserInteraction may only be true`, `destructive may only be false`,
+     `destructive: false needs mutates: true`, and the `handleArgs` rules (each name once, a declared text or list of
+     texts).
    - `inputSchema: <reason>`: a keyword the converter does not support (`$ref`, `anyOf` and the other combinators,
      `pattern`, `format`, `default`, `const` or an unknown keyword), a bound that is not a non-negative integer, an
      enum that is not a non-empty list of strings, or a property name outside the pattern above. Rewrite that part of
@@ -1526,9 +1534,12 @@ connection it says so.
 ## Settings and risk gates
 
 Wiretap registers its settings in Foundry's module settings. The client-scope settings (sidecar URL, terminal command,
-theme, font size, endpoint kind, and the hidden saved prompts `savedPrompts`) belong to each browser; a player's
-Configure Settings does not show the first four. The risk gates are world-scope, GM-only (`restricted`) settings, all
-off by default; each unlocks a class of dangerous operation for agents:
+terminal folder, theme, font size, endpoint kind, and the hidden saved prompts `savedPrompts`) belong to each browser; a
+player's Configure Settings does not show the first five. The terminal folder (`terminalCwd`, client scope) is the
+absolute path of the folder the terminal command starts in; empty means the folder the sidecar was started in, and a
+relative path or a folder that is not found starts the terminal in the sidecar's folder and shows a warning popup. The
+risk gates are world-scope, GM-only (`restricted`) settings, all off by default; each unlocks a class of dangerous
+operation for agents:
 
 - `allowMacroExecution`: Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro
   `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script

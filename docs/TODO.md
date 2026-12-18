@@ -49,6 +49,13 @@ Wiretap is done.
 - [ ] File tools beyond listing user data (not built in M23): uploading files, file previews (names are enough for
       now), and file sources other than Foundry user data (core `public` files, S3)
 
+- [ ] Localize the sidebar connection badge: `src/components/Wiretap.svelte` shows the raw status word (`connected` and
+      the others) in English in every language
+
+- [ ] Two style misses outside the backlog fixes: `npx eslint shared src tests` warns on the JSDoc block of `paste` in
+      `src/components/terminalController.js` line 23 (`jsdoc/require-description-complete-sentence`), and
+      `README.md` line 670 (agent-saved scripts, `runAgentScript`) is 134 columns wide
+
 ## Terminal buttons (known limits to improve)
 
 - [ ] Answer panel limits (README "Terminal buttons", `wiretap-sidecar` references/answer-buttons.md): a key typed in
