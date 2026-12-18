@@ -24,8 +24,8 @@
       enforcer does not check today. D37 is edited in place once the design is agreed
 
 - [ ] Script dispatcher mode for MCP clients that do not defer tool schemas: `list_scripts` / `describe_script` /
-      `run_script` (docs/PLAN.md D19; per-script deferred tools are the primary mode, build this only if such a client is
-      targeted)
+      `run_script` (docs/PLAN.md D19; per-script deferred tools are the primary mode). Kept by the owner for people who
+      use an MCP client other than Claude Code
 - [ ] Surface a notice in the terminal stream when the MCP config write fails (today the failure is only logged by the
       sidecar and `claude` launches without the Wiretap tools; deferred by decision)
 - [ ] MCP auto-wiring when the module directory is read-only or the sidecar runs relocated (the config root is derived
