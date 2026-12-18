@@ -56,7 +56,7 @@
       also the TITAN safety net's chat messages since the run start and the E2E users' broken hotbar entries, and the
       restore of world settings other than the risk gates. The sweep and census cover prefixed world documents of the
       types in `ALLOWED_DOCUMENT_NAMES` (ChatMessage by `flavor`, Setting by key prefix), world packs by title, combats
-      and orphan tokens (`tests/e2e/registryCore.js`)
+      and orphan tokens (`tests/e2e/registryCore.js`). Kept by the owner
 
 ## Carried-over cleanups
 
