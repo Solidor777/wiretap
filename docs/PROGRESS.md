@@ -36,6 +36,7 @@ document, so none are stated here; the count at the time this file was written i
 | M26 Lighting add-on wiretap-lumen | Complete 2026-12-10 | 2026-12-10 | "M26 status" | "M26 status" |
 | M12 Live e2e matrix and documentation | Done 2026-12-13 | 2026-12-13 | `485c71e`, `eaae3c6`, `81535c6`, `7e0c04b` and `docs: M12 done` | [`specs/2026-12-13-wiretap-m12-live-matrix-design.md`](specs/2026-12-13-wiretap-m12-live-matrix-design.md), [`plans/2026-12-13-wiretap-m12-live-matrix.md`](plans/2026-12-13-wiretap-m12-live-matrix.md), [`experiments/2026-12-m12-token-calibration.md`](experiments/2026-12-m12-token-calibration.md) |
 | Terminal buttons and answer buttons | Done 2026-12-16 | 2026-12-15 to 2026-12-16 | `ba00526`, `ed0505a`, `9baa23a`, `e301916` (design, measurements and approval); `43ca0c3` (plan); `35deb54` (launch with the answer hooks, the `claude` terminal state); `96b463f`, `fd84cb8` (hook route and request store, deep-body fix); `b8243f4`, `0685f78`, `3c5fdb7` (second row, saved prompts and their fixes); `949885d`, `f8f9683` (answer panel and the test setup fix); `cbbc523`, `6f263c5`, `b9b5f31`, `f9aafd9`, `e9d14f4`, `74d9c5a` (live e2e and style); `docs: terminal buttons and answer buttons` | [`specs/2026-12-15-wiretap-terminal-buttons-design.md`](specs/2026-12-15-wiretap-terminal-buttons-design.md), [`plans/2026-12-16-wiretap-terminal-buttons-plan.md`](plans/2026-12-16-wiretap-terminal-buttons-plan.md); "Terminal buttons status" below; D44 |
+| Backlog fixes (nine backlog items) | Done 2026-12-18 | 2026-12-17 to 2026-12-18 | `6f8a6d0` (plan); `f274a13` (approval cause); `10345c8`, `8f5bf0c` (Folder types); `5e1b444` (status badge); `1d41f92` (power reasons); `1a1df2c`, `bb3a111` (registry refusals); `9a9923f`, `95acc0a`, `782a85c` (`destructive`); `d99d794`, `8b336ad`, `eed075e`, `577e440` (design and plan updates); `d1113b9` (unwired `claude` popups); `a6a9e17` (`terminalCwd`); `9b4f06c` (reattach measured); `1fdff52`, `53409c9`, `4ca618b` (secrets in test output); `docs: backlog fixes in the README, progress and docs index` | [`specs/2026-12-18-backlog-fixes-design.md`](specs/2026-12-18-backlog-fixes-design.md), [`plans/2026-12-18-backlog-fixes.md`](plans/2026-12-18-backlog-fixes.md); "Backlog fixes status" below |
 
 Current suite (MEASURED on 2026-12-13, on `m12-live-matrix`): `npm test` 227 test files, 4,418 tests passed, 3 skipped;
 headless e2e, full run, 171 passed and 1 skipped (the opt-in key-field measure) in 8.9 minutes, with a zero census.
@@ -77,6 +78,55 @@ reference is the `wiretap:wiretap-sidecar` skill, `references/answer-buttons.md`
   finish; an unquoted `claude -p` launch waits for a button up to 600 s; a command with its own `--settings` gets no
   buttons. A finished call whose hook body is over 1,048,576 bytes does not clear its request; outside `default`
   permission mode Claude seldom asks.
+
+## Backlog fixes status
+
+Done 2026-12-18, on branch `backlog-fixes`. It built the nine backlog entries the owner kept; the protocol version stays
+7, and the only new setting is `terminalCwd`.
+
+- **The nine items:**
+  - Approval cause: the GM client reads the `cause` of a sidecar approval ack only when it is one of
+    `APPROVAL_ASK_CAUSES`; any other value is a plain denial, so an unknown cause no longer throws a `TypeError`.
+  - Folder types: `prepareCreate` refuses with `ARGS_INVALID`, before any gate, a Folder whose `type` is neither
+    `Compendium` nor a world collection (Foundry's server cannot delete such a Folder), naming the batch position; it
+    covers `create_documents`, `fromUuids` copies, `batch` creates and the backup restore.
+  - Status badge: the connection badge in the tab is a polite live region (`role="status"`), so screen readers announce
+    its changes.
+  - Power reasons: Review add-on skills shows each power's reason from a lang key under `WIRETAP.SkillReview.Power`; an
+    unknown kind shows the English reason.
+  - Registry refusals: the `bridge:registry` ack names the first 10 refused scripts and skills (`refusals`,
+    `skillRefusals`, `{ name, reason }`, cleaned and bounded) beside the true counts, and the GM client lists them in
+    its console warning.
+  - `destructive`: a script with `mutates: true` may declare `destructive: false`, and the sidecar lists it with
+    `destructiveHint: false`; `create_documents`, `roll`, `create_pack` and `place_tiles` declare it
+    (`place_tokens` does not: it can delete a condition a linked token's actor already had). An endpoint whose flag
+    differs from the listed one gets `TOOL_GONE`.
+  - Unwired `claude`: a `claude` launched without the Wiretap tools shows one Foundry warning popup per code
+    (`unwired-command`, `unwired-path`, `unwired-write`), sent with every terminal state of that run.
+  - `terminalCwd`: a client-scope setting names the folder the terminal command starts in.
+  - Reattach repaint: measured before any change (below); not garbled, so nothing was built.
+- **Reattach measurement** (`9b4f06c`, Foundry 14, Claude Code 2.1.352 in the e2e terminal): with the default
+  scrollback and a reload, three runs; with `terminalScrollback` 4096, 200 typed characters and a reload, three runs.
+  The screen before and after the reload was equal in all six, and the screenshots match. No nudge delay was chosen, no
+  resize nudge was built, and the entry's e2e coverage (reattach after a reload, resize reflow) was dropped with it.
+- **Real-Foundry checks:** an unwired `claude` launch shows the popup once, and once more after a reload; a command
+  other than `claude` shows none. An existing `terminalCwd` folder starts the terminal there with no popup; a missing
+  folder and a relative path start it in the sidecar's folder with one popup; empty starts it there with none;
+  `tests/e2e/gmOnlyTab.spec.js` passes with five per-client settings.
+- **Bug found and fixed:** the open bug "[Secrets in test output]": a failing assertion on the node-pty spawn mock
+  printed the test process's environment. The spawn tests now read calls through the `spawnCalls` helper
+  (`tests/unit/spawnCalls.js`) (`1fdff52`, `53409c9`, `4ca618b`); `CLOSED_BUGS.md` holds it as "A failing spawn
+  assertion printed the test process environment".
+- **Decisions:**
+  - The launch warnings are Foundry popups, not a line in the terminal stream: the launch clears the terminal
+    (`ESC[2J ESC[H`) and Claude Code switches to the alternate screen, so a written line is erased (measured).
+  - The `unwired-command` text uses a neutral phrase ("the command line is not one Wiretap adds them to") and names no
+    command; no command text, path or error text crosses the socket.
+  - The Folder type check judges only a string `type`; a missing or non-string `type` is left to Foundry's validation.
+  - A `terminalCwd` that is not an absolute path to an existing folder starts the terminal in the sidecar's folder with
+    the `cwd-missing` warning; a non-string `cwd` launches nothing.
+  - The reattach entry's e2e coverage was dropped, since the measurement found no garble.
+- **Suite** (2026-12-18, `npm test` at `4ca618b`): 235 test files, 4,660 tests passed, 3 skipped (196.5 s).
 
 ## M12 status
 
