@@ -9,8 +9,15 @@ import {
    TERMINAL_REQUESTS,
    TERMINAL_ANSWER,
    TERMINAL_SCROLLBACK_DEFAULT,
+   TERMINAL_WARNINGS,
    scrollbackChars,
 } from '$shared/protocol.js';
+
+/**
+ * The launch warning codes this client knows how to show.
+ * @type {Set<string>}
+ */
+const KNOWN_WARNINGS = new Set(Object.values(TERMINAL_WARNINGS));
 
 /**
  * @typedef {'disconnected' | 'connecting' | 'connected'} SocketStatus
@@ -97,6 +104,14 @@ export class TerminalConnection {
    #hiddenIds = new Set();
 
    /**
+    * The known launch warning codes the last terminal state carried; a code is shown again only after a state without
+    * it. A reconnect keeps it, so the next state decides; a reloaded page starts with a new connection and an empty
+    * set.
+    * @type {Set<string>}
+    */
+   #shownWarnings = new Set();
+
+   /**
     * Active terminal output sinks — one per mounted terminal view (the docked tab and any pop-out).
     * @type {Set<(chunk: string) => void>}
     */
@@ -157,6 +172,7 @@ export class TerminalConnection {
          if (!state.running) {
             this.#output = '';
          }
+         this.#showWarnings(state.warnings ?? []);
       });
       socket.on(TERMINAL_REQUESTS, ({ requests }) => {
          this.#openRequests = requests;
@@ -298,6 +314,23 @@ export class TerminalConnection {
          this.#hiddenIds.add(oldest.id);
          this.#showRequests();
       }
+   }
+
+   /**
+    * Show a Foundry warning popup for each known launch warning code that the previous state did not carry, in list
+    * order, then remember the known codes of this list. Unknown codes are skipped and never remembered.
+    * @param {string[]} codes - The warning codes of a terminal state.
+    * @returns {void}
+    */
+   #showWarnings(codes) {
+      /** @type {string[]} The known codes of this state, in the order sent. */
+      const known = codes.filter((code) => KNOWN_WARNINGS.has(code));
+      for (const code of known) {
+         if (!this.#shownWarnings.has(code)) {
+            ui.notifications.warn(game.i18n.localize(`WIRETAP.Terminal.Warning.${code}`));
+         }
+      }
+      this.#shownWarnings = new Set(known);
    }
 
    /**

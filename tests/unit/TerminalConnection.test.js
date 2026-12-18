@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { TerminalConnection } from '~/bridge/TerminalConnection.svelte.js';
 import {
    TERMINAL_LAUNCH,
@@ -236,5 +236,119 @@ describe('TerminalConnection requests', () => {
       expect(conn.requests).toEqual([]);
       fire(TERMINAL_REQUESTS, { requests: [REQUEST_A] });
       expect(conn.requests).toEqual([REQUEST_A]);
+   });
+});
+
+describe('TerminalConnection launch warnings', () => {
+   /** @type {import('vitest').MockInstance} Records the warning popups. */
+   let warn;
+
+   beforeEach(() => {
+      warn = vi.spyOn(ui.notifications, 'warn').mockImplementation(() => {});
+   });
+
+   afterEach(() => {
+      vi.restoreAllMocks();
+   });
+
+   /**
+    * List the texts of the warning popups shown so far.
+    * @returns {string[]} The popup texts, in order.
+    */
+   function warned() {
+      return warn.mock.calls.map(([text]) => text);
+   }
+
+   /**
+    * Build a connected connection.
+    * @returns {{ conn: TerminalConnection, fire: (event: string, ...args: *[]) => void }} The connection and helper.
+    */
+   function connected() {
+      const { socket, fire } = makeFakeSocket();
+      const conn = new TerminalConnection();
+      conn.connect('http://127.0.0.1:31416', () => socket);
+      fire('connect');
+      return { conn, fire };
+   }
+
+   /**
+    * Build a running claude state with the given warning codes.
+    * @param {string[]} warnings - The warning codes.
+    * @returns {object} The terminal state payload.
+    */
+   function stateWith(warnings) {
+      return {
+         running: true,
+         claude: true,
+         cols: 80,
+         rows: 24,
+         warnings,
+      };
+   }
+
+   it('shows one warning per code, in the order sent', () => {
+      const { fire } = connected();
+      fire('terminal:state', stateWith(['unwired-command', 'cwd-missing']));
+      expect(warned()).toEqual([
+         'WIRETAP.Terminal.Warning.unwired-command',
+         'WIRETAP.Terminal.Warning.cwd-missing',
+      ]);
+   });
+
+   it('shows nothing for a state without warnings', () => {
+      const { fire } = connected();
+      fire('terminal:state', { running: true, claude: true, cols: 80, rows: 24 });
+      expect(warned()).toEqual([]);
+   });
+
+   it('does not show a code again while the next state still carries it', () => {
+      const { fire } = connected();
+      fire('terminal:state', stateWith(['unwired-write']));
+      fire('terminal:state', stateWith(['unwired-write']));
+      expect(warned()).toHaveLength(1);
+   });
+
+   it('shows a code again once a state without it has arrived', () => {
+      const { fire } = connected();
+      fire('terminal:state', stateWith(['unwired-path']));
+      fire('terminal:state', { running: false, claude: false });
+      fire('terminal:state', stateWith(['unwired-path']));
+      expect(warned()).toHaveLength(2);
+   });
+
+   it('shows only the codes the previous state did not carry', () => {
+      const { fire } = connected();
+      fire('terminal:state', stateWith(['unwired-command']));
+      fire('terminal:state', stateWith(['unwired-command', 'cwd-missing']));
+      expect(warned()).toEqual([
+         'WIRETAP.Terminal.Warning.unwired-command',
+         'WIRETAP.Terminal.Warning.cwd-missing',
+      ]);
+   });
+
+   it('ignores a code it does not know', () => {
+      const first = connected();
+      first.fire('terminal:state', stateWith(['mock-unknown']));
+      expect(warned()).toEqual([]);
+      const second = connected();
+      second.fire('terminal:state', stateWith(['mock-unknown', 'cwd-missing']));
+      expect(warned()).toEqual(['WIRETAP.Terminal.Warning.cwd-missing']);
+   });
+
+   it('does not show a code again after the same page reconnects', () => {
+      const { fire } = connected();
+      fire('terminal:state', stateWith(['unwired-command']));
+      fire('disconnect');
+      fire('connect');
+      fire('terminal:state', stateWith(['unwired-command']));
+      expect(warned()).toHaveLength(1);
+   });
+
+   it('shows the codes once more on a new page', () => {
+      const first = connected();
+      first.fire('terminal:state', stateWith(['unwired-command']));
+      const reloaded = connected();
+      reloaded.fire('terminal:state', stateWith(['unwired-command']));
+      expect(warned()).toHaveLength(2);
    });
 });
