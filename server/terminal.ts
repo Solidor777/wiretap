@@ -10,6 +10,7 @@ import {
    TERMINAL_EXIT,
    TERMINAL_SCROLLBACK_DEFAULT,
    TERMINAL_SCROLLBACK_WARN,
+   TERMINAL_WARNINGS,
    scrollbackChars,
 } from '../shared/protocol.js';
 import { resolvePtyOptions } from './ptyOptions.ts';
@@ -72,6 +73,14 @@ export interface TerminalManagerOptions {
    onEnd?: () => void;
 }
 
+/** The command line to spawn and, when `claude` starts without the Wiretap tools, the code of the launch warning. */
+interface WiredCommand {
+   /** The command line to spawn. */
+   command: string;
+   /** A `TERMINAL_WARNINGS` code; set only when the MCP wiring of a `claude` command is skipped or fails. */
+   warning?: string;
+}
+
 interface ResizePayload {
    cols: number;
    rows: number;
@@ -108,6 +117,8 @@ export function createTerminalManager(
    let scrollbackLimit: number = TERMINAL_SCROLLBACK_DEFAULT;
    // The last known terminal dimensions.
    let size: ResizePayload = { cols: 80, rows: 24 };
+   // The launch warning codes of the running PTY, sent with every state of that run; empty when none runs.
+   let warnings: string[] = [];
    // Writes an ignored-launch line subject to the per-window limit, with one summary line per window.
    const logLaunchIgnored: (line: string) => void = createLogThrottle({
       log: (line) => console.warn(line),
@@ -119,29 +130,34 @@ export function createTerminalManager(
    /**
     * Auto-wire the MCP endpoint, the skill folder and the answer hooks into an allowlisted `claude` command. The
     * config file is (re)written, the skill folder ensured and the Claude settings file (the answer hooks) written on
-    * every wired launch. Returns the command unchanged (and logs why when the cause is a skipped command line, an
-    * unquotable config path or a failed config write) when no MCP port is configured, the command is not `claude`, or
-    * the config file cannot be written or quoted; the skill folder and the settings file are then not touched. Once
+    * every wired launch. Returns the command unchanged when no MCP port is configured, the command is not `claude`, or
+    * the command line is skipped or the config file cannot be written or quoted; the skill folder and the settings file
+    * are then not touched. In the last three cases it logs why and also returns a warning code (`unwired-command`,
+    * `unwired-path`, `unwired-write`) for the GM; the code carries no command text, path or error text. Once
     * the config is wired, a skill folder that cannot be created or quoted is logged and only `--mcp-config` is
     * appended, so MCP wiring never depends on the skill folder; `--settings` is appended last, and a settings file
-    * that cannot be written or quoted, or a command that passes its own `--settings`, leaves it out.
+    * that cannot be written or quoted, or a command that passes its own `--settings`, leaves it out; these partial
+    * losses give no warning.
     * @param {string} command - The command line requested for launch.
-    * @returns {string} The command line to spawn.
+    * @returns {WiredCommand} The command line to spawn and the launch warning code, when there is one.
     */
-   function withMcpWiring(command: string): string {
+   function withMcpWiring(command: string): WiredCommand {
       // The configured MCP port, if any.
       const mcpPort: number | undefined = options.mcpPort;
       if (mcpPort === undefined || mcpPort <= 0) {
-         return command;
+         return { command };
       }
       // The wiring decision for this command line.
       const plan: McpWiringPlan = planMcpWiring(command);
       if (plan.kind === 'not-claude') {
-         return command;
+         return { command };
       }
       if (plan.kind === 'skip') {
          console.warn(`Wiretap sidecar | MCP auto-wiring skipped: ${plan.reason}`);
-         return command;
+         return {
+            command,
+            warning: TERMINAL_WARNINGS.UNWIRED_COMMAND,
+         };
       }
       try {
          // The config writer; defaults to the module-local owner-only writer.
@@ -150,12 +166,18 @@ export function createTerminalManager(
          const file: string = writeConfig(mcpPort, options.configRoot);
          if (!isSafeConfigPath(file)) {
             console.warn('Wiretap sidecar | MCP auto-wiring skipped: the config path cannot be safely quoted');
-            return command;
+            return {
+               command,
+               warning: TERMINAL_WARNINGS.UNWIRED_PATH,
+            };
          }
-         return withClaudeSettings(withSkillFolder(command, mcpPort, file), command, mcpPort);
+         return { command: withClaudeSettings(withSkillFolder(command, mcpPort, file), command, mcpPort) };
       } catch (error) {
          console.error('Wiretap sidecar | could not write the MCP config file; launching claude without it:', error);
-         return command;
+         return {
+            command,
+            warning: TERMINAL_WARNINGS.UNWIRED_WRITE,
+         };
       }
    }
 
@@ -222,6 +244,22 @@ export function createTerminalManager(
    }
 
    /**
+    * Add the launch warnings of the running PTY to a terminal state.
+    * @param {T} state - The terminal state to send.
+    * @returns {T & { warnings?: string[] }} The state unchanged when there are no warnings, else a copy carrying a
+    *          copy of the warning codes.
+    */
+   function withWarnings<T extends object>(state: T): T & { warnings?: string[] } {
+      if (warnings.length === 0) {
+         return state;
+      }
+      return {
+         ...state,
+         warnings: [...warnings],
+      };
+   }
+
+   /**
     * Report whether a value is a usable terminal dimension.
     * @param {unknown} value - The candidate columns or rows value from a socket payload.
     * @returns {boolean} True when the value is an integer within 1..MAX_TERMINAL_DIMENSION.
@@ -257,7 +295,8 @@ export function createTerminalManager(
     * `rows` is present but not an integer within 1..MAX_TERMINAL_DIMENSION, launches nothing: the payload comes from
     * an untrusted socket event. An absent `cols` or `rows` keeps the stored size. The
     * payload's `scrollback` sets the replay size for this PTY (any value that is not a positive integer gives the
-    * default); a size past `TERMINAL_SCROLLBACK_WARN` is kept and logged once.
+    * default); a size past `TERMINAL_SCROLLBACK_WARN` is kept and logged once. The launch state, and every state
+    * of this PTY run, carries the codes of its launch warnings (the wiring warning, when there is one).
     * @param {Socket} socket - The socket that asked for the launch.
     * @param {LaunchPayload} payload - The launch parameters.
     */
@@ -283,8 +322,15 @@ export function createTerminalManager(
       }
       // The command line the client asked for.
       const requested: string = payload.command ?? 'claude';
-      // The command line to spawn, with the MCP config wired in when applicable.
-      const command: string = withMcpWiring(requested);
+      // The command line to spawn, with the MCP config wired in when applicable, and the wiring warning.
+      const wired: WiredCommand = withMcpWiring(requested);
+      // The command line to spawn.
+      const command: string = wired.command;
+      // The codes of this launch's warnings, in the order the GM is shown them.
+      const launchWarnings: string[] = [];
+      if (wired.warning !== undefined) {
+         launchWarnings.push(wired.warning);
+      }
       size = { cols: payload.cols ?? size.cols, rows: payload.rows ?? size.rows };
       scrollback = '';
       scrollbackLimit = scrollbackChars(payload.scrollback);
@@ -310,6 +356,7 @@ export function createTerminalManager(
          ...resolvePtyOptions(process.platform, process.env),
       });
       term = child;
+      warnings = launchWarnings;
       claudeRunning = isClaudeCommand(requested);
       child.onData((chunk) => {
          appendScrollback(chunk);
@@ -320,21 +367,33 @@ export function createTerminalManager(
          term = null;
          claudeRunning = false;
          scrollback = '';
+         warnings = [];
          io.emit(TERMINAL_EXIT, { code: exitCode, signal: signal ? String(signal) : undefined });
          io.emit(TERMINAL_STATE, { running: false, claude: false });
       });
-      io.emit(TERMINAL_STATE, { running: true, claude: claudeRunning, cols: size.cols, rows: size.rows });
+      io.emit(
+         TERMINAL_STATE,
+         withWarnings({
+            running: true,
+            claude: claudeRunning,
+            cols: size.cols,
+            rows: size.rows,
+         }),
+      );
    }
 
    return {
       handleConnection(socket: Socket): void {
          // Report current state and replay scrollback so a fresh/reconnecting client reattaches.
-         socket.emit(TERMINAL_STATE, {
-            running: term !== null,
-            claude: claudeRunning,
-            cols: size.cols,
-            rows: size.rows,
-         });
+         socket.emit(
+            TERMINAL_STATE,
+            withWarnings({
+               running: term !== null,
+               claude: claudeRunning,
+               cols: size.cols,
+               rows: size.rows,
+            }),
+         );
          if (term && scrollback) {
             socket.emit(TERMINAL_DATA, { chunk: scrollback });
          }
@@ -370,6 +429,7 @@ export function createTerminalManager(
             term = null;
             claudeRunning = false;
             scrollback = '';
+            warnings = [];
          }
       },
    };

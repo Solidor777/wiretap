@@ -673,6 +673,151 @@ describe('terminal state claude flag', () => {
    });
 });
 
+/**
+ * Create a terminal manager over a fake spawner, with MCP wiring on and every file writer faked, and connect one fake
+ * socket to it.
+ * @param {object} [options] - Manager options that override the wiring defaults.
+ * @returns {{ io: object, manager: object, handlers: object, child: object, socket: object, spawn: Function }} Fakes.
+ */
+function createWiredManager(options) {
+   const child = { onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() };
+   const spawn = vi.fn(() => child);
+   const io = { emit: vi.fn() };
+   const handlers = {};
+   const socket = {
+      emit: vi.fn(),
+      on: (event, fn) => {
+         handlers[event] = fn;
+      },
+   };
+   const manager = createTerminalManager(io, spawn, {
+      mcpPort: 31417,
+      writeConfig: () => '/tmp/mcp-31417.json',
+      ensureSkillsDir: () => '/tmp/.wiretap/skills-31417',
+      writeSettings: () => '/tmp/claude-settings-31417.json',
+      ...options,
+   });
+   manager.handleConnection(socket);
+   return { io, manager, handlers, child, socket, spawn };
+}
+
+/**
+ * List the payloads of the terminal state broadcasts of a fake io, in order.
+ * @param {{ emit: import('vitest').Mock }} io - The fake Socket.IO server.
+ * @returns {object[]} The `TERMINAL_STATE` payloads.
+ */
+function stateCalls(io) {
+   return io.emit.mock.calls.filter(([event]) => event === TERMINAL_STATE).map(([, payload]) => payload);
+}
+
+/**
+ * Throw the mock error a failing file writer throws.
+ * @returns {never} Never returns.
+ * @throws {Error} Always, with the message MOCK_ERR.
+ */
+function throwMockError() {
+   throw new Error('MOCK_ERR');
+}
+
+describe('terminal launch warnings', () => {
+   beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+   });
+
+   afterEach(() => {
+      vi.restoreAllMocks();
+   });
+
+   it.each([
+      ['a command line Wiretap does not wire', 'claude --model "x"', {}, 'unwired-command'],
+      ['an unquotable MCP config path', 'claude', { writeConfig: () => 'C:/mock"dir/mcp.json' }, 'unwired-path'],
+      ['an MCP config write that throws', 'claude', { writeConfig: throwMockError }, 'unwired-write'],
+   ])('sends the launch state with the warning for %s', (title, command, options, code) => {
+      const { io, handlers } = createWiredManager(options);
+      handlers[TERMINAL_LAUNCH]({ command, cols: 80, rows: 24 });
+      expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, {
+         running: true,
+         claude: true,
+         cols: 80,
+         rows: 24,
+         warnings: [code],
+      });
+   });
+
+   it('sends the same warnings in the state of a socket that attaches later', () => {
+      const { manager, handlers } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({ command: 'claude --model "x"', cols: 80, rows: 24 });
+      const second = { emit: vi.fn(), on: vi.fn() };
+      manager.handleConnection(second);
+      expect(second.emit).toHaveBeenCalledWith(TERMINAL_STATE, {
+         running: true,
+         claude: true,
+         cols: 80,
+         rows: 24,
+         warnings: ['unwired-command'],
+      });
+   });
+
+   it('drops the warnings when the PTY exits', () => {
+      const { io, manager, handlers, child } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({ command: 'claude --model "x"', cols: 80, rows: 24 });
+      expect(stateCalls(io)[0].warnings).toEqual(['unwired-command']);
+      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+      expect(io.emit).toHaveBeenLastCalledWith(TERMINAL_STATE, { running: false, claude: false });
+      const later = { emit: vi.fn(), on: vi.fn() };
+      manager.handleConnection(later);
+      const state = later.emit.mock.calls.find(([event]) => event === TERMINAL_STATE)[1];
+      expect(state).toEqual({ running: false, claude: false, cols: 80, rows: 24 });
+      expect(state).not.toHaveProperty('warnings');
+   });
+
+   it('does not carry a warning into the next launch', () => {
+      const { io, handlers, child } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({ command: 'claude --model "x"', cols: 80, rows: 24 });
+      expect(stateCalls(io)[0].warnings).toEqual(['unwired-command']);
+      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+      io.emit.mockClear();
+      handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
+      expect(stateCalls(io)).toHaveLength(1);
+      expect(stateCalls(io)[0]).toEqual({ running: true, claude: true, cols: 80, rows: 24 });
+      expect(stateCalls(io)[0]).not.toHaveProperty('warnings');
+   });
+
+   it.each([
+      ['a wired claude', 'claude', {}],
+      ['a command that is not claude', 'node tests/e2e/marker.js', {}],
+      ['no MCP port', 'claude --model "x"', { mcpPort: undefined }],
+      ['a skill folder that cannot be created', 'claude', { ensureSkillsDir: throwMockError }],
+      ['a settings file that cannot be written', 'claude', { writeSettings: throwMockError }],
+      ['a command that passes its own --settings', 'claude --settings x', {}],
+   ])('sends a launch state with no warnings property for %s', (title, command, options) => {
+      const { io, handlers } = createWiredManager(options);
+      handlers[TERMINAL_LAUNCH]({ command, cols: 80, rows: 24 });
+      expect(stateCalls(io)[0]).not.toHaveProperty('warnings');
+   });
+
+   it('puts no command text, path or error text on the wire', () => {
+      /**
+       * Throw a write error whose message holds a path.
+       * @returns {never} Never returns.
+       * @throws {Error} Always, with a message that holds a path.
+       */
+      function throwPathError() {
+         throw new Error('MOCK_ERR at C:/mock/path');
+      }
+      const { io, manager, handlers, socket } = createWiredManager({ writeConfig: throwPathError });
+      handlers[TERMINAL_LAUNCH]({ command: 'claude --token MOCK_SECRET', cols: 80, rows: 24 });
+      const second = { emit: vi.fn(), on: vi.fn() };
+      manager.handleConnection(second);
+      expect(stateCalls(io)[0].warnings).toEqual(['unwired-write']);
+      const wire = JSON.stringify([...io.emit.mock.calls, ...socket.emit.mock.calls, ...second.emit.mock.calls]);
+      for (const secret of ['MOCK_SECRET', 'MOCK_ERR', 'C:/mock/path']) {
+         expect(wire).not.toContain(secret);
+      }
+   });
+});
+
 describe('terminal manager onEnd', () => {
    it('calls onEnd when the PTY exits, before the exit is broadcast', () => {
       const child = { onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() };

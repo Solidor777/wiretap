@@ -76,12 +76,23 @@ export function scrollbackChars(value) {
  * @property {string} chunk - A chunk of PTY output.
  */
 
+// The codes of the launch warnings the sidecar sends in `TerminalState.warnings`; no code carries command text, a path
+// or error text.
+export const TERMINAL_WARNINGS = Object.freeze({
+   UNWIRED_COMMAND: 'unwired-command',
+   UNWIRED_PATH: 'unwired-path',
+   UNWIRED_WRITE: 'unwired-write',
+   CWD_MISSING: 'cwd-missing',
+});
+
 /**
  * @typedef {object} TerminalState
  * @property {boolean} running - Whether a PTY is currently active.
  * @property {boolean} claude - Whether the running command is claude; false when none runs.
  * @property {number} [cols] - Current column count, when running.
  * @property {number} [rows] - Current row count, when running.
+ * @property {string[]} [warnings] - The codes (`TERMINAL_WARNINGS` values) of the warnings of the running PTY's launch,
+ * sent with every state of that PTY run; present only when not empty.
  */
 
 /**

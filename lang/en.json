@@ -43,6 +43,14 @@
          "OfflineHint": "Double-click scripts/start-wiretap.cmd in the Wiretap module folder. This tab will connect automatically once it's running.",
          "Trying": "Trying {url}"
       },
+      "Terminal": {
+         "Warning": {
+            "unwired-command": "Claude started without the Wiretap tools: the command line is not one Wiretap adds them to. The sidecar log has the details.",
+            "unwired-path": "Claude started without the Wiretap tools: the path of the MCP config file cannot be quoted safely. The sidecar log has the details.",
+            "unwired-write": "Claude started without the Wiretap tools: the MCP config file could not be written. The sidecar log has the details.",
+            "cwd-missing": "The terminal folder was not found; the terminal started in the sidecar's folder."
+         }
+      },
       "Settings": {
          "ServerUrl": {
             "Name": "Sidecar Server URL",
