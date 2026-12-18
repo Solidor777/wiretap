@@ -32,11 +32,6 @@
       Windows and have never run here; needs a Linux CI job to execute them (new tooling: walk it through with the owner
       first). Kept by the owner
 
-- [ ] A `read_handle` `paths` read parses the whole stored text again on every call (nothing cached). Measured: ~185 ms
-      worst case for 7.7 MB of small objects, of which parsing is 26 to 55 ms and path resolution 153 to 170 ms, so a
-      parsed-document cache would not bring it under 150 ms; make `resolvePaths` cheaper for wildcard reads over large
-      arrays if it matters
-
 - [ ] Make `destructiveHint` accurate for additive scripts: a definition has no field that declares a mutating script
       non-destructive, so the sidecar sets only `readOnlyHint` (`server/mcp.ts`) and every mutating script, including
       `create_documents`, keeps the MCP default `destructiveHint: true`. That is right for `delete_documents`,
