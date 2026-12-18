@@ -62,7 +62,6 @@
 
 - [x] Sidecar: kill a running PTY on server shutdown — `dispose()` on the manager + SIGINT/SIGTERM teardown in `index.ts` (Windows console-window-close / CTRL_CLOSE still uncatchable by Node)
 - [ ] Status badge accessibility: add `role="status"` / `aria-live="polite"` (fits #3 UX polish). Kept by the owner
-- [ ] Optional shared-secret handshake for the sidecar socket (defense in depth)
 - [ ] Configurable terminal working directory (`terminalCwd`)
 - [ ] Reattach fidelity for full-screen TUIs (resize nudge / repaint on reconnect)
 - [ ] Extend e2e to cover reattach-after-reload + resize reflow (comprehensive tier, deferred earlier)
