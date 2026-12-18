@@ -382,8 +382,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
        * payload would exceed the sidecar's message bound, plugin skills and then plugin definitions are left out,
        * largest first (the later registration first among equal sizes). The sidecar's ack reports how many scripts and
        * skills it accepted and refused, and names the first refused entries of each with their reasons; one warning
-       * gives the counts and lists those entries. While pushes are held
-       * (`holdRegistryPushes`) it only records that a push is wanted.
+       * gives the counts and lists those entries. While pushes are held (`holdRegistryPushes`) it only records that a
+       * push is wanted.
        * @returns {void}
        */
       const sendRegistry = () => {
