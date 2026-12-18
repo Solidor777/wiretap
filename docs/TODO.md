@@ -49,9 +49,6 @@
 - [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
       custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the owner:
       check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world
-- [ ] `get_document` with `mode: "full"` fails with `RESULT_TOO_LARGE` when the client result is over 900,000 bytes (a
-      scene with thousands of placeables). The agent reads such a document with `paths`; chunked full reads are not built
-
 - [ ] e2e registry (docs/PLAN.md section 4.8): the running list records world documents and whole world compendium
       packs (`Compendium`, id `world.<name>`) only; embedded documents are removed with their recorded parent and
       documents inside a pack with the pack. Add `parent`, `packId` and `sceneId` fields with the first flow that must
