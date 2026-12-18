@@ -56,10 +56,12 @@
  * sidecar also sets it for every name in `USER_INTERACTION_TOOLS`, whatever the definition says. It is not part of the
  * definition size.
  *
- * `destructive`: optional, only `false`, and only on a script with `mutates: true`. It says the script only adds to
- * the world and never changes or removes what exists; the sidecar then lists the tool with `destructiveHint: false`
- * beside `readOnlyHint: false`, where every other mutating tool keeps the MCP default (destructive). It is a hint for
- * MCP clients only: no gate or approval reads it. It is not part of the definition size.
+ * `destructive`: optional, only `false`, and only on a script with `mutates: true`. A script declares it only when
+ * it never deletes or overwrites existing content; a side effect Foundry applies on its own, such as another scene
+ * becoming inactive when an active scene is created, does not count. The sidecar then lists the tool with
+ * `destructiveHint: false` beside `readOnlyHint: false`, where every other mutating tool keeps the MCP default
+ * (destructive). It is a hint for MCP clients only: no gate or approval reads it. It is not part of the definition
+ * size.
  *
  * The total of `{name, description, inputSchema}` serialized, `DEFINITION_MAX_BYTES`, is a guideline: the listed form
  * is measured where it is listed (the client registry and the sidecar), with a warning.
@@ -102,8 +104,8 @@ import { schemaProcessProblem } from './schemaValidate.js';
  * @property {string} [moduleId] - The owning module id of a plugin script.
  * @property {true} [requiresUserInteraction] - The MCP client prompts the human before every call (not listed in the
  * definition size).
- * @property {false} [destructive] - The mutating script only adds, so MCP clients are told it is not destructive (not
- * listed in the definition size).
+ * @property {false} [destructive] - The mutating script never deletes or overwrites existing content, so MCP clients
+ * are told it is not destructive (not listed in the definition size).
  */
 
 /**

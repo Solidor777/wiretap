@@ -114,7 +114,6 @@ export const placeTokensDefinition = {
    result: { budgetBytes: getBudget('ACK_BATCH_MAX_BYTES').value },
    requires: 'api',
    mutates: true,
-   destructive: false,
    strictNested: true,
 };
 

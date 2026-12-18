@@ -36,8 +36,8 @@ import { skillRegistry } from '~/bridge/skillRegistry.js';
  * @property {string[]} [handleArgs] - The arguments that may carry a handle.
  * @property {boolean} [strictNested] - Whether nested objects refuse undeclared properties.
  * @property {boolean} [requiresUserInteraction] - Whether a call needs a user's interaction in the browser.
- * @property {false} [destructive] - Declares that a mutating tool only adds, so MCP clients are told it is not
- * destructive.
+ * @property {false} [destructive] - Declares that a mutating tool never deletes or overwrites existing content, so
+ * MCP clients are told it is not destructive.
  */
 
 /**
