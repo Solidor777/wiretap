@@ -23,8 +23,6 @@
       which endpoint draws it, and the 480,000 px default image area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
       enforcer does not check today. D37 is edited in place once the design is agreed
 
-- [ ] Whole-world backup (a later option; M21 backs up lists and groups only). Today a whole-world backup is made on
-      Foundry's setup screen with the world shut down
 - [ ] Script dispatcher mode for MCP clients that do not defer tool schemas: `list_scripts` / `describe_script` /
       `run_script` (docs/PLAN.md D19; per-script deferred tools are the primary mode, build this only if such a client is
       targeted)
