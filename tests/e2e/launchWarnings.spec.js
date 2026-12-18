@@ -87,11 +87,11 @@ test.describe('launch warning of a claude Wiretap does not wire', () => {
          // A reloaded page reattaches to the running terminal and shows the warning of its state once more.
          await page.reload();
          await page.waitForFunction(() => globalThis.game?.ready === true, null, { timeout: 60_000 });
+         await expect(popups(page, UNWIRED_TEXT)).toBeVisible({ timeout: POLL_MS });
+         await expect(popups(page, UNWIRED_TEXT)).toHaveCount(1, { timeout: POLL_MS });
          await page.addStyleTag({ content: '#notifications, #notifications * { pointer-events: none !important; }' });
          await page.locator('#sidebar nav.tabs [data-tab="wiretap"]').click();
          await expect(page.locator(TOGGLE)).toHaveText(/Close/, { timeout: POLL_MS });
-         await expect(popups(page, UNWIRED_TEXT)).toBeVisible({ timeout: POLL_MS });
-         await expect(popups(page, UNWIRED_TEXT)).toHaveCount(1, { timeout: POLL_MS });
       } finally {
          await closeTerminal(page);
       }
@@ -115,8 +115,8 @@ test.describe('launch warnings of a command that is not claude', () => {
       await openTab(page, MARKER_CMD);
       await page.locator(TOGGLE).click();
       await expect(page.locator(ROWS)).toContainText('READY-MARK', { timeout: MARKER_MS });
-      await expect(popups(page, UNWIRED_TEXT)).toHaveCount(0);
-      await expect(popups(page, CWD_MISSING_TEXT)).toHaveCount(0);
+      await expect(popups(page, UNWIRED_TEXT)).toHaveCount(0, { timeout: POLL_MS });
+      await expect(popups(page, CWD_MISSING_TEXT)).toHaveCount(0, { timeout: POLL_MS });
    });
 
    test('a terminal folder that does not exist shows one warning and the terminal still runs', async ({ page }) => {
@@ -126,8 +126,9 @@ test.describe('launch warnings of a command that is not claude', () => {
       try {
          await page.evaluate((folder) => game.settings.set('wiretap', 'terminalCwd', folder), missing);
          await page.locator(TOGGLE).click();
-         await expect(page.locator(ROWS)).toContainText('READY-MARK', { timeout: MARKER_MS });
+         await expect(popups(page, CWD_MISSING_TEXT)).toBeVisible({ timeout: POLL_MS });
          await expect(popups(page, CWD_MISSING_TEXT)).toHaveCount(1, { timeout: POLL_MS });
+         await expect(page.locator(ROWS)).toContainText('READY-MARK', { timeout: MARKER_MS });
       } finally {
          await page.evaluate(() => game.settings.set('wiretap', 'terminalCwd', ''));
       }
