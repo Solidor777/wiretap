@@ -20,7 +20,8 @@
       dropped): one general tool that captures any rendered element of the Foundry page (a sheet, a dialog, a sidebar,
       a canvas region), so an agent can see and diagnose how something is drawn when it was not trained on it. Needs a
       design walkthrough first: what it returns (picture, size and layout numbers, or both), how an element is named,
-      which endpoint draws it, and the 480,000 px default image area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
+      which endpoint draws it, what page access a `requires: 'dom'` script gets (`ctx.dom` is `{ document }` only today),
+      and the 480,000 px default image area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
       enforcer does not check today. D37 is edited in place once the design is agreed
 
 - [ ] Script dispatcher mode for MCP clients that do not defer tool schemas: `list_scripts` / `describe_script` /
@@ -41,9 +42,6 @@
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
       name them. Kept by the owner
-- [ ] `ctx.dom` is `{ document }` only; the client always identifies with `dom: true`. `view_scene` is the one shipped
-      script that requires `dom`, and it draws with the page's own `document`. Define a wider DOM surface when a script
-      needs one
 - [ ] The executing client's own gate check is covered by unit tests only: through the sidecar a closed gate is denied
       by the sidecar's snapshot before anything is sent (e2e `scripts.spec.js` shows that path). An e2e that reaches the
       client check needs a way to hold the sidecar's snapshot stale, for example a test-only observer command
