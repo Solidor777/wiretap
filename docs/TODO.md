@@ -16,11 +16,13 @@
       calls to the GM browser; `Actor.create` round-trips the uuid back). See
       `docs/specs/2026-06-02-wiretap-mcp-bridge-design.md`.
 
-- [ ] DOM scripts (docs/PLAN.md M15b, dropped by D37): `element_size`, `sheet_layout`, `inspect_sheet` and `screenshot`
-      measure a rendered sheet on the agent endpoint; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
-      Revisit if agents need to check how a sheet is drawn. A `screenshot` would capture through the agent browser
-      (Playwright clip) and must enforce the 480,000 px default area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
-      enforcer does not check today
+- [ ] Element capture tool (owner wants it built; replaces the sheet-only DOM scripts of docs/PLAN.md M15b, which D37
+      dropped): one general tool that captures any rendered element of the Foundry page (a sheet, a dialog, a sidebar,
+      a canvas region), so an agent can see and diagnose how something is drawn when it was not trained on it. Needs a
+      design walkthrough first: what it returns (picture, size and layout numbers, or both), how an element is named,
+      which endpoint draws it, and the 480,000 px default image area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
+      enforcer does not check today. D37 is edited in place once the design is agreed
+
 - [ ] External access (docs/PLAN.md M10, dropped by D38): a non-loopback bind with a required token on `/mcp` and on
       `bridge:identify`, configurable CORS and TLS guidance; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
       Revisit if Wiretap must be reached from another machine
