@@ -23,9 +23,6 @@
       which endpoint draws it, and the 480,000 px default image area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
       enforcer does not check today. D37 is edited in place once the design is agreed
 
-- [ ] Persistent handles (docs/PLAN.md M19, dropped by D32): an opt-in setting that saves result handles to a
-      protected file so they survive a sidecar restart; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
-      Revisit if lost handles cost agents real work
 - [ ] Whole-world backup (a later option; M21 backs up lists and groups only). Today a whole-world backup is made on
       Foundry's setup screen with the world shut down
 - [ ] Script dispatcher mode for MCP clients that do not defer tool schemas: `list_scripts` / `describe_script` /
