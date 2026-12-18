@@ -1,20 +1,6 @@
 # Wiretap TODO
 
-## Completed
-
-- [x] Package scaffold (Svelte 5 + SCSS + Vite, titan-parity tooling)
-- [x] Wiretap sidebar tab with Svelte mount + pop-out
-- [x] Unit + e2e smoke tests
-- [x] AI bridge #1 — transport + sidecar skeleton (socket.io)
-- [x] AI bridge #2 — Claude Code terminal relay (node-pty + xterm.js; Launch/Close; reattach)
-- [x] Terminal-relay Playwright e2e (sidecar-in-harness; round-trip, fan-out + relaunch regressions)
-
 ## AI bridge roadmap (terminal-relay design)
-
-- [x] dedicated Foundry MCP server for the user's `claude` to call — vertical slice: one create tool (now `create_documents`)
-      (sidecar hosts MCP over Streamable HTTP on 127.0.0.1:31417; GM identify handshake routes tool
-      calls to the GM browser; `Actor.create` round-trips the uuid back). See
-      `docs/specs/2026-06-02-wiretap-mcp-bridge-design.md`.
 
 - [ ] Element capture tool (owner wants it built; replaces the sheet-only DOM scripts of docs/PLAN.md M15b, which D37
       dropped): one general tool that captures any rendered element of the Foundry page (a sheet, a dialog, a sidebar, a
@@ -47,8 +33,8 @@
       error in `Folder#_preDelete`; `docs/POST_WORK_FINDINGS.md`); only retyping one (`folder.update({ type: 'Item'
       })`) lets it be deleted. e2e does not create them
 - [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
-      custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the owner:
-      check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world
+      custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the
+      owner: check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world
 - [ ] e2e registry (docs/PLAN.md section 4.8): the running list records world documents and whole world compendium
       packs (`Compendium`, id `world.<name>`) only; embedded documents are removed with their recorded parent and
       documents inside a pack with the pack. Add `parent`, `packId` and `sceneId` fields with the first flow that must
@@ -60,23 +46,11 @@
 
 ## Carried-over cleanups
 
-- [x] Sidecar: kill a running PTY on server shutdown — `dispose()` on the manager + SIGINT/SIGTERM teardown in `index.ts` (Windows console-window-close / CTRL_CLOSE still uncatchable by Node)
 - [ ] Status badge accessibility: add `role="status"` / `aria-live="polite"` (fits #3 UX polish). Kept by the owner
 - [ ] Configurable terminal working directory (`terminalCwd`). Kept by the owner
-- [ ] Reattach fidelity for full-screen TUIs (resize nudge / repaint on reconnect)
-- [ ] Extend e2e to cover reattach-after-reload + resize reflow (comprehensive tier, deferred earlier)
-- [x] e2e reliability — RESOLVED. The flake was NOT the ConPTY backend: node-pty's Windows arg-escaping
-      mangled the inline `node -e "..."` marker (dropping its keep-alive → early exit). Fixed by a committed
-      file-based marker (`tests/e2e/marker.js`) + a quote-safe spawn (`server/spawnCommand.ts` passes the
-      Windows command line as a verbatim string — also fixes user `terminalCommand`s containing quotes/args).
-      Backend is not the lever (measured: conpty/conpty-dll/winpty all survive a single long PTY). The residual
-      full-suite churn flake was fixed by per-spec sidecar isolation (below). `WIRETAP_PTY_BACKEND`
-      (conpty|conpty-dll|winpty) remains a documented escape hatch; default `conpty` (best `claude` fidelity).
-      Validated under portable Node 22 — recommend pinning CI/dev to a Node LTS.
-- [x] e2e harness: per-spec sidecar isolation — each spec file gets a fresh sidecar (`tests/e2e/sidecar.js` +
-      beforeAll/afterAll); `global-setup` only builds the bundle. Also rewrote 2 stale `terminal.spec` pop-out
-      tests that asserted the pre-popout-takeover fan-out behavior (now assert takeover + return-on-close, via
-      a new `closePopout` probe). FULL `npm run test:e2e` now GREEN — 3/3 runs (11/11) under Node 22.
+- [ ] Reattach fidelity for full-screen TUIs: a reattach replays a cut-off slice of the scrollback, which can leave a
+      full-screen program (Claude Code) garbled until it redraws; force a repaint on reconnect (resize nudge) and cover
+      reattach-after-reload and resize reflow in e2e
 
 ## After M7: ideas from the foundry-vtt-mcp survey
 
@@ -88,61 +62,16 @@ Wiretap is done.
       `Actor#toggleStatusEffect` (`client/documents/actor.mjs:547`); tokens' conditions are toggled by `edit_tokens` and
       `place_tokens`. Item use is not in Foundry core, so it belongs in a system add-on, not Wiretap.
 - [ ] Low priority: a player roll-request chat card, chat spoken as a token with whispers that fail on an ambiguous
-      name, installers, and a Foundry hosted over HTTPS (external access dropped, D38).
+      name, and installers.
 
 ## Deferred (later)
 
-- [ ] A script that declares a `gate` is gated by the `callTool` dispatcher (`requireGate`, ack `GATE_DENIED`). Each
-      core operation in `ctx.core` that touches a gated category must also call `requireGate` itself, because a script
-      can call a core operation outside the gate of its own category. The write operations, `replace_document` and
-      `batch` do (`guardWrite`); any further gated core operation must too.
-- [ ] `guardWrite` applies `denyWiretapSettingWrite` to create, update, replace, batch and delete of Settings. A
-      further Setting write path (a settings skill) must go through `guardWrite` as it lands, with a test that it
-      refuses `wiretap.*`.
-- [ ] The argument-schema subset has no free-form object node, so `create_documents` and `update_documents` take JSON
-      text for data and values. A bounded free-form node (depth and byte limits on both validators, parity fixtures)
-      would remove the text round trip; it changes the shared schema contract on both sides.
-- [ ] Idempotency covers `create_documents` only; `batch` and `replace_document` take no key (a replace repeated with the
-      same data is naturally idempotent). Decide whether `batch` creates need one.
-- [ ] `replace_document` supports primary document classes only; replacing an embedded document goes through
-      `update_documents` paths. Decide whether embedded replace is wanted.
-- [ ] `batch` has no `pack` or `keepId` on creates and cannot refer to a document an earlier operation creates; the flat
-      schema keeps it within the 800 B definition and depth 4 guidelines (past them the listing warns).
-- [ ] `batch` entries are strict through the unlisted `strictNested` flag, but `required` on entries, an `op` enum and
-      `maxLength` bounds are not in the schema: they would list at 915 B plus about 70 B against the 800 B definition
-      guideline (MEASURED), which now warns instead of refusing. The handler checks them. Decide whether to add them.
 - [ ] `batch` cannot re-check compendium pack operations after a failure (the ghost and phantom repair reads the world
       database only).
-- [ ] The idempotency record stamp (`u`, `d`) keeps mistakes out; two GM clients creating with one key at once are not
-      coordinated (the lock is per client). Decide whether a cross-client guard is wanted.
-- [ ] `delete_documents` is irreversible; besides the write permissions (`worldDeletes`, `mapDeletes`,
-      `compendiumDeletes`) the confirmation is the Claude Code ask rule in the README. Consider a one-line check in the
-      Wiretap skill or a `setup` helper that writes the rule.
-- [ ] `list_endpoints` tool (left out of M9): list the connected endpoints for the agent. It must not serialize
-      `Endpoint` objects directly: gate state is shown only as one compact line.
-- [ ] More than one agent browser (left out of M9): the sidecar runs one agent browser for one agent user
-      (`.wiretap/agent.json`).
-- [ ] The agent runner matches an identify refusal by the user id the refused socket claimed
-      (`server/foundryBridge.ts`, `server/agentRunner.ts`), so a loopback socket that sends a refused identify with
-      the agent's user id ends a healthy agent session for 60 s. Match by socket as well, or accept it as is.
 - [ ] `APPROVAL_ASK_CAUSES` (`shared/approvalAsk.js`) is exported but only its test reads it. Use it or remove it.
-- [ ] `resolveWatchPid` (`scripts/lib/superviseServer.mjs`) throws on a malformed `FOUNDRY_WATCH_PID`, which only the
-      e2e harness sets. Decide whether the check stays.
-- [ ] Integration tests wait for the GM identify and for an invocation with polls capped at 1,000 ms
-      (`tests/integration/serverModes.test.js` and the other sidecar tests); under a CPU overload far beyond a normal run
-      (four concurrent vitest runs on 24 cores) they expire. Make them wait on the event itself, or decide that the
-      overload case is out of scope.
 
 - [ ] File tools beyond listing user data (not built in M23): uploading files, file previews (names are enough for
       now), and file sources other than Foundry user data (core `public` files, S3)
-
-- [ ] `diff_since` mode 2 (the paths of one document changed since a stored snapshot; not built, docs/PLAN.md D35):
-      about 8k tokens saved per edit cycle against a full re-read, about 0.7k against a compact re-read, for one more
-      call. `foundry.utils.diffObject` returns a differing array whole, so it needs a keyed diff in the section 2.8
-      path grammar. Mode 1 (documents changed since a time) is not planned: it cannot report deletions and its clock
-      basis (`_stats.modifiedTime`) is unverified
-
-- [ ] Settings menu beyond serverUrl/terminalCommand, keybindings, fonts, compendium packs
 
 ## Terminal buttons (known limits to improve)
 
