@@ -62,7 +62,7 @@
 
 - [x] Sidecar: kill a running PTY on server shutdown — `dispose()` on the manager + SIGINT/SIGTERM teardown in `index.ts` (Windows console-window-close / CTRL_CLOSE still uncatchable by Node)
 - [ ] Status badge accessibility: add `role="status"` / `aria-live="polite"` (fits #3 UX polish). Kept by the owner
-- [ ] Configurable terminal working directory (`terminalCwd`)
+- [ ] Configurable terminal working directory (`terminalCwd`). Kept by the owner
 - [ ] Reattach fidelity for full-screen TUIs (resize nudge / repaint on reconnect)
 - [ ] Extend e2e to cover reattach-after-reload + resize reflow (comprehensive tier, deferred earlier)
 - [x] e2e reliability — RESOLVED. The flake was NOT the ConPTY backend: node-pty's Windows arg-escaping
