@@ -36,7 +36,7 @@
       non-destructive, so the sidecar sets only `readOnlyHint` (`server/mcp.ts`) and every mutating script, including
       `create_documents`, keeps the MCP default `destructiveHint: true`. That is right for `delete_documents`,
       `replace_document` and `batch`; adding a definition field (shared contract, both validators, registry signature)
-      would let `create_documents` say false
+      would let `create_documents` say false. Kept by the owner (helps users of MCP clients other than Claude Code)
 - [ ] Point `WIRETAP_INSTRUCTIONS` (`server/mcp.ts`, a sidecar file) at the user-facing skill `skills/wiretap/SKILL.md`
       when that is judged right: one sentence within `INSTRUCTIONS_MAX_CHARS` (600; the current text leaves room to
       check against the constant), and the cost is paid by every session at start (the 531-character text measured about
