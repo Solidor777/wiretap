@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BRIDGE_APPROVAL_ASK } from '$shared/protocol.js';
+import { APPROVAL_DENIED } from '$shared/writePermissions.js';
 import { createCallApproval } from '~/bridge/approvals/callApproval.js';
 import { createGrantStore } from '~/bridge/approvals/grants.js';
 import { createSidecarApprovals } from '~/bridge/approvals/sidecarApproval.js';
@@ -133,10 +134,11 @@ describe('createSidecarApprovals', () => {
    });
 
    it.each([
-      'unsupported',
-      'timeout',
       'denied',
-   ])('passes a deny cause through (%s)', async (cause) => {
+      'cancelled',
+      'timeout',
+      'unsupported',
+   ])('passes the known cause %s through', async (cause) => {
       const { approvals, socket } = setup();
       const pending = approvals.request(makeRequest());
       socket.asks[0].ack({
@@ -147,6 +149,56 @@ describe('createSidecarApprovals', () => {
          answer: 'deny',
          cause,
          route: 'client',
+      });
+   });
+
+   it.each([
+      'bogus',
+      7,
+      {},
+   ])('turns the unknown cause %j of a deny ack into an ordinary denial', async (cause) => {
+      const { approvals, socket } = setup();
+      const pending = approvals.request(makeRequest());
+      socket.asks[0].ack({
+         answer: 'deny',
+         cause,
+      });
+      await expect(pending).resolves.toEqual({
+         answer: 'deny',
+         cause: 'denied',
+         route: 'client',
+      });
+   });
+
+   it('denies the call with the ordinary denial text, not a TypeError, for an unknown cause', async () => {
+      const { approvals, socket, grants } = setup();
+      const service = {
+         request: approvals.request,
+         grants,
+      };
+      const needs = [
+         {
+            area: 'world',
+            action: 'change',
+            uuid: 'Actor.MOCKACTOR0000001',
+            documentName: 'Actor',
+            name: 'MOCK_ACTOR',
+            container: null,
+         },
+      ];
+      const pending = createCallApproval({
+         connection: KEY,
+         requestId: 'r-1',
+         signal: new AbortController().signal,
+         service,
+      }).ask(needs);
+      socket.asks[0].ack({
+         answer: 'deny',
+         cause: 'bogus',
+      });
+      await expect(pending).rejects.toMatchObject({
+         code: APPROVAL_DENIED,
+         message: 'The person in the MCP client denied this write; nothing was written.',
       });
    });
 

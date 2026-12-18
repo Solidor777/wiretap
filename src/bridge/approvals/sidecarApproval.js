@@ -1,4 +1,4 @@
-import { APPROVAL_ANSWERS } from '$shared/approvalAsk.js';
+import { APPROVAL_ANSWERS, APPROVAL_ASK_CAUSES } from '$shared/approvalAsk.js';
 import { BRIDGE_APPROVAL_ASK } from '$shared/protocol.js';
 import { createApprovalQueue } from '~/bridge/approvals/approvalQueue.js';
 import { approvalGrants } from '~/bridge/approvals/grants.js';
@@ -28,10 +28,11 @@ import { approvalGrants } from '~/bridge/approvals/grants.js';
  */
 
 /**
- * Ask one approval question through the sidecar, which puts it to the person in the MCP session that made the call.
- * The sidecar's ack is the answer; an ack that is not `{ answer: 'once' | 'turn' | 'deny' }` is a cancelled deny, and
- * so is a socket that is not connected. The returned handle's `close` does nothing: the sidecar ends its question
- * when the call ends.
+ * Ask one approval question through the sidecar, which puts it to the person in the MCP session that made the call. The
+ * sidecar's ack is the answer; an ack that is not `{ answer: 'once' | 'turn' | 'deny' }` is a cancelled deny, and so is
+ * a socket that is not connected. The ack's cause is passed on only when it is one of `APPROVAL_ASK_CAUSES`; any other
+ * cause is passed on as undefined, which the queue reads as a plain denial. The returned handle's `close` does nothing:
+ * the sidecar ends its question when the call ends.
  * @param {() => ApprovalSocket | undefined} getSocket - The socket to the sidecar.
  * @param {ApprovalRequest} request - The request to ask about.
  * @param {(answer: 'once' | 'turn' | 'deny', cause?: ApprovalAnswer['cause']) => void} onAnswer - Takes the answer.
@@ -58,7 +59,7 @@ function askSidecar(getSocket, request, onAnswer) {
          payload,
          (ack) => {
             if (APPROVAL_ANSWERS.includes(ack?.answer)) {
-               onAnswer(ack.answer, ack.cause);
+               onAnswer(ack.answer, APPROVAL_ASK_CAUSES.includes(ack.cause) ? ack.cause : undefined);
                return;
             }
             onAnswer('deny', 'cancelled');
