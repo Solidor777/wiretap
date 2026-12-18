@@ -31,8 +31,6 @@
 - [ ] POSIX mode assertions (`.wiretap` 0o700, config file 0o600 in `tests/unit/mcpConfigFile.test.js`) are skipped on
       Windows and have never run here; needs a Linux CI job to execute them (new tooling: walk it through with the owner
       first). Kept by the owner
-- [ ] `server/index.ts` invalid-`WIRETAP_MODE` branch (`process.exit(1)` before listening) is untested; the entry file
-      runs on import, so covering it needs the mode check extracted into a testable function
 
 - [ ] Result-handle eviction is global across owners: handles are owned per MCP session, but the LRU count and byte
       limits are shared, so one session's puts can evict another session's handles (the evicted owner then gets
