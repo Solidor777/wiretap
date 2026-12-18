@@ -32,9 +32,6 @@
       Windows and have never run here; needs a Linux CI job to execute them (new tooling: walk it through with the owner
       first). Kept by the owner
 
-- [ ] Result-handle eviction is global across owners: handles are owned per MCP session, but the LRU count and byte
-      limits are shared, so one session's puts can evict another session's handles (the evicted owner then gets
-      `HANDLE_NOT_FOUND`, whose text names the bounds, and the sidecar logs each eviction). Decide on per-owner quotas or a fairness rule
 - [ ] A `read_handle` `paths` read parses the whole stored text again on every call (nothing cached). Measured: ~185 ms
       worst case for 7.7 MB of small objects, of which parsing is 26 to 55 ms and path resolution 153 to 170 ms, so a
       parsed-document cache would not bring it under 150 ms; make `resolvePaths` cheaper for wildcard reads over large
