@@ -46,9 +46,6 @@
       decision): Foundry creates them but cannot delete them (client error in `Folders#_onModifyContents`, server
       error in `Folder#_preDelete`; `docs/POST_WORK_FINDINGS.md`); only retyping one (`folder.update({ type: 'Item'
       })`) lets it be deleted. e2e does not create them
-- [ ] `describe_schema` blank examples are missing for `ActorDelta` and `TableResult` in the titan world (their blank
-      construction fails without a parent or more data; MEASURED by `tests/e2e/searchSchema.spec.js`); the result then
-      has `example: null` and an `exampleNote`. Add minimal data for them if agents need an example
 - [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
       custom field classes is unverified (an unknown class is reported as a leaf with its class name)
 - [ ] `get_document` with `mode: "full"` fails with `RESULT_TOO_LARGE` when the client result is over 900,000 bytes (a
