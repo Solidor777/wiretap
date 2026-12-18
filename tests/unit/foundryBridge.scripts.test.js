@@ -584,7 +584,8 @@ describe('bridge:registry ack', () => {
       expect(console.warn).toHaveBeenCalledTimes(1);
       expect(console.warn.mock.calls[0][0]).toBe(
          'Wiretap | bridge registry: the sidecar accepted 2 and refused 1 scripts, accepted 0 and refused 1 '
-            + 'skills; the sidecar log gives the reasons.\nRefused scripts:\n  mock_a: MOCK reason\n'
+            + 'skills; the first refusals follow, and the sidecar log has them all.\nRefused scripts:\n'
+            + '  mock_a: MOCK reason\n'
             + 'Refused skills:\n  mock-skill: MOCK skill reason',
       );
    });
@@ -606,7 +607,8 @@ describe('bridge:registry ack', () => {
       expect(console.warn.mock.calls).toEqual([
          [
             'Wiretap | bridge registry: the sidecar accepted 2 and refused 0 scripts, accepted 1 and refused 1 '
-               + 'skills; the sidecar log gives the reasons.\nRefused skills:\n  mock-skill: MOCK skill reason',
+               + 'skills; the first refusals follow, and the sidecar log has them all.\nRefused skills:\n'
+               + '  mock-skill: MOCK skill reason',
          ],
       ]);
    });
