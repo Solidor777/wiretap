@@ -1,5 +1,14 @@
 # Closed bugs
 
+## A failing spawn assertion printed the test process environment
+
+- **Was:** a failing assertion on the node-pty `spawn` mock in `tests/unit/sidecarPty.test.js` printed the whole spawn
+  options object, and with it every environment variable of the test process, into the vitest output.
+- **Cause (measured):** `expect(spawn).not.toHaveBeenCalled()` and the other matchers that take the mock print its
+  calls when they fail, and the third argument of each call holds `env: process.env`.
+- **Fixed:** `sidecarPty` and `terminalPayloads` read spawn calls only through `spawnCalls`
+  (`tests/unit/spawnCalls.js`: command, args, cwd, cols, rows) and count them with `spawn.mock.calls.length`.
+
 ## A path into one entry of a list erased the other entries
 
 - **Was:** `update_documents` and `batch` with a path such as `system.attack.1.damage` left only that entry in the list,
