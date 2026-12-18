@@ -42,10 +42,10 @@
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
       name them. Kept by the owner
-- [ ] Folders of type `ActiveEffect` and `Adventure` cannot be deleted through Foundry (client error in
-      `Folders#_onModifyContents`, server error in `Folder#_preDelete`); e2e does not create them. If an agent
-      creates one, only retyping it (`folder.update({ type: 'Item' })`) lets it be deleted. Consider refusing them in
-      `create_documents` (M5)
+- [ ] Refuse folders of type `ActiveEffect` and `Adventure` (no world collection) in `create_documents` (owner
+      decision): Foundry creates them but cannot delete them (client error in `Folders#_onModifyContents`, server
+      error in `Folder#_preDelete`; `docs/POST_WORK_FINDINGS.md`); only retyping one (`folder.update({ type: 'Item'
+      })`) lets it be deleted. e2e does not create them
 - [ ] `describe_schema` blank examples are missing for `ActorDelta` and `TableResult` in the titan world (their blank
       construction fails without a parent or more data; MEASURED by `tests/e2e/searchSchema.spec.js`); the result then
       has `example: null` and an `exampleNote`. Add minimal data for them if agents need an example
@@ -108,8 +108,6 @@ Wiretap is done.
 - [ ] The argument-schema subset has no free-form object node, so `create_documents` and `update_documents` take JSON
       text for data and values. A bounded free-form node (depth and byte limits on both validators, parity fixtures)
       would remove the text round trip; it changes the shared schema contract on both sides.
-- [ ] Folder types with no world collection (`ActiveEffect`, `Adventure`) can be created but not deleted (see
-      `docs/POST_WORK_FINDINGS.md`); `create_documents` does not refuse them. Decide whether it should.
 - [ ] Idempotency covers `create_documents` only; `batch` and `replace_document` take no key (a replace repeated with the
       same data is naturally idempotent). Decide whether `batch` creates need one.
 - [ ] `replace_document` supports primary document classes only; replacing an embedded document goes through
