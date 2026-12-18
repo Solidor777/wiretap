@@ -33,7 +33,7 @@ milestone is complete).
 | 4 | 9 | Translate the power reasons in Review add-on skills | wiretap:foundry-module-dev |
 | 5 | 5 | Name refused add-on tools and skills in the browser console | wiretap:wiretap-coder |
 | 6 | 6 | Mark add-only tools as not destructive | wiretap:wiretap-coder |
-| 7 | 1 | Terminal notice when claude starts without the Wiretap tools | wiretap:wiretap-coder |
+| 7 | 1 | Foundry popups when claude starts without the Wiretap tools | wiretap:wiretap-coder |
 | 8 | 3 | Terminal starting folder (`terminalCwd`) | wiretap:wiretap-coder |
 | 9 | 4 | Terminal repaint after a reload (measure first) | wiretap:wiretap-coder |
 | 10 | all | Milestone docs: PROGRESS, README, final checks | wiretap:wiretap-coder |
@@ -113,7 +113,8 @@ Docs and skills
 Inputs and conditions the spec implies but the obvious tests would miss; each has a test in the task that owns the code.
 
 1. A `terminalCwd` that is relative, empty, a file, or a missing folder (Task 8): the terminal still starts, in the
-   sidecar's folder, with the fixed notice and no path echoed; a non-string `cwd` is refused like a non-string command.
+   sidecar's folder, with the `cwd-missing` warning popup and no path echoed; a non-string `cwd` is refused like a
+   non-string command.
 2. A Folder create whose `type` is missing or not a string (Task 2): it is left to Foundry validation, not turned into
    `ARGS_INVALID`; a Folder of type `Actor` or `Compendium` still creates.
 3. A registry push with more than 10 refused entries and hostile names or reasons (Task 5): the ack lists the first 10
@@ -710,116 +711,239 @@ it('declares destructive: false on exactly create_documents, create_pack, place_
 
 ---
 
-### Task 7: Terminal notice when claude starts without the Wiretap tools (design item 1)
+### Task 7: Foundry popups when claude starts without the Wiretap tools (design item 1)
 
 **Implementer:** wiretap:wiretap-coder. **Skills first:** `wiretap:wiretap-codebase-core`, `wiretap:wiretap-sidecar`
-(including `references/answer-buttons.md`, which describes `withMcpWiring`), `wiretap:wiretap-build-test`.
+(including `references/answer-buttons.md`, which describes `withMcpWiring`), `wiretap:wiretap-client`,
+`wiretap:wiretap-build-test`.
 
-**Request this fulfils:** the owner kept the backlog entry to show a notice in the terminal stream when `claude`
-launches without the Wiretap tools: when the MCP config write fails (today only the sidecar log says so) and when wiring
-is skipped (unsafe command or path). Partial losses (skill folder, answer buttons) and a missing MCP port are not in the
-entry and get no notice.
+**Request this fulfils:** the owner kept the backlog entry to tell the GM when `claude` launches without the Wiretap
+tools: when the MCP config write fails (today only the sidecar log says so) and when wiring is skipped (unsafe command
+or path). The owner chose a Foundry warning popup. Partial losses (skill folder, answer buttons) and a missing MCP port
+are not in the entry and get no warning.
+
+**Measured (node-pty, 120x40, 2026-12-18):** every launch through the sidecar's PTY on Windows begins with `ESC[2J
+ESC[H`, and Claude Code then switches to the alternate screen, so nothing written into the terminal stream for these
+warnings survives. The warnings therefore travel as data on the `TERMINAL_STATE` message and the client shows popups;
+nothing is written into the terminal stream.
 
 **Today:** `withMcpWiring` in `server/terminal.ts` returns the command unchanged and only logs in three cases:
-`planMcpWiring` returns `kind: 'skip'`; `isSafeConfigPath(file)` is false; the config write throws. The sidecar-authored
-`LAUNCH_IGNORED_NOTICE` is the precedent for form (`\r\n[Wiretap] ...\r\n`), but it goes to one socket and is not kept
-in the scrollback.
+`planMcpWiring` returns `kind: 'skip'`; `isSafeConfigPath(file)` is false; the config write throws. `TERMINAL_STATE` is
+emitted at launch (to every client), on every connection (reattach) and on exit.
 
 **Decision:** the design words the skip reason as "the command has characters Wiretap does not wire", but
-`planMcpWiring` also skips a standalone `--` and a command that already passes `--mcp-config`. The notice uses one
-neutral phrase, "the command line is not one Wiretap wires", that is true for all three skip reasons.
+`planMcpWiring` also skips a standalone `--` and a command that already passes `--mcp-config`. The code
+`unwired-command` and its text use one neutral phrase, "the command line is not one Wiretap adds them to", that is true
+for all three skip reasons.
 
 **Files:**
-- Modify: `server/terminal.ts` (`withMcpWiring` and `launch` inside `createTerminalManager`; module constants)
-- Test: `tests/unit/sidecarPty.test.js` (describe "terminal manager MCP auto-wiring", line 269)
-- Scratch, not committed: `tests/e2e/zz-scratch-notice.spec.js`
+- Modify: `shared/protocol.js` (`TERMINAL_WARNINGS`; the `TerminalState` typedef); `server/terminal.ts`;
+  `src/bridge/TerminalConnection.svelte.js`; `lang/en.json`
+- Test: `tests/unit/sidecarPty.test.js` (a new describe "terminal launch warnings" after "terminal state claude flag",
+  line 636); `tests/unit/TerminalConnection.test.js` (a new describe); `tests/unit/terminalWarnings.test.js` (new)
+- Scratch, not committed: `tests/e2e/zz-scratch-warning.spec.js`
 
-**Interfaces (names fixed; Task 8 and Task 9 reuse `announce`):**
-- Module constants in `server/terminal.ts`: `NO_TOOLS_REASONS` = frozen object `{ skipped: 'the command line is not one
-  Wiretap wires', unsafePath: 'the MCP config path cannot be quoted safely', writeFailed: 'the MCP config file could not
-  be written' }`; `function noToolsNotice(reason: string): string` returning `'\r\n[Wiretap] claude started without the
-  Wiretap tools: ' + reason + '. The sidecar log has the details.\r\n'`. No command text, path or error text goes into a
-  notice.
-- `interface WiredCommand { command: string; notice?: string }`; `withMcpWiring(command: string): WiredCommand` returns
-  the notice only in the three cases above (not for no MCP port, not for a command that is not claude, not for the
-  partial losses in `withSkillFolder` and `withClaudeSettings`).
-- Inside `createTerminalManager`: `function announce(notice: string): void` appends the notice to the scrollback
-  (`appendScrollback`) and sends it to every client (`io.emit(TERMINAL_DATA, { chunk: notice })`), so a client that
-  attaches later sees it in the replay.
-- `launch()` calls `announce(wired.notice)` when present, after `scrollback = ''` and the scrollback limit are set and
-  before `spawn`.
+**Interfaces (names fixed; Task 8 reuses them):**
+- `shared/protocol.js`: `export const TERMINAL_WARNINGS` = `Object.freeze({ UNWIRED_COMMAND: 'unwired-command',
+  UNWIRED_PATH: 'unwired-path', UNWIRED_WRITE: 'unwired-write', CWD_MISSING: 'cwd-missing' })` (multi-line, with the
+  one-line comment the file's other constants carry: the codes of the launch warnings the sidecar sends in
+  `TerminalState.warnings`). `@typedef TerminalState` gains `@property {string[]} [warnings]`: the codes of the warnings
+  of the running PTY's launch, present only when not empty. No code carries command text, a path or error text.
+- `lang/en.json`: a new object `WIRETAP.Terminal.Warning` (placed between "Sidecar" and "Settings") whose keys are the
+  four code strings exactly, so the client builds a key by joining `WIRETAP.Terminal.Warning.` and the code:
+  `unwired-command` "Claude started without the Wiretap tools: the command line is not one Wiretap adds them to. The
+  sidecar log has the details."; `unwired-path` "Claude started without the Wiretap tools: the path of the MCP config
+  file cannot be quoted safely. The sidecar log has the details."; `unwired-write` "Claude started without the Wiretap
+  tools: the MCP config file could not be written. The sidecar log has the details."; `cwd-missing` "The terminal folder
+  was not found; the terminal started in the sidecar's folder."
+- Sidecar (`server/terminal.ts`): `interface WiredCommand { command: string; warning?: string }`;
+  `withMcpWiring(command: string): WiredCommand` returns `warning` only in the three cases above (`unwired-command`,
+  `unwired-path`, `unwired-write`), never for no MCP port, a command that is not claude, or the partial losses in
+  `withSkillFolder` and `withClaudeSettings`; its logging stays. Inside `createTerminalManager`: a variable `warnings:
+  string[]` (the codes of the running PTY; `[]` when none runs) and `function withWarnings<T extends object>(state: T):
+  T & { warnings?: string[] }` that returns the state unchanged when `warnings` is empty and a copy with `warnings:
+  [...warnings]` otherwise. `launch()` builds `const launchWarnings: string[]` (the wiring warning when present), sets
+  `warnings = launchWarnings` right after `term = child`, and emits `withWarnings({ running: true, claude, cols, rows
+  })`; `handleConnection` wraps its state the same way; the `onExit` handler sets `warnings = []` before it emits its
+  unchanged `{ running: false, claude: false }`; `dispose()` sets `warnings = []`.
+- Client (`src/bridge/TerminalConnection.svelte.js`): a private field `#shownWarnings: Set<string>` (the known codes the
+  last state carried) and a private method `#showWarnings(codes: string[]): void` called from the `TERMINAL_STATE`
+  handler with `state.warnings ?? []`. For each code in the list that is a value of `TERMINAL_WARNINGS` and not in
+  `#shownWarnings` it calls `ui.notifications.warn(game.i18n.localize('WIRETAP.Terminal.Warning.' + code))`, in list
+  order; it then replaces `#shownWarnings` with the known codes of this list. Unknown codes are skipped and never
+  stored. A reconnect of the same page does not clear `#shownWarnings` (the next state decides); a reloaded page has a
+  fresh connection object, so it shows the codes once more.
+- Test helper (`tests/unit/sidecarPty.test.js`, module level, before the new describe; Task 8 reuses it):
+  `createWiredManager(options)` returns `{ io, manager, handlers, child, socket, spawn }` for a manager over a fake
+  spawner with `mcpPort: 31417`, `writeConfig: () => '/tmp/mcp-31417.json'`, `ensureSkillsDir: () =>
+  '/tmp/.wiretap/skills-31417'`, `writeSettings: () => '/tmp/claude-settings-31417.json'`, overridden by `options`;
+  `stateCalls(io)` returns the payloads of the `TERMINAL_STATE` calls of `io.emit` in order; `throwMockError(): never`
+  throws `new Error('MOCK_ERR')` (a named function, so the cases stay one line each).
 
-- [ ] **Step 1: Implement** the interfaces above, and update the JSDoc of `withMcpWiring` (it says it "logs why"; it now
-      also returns a notice) and of `launch`.
-- [ ] **Step 2: Run the behaviour once end to end and record it** (before any test is written). Preconditions: the five
-      ports are free; `where claude` finds the real Claude Code (if it does not, stop with BLOCKED: the question below
-      cannot be answered without it). Write the scratch spec `tests/e2e/zz-scratch-notice.spec.js` on the model of
-      `tests/e2e/autoWiring.spec.js` (`startWiringSidecar`, `openTab`, `stopSidecar`): launch the command `claude
-      --settings tests/e2e/claudeSettings.json --model "sonnet"` (the quote marks make the sidecar skip wiring), poll
-      `#sidebar section.wiretap .xterm-rows` until its text contains `Claude Code` (timeout 30,000 ms: a process
-      starting), then log the whole text; in a second test launch `node tests/e2e/marker.js` and log that text. Run `npx
-      playwright test tests/e2e/zz-scratch-notice.spec.js`. Record in your report: the terminal text of both runs, and
-      whether the line `[Wiretap] claude started without the Wiretap tools: the command line is not one Wiretap wires.
-      The sidecar log has the details.` is still visible after Claude's first screen. **If Claude's start erased it,
-      stop here with BLOCKED and report the recorded text before writing any test.** Otherwise trash the scratch spec
-      and continue.
-- [ ] **Step 3: Write the tests** in `tests/unit/sidecarPty.test.js`, reusing the helper the neighbouring tests use to
-      build a manager with `mcpPort`, `writeConfig` and a fake spawn:
+**Heavy run (Step 7): waits for the owner's go-ahead.** A Foundry login, a sidecar and a real `claude` together can drop
+the owner's VPN. Do not start Step 7 until the dispatch brief says the owner has given the go-ahead. Without it, finish
+Steps 1 to 6 and report DONE_PENDING_E2E, naming Step 7 as the part still waiting.
+
+- [ ] **Step 1: Write the tests (they fail first).** In `tests/unit/terminalWarnings.test.js` (imports `lang` from
+      `'../../lang/en.json'` and `TERMINAL_WARNINGS` from `'$shared/protocol.js'`):
 
 ```js
-const NOTICE = (reason) =>
-   '\r\n[Wiretap] claude started without the Wiretap tools: ' + reason + '. The sidecar log has the details.\r\n';
-
-it.each([
-   ['a command line not wired', 'claude --model "x"', undefined, 'the command line is not one Wiretap wires'],
-   ['an unquotable config path', 'claude', () => 'C:/mock"dir/mcp.json', 'the MCP config path cannot be quoted safely'],
-   [
-      'a throwing config write',
-      'claude',
-      () => { throw new Error('MOCK_ERR'); },
-      'the MCP config file could not be written',
-   ],
-])('tells every client when claude starts without the tools: %s', (title, command, writeConfig, reason) => {
-   // launch with mcpPort set; expect io.emit toHaveBeenCalledWith(TERMINAL_DATA, { chunk: NOTICE(reason) }),
-   // and that call happened before the spawn call (compare mock.invocationCallOrder).
+it('lists the four launch warning codes with their wire values', () => {
+   expect(TERMINAL_WARNINGS).toEqual({
+      UNWIRED_COMMAND: 'unwired-command',
+      UNWIRED_PATH: 'unwired-path',
+      UNWIRED_WRITE: 'unwired-write',
+      CWD_MISSING: 'cwd-missing',
+   });
+   expect(Object.isFrozen(TERMINAL_WARNINGS)).toBe(true);
 });
-
-it('replays the notice to a client that attaches later', () => {
-   // after a launch that produced the notice, a second socket's handleConnection emits TERMINAL_DATA with a chunk
-   // that contains NOTICE(...) (it is in the scrollback).
+it.each(Object.values(TERMINAL_WARNINGS))('has a non-empty English text for %s', (code) => {
+   expect(typeof lang.WIRETAP.Terminal.Warning[code]).toBe('string');
+   expect(lang.WIRETAP.Terminal.Warning[code].length).toBeGreaterThan(0);
 });
-
-it.each([
-   ['a wired claude command', 'claude', 'good config path'],
-   ['a command that is not claude', 'node tests/e2e/marker.js', 'good config path'],
-   ['no MCP port', 'claude --model "x"', 'no mcpPort option'],
-])('sends no notice for %s', () => {
-   // no io.emit(TERMINAL_DATA, ...) chunk contains 'started without the Wiretap tools'.
-});
-
-it('puts no command text, path or error text in the notice', () => {
-   // command 'claude --token "MOCK_SECRET"' and a writeConfig that throws new Error('MOCK_ERR at C:/mock/path'):
-   // the emitted chunk contains none of 'MOCK_SECRET', 'MOCK_ERR', 'C:/mock/path'.
+it('has a text for no code the protocol does not list', () => {
+   expect(Object.keys(lang.WIRETAP.Terminal.Warning).sort()).toEqual(Object.values(TERMINAL_WARNINGS).sort());
 });
 ```
 
-- [ ] **Step 4: Prove the tests fail without the change.** Run `git stash push server/terminal.ts`, then `npx vitest run
-      tests/unit/sidecarPty.test.js`: the notice tests fail and the "no notice" tests pass (guards); then `git stash
-      pop` and run again: all pass.
-- [ ] **Step 5: Verify.**
-  - `npx vitest run tests/unit/sidecarPty.test.js tests/unit/terminalPayloads.test.js
-    tests/unit/terminalController.test.js tests/unit/mcpWiring.test.js tests/integration/terminal.test.js` passes.
-  - `npm run typecheck` (exit 0); `npx eslint tests/unit/sidecarPty.test.js` (no output; `server/` is outside the eslint
-    config, so `npm run typecheck` is its check).
-  - If an e2e run was made, finish with the after-e2e rebuild and `npm run check:release` (see Global Constraints).
-- [ ] **Step 6: Docs and skills.** In `docs/TODO.md` remove the entry beginning "- [ ] Show a notice in the terminal
-      stream when `claude` launches without the Wiretap tools". In the skill `wiretap-sidecar` create
-      `references/terminal-launch.md` (title "Terminal launch: notices, start folder, reattach") with the three notice
-      texts, the three cases that give one, and `announce`; add a one-line pointer to it in `SKILL.md` (`SKILL.md` is at
-      18,957 characters; measure) and fix the sentence in `references/answer-buttons.md` (line near 20) only if it now
-      says `withMcpWiring` returns a string.
-- [ ] **Step 7: Commit** (`server/terminal.ts`, `tests/unit/sidecarPty.test.js`, `docs/TODO.md`; the scratch spec is
-      already trashed): "feat: tell the terminal when claude starts without the Wiretap tools".
+      In `tests/unit/sidecarPty.test.js` add the helpers above and (the file's existing `warnSpy` pattern: spy on
+      `console.warn` and `console.error` with `mockImplementation(() => {})` in `beforeEach`, `vi.restoreAllMocks()` in
+      `afterEach`). The tests use the code strings as literals, not `TERMINAL_WARNINGS`, so they fail for the right
+      reason before the constant exists:
+
+```js
+it.each([
+   ['a command line Wiretap does not wire', 'claude --model "x"', {}, 'unwired-command'],
+   ['an unquotable MCP config path', 'claude', { writeConfig: () => 'C:/mock"dir/mcp.json' }, 'unwired-path'],
+   ['an MCP config write that throws', 'claude', { writeConfig: throwMockError }, 'unwired-write'],
+])('sends the launch state with the warning for %s', (title, command, options, code) => {
+   const { io, handlers } = createWiredManager(options);
+   handlers[TERMINAL_LAUNCH]({ command, cols: 80, rows: 24 });
+   expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, {
+      running: true,
+      claude: true,
+      cols: 80,
+      rows: 24,
+      warnings: [code],
+   });
+});
+
+it('sends the same warnings in the state of a socket that attaches later', () => {
+   // launch 'claude --model "x"'; a second socket { emit: vi.fn(), on: vi.fn() } passed to manager.handleConnection:
+   // second.emit toHaveBeenCalledWith(TERMINAL_STATE, { running: true, claude: true, cols: 80, rows: 24,
+   //   warnings: ['unwired-command'] }).
+});
+
+it('drops the warnings when the PTY exits', () => {
+   // launch 'claude --model "x"'; child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+   // io.emit toHaveBeenLastCalledWith(TERMINAL_STATE, { running: false, claude: false });
+   // a socket that attaches afterwards gets a state that toEqual { running: false, claude: false, cols: 80, rows: 24 }
+   // and does not have the property 'warnings' (expect(state).not.toHaveProperty('warnings')).
+});
+
+it('does not carry a warning into the next launch', () => {
+   // launch 'claude --model "x"', exit it, io.emit.mockClear(), launch 'claude' (wired): the one state call
+   // (stateCalls(io)[0]) toEqual { running: true, claude: true, cols: 80, rows: 24 } and has no 'warnings' property.
+});
+
+it.each([
+   ['a wired claude', 'claude', {}],
+   ['a command that is not claude', 'node tests/e2e/marker.js', {}],
+   ['no MCP port', 'claude --model "x"', { mcpPort: undefined }],
+   ['a skill folder that cannot be created', 'claude', { ensureSkillsDir: throwMockError }],
+   ['a settings file that cannot be written', 'claude', { writeSettings: throwMockError }],
+   ['a command that passes its own --settings', 'claude --settings x', {}],
+])('sends a launch state with no warnings property for %s', (title, command, options) => {
+   // launch; expect(stateCalls(io)[0]).not.toHaveProperty('warnings') (these guards pass before the change).
+});
+
+it('puts no command text, path or error text on the wire', () => {
+   // a writeConfig that throws new Error('MOCK_ERR at C:/mock/path') (a named function); launch
+   // 'claude --token MOCK_SECRET' (an allowlisted command, so it reaches the write); attach a second socket;
+   // JSON.stringify of every io.emit and socket.emit call contains none of 'MOCK_SECRET', 'MOCK_ERR',
+   // 'C:/mock/path'.
+});
+```
+
+      In `tests/unit/TerminalConnection.test.js` import `vi, beforeEach, afterEach` from vitest, and add a describe
+      "TerminalConnection launch warnings" with `beforeEach` `vi.spyOn(ui.notifications, 'warn').mockImplementation(()
+      => {})` (`tests/setup.js` mocks `ui`; `game.i18n.localize` returns its key), `afterEach` `vi.restoreAllMocks()`,
+      and a helper `warned()` returning `warn.mock.calls.map(([text]) => text)`. Each test builds a connection with
+      `makeFakeSocket`, calls `connect` and `fire('connect')`, and fires `'terminal:state'` with `{ running: true,
+      claude: true, cols: 80, rows: 24, warnings: [...] }`:
+
+```js
+it('shows one warning per code, in the order sent', () => {
+   // warnings ['unwired-command', 'cwd-missing'] -> warned() toEqual
+   // ['WIRETAP.Terminal.Warning.unwired-command', 'WIRETAP.Terminal.Warning.cwd-missing'].
+});
+it('shows nothing for a state without warnings', () => {});
+it('does not show a code again while the next state still carries it', () => {
+   // the same state twice -> warned() has length 1.
+});
+it('shows a code again once a state without it has arrived', () => {
+   // state with 'unwired-path', then { running: false, claude: false }, then the first state again -> length 2.
+});
+it('shows only the codes the previous state did not carry', () => {
+   // ['unwired-command'] then ['unwired-command', 'cwd-missing'] -> warned() toEqual [unwired-command key,
+   // cwd-missing key].
+});
+it('ignores a code it does not know', () => {
+   // ['mock-unknown'] -> no call; ['mock-unknown', 'cwd-missing'] on a fresh connection -> only the cwd-missing key.
+});
+it('does not show a code again after the same page reconnects', () => {
+   // state with a code, fire('disconnect'), fire('connect'), the same state -> length 1.
+});
+it('shows the codes once more on a new page', () => {
+   // a second TerminalConnection (a reloaded page) fed the same state -> warned() length 2 across both.
+});
+```
+
+- [ ] **Step 2: Prove the tests fail without the change.** Run `npx vitest run tests/unit/terminalWarnings.test.js
+      tests/unit/sidecarPty.test.js tests/unit/TerminalConnection.test.js`: every new test fails except the six "no
+      warnings property" guards; note the failing and passing counts in the report. A new test that passes here is
+      wrong; fix it.
+- [ ] **Step 3: Implement** the interfaces above (protocol and lang first, then the sidecar, then the client). Update
+      the JSDoc of `withMcpWiring` (it says it "logs why"; it now also returns a warning code), of `launch` and of the
+      `TerminalState` typedef, and add the one-line variable comments the project rules require.
+- [ ] **Step 4: Verify.**
+  - `npx vitest run` on the three files of Step 2 plus `tests/unit/terminalPayloads.test.js
+    tests/unit/terminalController.test.js tests/unit/mcpWiring.test.js tests/unit/TerminalConnection.onSocket.test.js
+    tests/integration/terminal.test.js tests/integration/serverModes.test.js` passes (the existing exact-state tests at
+    `sidecarPty.test.js` lines 655 to 673 still pass unchanged).
+  - `npm run typecheck` (exit 0); `npx eslint shared src/bridge/TerminalConnection.svelte.js
+    tests/unit/sidecarPty.test.js tests/unit/TerminalConnection.test.js tests/unit/terminalWarnings.test.js` (no output;
+    `server/` is outside the eslint config, so `npm run typecheck` is its check).
+- [ ] **Step 5: Docs and skills.** In `docs/TODO.md` remove the entry beginning "- [ ] Show a notice in the terminal
+      stream when `claude` launches without the Wiretap tools". Skill `wiretap-sidecar`: create
+      `references/terminal-launch.md` (title "Terminal launch: warnings, start folder, reattach") holding the four
+      codes, the three cases that give a wiring warning, the rule that the list is set at launch, sent with every state
+      of that PTY run and dropped on exit, and why the stream is not used (the measured clear and alternate screen); add
+      a one-line pointer in `SKILL.md` (18,957 characters now: measure after) and fix any sentence in
+      `references/answer-buttons.md` that says `withMcpWiring` returns a string. Skill `wiretap-client`: create
+      `references/terminal-warnings.md` (the popup rule: per code, once per arrival, unknown codes ignored, lang key
+      form, a reload shows them once more) and add a one-line pointer in `SKILL.md` (within 560 characters of the limit:
+      measure after, and keep Task 8's additions in mind). Every `SKILL.md` stays under 20,000 characters.
+- [ ] **Step 6: Commit** (`shared/protocol.js`, `server/terminal.ts`, `src/bridge/TerminalConnection.svelte.js`,
+      `lang/en.json`, the three test files, `docs/TODO.md`): "feat: warn the GM in Foundry when claude starts without
+      the Wiretap tools". Everything up to here needs no Foundry.
+- [ ] **Step 7: HEAVY RUN, waits for the owner's go-ahead: show the warning popups end to end once.** Preconditions: the
+      go-ahead is in the brief; the five ports are free; `where claude` finds Claude Code (if it does not, the reload
+      part of A is skipped; say so). Write the scratch spec `tests/e2e/zz-scratch-warning.spec.js` on the model of
+      `tests/e2e/autoWiring.spec.js` (`startWiringSidecar`, `openTab`, `stopSidecar`, `claudeInstalled`); the popup
+      locator is `page.locator('#notifications li.notification', { hasText: 'the command line is not one Wiretap adds
+      them to' })` (the form `tests/e2e/addonSkills.spec.js` uses). Test A: `openTab` with the command `claude
+      --settings tests/e2e/claudeSettings.json --model "sonnet"` (the quote marks make the sidecar skip wiring), click
+      the toggle, expect the locator to be visible within 1,000 ms and to have count 1; then, only when
+      `claudeInstalled()` (the PTY must still run), `page.reload()`, wait for `game.ready`, click the Wiretap tab and
+      expect the locator to have count 1 within 15,000 ms (a reload). Test C: `openTab` with `MARKER_CMD`, click the
+      toggle, wait for `READY-MARK`, expect the locator to have count 0. Close the PTY in a `finally` with the probe
+      call the neighbouring specs use. Run `npx playwright test tests/e2e/zz-scratch-warning.spec.js` once. Record in
+      the report the pass or fail of A (and whether its reload part ran) and of C, and the popup text seen. If any
+      fails, report BLOCKED with what was seen; a fix is a new commit with a unit test that pins it. Then trash the
+      scratch spec, run `npm run build`, move every file in `dist/` other than `index.js`, `index.js.map` and
+      `style.css` to the recycle bin with the `trash` command, and run `npm run check:release` (passes). No commit is
+      needed when nothing else changed.
 
 ---
 
@@ -833,114 +957,172 @@ first:** `wiretap:wiretap-codebase-core`, `wiretap:wiretap-sidecar`, `wiretap:wi
 
 **Design:** a client-scope String setting `terminalCwd`, default `''`, registered beside `terminalCommand` (client scope
 because a path belongs to one machine, as the command does). The client sends `cwd` in the launch payload only when the
-setting is not empty. The sidecar starts the PTY in it when it is an absolute path to an existing directory; any other
-string does not stop the launch: the PTY starts in `process.cwd()` and the terminal shows the fixed notice below (no
-path echoed). A non-string `cwd` is refused like a non-string command. The MCP config root does not change with the
-folder. The payload already chooses the command, so a chosen folder adds no new power; the sidecar stays loopback only.
+setting is not empty. The sidecar starts the PTY in it when it is an absolute path to an existing directory. Any other
+string does not stop the launch: the PTY starts in `process.cwd()` and the launch's state carries the warning code
+`cwd-missing` (Task 7), which the client shows as a Foundry popup; no path is echoed. A non-string `cwd` is refused like
+a non-string command. The MCP config root does not change with the folder. The payload already chooses the command, so a
+chosen folder adds no new power; the sidecar stays loopback only.
 
 **Files:**
-- Modify: `server/terminal.ts`; `src/hooks/OnceInit.js` (beside `terminalCommand`, and the comment "The four
-  client-scope terminal settings" becomes five); `src/hooks/OnceSetup.js` (`GM_SHOWN_CLIENT_SETTINGS`); `lang/en.json`;
+- Modify: `server/terminal.ts`; `shared/protocol.js` (the `TerminalLaunch` typedef gains `cwd`); `src/hooks/OnceInit.js`
+  (beside `terminalCommand`, and the comment "The four client-scope terminal settings" becomes five);
+  `src/hooks/OnceSetup.js` (`GM_SHOWN_CLIENT_SETTINGS` and its comment); `lang/en.json`;
   `src/bridge/TerminalConnection.svelte.js`; `src/components/Wiretap.svelte` (`toggle`, line 36);
   `src/components/TerminalToolbar.svelte` (line 26)
 - Test: `tests/unit/sidecarPty.test.js`, `tests/unit/terminalPayloads.test.js`, `tests/unit/TerminalConnection.test.js`,
-  `tests/unit/OnceInit.test.js`, `tests/unit/OnceSetup.test.js`, `tests/unit/Wiretap.test.js`,
-  `tests/unit/TerminalToolbar.test.js`, `tests/e2e/gmOnlyTab.spec.js` (its `PER_CLIENT_IDS` list)
+  `tests/unit/OnceInit.test.js`, `tests/unit/OnceSetup.test.js` (its `PER_CLIENT_KEYS`), `tests/unit/Wiretap.test.js`,
+  `tests/unit/TerminalToolbar.test.js`, `tests/e2e/gmOnlyTab.spec.js` (its `PER_CLIENT_IDS` list and the title that says
+  "four")
 - Scratch, not committed: `tests/e2e/zz-scratch-cwd.spec.js`, `test/tmp/cwdMarker.js`
 
 **Interfaces (names fixed):**
-- Sidecar (`server/terminal.ts`): `LaunchPayload.cwd?: unknown`; `const TERMINAL_FOLDER_NOTICE: string = '\r\n[Wiretap]
-  The terminal folder was not found; the terminal started in the sidecar\'s folder.\r\n'`; `function startFolder(cwd:
-  unknown): { folder: string; found: boolean }` returns `{ folder: process.cwd(), found: true }` for `undefined`, `{
-  folder: cwd, found: true }` for a string that `path.isAbsolute` and `fs.statSync(cwd).isDirectory()` (a throw counts
-  as not found), else `{ folder: process.cwd(), found: false }`. In `launch()`: a `cwd` that is neither `undefined` nor
-  a string logs `Wiretap sidecar | terminal launch ignored: the payload cwd is not a string` and launches nothing;
-  otherwise the spawn option `cwd` is `folder` and `announce(TERMINAL_FOLDER_NOTICE)` (from Task 7) runs when `found` is
-  false, after the Task 7 notice if both apply.
+- Sidecar (`server/terminal.ts`): `LaunchPayload.cwd?: unknown`; `interface StartFolder { folder: string; found: boolean
+  }`; `function startFolder(cwd: unknown): StartFolder` (module level) returns `{ folder: process.cwd(), found: true }`
+  for `undefined`, `{ folder: cwd, found: true }` for a string that `path.isAbsolute` accepts and
+  `fs.statSync(cwd).isDirectory()` confirms (a throw counts as not found), else `{ folder: process.cwd(), found: false
+  }` (imports `statSync` from `node:fs` and `isAbsolute` from `node:path`). In `launch()`: right after the command
+  check, and before `withMcpWiring` writes anything, a `cwd` that is neither `undefined` nor a string logs `Wiretap
+  sidecar | terminal launch ignored: the payload cwd is not a string` with `console.warn` and launches nothing;
+  otherwise the spawn option `cwd` is `folder`, and `TERMINAL_WARNINGS.CWD_MISSING` is appended to Task 7's
+  `launchWarnings` (after the wiring warning, when both apply) when `found` is false. The MCP config root
+  (`options.configRoot`) is unchanged. The `launch` JSDoc names the `cwd` rules.
+- Protocol (`shared/protocol.js`): `TerminalLaunch` gains `@property {string} [cwd]`: the folder to start the PTY in;
+  present only when the client's setting is not empty.
 - Setting: `game.settings.register('wiretap', 'terminalCwd', { name: 'WIRETAP.Settings.TerminalCwd.Name', hint:
-  'WIRETAP.Settings.TerminalCwd.Hint', scope: 'client', config: true, type: String, default: '' })`. Lang:
+  'WIRETAP.Settings.TerminalCwd.Hint', scope: 'client', config: true, type: String, default: '' })` (multi-line). Lang:
   `WIRETAP.Settings.TerminalCwd.Name` "Terminal Starting Folder"; `...Hint` "Absolute path of the folder the terminal
   command starts in. Leave empty to start in the folder the sidecar was started in. If the folder is not found, the
-  terminal starts there and says so."
+  terminal starts there and shows a warning."
 - `TerminalConnection`: `launch(command: string, cwd: string = ''): void` sends `{ command, cols, rows, scrollback }`
   plus `cwd` only when `cwd !== ''`; `restart(command: string, cwd: string = ''): void`; `#pendingRelaunch` holds `{
-  command: string, cwd: string } | null` and the exit handler relaunches with both. `Wiretap.svelte` and
-  `TerminalToolbar.svelte` pass `game.settings.get('wiretap', 'terminalCwd')` as the second argument.
+  command: string, cwd: string } | null` (update its JSDoc type) and the exit handler relaunches with both.
+  `Wiretap.svelte` and `TerminalToolbar.svelte` pass `game.settings.get('wiretap', 'terminalCwd')` as the second
+  argument.
 
-- [ ] **Step 1: Implement** the interfaces above (the setting and lang first, then the client, then the sidecar). Update
-      the JSDoc of `launch` (sidecar and client), and the comment in `OnceSetup.js`.
-- [ ] **Step 2: Run the behaviour once end to end and record it.** Preconditions: the five ports are free. Write the
-      scratch script `test/tmp/cwdMarker.js` (prints `CWD=` plus `process.cwd()` on one line, then a dot every 300 ms)
-      and the scratch spec `tests/e2e/zz-scratch-cwd.spec.js` on the model of `tests/e2e/terminal.spec.js`
-      (`startSidecar`, `openTab` with the command `node test/tmp/cwdMarker.js`): for each of four values of
-      `terminalCwd` set with `game.settings.set('wiretap', 'terminalCwd', value)` (the absolute path of this
-      repository's `tests` folder; a missing absolute path under `test/tmp`; a relative `tests`; empty) click Launch,
-      read `#sidebar section.wiretap .xterm-rows` with line breaks removed, log it, close the terminal. Run `npx
-      playwright test tests/e2e/zz-scratch-cwd.spec.js`. Record the four texts in your report: the first shows `CWD=`
-      the `tests` folder and no notice; the next two show `CWD=` the repository root and the notice; the empty one shows
-      the repository root and no notice. If any differs, stop with BLOCKED and report. Then trash both scratch files.
-- [ ] **Step 3: Write the tests.**
+**Heavy run (Step 6): waits for the owner's go-ahead.** A Foundry login and a sidecar together can drop the owner's VPN.
+Do not start Step 6 until the dispatch brief says the owner has given the go-ahead. Without it, finish Steps 1 to 5 and
+report DONE_PENDING_E2E, naming Step 6 as the part still waiting.
+
+- [ ] **Step 1: Write the tests (they fail first).** The sidecar tests go in `tests/unit/sidecarPty.test.js` in a new
+      describe "terminal start folder" that reuses Task 7's `createWiredManager` and `stateCalls` and the file's
+      `SCRATCH_ROOT`. Module constants for it (typed, one-line comments): `TESTS_DIR` =
+      `path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')` (an absolute existing folder), `THIS_FILE` =
+      `fileURLToPath(import.meta.url)` (an existing file), `MISSING_DIR` = `path.join(SCRATCH_ROOT,
+      'mock-missing-folder')` (never created). The spawn option is `spawn.mock.calls[0][2].cwd`. Spy on `console.warn`
+      and `console.error` as the neighbouring describes do.
 
 ```js
-// tests/unit/sidecarPty.test.js (fake spawn; spawn.mock.calls[0][2].cwd is the spawn option)
-it('starts the PTY in an absolute existing folder the launch names, with no notice', () => {
-   // launch { command: 'x', cwd: path.resolve('tests') } -> spawn option cwd toBe(path.resolve('tests'));
-   // io.emit never called with a chunk containing 'terminal folder was not found'.
+it('starts the PTY in an absolute existing folder the launch names, with no warning', () => {
+   // launch { command: 'node x.js', cols: 80, rows: 24, cwd: TESTS_DIR } -> spawn option cwd toBe(TESTS_DIR);
+   // expect(stateCalls(io)[0]).not.toHaveProperty('warnings').
 });
 it.each([
    ['a relative path', 'tests'],
-   ['a file', path.resolve('package.json')],
-   ['a missing folder', path.resolve('test', 'tmp', 'mock-missing-folder')],
+   ['a file', THIS_FILE],
+   ['a missing folder', MISSING_DIR],
    ['an empty string', ''],
-])('starts in the sidecar folder and says so for %s', (title, cwd) => {
-   // spawn option cwd toBe(process.cwd());
-   // io.emit toHaveBeenCalledWith(TERMINAL_DATA, { chunk: TERMINAL_FOLDER_NOTICE });
-   // the chunk does not contain the cwd value.
+])('starts in the sidecar folder and warns cwd-missing for %s', (title, cwd) => {
+   // launch { command: 'node x.js', cols: 80, rows: 24, cwd }; spawn option cwd toBe(process.cwd());
+   // io.emit toHaveBeenCalledWith(TERMINAL_STATE, { running: true, claude: false, cols: 80, rows: 24,
+   //   warnings: ['cwd-missing'] }).
 });
-it('starts in the sidecar folder with no notice when the launch sends no cwd', () => {});
+it('puts no folder path on the wire', () => {
+   // launch with cwd MISSING_DIR, attach a second socket: JSON.stringify of every io.emit and socket.emit call
+   // does not contain MISSING_DIR (nor its forward-slash form).
+});
+it('starts in the sidecar folder with no warning when the launch sends no cwd', () => {
+   // spawn option cwd toBe(process.cwd()); stateCalls(io)[0] has no 'warnings' property.
+});
+it('lists the wiring warning first and cwd-missing second', () => {
+   // launch 'claude --model "x"' with cwd MISSING_DIR -> warnings toEqual ['unwired-command', 'cwd-missing'].
+});
+it('keeps cwd-missing in the state of a socket that attaches later and drops it on exit', () => {
+   // reattach state has warnings ['cwd-missing']; after child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 })
+   // a new socket's state has no 'warnings' property.
+});
 it('keeps the MCP config root when a folder is named', () => {
-   // writeConfig toHaveBeenCalledWith(mcpPort, configRoot) with and without cwd.
+   // writeConfig = vi.fn(() => '/tmp/mcp-31417.json'), configRoot SCRATCH_ROOT; launch 'claude' once with cwd
+   // TESTS_DIR and once (new manager) without: writeConfig toHaveBeenCalledWith(31417, SCRATCH_ROOT) both times.
 });
-// tests/unit/terminalPayloads.test.js: it.each([7, true, {}, ['a'], null]) a launch payload whose cwd is that value
-// is ignored: spawn not called, console.warn called with the message above.
-
-// tests/unit/TerminalConnection.test.js
-it('sends cwd with the launch only when it is not empty', () => {
-   // launch('claude', 'C:/mock/dir') payload toEqual { command: 'claude', cols: 80, rows: 24,
-   //   scrollback: TERMINAL_SCROLLBACK_DEFAULT, cwd: 'C:/mock/dir' }; launch('claude') payload has no 'cwd' key.
-});
-it('keeps the folder for the relaunch of a restart', () => {
-   // restart('claude', 'C:/mock/dir') while running; after terminal:exit the launch payload has cwd 'C:/mock/dir'.
+it.each([[7], [true], [{}], [['a']], [null]])('launches nothing and writes no config for a cwd of %j', (cwd) => {
+   // launch { command: 'claude', cols: 80, rows: 24, cwd }: spawn and writeConfig not called; console.warn
+   // toHaveBeenCalledWith('Wiretap sidecar | terminal launch ignored: the payload cwd is not a string').
 });
 ```
 
-  `tests/unit/OnceInit.test.js`: "registers terminalCwd as a client String setting with an empty default shown in
-  Configure Settings" (`scope` `'client'`, `config` true, `type` String, `default` `''`) and the Name and Hint exist and
-  are non-empty in `lang/en.json`. `tests/unit/OnceSetup.test.js` and `tests/e2e/gmOnlyTab.spec.js`: add `terminalCwd`
-  to their per-client key lists (the existing hide-from-player tests then cover it). `tests/unit/Wiretap.test.js`:
-  "launches with the terminal command and the terminal folder settings" (spy `connection.launch`; `game.settings.get`
-  returns `'claude'` and `'C:/mock/dir'` by key). `tests/unit/TerminalToolbar.test.js`: the same for
-  `connection.restart`.
-- [ ] **Step 4: Prove the new tests fail without the change.** `git stash push server/terminal.ts src`, run `npx vitest
-      run tests/unit/sidecarPty.test.js tests/unit/terminalPayloads.test.js tests/unit/TerminalConnection.test.js
-      tests/unit/OnceInit.test.js tests/unit/OnceSetup.test.js tests/unit/Wiretap.test.js
-      tests/unit/TerminalToolbar.test.js` (the new tests fail; the existing launch payload test at TerminalConnection
-      line 143 still passes), `git stash pop`, run again (all pass).
-- [ ] **Step 5: Verify.**
-  - `npx vitest run` on the Step 4 files plus `tests/unit/terminalSettings.test.js tests/integration/terminal.test.js
-    tests/integration/terminalConnectionDrop.test.js tests/unit/TerminalConnection.onSocket.test.js` passes.
+      In `tests/unit/terminalPayloads.test.js` add under "launch size" a describe "launch cwd": the same five non-string
+      values as a table: `handlers[TERMINAL_LAUNCH]({ command: 'x', cwd })` does not throw, `spawn` is not called and
+      `warnSpy` is called once with the message above. In `tests/unit/TerminalConnection.test.js`:
+
+```js
+it('sends cwd with the launch only when it is not empty', () => {
+   // launch('claude', 'C:/mock/dir') -> the TERMINAL_LAUNCH payload toEqual { command: 'claude', cols: 80, rows: 24,
+   //   scrollback: TERMINAL_SCROLLBACK_DEFAULT, cwd: 'C:/mock/dir' };
+   // launch('claude') and launch('claude', '') -> the payload has no 'cwd' key (expect(payload).not.toHaveProperty).
+});
+it('keeps the folder for the relaunch of a restart', () => {
+   // running state fired; restart('claude', 'C:/mock/dir'); fire('terminal:exit', { code: 0 }); the TERMINAL_LAUNCH
+   // payload sent then has cwd 'C:/mock/dir'.
+});
+it('restarts a stopped terminal with the folder at once', () => {
+   // not running: restart('claude', 'C:/mock/dir') sends a TERMINAL_LAUNCH payload with cwd 'C:/mock/dir'.
+});
+```
+
+      `tests/unit/OnceInit.test.js`: "registers terminalCwd as a client String setting with an empty default shown in
+      Configure Settings" (read the registration the way the test at line 65 reads `serverUrl`'s: `scope` `'client'`,
+      `config` true, `type` `String`, `default` `''`, `name` `'WIRETAP.Settings.TerminalCwd.Name'`, `hint`
+      `'WIRETAP.Settings.TerminalCwd.Hint'`; and `lang.WIRETAP.Settings.TerminalCwd.Name` and `.Hint` are non-empty
+      strings). `tests/unit/OnceSetup.test.js` and `tests/e2e/gmOnlyTab.spec.js`: add `terminalCwd` to `PER_CLIENT_KEYS`
+      and `'wiretap.terminalCwd'` to `PER_CLIENT_IDS` (the existing hide-from-player tests then cover it) and change the
+      e2e title "the four per-client Wiretap settings" to "five". `tests/unit/Wiretap.test.js`: "clicking Launch passes
+      the terminal command and the terminal folder settings" (set `connection.status` to `'connected'`;
+      `vi.spyOn(game.settings, 'get')` answers `'mock-command'` for `terminalCommand`, `'C:/mock/dir'` for `terminalCwd`
+      and the original value for any other key; `vi.spyOn(connection, 'launch')` with an empty implementation; click the
+      `WIRETAP.Launch` button; `toHaveBeenCalledWith('mock-command', 'C:/mock/dir')`; restore the spies).
+      `tests/unit/TerminalToolbar.test.js`: the same for Restart and `connection.restart`.
+- [ ] **Step 2: Prove the new tests fail without the change.** Run `npx vitest run tests/unit/sidecarPty.test.js
+      tests/unit/terminalPayloads.test.js tests/unit/TerminalConnection.test.js tests/unit/OnceInit.test.js
+      tests/unit/OnceSetup.test.js tests/unit/Wiretap.test.js tests/unit/TerminalToolbar.test.js`: every new test fails
+      except the one with no `cwd` and the existing launch payload test (TerminalConnection, line 143), which guard
+      existing behaviour; note the failing and passing counts. The `OnceSetup` test fails because the source list lacks
+      `terminalCwd`.
+- [ ] **Step 3: Implement** the interfaces above (the setting and lang first, then the client, then the sidecar). Update
+      the JSDoc of `launch` (sidecar and client), of `restart`, and the comments in `OnceInit.js` and `OnceSetup.js`
+      that count the client settings.
+- [ ] **Step 4: Verify.**
+  - `npx vitest run` on the Step 2 files plus `tests/unit/terminalSettings.test.js tests/unit/terminalWarnings.test.js
+    tests/integration/terminal.test.js tests/integration/terminalConnectionDrop.test.js
+    tests/unit/TerminalConnection.onSocket.test.js` passes.
   - `npm run typecheck` (exit 0); `npx eslint src/hooks src/bridge/TerminalConnection.svelte.js
-    src/components/Wiretap.svelte src/components/TerminalToolbar.svelte` and the changed test files, `npx stylelint
-    "src/components/*.svelte"` (no output).
-  - Finish with the after-e2e rebuild and `npm run check:release` (Global Constraints).
-- [ ] **Step 6: Docs and skills.** In `docs/TODO.md` remove the entry beginning "- [ ] Configurable terminal working
-      directory". Skills: `wiretap-client` (`SKILL.md` lines near 22 and 25: the client settings list and the launch
-      call; within 560 characters of the limit, move text to `references/` if needed), `wiretap-sidecar`
-      (`references/terminal-launch.md` from Task 7: the start folder, the fallback and its notice, the non-string
-      refusal; and the launch payload line in `SKILL.md` near 79 if it lists payload fields), `wiretap-build-test` (the
-      per-client key list of `gmOnlyTab.spec.js` if a reference names it). The README is updated in Task 10.
-- [ ] **Step 7: Commit** (the changed source, test and doc files; the scratch files are trashed): "feat: add the
-      terminalCwd setting for the terminal's starting folder".
+    src/components/Wiretap.svelte src/components/TerminalToolbar.svelte` and the changed test files (including
+    `tests/e2e/gmOnlyTab.spec.js`), `npx stylelint "src/components/*.svelte"` (no output).
+- [ ] **Step 5: Docs, skills and commit.** In `docs/TODO.md` remove the entry beginning "- [ ] Configurable terminal
+      working directory" (when the last entry under "Carried-over cleanups" goes, the heading goes too; Task 9's entry
+      is still there, so it stays). Skills: `wiretap-client` (`SKILL.md` lines near 22 and 25: the client settings list
+      and the launch call; within 560 characters of the limit, so put detail in `references/terminal-warnings.md`, from
+      Task 7, and measure), `wiretap-sidecar` (`references/terminal-launch.md` from Task 7: the start folder rule, the
+      `cwd-missing` fallback, the non-string refusal; and the launch payload line in `SKILL.md` near 79 if it lists
+      payload fields), `wiretap-build-test` (the per-client key list of `gmOnlyTab.spec.js` if a reference names it).
+      The README is updated in Task 10. Commit (the changed source, test and doc files): "feat: add the terminalCwd
+      setting for the terminal's starting folder". Everything up to here needs no Foundry.
+- [ ] **Step 6: HEAVY RUN, waits for the owner's go-ahead: show the start folder end to end once.** Preconditions: the
+      go-ahead is in the brief; the five ports are free. Write `test/tmp/cwdMarker.js` (prints `CWD=` plus
+      `process.cwd()` on one line, then a dot every 300 ms) and the scratch spec `tests/e2e/zz-scratch-cwd.spec.js` on
+      the model of `tests/e2e/terminal.spec.js` (`startSidecar`, `openTab` with the command `node <absolute path of
+      test/tmp/cwdMarker.js>`: absolute, because the command runs inside the chosen folder). For each of four values of
+      `terminalCwd` set with `game.settings.set('wiretap', 'terminalCwd', value)` (the absolute path of this
+      repository's `tests` folder; a missing absolute path under `test/tmp`; the relative `tests`; empty): clear the
+      notifications (`ui.notifications.clear()`), click Launch, read `#sidebar section.wiretap .xterm-rows` with line
+      breaks removed and backslashes turned into slashes, count `page.locator('#notifications li.notification', {
+      hasText: 'The terminal folder was not found' })`, log both, close the terminal. Run `npx playwright test
+      tests/e2e/zz-scratch-cwd.spec.js tests/e2e/gmOnlyTab.spec.js` once (one run: the second file checks the per-client
+      setting list). Expected, recorded in the report: the first value shows `CWD=` the `tests` folder and 0 popups; the
+      next two show `CWD=` the repository root and 1 popup; the empty one shows the repository root and 0 popups;
+      `gmOnlyTab.spec.js` passes. If any differs, report BLOCKED with what was seen; a fix is a new commit with a unit
+      test that pins it. Then trash both scratch files, run `npm run build`, move every file in `dist/` other than
+      `index.js`, `index.js.map` and `style.css` to the recycle bin with the `trash` command, and run `npm run
+      check:release` (passes). No commit is needed when nothing else changed.
 
 ---
 
@@ -1055,25 +1237,26 @@ files changed.
       (sidecar URL, terminal command, terminal folder, theme, font size) and a player's Configure Settings hides the
       first five; fix the counts and the lists. (b) Settings section (line near 1528): add a short entry for
       `terminalCwd`: client scope, an absolute folder path, empty means the sidecar's folder, a folder that is not found
-      starts the terminal in the sidecar's folder and says so. (c) Plugin tool documentation: the definition shape near
-      line 240 gains `destructive?`; the sentence near line 244 gains: `destructive` may only be `false`, only on a
-      script with `mutates: true`, and the sidecar then lists the tool with `destructiveHint: false` beside
-      `readOnlyHint: false` (a hint for MCP clients; no gate or approval reads it); the field list near lines 876 to 881
-      gains a `destructive` row in the same format; the refusal list near line 950 gains `destructive may only be false`
-      and `destructive: false needs mutates: true`. Re-wrap to 120 columns.
+      starts the terminal in the sidecar's folder and shows a warning popup. (c) Plugin tool documentation: the
+      definition shape near line 240 gains `destructive?`; the sentence near line 244 gains: `destructive` may only be
+      `false`, only on a script with `mutates: true`, and the sidecar then lists the tool with `destructiveHint: false`
+      beside `readOnlyHint: false` (a hint for MCP clients; no gate or approval reads it); the field list near lines 876
+      to 881 gains a `destructive` row in the same format; the refusal list near line 950 gains `destructive may only be
+      false` and `destructive: false needs mutates: true`. Re-wrap to 120 columns.
 - [ ] **Step 2: PROGRESS.** Read the commits of this branch (`git log --format="%h %s%n%b" d229564..HEAD`, which
       includes the bodies written by Tasks 1 to 9) and the section "Terminal buttons status" of `docs/PROGRESS.md` for
       the form. Add one row to the "Milestone completion" table and one section "Backlog fixes status" after "Terminal
       buttons status" holding: the nine items and what each did, in one line each; the measured reattach result and
       delay from Task 9's commit body (or that the screen did not garble); the full-suite counts reported by Tasks 5 and
-      6; the decisions made (the neutral skip phrase of the Task 7 notice; the string-only Folder type check; the
-      `terminalCwd` fallback with a notice; the dropped e2e coverage if Task 9 found no garble). Work history goes only
-      here; `docs/PLAN.md` is not touched.
+      6; the decisions made (the Foundry popup instead of a terminal-stream line, because the launch clears the terminal
+      and Claude Code switches to the alternate screen; the neutral skip phrase of the `unwired-command` warning; the
+      string-only Folder type check; the `terminalCwd` fallback with the `cwd-missing` warning; the dropped e2e coverage
+      if Task 9 found no garble). Work history goes only here; `docs/PLAN.md` is not touched.
 - [ ] **Step 3: docs index and TODO.** Add this plan and the design to the `plans/` and `specs/` rows of
       `docs/README.md` the way the neighbouring entries are named. Grep `docs/TODO.md` for the nine finished entries
       (the `APPROVAL_ASK_CAUSES`, Folder types, status badge, power reasons, `bridge:registry` acks, `destructiveHint`,
-      notice when `claude` launches without the tools, `terminalCwd` and reattach entries): none may remain, and no
-      heading may be left empty.
+      `claude` launching without the tools, `terminalCwd` and reattach entries): none may remain, and no heading may be
+      left empty.
 - [ ] **Step 4: Skill sizes.** For every `SKILL.md` under
       `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/` measure the characters (`(Get-Content -Raw
       -Encoding UTF8 '<path>').Length`): all under 20,000. List the skills whose files changed on this branch (`git diff
