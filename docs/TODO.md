@@ -42,9 +42,6 @@
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
       name them. Kept by the owner
-- [ ] The executing client's own gate check is covered by unit tests only: through the sidecar a closed gate is denied
-      by the sidecar's snapshot before anything is sent (e2e `scripts.spec.js` shows that path). An e2e that reaches the
-      client check needs a way to hold the sidecar's snapshot stale, for example a test-only observer command
 - [ ] `search_documents` still builds an ordering key for every readable document of the class on each call (a world
       with tens of thousands of ChatMessages pays that cost per page, with yields) before the scan cap applies, and
       `total` is only a count over the candidates examined. Add a persistent name index or a streaming order if a world
