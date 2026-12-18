@@ -26,10 +26,17 @@ the command (`planMcpWiring` gives `kind: 'skip'`), an unsafe config path, or a 
 
 - Measured (node-pty, 120x40, 2026-12-18): every launch on Windows starts with `ESC[2J ESC[H` from the terminal layer
   (the e2e marker shows it too), and Claude Code then switches to the alternate screen (`ESC[?1049h`). A notice written
-  into the terminal stream before the launch is erased before the GM can read it, so the plan's approach does not work.
-- Open, for the owner: how the warning reaches the GM. Candidates: a Foundry warning popup sent through the terminal
-  state message (a protocol change), a line beside the terminal in the sidebar, or a notice when the process ends. Item
-  3's notice for a missing working folder follows the same answer.
+  into the terminal stream is erased before the GM can read it.
+- Chosen by the owner: a Foundry warning popup. `TERMINAL_STATE` gains an optional `warnings` field, a list of fixed
+  codes from `TERMINAL_WARNINGS` in `shared/protocol.js`, present only when not empty. The sidecar sets the list at
+  launch, sends it with every state of that PTY run (launch and reattach) and drops it when the PTY exits. Codes:
+  `unwired-command` (the command line is not one Wiretap wires), `unwired-path` (the MCP config path cannot be quoted
+  safely), `unwired-write` (the MCP config file could not be written), `cwd-missing` (item 3). The client shows one
+  `ui.notifications.warn` per code, with text from `lang/en.json` (`WIRETAP.Terminal.Warning.<Code>`), when a state
+  carrying the code arrives and the previous state this client saw did not carry it; a page reload during the run shows
+  it once more. Unknown codes are ignored. No command text, path or error text crosses the socket.
+- Rejected: writing into the terminal stream (erased, measured); a notice when the PTY exits (too late); a line beside
+  the terminal in the sidebar (more UI for a rare case).
 
 ### 2. Screen reader label on the connection badge
 
@@ -44,8 +51,8 @@ test finds it by role. The visible text stays as it is.
   payload only when the setting is not empty, so an empty setting sends today's payload.
 - Sidecar: `LaunchPayload.cwd` is optional; a non-string is refused like a non-string command (warn, launch ignored). A
   string that is not an absolute path to an existing directory does not stop the launch: the PTY starts in
-  `process.cwd()` and the terminal shows `\r\n[Wiretap] The terminal folder was not found; the terminal started in the
-  sidecar's folder.\r\n` (no path echoed). The MCP config root does not change with the cwd.
+  `process.cwd()` and the launch's state carries the warning code `cwd-missing` (item 1) (no path echoed). The MCP
+  config root does not change with the cwd.
 - Rejected: world scope (one GM's path would apply on another GM's machine); refusing the launch on a bad folder (the GM
   would see an empty terminal).
 - Security: the launch payload already chooses the command, so a chosen folder adds no new power; the sidecar stays
