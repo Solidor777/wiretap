@@ -29,12 +29,6 @@
       types in `ALLOWED_DOCUMENT_NAMES` (ChatMessage by `flavor`, Setting by key prefix), world packs by title, combats
       and orphan tokens (`tests/e2e/registryCore.js`). Kept by the owner
 
-## Carried-over cleanups
-
-- [ ] Reattach fidelity for full-screen TUIs: a reattach replays a cut-off slice of the scrollback, which can leave a
-      full-screen program (Claude Code) garbled until it redraws; force a repaint on reconnect (resize nudge) and cover
-      reattach-after-reload and resize reflow in e2e
-
 ## After M7: ideas from the foundry-vtt-mcp survey
 
 Accepted by the owner; each needs a design walkthrough when picked up. The survey is kept outside the repository.
