@@ -238,6 +238,12 @@ describe('scripts registered over the bridge', () => {
             refused: 1,
             skillsAccepted: 0,
             skillsRefused: 0,
+            refusals: [
+               {
+                  name: 'no_mutates',
+                  reason: 'mutates must be declared as true or false',
+               },
+            ],
          });
          const { client } = await harness.connectClient();
          expect(await harness.toolNames(client)).toEqual([
@@ -263,6 +269,13 @@ describe('scripts registered over the bridge', () => {
             refused: 1,
             skillsAccepted: 0,
             skillsRefused: 0,
+            refusals: [
+               {
+                  // The 51-character name cut to the 50-byte label: 47 characters and a 3-byte ellipsis.
+                  name: 'x'.repeat(47) + String.fromCharCode(0x2026),
+                  reason: 'name must be 1 to 50 characters of a-z, 0-9, _ or -, starting with a letter',
+               },
+            ],
          });
       });
 
@@ -276,6 +289,12 @@ describe('scripts registered over the bridge', () => {
             refused: 1,
             skillsAccepted: 0,
             skillsRefused: 0,
+            refusals: [
+               {
+                  name: 'read_handle',
+                  reason: 'name is reserved',
+               },
+            ],
          });
       });
    });

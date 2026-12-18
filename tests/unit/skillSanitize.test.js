@@ -110,4 +110,38 @@ describe('sanitizeSkills', () => {
          + '{ moduleId?, name, files }');
       expect(lines[2]).toBe('Wiretap sidecar | registry refused skill "#2": the skill entry is unreadable');
    });
+
+   it('lists the name and reason of each refused skill', () => {
+      const out = sanitizeSkills([
+         skillEntry({
+            moduleId: 'Mod',
+            name: 'Mod__guide',
+         }),
+         skillEntry({
+            moduleId: 'mod',
+            name: 'mod__guide',
+         }),
+      ], (l) => lines.push(l));
+      expect(out.refusals).toEqual([
+         {
+            name: 'mod__guide',
+            reason: 'duplicate name in this registry (skill names are compared without case)',
+         },
+      ]);
+   });
+
+   it('lists at most 10 refused skills and keeps the true count', () => {
+      const out = sanitizeSkills(Array.from({ length: 12 }, () => null), (l) => lines.push(l));
+      expect(out.refused).toBe(12);
+      expect(out.refusals).toHaveLength(10);
+      expect(out.refusals[9].name).toBe('#9');
+   });
+
+   it('labels an entry with no string name by its position', () => {
+      const out = sanitizeSkills([
+         skillEntry(),
+         { files: [] },
+      ], (l) => lines.push(l));
+      expect(out.refusals.map((refusal) => refusal.name)).toEqual(['#1']);
+   });
 });

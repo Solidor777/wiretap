@@ -176,9 +176,68 @@ describe('createFoundryBridge registry event', () => {
          refused: 3,
          skillsAccepted: 0,
          skillsRefused: 0,
+         refusals: [
+            {
+               name: 'BAD NAME',
+               reason: 'name must be 1 to 50 characters of a-z, 0-9, _ or -, starting with a letter',
+            },
+            {
+               name: '#2',
+               reason: 'the definition is not an object',
+            },
+            {
+               name: 'read_handle',
+               reason: 'name is reserved',
+            },
+         ],
       });
       expect(bridge.tools().map((tool) => tool.name)).toEqual(['good']);
       expect(lines.filter((line) => line.includes('registry refused tool'))).toHaveLength(3);
+   });
+
+   it('acks the refused scripts and skills by name and reason, only when there are any', () => {
+      const { bridge, advance } = makeBridge();
+      const fake = register(bridge, 'a');
+      const bad = entry('mock_bad');
+      delete bad.mutates;
+      expect(sendRegistry(fake, registryPayload([
+         entry('mock_good'),
+         bad,
+      ], {
+         skills: [
+            skillEntry(),
+            skillEntry({
+               name: 'my-mod__bad',
+               files: [],
+            }),
+         ],
+      }))).toEqual({
+         ok: true,
+         accepted: 1,
+         refused: 1,
+         skillsAccepted: 1,
+         skillsRefused: 1,
+         refusals: [
+            {
+               name: 'mock_bad',
+               reason: 'mutates must be declared as true or false',
+            },
+         ],
+         skillRefusals: [
+            {
+               name: 'my-mod__bad',
+               reason: 'files must list 1 to 32 files, SKILL.md first',
+            },
+         ],
+      });
+      advance(1000);
+      expect(sendRegistry(fake, registryPayload([entry('mock_good')], { skills: [skillEntry()] }))).toEqual({
+         ok: true,
+         accepted: 1,
+         refused: 0,
+         skillsAccepted: 1,
+         skillsRefused: 0,
+      });
    });
 
    it('keeps a separate list per endpoint and lists the routed one', () => {
@@ -355,6 +414,12 @@ describe('createFoundryBridge registry skills', () => {
          refused: 0,
          skillsAccepted: 1,
          skillsRefused: 1,
+         skillRefusals: [
+            {
+               name: 'my-mod__bad',
+               reason: 'files must list 1 to 32 files, SKILL.md first',
+            },
+         ],
       });
       expect(skillNames(bridge)).toEqual([]);
       allowMyMod(fake);

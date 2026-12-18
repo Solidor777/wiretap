@@ -24,10 +24,6 @@
       `create_documents`, keeps the MCP default `destructiveHint: true`. That is right for `delete_documents`,
       `replace_document` and `batch`; adding a definition field (shared contract, both validators, registry signature)
       would let `create_documents` say false. Kept by the owner (helps users of MCP clients other than Claude Code)
-- [ ] `bridge:registry` acks carry counts only (`{ ok, accepted, refused, skillsAccepted, skillsRefused }`), so the
-      client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
-      sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
-      name them. Kept by the owner
 - [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
       custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the
       owner: check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world

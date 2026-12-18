@@ -613,6 +613,12 @@ describe('context budgets of the real MCP server', () => {
             refused: 1,
             skillsAccepted: 1,
             skillsRefused: 0,
+            refusals: [
+               {
+                  name: 'registry_wide_name_that_is_over_thirty_two_char' + String.fromCharCode(0x2026),
+                  reason: 'name must be 1 to 50 characters of a-z, 0-9, _ or -, starting with a letter',
+               },
+            ],
          });
          await changed;
          const report = await reportOn({});

@@ -1,6 +1,7 @@
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import { z, type ZodRawShape, type ZodType } from 'zod';
 import { getBudget } from '../shared/budgets.js';
+import { REGISTRY_REFUSALS_MAX } from '../shared/protocol.js';
 import {
    USER_INTERACTION_TOOLS,
    definitionBytes,
@@ -27,7 +28,7 @@ import {
 } from '../shared/schemaValidate.js';
 import type { RequiredGate } from './endpoints.ts';
 import { cleanForLog } from './logText.ts';
-import { sanitizeSkills, type RegistrySkill } from './skillRegistry.ts';
+import { sanitizeSkills, type RegistryRefusal, type RegistrySkill } from './skillRegistry.ts';
 
 /** Where a registered script runs; `none` scripts run on the sidecar and are never registered by a client. */
 export type RegistryRequires = 'api' | 'dom';
@@ -96,10 +97,14 @@ export type RegistryOutcome =
         tools: RegistryTool[];
         /** Script entries that were refused. */
         refused: number;
+        /** The first `REGISTRY_REFUSALS_MAX` refused script entries, in payload order (possibly empty). */
+        refusals: RegistryRefusal[];
         /** The accepted skill entries. */
         skills: RegistrySkill[];
         /** Skill entries that were refused. */
         skillsRefused: number;
+        /** The first `REGISTRY_REFUSALS_MAX` refused skill entries, in payload order (possibly empty). */
+        skillRefusals: RegistryRefusal[];
      }
    | {
         /** The payload was not a registry object of the current api version; no tool is accepted. */
@@ -682,11 +687,12 @@ export function sanitizeAgentDefinition(definition: unknown, sha256: string): Ag
  * reason and dropped, an accepted entry's warnings are logged, and the accepted entries are kept. The skill entries are
  * judged by `sanitizeSkills` with the same `log`. There is no bound on the number of tools or skills or on their total
  * size: the payload is bounded by the Socket.IO `maxHttpBufferSize` (1,000,000 bytes), and the caller's throttled
- * logger bounds the log output.
+ * logger bounds the log output. The first `REGISTRY_REFUSALS_MAX` refusals of each kind are also returned by the label
+ * and reason their log line gives, for the registry ack.
  * @param {unknown} payload - The untrusted payload.
  * @param {(line: string) => void} log - Receives one line per refusal or warning; callers pass a throttled logger.
- * @returns {RegistryOutcome} The accepted tools and skills and the number of refused entries of each, or a failure when
- *          the payload is not a registry object of the current api version.
+ * @returns {RegistryOutcome} The accepted tools and skills, the number of refused entries of each and the first
+ *          refusals of each, or a failure when the payload is not a registry object of the current api version.
  */
 export function sanitizeRegistry(payload: unknown, log: (line: string) => void): RegistryOutcome {
    // The payload opened to its raw entries.
@@ -705,6 +711,24 @@ export function sanitizeRegistry(payload: unknown, log: (line: string) => void):
    const seen: Set<string> = new Set();
    // The entries refused.
    let refused: number = 0;
+   // The first refused entries by label and reason.
+   const refusals: RegistryRefusal[] = [];
+   /**
+    * Count one refused entry, keep it while the list has room and log it.
+    * @param {string} label - The entry's label.
+    * @param {string} reason - The cleaned refusal reason.
+    * @returns {void}
+    */
+   const refuse = (label: string, reason: string): void => {
+      refused += 1;
+      if (refusals.length < REGISTRY_REFUSALS_MAX) {
+         refusals.push({
+            name: label,
+            reason,
+         });
+      }
+      log(`Wiretap sidecar | registry refused tool ${JSON.stringify(label)}: ${reason}`);
+   };
    for (let index: number = 0; index < entries.length; index += 1) {
       // The entry's label in log lines: its name when it is a string, else its position.
       let label: string = `#${index}`;
@@ -724,22 +748,20 @@ export function sanitizeRegistry(payload: unknown, log: (line: string) => void):
             }
             continue;
          }
-         refused += 1;
-         // The refusal reason, made safe for one log line.
-         const reason: string = cleanForLog(outcome.reason, LOG_REASON_BYTES);
-         log(`Wiretap sidecar | registry refused tool ${JSON.stringify(label)}: ${reason}`);
+         refuse(label, cleanForLog(outcome.reason, LOG_REASON_BYTES));
       } catch {
-         refused += 1;
-         log(`Wiretap sidecar | registry refused tool ${JSON.stringify(label)}: the entry is unreadable`);
+         refuse(label, 'the entry is unreadable');
       }
    }
-   // The accepted skills and the number refused.
+   // The accepted skills, the number refused and the first refusals.
    const sanitized: ReturnType<typeof sanitizeSkills> = sanitizeSkills(opened.skills, log);
    return {
       ok: true,
       tools,
       refused,
+      refusals,
       skills: sanitized.skills,
       skillsRefused: sanitized.refused,
+      skillRefusals: sanitized.refusals,
    };
 }
