@@ -343,6 +343,7 @@ describe('createDocuments: arguments', () => {
       });
       expect(error.code).toBe('ARGS_INVALID');
       expect(error.message).toContain('documents 1');
+      expect(world.calls).toEqual([]);
    });
 
    it.each(['Actor', 'Compendium'])('still creates a Folder of type %s', async (type) => {
@@ -356,12 +357,18 @@ describe('createDocuments: arguments', () => {
       expect(world.calls).toContain('Folder.createDocuments');
    });
 
-   it('leaves a Folder with no string type to Foundry validation', async () => {
-      const outcome = await createDocuments({
+   it.each([
+      ['no', undefined],
+      ['a number', 5],
+   ])('leaves a Folder with %s type to Foundry validation', async (_label, type) => {
+      await createDocuments({
          documentName: 'Folder',
-         data: [{ name: 'MOCK_folder' }],
-      }).catch((e) => e);
-      expect(outcome?.code).not.toBe('ARGS_INVALID');
+         data: [{
+            name: 'MOCK_folder',
+            ...(type === undefined ? {} : { type }),
+         }],
+      });
+      expect(world.calls).toContain('Folder.createDocuments');
    });
 });
 
