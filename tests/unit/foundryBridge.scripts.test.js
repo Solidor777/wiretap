@@ -561,18 +561,52 @@ describe('bridge:registry ack', () => {
       expect(logged).toContain('accepted 0');
    });
 
-   it('logs the script and skill counts when the sidecar refused a skill', () => {
+   it('names each refused script and skill in the warning', () => {
+      answerRegistry({
+         ok: true,
+         accepted: 2,
+         refused: 1,
+         skillsAccepted: 0,
+         skillsRefused: 1,
+         refusals: [
+            {
+               name: 'mock_a',
+               reason: 'MOCK reason',
+            },
+         ],
+         skillRefusals: [
+            {
+               name: 'mock-skill',
+               reason: 'MOCK skill reason',
+            },
+         ],
+      });
+      expect(console.warn).toHaveBeenCalledTimes(1);
+      expect(console.warn.mock.calls[0][0]).toBe(
+         'Wiretap | bridge registry: the sidecar accepted 2 and refused 1 scripts, accepted 0 and refused 1 '
+            + 'skills; the sidecar log gives the reasons.\nRefused scripts:\n  mock_a: MOCK reason\n'
+            + 'Refused skills:\n  mock-skill: MOCK skill reason',
+      );
+   });
+
+   it('lists only the skills when no script was refused', () => {
       answerRegistry({
          ok: true,
          accepted: 2,
          refused: 0,
          skillsAccepted: 1,
          skillsRefused: 1,
+         skillRefusals: [
+            {
+               name: 'mock-skill',
+               reason: 'MOCK skill reason',
+            },
+         ],
       });
       expect(console.warn.mock.calls).toEqual([
          [
             'Wiretap | bridge registry: the sidecar accepted 2 and refused 0 scripts, accepted 1 and refused 1 '
-               + 'skills; the sidecar log gives the reasons.',
+               + 'skills; the sidecar log gives the reasons.\nRefused skills:\n  mock-skill: MOCK skill reason',
          ],
       ]);
    });

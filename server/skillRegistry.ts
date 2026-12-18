@@ -1,5 +1,6 @@
 import { inspectSkill, rewriteSkillName, validateSkillEntry } from '../shared/skills.js';
 import type { SkillFile, SkillInspection, SkillOutcome, SkillPower } from '../shared/skills.js';
+import { REGISTRY_REFUSALS_MAX } from '../shared/protocol.js';
 import { cleanForLog } from './logText.ts';
 
 /**
@@ -24,12 +25,22 @@ export interface RegistrySkill {
    powers: SkillPower[];
 }
 
+/** A refused registry entry as the `bridge:registry` ack names it: its log label and its cleaned reason. */
+export interface RegistryRefusal {
+   /** The entry's label in the log line: its name cleaned and cut, or `#<index>` when it has no string name. */
+   name: string;
+   /** The refusal reason as the log line gives it, cleaned and cut to 200 bytes. */
+   reason: string;
+}
+
 /** The outcome of sanitizing the skill entries of one registry payload. */
 interface SkillsOutcome {
    /** The accepted skills, in the payload's order. */
    skills: RegistrySkill[];
    /** The entries that were refused. */
    refused: number;
+   /** The first `REGISTRY_REFUSALS_MAX` refused entries, in the payload's order. */
+   refusals: RegistryRefusal[];
 }
 
 // Longest skill label written to a log line, in UTF-8 bytes.
@@ -51,10 +62,11 @@ const UNREADABLE_REASON: string = 'the skill entry is unreadable';
  * two such skills would share one folder. A refused entry is logged with its reason and dropped. Every accepted skill
  * carries `inspectSkill` of its validated files taken before its `SKILL.md` name line is rewritten to the registered
  * name. There is no bound on the number of skills: the payload is bounded by the Socket.IO `maxHttpBufferSize`
- * (1,000,000 bytes), and the caller's throttled logger bounds the log output.
+ * (1,000,000 bytes), and the caller's throttled logger bounds the log output. The first `REGISTRY_REFUSALS_MAX`
+ * refusals are also returned by label and reason, for the registry ack.
  * @param {unknown[]} entries - The untrusted skill entries.
  * @param {(line: string) => void} log - Receives one line per refusal; callers pass a throttled logger.
- * @returns {SkillsOutcome} The accepted skills and the number of refused entries.
+ * @returns {SkillsOutcome} The accepted skills, the number of refused entries and the first refusals.
  */
 export function sanitizeSkills(entries: unknown[], log: (line: string) => void): SkillsOutcome {
    // The accepted skills.
@@ -63,6 +75,8 @@ export function sanitizeSkills(entries: unknown[], log: (line: string) => void):
    const seen: Set<string> = new Set();
    // The entries refused.
    let refused: number = 0;
+   // The first refused entries by label and reason.
+   const refusals: RegistryRefusal[] = [];
    for (let index: number = 0; index < entries.length; index += 1) {
       // The entry's label in log lines: its name when it is a string, else its position.
       let label: string = `#${index}`;
@@ -110,14 +124,20 @@ export function sanitizeSkills(entries: unknown[], log: (line: string) => void):
       }
       if (reason !== null) {
          refused += 1;
-         log(
-            `Wiretap sidecar | registry refused skill ${JSON.stringify(label)}: `
-               + cleanForLog(reason, LOG_REASON_BYTES),
-         );
+         // The refusal reason, made safe for one log line.
+         const cleaned: string = cleanForLog(reason, LOG_REASON_BYTES);
+         if (refusals.length < REGISTRY_REFUSALS_MAX) {
+            refusals.push({
+               name: label,
+               reason: cleaned,
+            });
+         }
+         log(`Wiretap sidecar | registry refused skill ${JSON.stringify(label)}: ${cleaned}`);
       }
    }
    return {
       skills,
       refused,
+      refusals,
    };
 }

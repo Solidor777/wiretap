@@ -651,11 +651,11 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
    }
 
    /**
-    * Apply a `bridge:registry` payload (`{ apiVersion, scripts, skills }`) to a registered endpoint and ack the
-    * outcome with the accepted and refused counts of the scripts and of the skills. A payload that is not a registry
-    * object of the current api version, or one whose processing throws, clears the endpoint's tools and skills (fail
-    * closed), acks OP_FAILED and writes a throttled log line naming the endpoint socket and saying its tools and
-    * skills were cleared.
+    * Apply a `bridge:registry` payload (`{ apiVersion, scripts, skills }`) to a registered endpoint and ack the outcome
+    * with the accepted and refused counts of the scripts and of the skills, plus `refusals` and `skillRefusals` (the
+    * first refused entries by label and reason) when there are any. A payload that is not a registry object of the
+    * current api version, or one whose processing throws, clears the endpoint's tools and skills (fail closed), acks
+    * OP_FAILED and writes a throttled log line naming the endpoint socket and saying its tools and skills were cleared.
     * @param {Socket} socket - The sending socket.
     * @param {unknown} payload - The untrusted payload.
     * @param {unknown} ack - The ack callback, if any.
@@ -699,6 +699,8 @@ export function createFoundryBridge(options: FoundryBridgeOptions = {}): {
             refused: outcome.refused,
             skillsAccepted: outcome.skills.length,
             skillsRefused: outcome.skillsRefused,
+            ...(outcome.refusals.length === 0 ? {} : { refusals: outcome.refusals }),
+            ...(outcome.skillRefusals.length === 0 ? {} : { skillRefusals: outcome.skillRefusals }),
          });
       } catch (cause) {
          registry.setTools(socket.id, []);

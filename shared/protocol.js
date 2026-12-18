@@ -183,6 +183,10 @@ export const WRITTEN_UUIDS_KEY = 'writtenUuids';
 // list cannot take the ack of a failed call past the Socket.IO message bound, however many documents the call wrote.
 export const WRITE_LOG_UUIDS_MAX = 20;
 
+// Most refused entries a `bridge:registry` ack names per kind (scripts, skills), in payload order; the ack's `refused`
+// and `skillsRefused` still count them all, so a payload of many bad entries cannot grow the ack without bound.
+export const REGISTRY_REFUSALS_MAX = 10;
+
 // Client → server, with an optional ack callback: the registered GM endpoint's complete script and skill lists, a
 // `ScriptRegistryPayload` `{ apiVersion, scripts, skills }` (see `shared/scripts.js`). Each event replaces the
 // endpoint's previous lists; an empty array clears its list. A socket that is not a registered endpoint is refused and
@@ -360,12 +364,23 @@ export const AGENT_SCRIPT_INVALID = 'AGENT_SCRIPT_INVALID';
  */
 
 /**
+ * @typedef {object} RegistryRefusal
+ * @property {string} name - The refused entry's label in the sidecar log: its name made safe for one line and cut to
+ * the label bound, or `#<index>` when it has no string name.
+ * @property {string} reason - Why it was refused, made safe for one line and cut to 200 bytes.
+ */
+
+/**
  * @typedef {object} BridgeRegistryAck
  * @property {boolean} ok - True when the endpoint's list was replaced.
  * @property {number} [accepted] - Scripts accepted, when ok is true.
- * @property {number} [refused] - Entries refused or never examined, when ok is true.
+ * @property {number} [refused] - Script entries refused, when ok is true.
  * @property {number} [skillsAccepted] - Skills accepted, when ok is true.
  * @property {number} [skillsRefused] - Skill entries refused, when ok is true.
+ * @property {RegistryRefusal[]} [refusals] - The refused scripts, up to `REGISTRY_REFUSALS_MAX` in payload order;
+ * present only when not empty, beside the true count `refused`.
+ * @property {RegistryRefusal[]} [skillRefusals] - The refused skills, up to `REGISTRY_REFUSALS_MAX` in payload order;
+ * present only when not empty, beside the true count `skillsRefused`.
  * @property {{ code: string, message: string }} [error] - NOT_GM for a socket that is not a registered endpoint;
  * OP_FAILED when the payload is not `{ apiVersion, scripts, skills }` of the current api version or could not be
  * processed (the endpoint's tools and skills are then cleared).

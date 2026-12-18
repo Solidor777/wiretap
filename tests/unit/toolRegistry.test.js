@@ -133,8 +133,10 @@ describe('sanitizeRegistry: accepted tools', () => {
          ok: true,
          tools: [],
          refused: 0,
+         refusals: [],
          skills: [],
          skillsRefused: 0,
+         skillRefusals: [],
       });
    });
 
@@ -533,8 +535,15 @@ describe('sanitizeRegistry: refused tools', () => {
          ok: true,
          tools: [],
          refused: 1,
+         refusals: [
+            {
+               name: expect.any(String),
+               reason: expect.stringContaining(word),
+            },
+         ],
          skills: [],
          skillsRefused: 0,
+         skillRefusals: [],
       });
       expect(lines).toHaveLength(1);
       expect(lines[0].startsWith('Wiretap sidecar | registry refused tool ')).toBe(true);
@@ -1562,5 +1571,65 @@ describe('sanitizeRegistry: skills', () => {
       expect(outcome.skillsRefused).toBe(1);
       expect(lines).toHaveLength(1);
       expect(lines[0]).toContain('registry refused skill "other__guide"');
+   });
+});
+
+describe('sanitizeRegistry: refusal list', () => {
+   it('lists the name and reason of each refused script', () => {
+      const { outcome } = run([
+         entry({ name: 'mock_good' }),
+         entry({
+            name: 'mock_bad',
+            mutates: undefined,
+         }),
+      ]);
+      expect(outcome.refused).toBe(1);
+      expect(outcome.refusals).toEqual([
+         {
+            name: 'mock_bad',
+            reason: 'mutates must be declared as true or false',
+         },
+      ]);
+   });
+
+   it('labels a refused entry that has no string name by its position', () => {
+      const { outcome } = run([
+         entry({ name: 'mock_good' }),
+         { version: 1 },
+      ]);
+      expect(outcome.refusals.map((refusal) => refusal.name)).toEqual(['#1']);
+   });
+
+   it('lists at most 10 refusals, in payload order, and keeps the true count', () => {
+      const bad = Array.from({ length: 12 }, (_, index) => entry({
+         name: 'mock_bad_' + index,
+         mutates: undefined,
+      }));
+      const { outcome } = run(bad);
+      expect(outcome.refused).toBe(12);
+      expect(outcome.refusals).toHaveLength(10);
+      expect(outcome.refusals[0].name).toBe('mock_bad_0');
+      expect(outcome.refusals[9].name).toBe('mock_bad_9');
+   });
+
+   it('bounds the name and reason of a hostile refused entry', () => {
+      const hostile = 'x'.repeat(500) + String.fromCharCode(7, 10, 27) + 'y';
+      const { outcome } = run([
+         {
+            name: hostile,
+            version: hostile,
+         },
+         {
+            name: String.fromCharCode(7, 10, 27) + 'y',
+            version: 1,
+         },
+      ]);
+      expect(outcome.refusals).toHaveLength(2);
+      for (const refusal of outcome.refusals) {
+         expect(refusal.name).not.toMatch(/[\x00-\x1f]/);
+         expect(refusal.reason).not.toMatch(/[\x00-\x1f]/);
+         expect(Buffer.byteLength(refusal.name)).toBeLessThanOrEqual(getBudget('PLUGIN_TOOL_NAME_MAX_CHARS').value);
+         expect(Buffer.byteLength(refusal.reason)).toBeLessThanOrEqual(200);
+      }
    });
 });

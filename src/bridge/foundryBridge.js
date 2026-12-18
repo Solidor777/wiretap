@@ -183,6 +183,24 @@ function writtenDetails(written) {
 const OP_ECHO_MAX_BYTES = 48;
 
 /**
+ * Append a heading and one indented `<name>: <reason>` line per refused registry entry to a warning's lines. The
+ * sidecar sends a list only when it is not empty, so an absent list adds nothing.
+ * @param {string[]} lines - The warning's lines; changed in place.
+ * @param {string} heading - The line that introduces the list.
+ * @param {import('$shared/protocol.js').RegistryRefusal[] | undefined} refusals - The refused entries the ack names.
+ * @returns {void}
+ */
+function appendRefusals(lines, heading, refusals) {
+   if (!Array.isArray(refusals) || refusals.length === 0) {
+      return;
+   }
+   lines.push(heading);
+   for (const refusal of refusals) {
+      lines.push(`  ${refusal.name}: ${refusal.reason}`);
+   }
+}
+
+/**
  * Answer an invoke request when the sidecar supplied an ack callback. A missing ack is ignored and a throwing ack is
  * logged, so a reply never becomes an unhandled rejection.
  * @param {unknown} ack - The callback Socket.IO supplied, if any.
@@ -363,7 +381,8 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
        * registered. The payload holds definitions and skill entries only; handlers never leave the client. While the
        * payload would exceed the sidecar's message bound, plugin skills and then plugin definitions are left out,
        * largest first (the later registration first among equal sizes). The sidecar's ack reports how many scripts and
-       * skills it accepted and refused (the reasons are in the sidecar log). While pushes are held
+       * skills it accepted and refused, and names the first refused entries of each with their reasons; one warning
+       * gives the counts and lists those entries. While pushes are held
        * (`holdRegistryPushes`) it only records that a push is wanted.
        * @returns {void}
        */
@@ -382,11 +401,15 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
             (ack) => {
                if (ack?.ok === true) {
                   if (ack.refused > 0 || ack.skillsRefused > 0) {
-                     console.warn(
+                     /** @type {string[]} The warning's lines: the counts, then each named refusal. */
+                     const warning = [
                         `Wiretap | bridge registry: the sidecar accepted ${ack.accepted} and refused ${ack.refused} ` +
                            `scripts, accepted ${ack.skillsAccepted} and refused ${ack.skillsRefused} skills; the ` +
                            'sidecar log gives the reasons.',
-                     );
+                     ];
+                     appendRefusals(warning, 'Refused scripts:', ack.refusals);
+                     appendRefusals(warning, 'Refused skills:', ack.skillRefusals);
+                     console.warn(warning.join('\n'));
                   }
                   return;
                }
