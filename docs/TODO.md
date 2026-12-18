@@ -80,6 +80,3 @@ Wiretap is done.
 - [ ] Optional (owner: not needed now): a sidecar watcher that restores the skill folder when anything but Wiretap
       changes it, so an agent edit inside `.wiretap/skills-<mcpPort>/` cannot load a skill that skipped the review
       until the next sync (the README states this limit today)
-- [ ] Translate the power reasons and snippets shown in Review add-on skills: they show as the English text of
-      `SKILL_POWER_REASONS` in `shared/skills.js`, which the sidecar shares, while the window's own labels come from
-      `lang/en.json`

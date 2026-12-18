@@ -1,6 +1,6 @@
 <script>
    import { untrack } from 'svelte';
-   import { reviewRows } from '~/bridge/skillReview.js';
+   import { powerReasonText, reviewRows } from '~/bridge/skillReview.js';
 
    /**
     * @typedef {import('~/bridge/skillReview.js').ReviewRow} ReviewRow
@@ -96,7 +96,7 @@
                <ul class="wiretap-review__powers">
                   {#each row.powers as power, index (index)}
                      <li class="wiretap-review__power">
-                        <span>{power.reason}</span>
+                        <span>{powerReasonText(power, (key) => game.i18n.localize(key))}</span>
                         {#if power.snippet !== ''}
                            <code class="wiretap-review__snippet">{power.snippet}</code>
                         {/if}

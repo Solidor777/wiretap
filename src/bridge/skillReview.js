@@ -1,4 +1,4 @@
-import { inspectSkill } from '$shared/skills.js';
+import { inspectSkill, SKILL_DESCRIPTION_HOOKS_REASON } from '$shared/skills.js';
 import { readBridgeSettings, SETTING_HOOKS } from '~/bridge/bridgeSettings.js';
 
 /**
@@ -75,6 +75,39 @@ export function reviewRows(entries, decisions) {
       });
    }
    return rows;
+}
+
+/**
+ * The lang key of each power kind's reason under `WIRETAP.SkillReview.Power`. A `hooks` power found on the
+ * description line has a key of its own (`DESCRIPTION_HOOKS_KEY`).
+ * @type {Readonly<Record<string, string>>}
+ */
+const POWER_KEYS = Object.freeze({
+   'shell': 'WIRETAP.SkillReview.Power.Shell',
+   'allowed-tools': 'WIRETAP.SkillReview.Power.AllowedTools',
+   'hooks': 'WIRETAP.SkillReview.Power.Hooks',
+   'yaml': 'WIRETAP.SkillReview.Power.Yaml',
+});
+
+/** @type {string} The lang key of the reason of a `hooks` power found on the description line. */
+const DESCRIPTION_HOOKS_KEY = 'WIRETAP.SkillReview.Power.DescriptionHooks';
+
+/**
+ * Give a power's reason in the GM's language. The power carries the English reason `shared/skills.js` set; the
+ * window maps its kind (and, for `hooks`, that English reason) to a lang key instead. A kind with no key shows the
+ * English reason as the power carries it. The snippet is the skill's own text and is not translated.
+ * @param {SkillPower} power - The power to describe.
+ * @param {(key: string) => string} localize - Translates a lang key.
+ * @returns {string} The translated reason, or `power.reason` for a kind with no key.
+ */
+export function powerReasonText(power, localize) {
+   if (!Object.hasOwn(POWER_KEYS, power.kind)) {
+      return power.reason;
+   }
+   if (power.kind === 'hooks' && power.reason === SKILL_DESCRIPTION_HOOKS_REASON) {
+      return localize(DESCRIPTION_HOOKS_KEY);
+   }
+   return localize(POWER_KEYS[power.kind]);
 }
 
 /**

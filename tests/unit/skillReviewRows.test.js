@@ -1,13 +1,15 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { inspectSkill } from '$shared/skills.js';
+import { inspectSkill, SKILL_DESCRIPTION_HOOKS_REASON, SKILL_POWER_REASONS } from '$shared/skills.js';
 import {
    countNeedingReview,
    createDecisionStore,
+   powerReasonText,
    reviewRows,
    withDecision,
    writeSkillDecisions,
 } from '~/bridge/skillReview.js';
 import { skillEntry } from './scriptFixtures.js';
+import lang from '../../lang/en.json';
 
 /**
  * Build a plugin skill of module `my-mod` whose frontmatter pre-approves a tool, so it holds one power.
@@ -105,5 +107,63 @@ describe('skill decisions', () => {
             decision: 'block',
          },
       ]);
+   });
+});
+
+describe('powerReasonText', () => {
+   it('keeps the five power texts of lang/en.json equal to the English texts of shared/skills.js', () => {
+      const texts = lang.WIRETAP.SkillReview.Power;
+      expect(texts.Shell).toBe(SKILL_POWER_REASONS.shell);
+      expect(texts.AllowedTools).toBe(SKILL_POWER_REASONS['allowed-tools']);
+      expect(texts.Hooks).toBe(SKILL_POWER_REASONS.hooks);
+      expect(texts.Yaml).toBe(SKILL_POWER_REASONS.yaml);
+      expect(texts.DescriptionHooks).toBe(SKILL_DESCRIPTION_HOOKS_REASON);
+   });
+
+   it.each([
+      [
+         'shell',
+         'WIRETAP.SkillReview.Power.Shell',
+      ],
+      [
+         'allowed-tools',
+         'WIRETAP.SkillReview.Power.AllowedTools',
+      ],
+      [
+         'hooks',
+         'WIRETAP.SkillReview.Power.Hooks',
+      ],
+      [
+         'yaml',
+         'WIRETAP.SkillReview.Power.Yaml',
+      ],
+   ])('maps a %s power to its lang key', (kind, key) => {
+      const power = {
+         kind,
+         line: 1,
+         reason: SKILL_POWER_REASONS[kind],
+         snippet: '',
+      };
+      expect(powerReasonText(power, (k) => 'L:' + k)).toBe('L:' + key);
+   });
+
+   it('maps a hooks power found on the description line to its own key', () => {
+      const power = {
+         kind: 'hooks',
+         line: 2,
+         reason: SKILL_DESCRIPTION_HOOKS_REASON,
+         snippet: '',
+      };
+      expect(powerReasonText(power, (k) => 'L:' + k)).toBe('L:WIRETAP.SkillReview.Power.DescriptionHooks');
+   });
+
+   it('shows the power reason itself for a kind it does not know', () => {
+      const power = {
+         kind: 'mock-kind',
+         line: 1,
+         reason: 'MOCK_reason',
+         snippet: '',
+      };
+      expect(powerReasonText(power, (k) => 'L:' + k)).toBe('MOCK_reason');
    });
 });
