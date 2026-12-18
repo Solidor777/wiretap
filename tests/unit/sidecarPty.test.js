@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolvePtyOptions, DEFAULT_BACKEND } from '../../server/ptyOptions.ts';
 import { resolveSpawn } from '../../server/spawnCommand.ts';
 import { createTerminalManager } from '../../server/terminal.ts';
+import { spawnCalls } from './spawnCalls.js';
 import {
    TERMINAL_DATA,
    TERMINAL_EXIT,
@@ -72,7 +73,7 @@ describe('terminal manager dispose', () => {
       const manager = createTerminalManager(io, spawn);
       manager.handleConnection(socket);
       handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
-      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn.mock.calls.length).toBe(1);
 
       manager.dispose();
       expect(child.kill).toHaveBeenCalledTimes(1);
@@ -120,7 +121,7 @@ describe('terminal manager second launch', () => {
       socket.emit.mockClear();
       io.emit.mockClear();
       second[TERMINAL_LAUNCH]({ command: 'y' });
-      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn.mock.calls.length).toBe(1);
       expect(warn.mock.calls.map((call) => call[0])).toEqual([
          'Wiretap sidecar | terminal launch ignored: a terminal is already running',
       ]);
@@ -159,7 +160,7 @@ describe('terminal manager second launch', () => {
       for (let index = 0; index < 50; index += 1) {
          handlers[TERMINAL_LAUNCH]({ command: 'y' });
       }
-      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(spawn.mock.calls.length).toBe(1);
       expect(warn.mock.calls.map((call) => call[0])).toEqual(
          Array(10).fill('Wiretap sidecar | terminal launch ignored: a terminal is already running'),
       );
@@ -343,7 +344,7 @@ describe('terminal manager MCP auto-wiring', () => {
       });
       handlers[TERMINAL_LAUNCH]({ command, cols: 80, rows: 24 });
       const commandLine = () => {
-         const [, args] = spawn.mock.calls[0];
+         const { args } = spawnCalls(spawn)[0];
          return Array.isArray(args) ? args.join(' ') : args;
       };
       return {
@@ -368,7 +369,7 @@ describe('terminal manager MCP auto-wiring', () => {
       });
       expect(writeConfig).toHaveBeenCalledWith(31417, root);
       expect(ensureSkillsDir).toHaveBeenCalledWith(31417, root);
-      expect(spawn.mock.calls[0][1]).toBe(
+      expect(spawnCalls(spawn)[0].args).toBe(
          `/c claude --mcp-config "${cfg}" --add-dir "${dir}" --settings "/tmp/claude-settings-31417.json"`,
       );
    });
@@ -382,8 +383,8 @@ describe('terminal manager MCP auto-wiring', () => {
          writeConfig: vi.fn(() => cfg),
          ensureSkillsDir: vi.fn(() => dir),
       });
-      expect(spawn.mock.calls[0][0]).toBe('/bin/sh');
-      expect(spawn.mock.calls[0][1]).toEqual([
+      expect(spawnCalls(spawn)[0].command).toBe('/bin/sh');
+      expect(spawnCalls(spawn)[0].args).toEqual([
          '-c',
          `claude --mcp-config "${cfg}" --add-dir "${dir}" --settings "/tmp/claude-settings-31417.json"`,
       ]);
@@ -575,7 +576,7 @@ describe('terminal manager MCP auto-wiring', () => {
       fs.writeFileSync(blocker, 'not a directory');
       const { handlers, spawn } = createManager({ mcpPort: 31417, configRoot: blocker });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
-      const [, args] = spawn.mock.calls[0];
+      const { args } = spawnCalls(spawn)[0];
       expect(Array.isArray(args) ? args.join(' ') : args).not.toContain('--mcp-config');
       expect(errorSpy).toHaveBeenCalledTimes(1);
    });
@@ -585,7 +586,7 @@ describe('terminal manager MCP auto-wiring', () => {
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       /** @type {string} The expected config file path. */
       const file = path.join(root, '.wiretap', 'mcp-31417.json');
-      const [, args] = spawn.mock.calls[0];
+      const { args } = spawnCalls(spawn)[0];
       expect(Array.isArray(args) ? args.join(' ') : args).toContain(`--mcp-config "${file}"`);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers.wiretap.url).toBe('http://127.0.0.1:31417/mcp');
       expect(errorSpy).not.toHaveBeenCalled();
@@ -599,7 +600,7 @@ describe('terminal manager MCP auto-wiring', () => {
       fs.writeFileSync(file, 'tampered');
       child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
-      expect(spawn).toHaveBeenCalledTimes(2);
+      expect(spawn.mock.calls.length).toBe(2);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers.wiretap.type).toBe('http');
       expect(errorSpy).not.toHaveBeenCalled();
    });
@@ -632,13 +633,13 @@ describe('terminal manager MCP auto-wiring', () => {
    it.each([[123], [null], [{}], [['claude']], [true]])('launches nothing for a non-string command %j', (command) => {
       const { spawn, handlers } = createManager({ mcpPort: 31417 });
       expect(() => handlers[TERMINAL_LAUNCH]({ command, cols: 80, rows: 24 })).not.toThrow();
-      expect(spawn).not.toHaveBeenCalled();
+      expect(spawn.mock.calls.length).toBe(0);
    });
 
    it.each([[undefined], [null], ['claude'], [42]])('launches nothing and does not throw for payload %j', (payload) => {
       const { spawn, handlers } = createManager({ mcpPort: 31417 });
       expect(() => handlers[TERMINAL_LAUNCH](payload)).not.toThrow();
-      expect(spawn).not.toHaveBeenCalled();
+      expect(spawn.mock.calls.length).toBe(0);
    });
 });
 
@@ -871,7 +872,7 @@ describe('terminal start folder', () => {
          rows: 24,
          cwd: TESTS_DIR,
       });
-      expect(spawn.mock.calls[0][2].cwd).toBe(TESTS_DIR);
+      expect(spawnCalls(spawn)[0].cwd).toBe(TESTS_DIR);
       expect(stateCalls(io)[0]).not.toHaveProperty('warnings');
    });
 
@@ -888,7 +889,7 @@ describe('terminal start folder', () => {
          rows: 24,
          cwd,
       });
-      expect(spawn.mock.calls[0][2].cwd).toBe(process.cwd());
+      expect(spawnCalls(spawn)[0].cwd).toBe(process.cwd());
       expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, {
          running: true,
          claude: false,
@@ -917,7 +918,7 @@ describe('terminal start folder', () => {
    it('starts in the sidecar folder with no warning when the launch sends no cwd', () => {
       const { io, handlers, spawn } = createWiredManager();
       handlers[TERMINAL_LAUNCH]({ command: 'node x.js', cols: 80, rows: 24 });
-      expect(spawn.mock.calls[0][2].cwd).toBe(process.cwd());
+      expect(spawnCalls(spawn)[0].cwd).toBe(process.cwd());
       expect(stateCalls(io)[0]).not.toHaveProperty('warnings');
    });
 
@@ -963,7 +964,7 @@ describe('terminal start folder', () => {
          rows: 24,
          cwd: TESTS_DIR,
       });
-      expect(named.spawn.mock.calls[0][2].cwd).toBe(TESTS_DIR);
+      expect(spawnCalls(named.spawn)[0].cwd).toBe(TESTS_DIR);
       expect(writeConfig).toHaveBeenCalledWith(31417, SCRATCH_ROOT);
       writeConfig.mockClear();
       const plain = createWiredManager({
@@ -983,7 +984,7 @@ describe('terminal start folder', () => {
          rows: 24,
          cwd,
       });
-      expect(spawn).not.toHaveBeenCalled();
+      expect(spawn.mock.calls.length).toBe(0);
       expect(writeConfig).not.toHaveBeenCalled();
       expect(console.warn).toHaveBeenCalledWith(
          'Wiretap sidecar | terminal launch ignored: the payload cwd is not a string',

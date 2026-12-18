@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTerminalManager } from '../../server/terminal.ts';
+import { spawnCalls } from './spawnCalls.js';
 import { TERMINAL_LAUNCH, TERMINAL_INPUT, TERMINAL_RESIZE, TERMINAL_STATE } from '$shared/protocol.js';
 
 /** @type {unknown[]} Payloads that are not objects. */
@@ -123,15 +124,18 @@ describe('terminal socket payload validation', () => {
          const { handlers, spawn } = createManager();
          expect(() => handlers[TERMINAL_LAUNCH]({ command: 'x', cols: bad, rows: 24 })).not.toThrow();
          expect(() => handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: bad })).not.toThrow();
-         expect(spawn).not.toHaveBeenCalled();
+         expect(spawn.mock.calls.length).toBe(0);
          expect(warnSpy).toHaveBeenCalledTimes(2);
       });
 
       it('launches with the stored size when cols and rows are absent', () => {
          const { handlers, spawn } = createManager();
          handlers[TERMINAL_LAUNCH]({ command: 'x' });
-         expect(spawn).toHaveBeenCalledTimes(1);
-         expect(spawn.mock.calls[0][2]).toMatchObject({ cols: 80, rows: 24 });
+         expect(spawn.mock.calls.length).toBe(1);
+         expect(spawnCalls(spawn)[0]).toMatchObject({
+            cols: 80,
+            rows: 24,
+         });
          expect(warnSpy).not.toHaveBeenCalled();
       });
    });
@@ -143,7 +147,7 @@ describe('terminal socket payload validation', () => {
             command: 'x',
             cwd,
          })).not.toThrow();
-         expect(spawn).not.toHaveBeenCalled();
+         expect(spawn.mock.calls.length).toBe(0);
          expect(warnSpy).toHaveBeenCalledTimes(1);
          expect(warnSpy).toHaveBeenCalledWith(
             'Wiretap sidecar | terminal launch ignored: the payload cwd is not a string',
