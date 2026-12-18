@@ -40,7 +40,7 @@
 - [ ] `bridge:registry` acks carry counts only (`{ ok, accepted, refused, skillsAccepted, skillsRefused }`), so the
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
-      name them
+      name them. Kept by the owner
 - [ ] `ctx.dom` is `{ document }` only; the client always identifies with `dom: true`. `view_scene` is the one shipped
       script that requires `dom`, and it draws with the page's own `document`. Define a wider DOM surface when a script
       needs one
