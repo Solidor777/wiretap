@@ -42,7 +42,6 @@
 
 ## Carried-over cleanups
 
-- [ ] Status badge accessibility: add `role="status"` / `aria-live="polite"` (fits #3 UX polish). Kept by the owner
 - [ ] Configurable terminal working directory (`terminalCwd`). Kept by the owner
 - [ ] Reattach fidelity for full-screen TUIs: a reattach replays a cut-off slice of the scrollback, which can leave a
       full-screen program (Claude Code) garbled until it redraws; force a repaint on reconnect (resize nudge) and cover

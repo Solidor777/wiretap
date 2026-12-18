@@ -105,6 +105,15 @@ describe('Wiretap.svelte', () => {
       expect(plain.container.querySelector('.wiretap__panel')).toBeNull();
    });
 
+   it('announces the connection status to a screen reader', () => {
+      connection.status = 'connected';
+      render(Wiretap, { props: { foundryApp: {} } });
+      const badge = screen.getByRole('status');
+      expect(badge.getAttribute('aria-live')).toBe('polite');
+      expect(badge.classList.contains('wiretap__status')).toBe(true);
+      expect(badge.textContent.trim()).toBe('connected');
+   });
+
    it('hides the terminal toolbar when the sidecar is disconnected', () => {
       connection.status = 'disconnected';
       render(Wiretap, { props: { foundryApp: {} } });
