@@ -6,15 +6,14 @@ own agents (`wiretap:wiretap-coder`, `wiretap:foundry-module-dev`, `wiretap:wire
 
 ## Intent
 
-The owner reviewed `docs/TODO.md` on 2026-12-17 and 2026-12-18, kept these entries, and delegated their design and
-plan ("I delegate to you for design and plans", "Get started on them"). Each is small and stands alone. The research
-behind every decision below is in `~/.claude/work/backlog-fixes/item-research*.md` (outside the repository).
+The owner reviewed `docs/TODO.md` on 2026-12-17 and 2026-12-18, kept these entries, and delegated their design and plan
+("I delegate to you for design and plans", "Get started on them"). Each is small and stands alone. The research behind
+every decision below is in `~/.claude/work/backlog-fixes/item-research*.md` (outside the repository).
 
-Goals: build the nine items; each ends with its tests, its docs and its `wiretap-*` skill updates.
-Non-goals: the larger kept entries (element capture tool, script dispatcher mode, condition toggle script,
-`describe_schema` on other systems, e2e registry gaps, Linux CI); they get their own designs.
-Anti-goals: no new dependency, no new setting beyond `terminalCwd`, no change to an existing tool's arguments, no
-aliases or shims (the project has not been published).
+Goals: build the nine items; each ends with its tests, its docs and its `wiretap-*` skill updates. Non-goals: the larger
+kept entries (element capture tool, script dispatcher mode, condition toggle script, `describe_schema` on other systems,
+e2e registry gaps, Linux CI); they get their own designs. Anti-goals: no new dependency, no new setting beyond
+`terminalCwd`, no change to an existing tool's arguments, no aliases or shims (the project has not been published).
 
 ## Items and decisions
 
@@ -22,8 +21,8 @@ Each item lists the approaches considered and the one chosen, with the reason.
 
 ### 1. Terminal notice when `claude` starts without the Wiretap tools
 
-Today `withMcpWiring` (`server/terminal.ts`) only logs when it launches `claude` with no MCP config: wiring skipped
-for the command (`planMcpWiring` gives `kind: 'skip'`), an unsafe config path, or a config write that throws.
+Today `withMcpWiring` (`server/terminal.ts`) only logs when it launches `claude` with no MCP config: wiring skipped for
+the command (`planMcpWiring` gives `kind: 'skip'`), an unsafe config path, or a config write that throws.
 
 - Chosen: `withMcpWiring` also returns a short notice for those three cases; `launch()` writes it to the terminal stream
   just before it spawns the PTY, with `io.emit(TERMINAL_DATA, ...)` and `appendScrollback`, so every attached client and
@@ -38,28 +37,28 @@ for the command (`planMcpWiring` gives `kind: 'skip'`), an unsafe config path, o
 
 ### 2. Screen reader label on the connection badge
 
-`src/components/Wiretap.svelte`: add `role="status"` and `aria-live="polite"` to the `wiretap__status` span. One unit test
-finds it by role. The visible text stays as it is.
+`src/components/Wiretap.svelte`: add `role="status"` and `aria-live="polite"` to the `wiretap__status` span. One unit
+test finds it by role. The visible text stays as it is.
 
 ### 3. Terminal starting folder (`terminalCwd`)
 
-- Chosen: a client-scope String setting `terminalCwd` (default `''`), registered beside `terminalCommand`, `config: true`,
-  added to the GM-only list in `OnceSetup.js`, with Name and Hint keys in `lang/en.json`. Client scope because the path
-  belongs to one machine, as `terminalCommand` does. `TerminalConnection.launch` sends `cwd` in the launch payload only
-  when the setting is not empty, so an empty setting sends today's payload.
-- Sidecar: `LaunchPayload.cwd` is optional; a non-string is refused like a non-string command (warn, launch ignored).
-  A string that is not an absolute path to an existing directory does not stop the launch: the PTY starts in
-  `process.cwd()` and the terminal shows `\r\n[Wiretap] The terminal folder was not found; the terminal started in
-  the sidecar's folder.\r\n` (no path echoed). The MCP config root does not change with the cwd.
-- Rejected: world scope (one GM's path would apply on another GM's machine); refusing the launch on a bad folder (the
-  GM would see an empty terminal).
+- Chosen: a client-scope String setting `terminalCwd` (default `''`), registered beside `terminalCommand`, `config:
+  true`, added to the GM-only list in `OnceSetup.js`, with Name and Hint keys in `lang/en.json`. Client scope because
+  the path belongs to one machine, as `terminalCommand` does. `TerminalConnection.launch` sends `cwd` in the launch
+  payload only when the setting is not empty, so an empty setting sends today's payload.
+- Sidecar: `LaunchPayload.cwd` is optional; a non-string is refused like a non-string command (warn, launch ignored). A
+  string that is not an absolute path to an existing directory does not stop the launch: the PTY starts in
+  `process.cwd()` and the terminal shows `\r\n[Wiretap] The terminal folder was not found; the terminal started in the
+  sidecar's folder.\r\n` (no path echoed). The MCP config root does not change with the cwd.
+- Rejected: world scope (one GM's path would apply on another GM's machine); refusing the launch on a bad folder (the GM
+  would see an empty terminal).
 - Security: the launch payload already chooses the command, so a chosen folder adds no new power; the sidecar stays
   loopback only.
 
 ### 4. Terminal repaint after a reload
 
-A reattach replays the last `scrollbackLimit` characters as one chunk; the cut can start inside a full-screen
-program's drawing.
+A reattach replays the last `scrollbackLimit` characters as one chunk; the cut can start inside a full-screen program's
+drawing.
 
 - First, measure: reload the page while Claude (or the e2e marker in a full-screen mode) runs and record whether the
   screen comes back garbled. If it does not, the item stops there and the TODO entry is removed with the measurement.
@@ -72,20 +71,20 @@ program's drawing.
 
 ### 5. Name refused add-on tools and skills in the browser console
 
-- Chosen: `sanitizeRegistry` and `sanitizeSkills` keep `{ name, reason }` for each refusal (the label and the
-  200-byte cleaned reason they already log), at most 10 of each; the ok ack of `bridge:registry` carries `refusals` and
-  `skillRefusals` only when not empty, beside the true counts. The client's warning lists each as `<name>: <reason>`
-  and keeps the counts. The `BridgeRegistryAck` typedef in `shared/protocol.js` gains both fields.
+- Chosen: `sanitizeRegistry` and `sanitizeSkills` keep `{ name, reason }` for each refusal (the label and the 200-byte
+  cleaned reason they already log), at most 10 of each; the ok ack of `bridge:registry` carries `refusals` and
+  `skillRefusals` only when not empty, beside the true counts. The client's warning lists each as `<name>: <reason>` and
+  keeps the counts. The `BridgeRegistryAck` typedef in `shared/protocol.js` gains both fields.
 - Rejected: one merged list (a `#<index>` label would be ambiguous); no cap (the payload can hold any number).
 
 ### 6. Mark add-only tools as not destructive
 
-- Chosen: a new optional definition field `destructive`, which may only be `false` and only on a script with
-  `mutates: true` (otherwise refused by `validateScriptDefinition`, like `strictNested` and `requiresUserInteraction`).
-  It is threaded where `requiresUserInteraction` is: the shared validator and its normalized copy, `RegistryTool` and its
+- Chosen: a new optional definition field `destructive`, which may only be `false` and only on a script with `mutates:
+  true` (otherwise refused by `validateScriptDefinition`, like `strictNested` and `requiresUserInteraction`). It is
+  threaded where `requiresUserInteraction` is: the shared validator and its normalized copy, `RegistryTool` and its
   `signature`, the plugin `OPTIONAL_FIELDS`, and the router's declared-versus-listed comparison that already guards
-  `mutates` (a difference is `TOOL_GONE`). `syncRegistryTools` lists `destructiveHint: false` beside
-  `readOnlyHint: false` for such a tool. Agent-saved scripts never carry it: their entries are built by the sidecar.
+  `mutates` (a difference is `TOOL_GONE`). `syncRegistryTools` lists `destructiveHint: false` beside `readOnlyHint:
+  false` for such a tool. Agent-saved scripts never carry it: their entries are built by the sidecar.
 - Shipped scripts that get `destructive: false`: `create_documents`, `place_tokens`, `place_tiles`, `create_pack` and
   `roll` (each only adds). `draw_table` stays destructive (it marks results drawn and can reset a table).
 - Rejected: widening `mutates` to an enum (breaks every plugin); a name list in the sidecar (no plugin support).
@@ -96,8 +95,8 @@ program's drawing.
 - Chosen: `prepareCreate` (`src/bridge/scripts/writes.js`) refuses, with `ARGS_INVALID` naming the entry, a Folder whose
   `type` is neither `Compendium` nor a world collection (`game.collections.get(type)` is undefined): today
   `ActiveEffect` and `Adventure`. The check sits with the other argument checks, before `guardWrite`, so a refused
-  create never reaches a gate or an approval. It covers `create_documents` (with `fromUuids` copies), `batch` creates and
-  the backup restore (a restore line holding such a folder fails with this reason).
+  create never reaches a gate or an approval. It covers `create_documents` (with `fromUuids` copies), `batch` creates
+  and the backup restore (a restore line holding such a folder fails with this reason).
 - Rejected: a fixed name list (a future folder type would slip through); agent data only (a `fromUuids` copy is not
   agent data and would slip through).
 - Not covered: changing an existing folder's `type` to one of these through an update or replace (the owner's decision
@@ -128,5 +127,6 @@ and full e2e are not run unless a task's changes reach shared code that many tes
 
 ## Docs and skills
 
-Each task updates `docs/TODO.md` (its entry removed), and the last task records the work in `docs/PROGRESS.md`, the README
-(the `terminalCwd` setting, the `destructive` field for plugin authors) and every `wiretap-*` skill whose files changed.
+Each task updates `docs/TODO.md` (its entry removed), and the last task records the work in `docs/PROGRESS.md`, the
+README (the `terminalCwd` setting, the `destructive` field for plugin authors) and every `wiretap-*` skill whose files
+changed.
