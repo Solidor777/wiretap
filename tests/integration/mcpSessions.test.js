@@ -24,6 +24,7 @@ import {
    OP_CALL_TOOL,
    OP_FAILED,
    PROTOCOL_VERSION,
+   REGISTRY_REFUSALS_MAX,
 } from '../../shared/protocol.js';
 import { scratchRoot } from '../unit/backupTestHelpers.js';
 
@@ -666,7 +667,7 @@ describe('stateful MCP sessions', () => {
          /**
           * Build the ack of a payload whose script entries are all refused one by one.
           * @param {number} count - The number of refused entries.
-          * @returns {object} The ack of a payload that accepted no tool and named its `count` refused entries.
+          * @returns {object} The ack of a payload that accepted no tool and named its first refused entries.
           */
          const entriesRefused = (count) => ({
             ok: true,
@@ -674,7 +675,7 @@ describe('stateful MCP sessions', () => {
             refused: count,
             skillsAccepted: 0,
             skillsRefused: 0,
-            refusals: Array.from({ length: count }, () => ({
+            refusals: Array.from({ length: Math.min(count, REGISTRY_REFUSALS_MAX) }, () => ({
                name: expect.any(String),
                reason: expect.any(String),
             })),

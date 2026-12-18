@@ -137,6 +137,35 @@ describe('sanitizeSkills', () => {
       expect(out.refusals[9].name).toBe('#9');
    });
 
+   it('lists hostile names and long reasons cleaned and within their byte bounds', () => {
+      const control = String.fromCharCode(1, 7, 27);
+      const out = sanitizeSkills([
+         skillEntry({
+            name: `${control}[31m${'x'.repeat(600)}`,
+         }),
+         skillEntry({
+            files: [
+               skillEntry().files[0],
+               {
+                  path: `${control}${'p'.repeat(300)}`,
+                  text: 'x',
+               },
+            ],
+         }),
+      ], (l) => lines.push(l));
+      expect(out.refused).toBe(2);
+      expect(out.refusals).toHaveLength(2);
+      for (const refusal of out.refusals) {
+         expect(refusal.name).not.toMatch(/\p{Cc}/u);
+         expect(refusal.reason).not.toMatch(/\p{Cc}/u);
+         expect(Buffer.byteLength(refusal.name)).toBeLessThanOrEqual(48);
+         expect(Buffer.byteLength(refusal.reason)).toBeLessThanOrEqual(200);
+      }
+      expect(out.refusals[0].name).toMatch(/^ {3}\[31mx+…$/);
+      expect(out.refusals[1].reason).toMatch(/^files\[1\]\.path " {3}p+…" is not a safe relative path/);
+      expect(Buffer.byteLength(out.refusals[1].reason)).toBeGreaterThan(190);
+   });
+
    it('labels an entry with no string name by its position', () => {
       const out = sanitizeSkills([
          skillEntry(),
