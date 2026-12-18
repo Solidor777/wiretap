@@ -241,40 +241,40 @@ method `405`.
   `shared/scripts.js`: `version` is a non-empty string (semver-like and at most 32 characters are best practices),
   `requires` is `'api'` (any client endpoint) or `'dom'` (a DOM-capable endpoint, see [Bridge
   routing](#bridge-routing-and-identify-protocol-v7)), `mutates` is required and never defaulted, and
-  `requiresUserInteraction` may only be `true`. `destructive` may only be `false`, only on a script with `mutates:
-  true`, and the sidecar then lists the tool with `destructiveHint: false` beside `readOnlyHint: false` (a hint for MCP
-  clients; no gate or approval reads it). A tool with that flag, and `delete_pack` whatever its definition says,
-  is listed with `_meta: { "anthropic/requiresUserInteraction": true }`, which the sidecar builds itself; a client
-  cannot attach any other `_meta` to a tool. The sidecar judges every entry with the validator the client uses. An entry
-  without `moduleId` is one of Wiretap's own tools and an entry with `moduleId` a plugin tool; past a per-tool guideline
-  (a name over 32 characters, a description over 160 characters, a listed definition over 800 bytes, the schema
-  guidelines) either is accepted with a logged warning (see [Plugin tools](#plugin-tools-for-module-authors)). An entry
-  that breaks a rule it needs to work (a name of 1 to 50 characters, without `__` for Wiretap's own tools; a documented
-  JSON Schema subset among them) is refused for both. Each refusal is logged with its reason, and a changed list tells
-  each session routed to that endpoint with one debounced `notifications/tools/list_changed` (200 ms quiet, 1,000 ms at
-  most). A call to such a tool runs the `callTool` operation on the session's endpoint; each tool is listed with
-  `readOnlyHint` set to the inverse of `mutates`. Every shipped tool is one of these scripts: the Foundry client
-  registers it from `src/bridge/scripts/` and the sidecar has no handler of its own for it. The client sends its
-  registry after every acknowledged identify and whenever a script registers, so a reconnect restores the tool list. The
-  client runs a call only after it has found the script by name, judged the script's declared risk gate from its own
-  world settings, and validated the arguments against the script's own schema (`shared/schemaValidate.js`, the same JSON
-  Schema subset the sidecar converts; every array of Wiretap's own tools declares a `maxItems` of at most 1,000, except
-  the list arguments of the read and write tools, the scene building tools and `update_matching`, which have no item
-  cap); a script that runs longer than 8 s fails with `SCRIPT_TIMEOUT`, which says the operation may still have applied.
-  A script may declare the shared optional argument `timeoutMs` in its schema (`execute_macro`, `update_matching` and
-  `search_documents` do, each 1 to 2,147,481,647 ms: a timer holds at most 2,147,483,647 ms and the sidecar waits 2 s
-  longer): a call that sets it runs under that limit instead, and the sidecar waits `timeoutMs` + 2 s for that call's
-  reply instead of its usual 10 s. A client runs at most 8 scripts at once (agent-saved scripts included); a call beyond
-  that fails at once with `SCRIPT_BUSY`. The client sends one registry push per task however many scripts register in
-  it, and one push for everything registered during the `wiretap.registerTools` hook at startup; the sidecar applies at
-  most 2 `bridge:registry` pushes per second from one socket: later pushes in the same second are coalesced, and the
-  latest is applied when the second ends (an earlier coalesced push is acked `{ ok: true, coalesced: true }`). There is
-  no cap on the number of tools or on their total size. The write tools, `roll`, `draw_table`, `execute_macro`,
-  `create_pack`, `delete_pack`, `reset_fog`, `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are
-  listed with `readOnlyHint` false; `open_sheet`, `close_sheet`, `browse_files`, `find_files` and `view_scene` with
-  true. `create_documents`, `roll`, `create_pack` and `place_tiles` declare `destructive: false` and are listed with
-  `destructiveHint` false. A tool added during a `claude` session was deferred (found through `ToolSearch`) and
-  callable in the same session.
+  `requiresUserInteraction` may only be `true`. A tool with `requiresUserInteraction`, and `delete_pack` whatever its
+  definition says, is listed with `_meta: { "anthropic/requiresUserInteraction": true }`, which the sidecar builds
+  itself; a client cannot attach any other `_meta` to a tool. `destructive` may only be `false`, only on a script with
+  `mutates: true`, and the sidecar then lists the tool with `destructiveHint: false` beside `readOnlyHint: false` (a
+  hint for MCP clients; no gate or approval reads it). The sidecar judges every entry with the validator the client
+  uses. An entry without `moduleId` is one of Wiretap's own tools and an entry with `moduleId` a plugin tool; past a
+  per-tool guideline (a name over 32 characters, a description over 160 characters, a listed definition over 800 bytes,
+  the schema guidelines) either is accepted with a logged warning (see [Plugin
+  tools](#plugin-tools-for-module-authors)). An entry that breaks a rule it needs to work (a name of 1 to 50 characters,
+  without `__` for Wiretap's own tools; a documented JSON Schema subset among them) is refused for both. Each refusal is
+  logged with its reason, and a changed list tells each session routed to that endpoint with one debounced
+  `notifications/tools/list_changed` (200 ms quiet, 1,000 ms at most). A call to such a tool runs the `callTool`
+  operation on the session's endpoint; each tool is listed with `readOnlyHint` set to the inverse of `mutates`. Every
+  shipped tool is one of these scripts: the Foundry client registers it from `src/bridge/scripts/` and the sidecar has
+  no handler of its own for it. The client sends its registry after every acknowledged identify and whenever a script
+  registers, so a reconnect restores the tool list. The client runs a call only after it has found the script by name,
+  judged the script's declared risk gate from its own world settings, and validated the arguments against the script's
+  own schema (`shared/schemaValidate.js`, the same JSON Schema subset the sidecar converts; every array of Wiretap's own
+  tools declares a `maxItems` of at most 1,000, except the list arguments of the read and write tools, the scene
+  building tools and `update_matching`, which have no item cap); a script that runs longer than 8 s fails with
+  `SCRIPT_TIMEOUT`, which says the operation may still have applied. A script may declare the shared optional argument
+  `timeoutMs` in its schema (`execute_macro`, `update_matching` and `search_documents` do, each 1 to 2,147,481,647 ms: a
+  timer holds at most 2,147,483,647 ms and the sidecar waits 2 s longer): a call that sets it runs under that limit
+  instead, and the sidecar waits `timeoutMs` + 2 s for that call's reply instead of its usual 10 s. A client runs at
+  most 8 scripts at once (agent-saved scripts included); a call beyond that fails at once with `SCRIPT_BUSY`. The client
+  sends one registry push per task however many scripts register in it, and one push for everything registered during
+  the `wiretap.registerTools` hook at startup; the sidecar applies at most 2 `bridge:registry` pushes per second from
+  one socket: later pushes in the same second are coalesced, and the latest is applied when the second ends (an earlier
+  coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on the number of tools or on their total
+  size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack`, `delete_pack`, `reset_fog`,
+  `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are listed with `readOnlyHint` false; `open_sheet`,
+  `close_sheet`, `browse_files`, `find_files` and `view_scene` with true. `create_documents`, `roll`, `create_pack` and
+  `place_tiles` declare `destructive: false` and are listed with `destructiveHint` false. A tool added during a `claude`
+  session was deferred (found through `ToolSearch`) and callable in the same session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -1536,10 +1536,10 @@ connection it says so.
 Wiretap registers its settings in Foundry's module settings. The client-scope settings (sidecar URL, terminal command,
 terminal folder, theme, font size, endpoint kind, and the hidden saved prompts `savedPrompts`) belong to each browser; a
 player's Configure Settings does not show the first five. The terminal folder (`terminalCwd`, client scope) is the
-absolute path of the folder the terminal command starts in; empty means the folder the sidecar was started in, and a
-relative path or a folder that is not found starts the terminal in the sidecar's folder and shows a warning popup. The
-risk gates are world-scope, GM-only (`restricted`) settings, all off by default; each unlocks a class of dangerous
-operation for agents:
+absolute path of the folder the terminal command starts in; empty means the folder the sidecar was started in. Any other
+value that is not an absolute path to an existing folder (a relative path, a missing folder, a path to a file) starts
+the terminal in the sidecar's folder and shows a warning popup. The risk gates are world-scope, GM-only (`restricted`)
+settings, all off by default; each unlocks a class of dangerous operation for agents:
 
 - `allowMacroExecution`: Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro
   `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script
