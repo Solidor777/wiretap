@@ -312,6 +312,33 @@ describe('batchDocuments: validated before anything is written', () => {
       expect(world.calls).toEqual([]);
    });
 
+   it('names the batch create entry and document of a refused Folder', async () => {
+      const error = await failure({
+         creates: [
+            {
+               documentName: 'Actor',
+               data: [{ name: 'MOCK_actor' }],
+            },
+            {
+               documentName: 'Folder',
+               data: [
+                  {
+                     name: 'MOCK_a',
+                     type: 'Actor',
+                  },
+                  {
+                     name: 'MOCK_b',
+                     type: 'Adventure',
+                  },
+               ],
+            },
+         ],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toMatch(/^creates\[1\]\[1\]: a Folder of type 'Adventure'/);
+      expect(world.calls).toEqual([]);
+   });
+
    it('runs a batch that touches more documents than the best-practice size', async () => {
       const max = getBudget('WRITE_DOCUMENTS_MAX').value;
       const result = await batchDocuments({

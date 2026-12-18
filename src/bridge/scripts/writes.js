@@ -440,10 +440,12 @@ export function rowOf(document, dryRun) {
  * validation.
  * @param {string} documentName - The document class to create.
  * @param {Record<string, unknown>[]} data - The data of each document.
+ * @param {string} prefix - The position of the create in a larger call, for example `creates[1]`; empty for a call of
+ * its own.
  * @returns {void}
- * @throws {ScriptError} `ARGS_INVALID` naming the index and type of the first such Folder.
+ * @throws {ScriptError} `ARGS_INVALID` naming the position and type of the first such Folder.
  */
-function refuseUndeletableFolders(documentName, data) {
+function refuseUndeletableFolders(documentName, data, prefix) {
    if (documentName !== 'Folder') {
       return;
    }
@@ -451,9 +453,11 @@ function refuseUndeletableFolders(documentName, data) {
       /** @type {unknown} The document type the Folder holds. */
       const type = item.type;
       if (typeof type === 'string' && type !== 'Compendium' && game.collections.get(type) === undefined) {
+         /** @type {string} Where the Folder sits: its index, under the prefix as validation failures name it. */
+         const position = prefix === '' ? `documents ${index}` : `${prefix}[${index}]`;
          throw new ScriptError(
             'ARGS_INVALID',
-            `documents ${index}: a Folder of type '${cleanForLog(type, ECHO_MAX_BYTES)}' could not be deleted later; ` +
+            `${position}: a Folder of type '${cleanForLog(type, ECHO_MAX_BYTES)}' could not be deleted later; ` +
                'use Compendium or a world document type.',
          );
       }
@@ -501,7 +505,7 @@ export async function prepareCreate({
    }
    /** @type {Awaited<ReturnType<typeof resolveCreateTarget>>} Where the documents land. */
    const target = await resolveCreateTarget(documentName, parentUuid, pack);
-   refuseUndeletableFolders(documentName, data);
+   refuseUndeletableFolders(documentName, data, prefix);
    /** @type {boolean} Whether `_stats` was dropped from the agent's data, which Foundry keeps as its bookkeeping. */
    let statsDropped = false;
    if (agentData) {
