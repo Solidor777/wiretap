@@ -19,21 +19,17 @@ e2e registry gaps, Linux CI); they get their own designs. Anti-goals: no new dep
 
 Each item lists the approaches considered and the one chosen, with the reason.
 
-### 1. Terminal notice when `claude` starts without the Wiretap tools
+### 1. Warn the GM when `claude` starts without the Wiretap tools
 
 Today `withMcpWiring` (`server/terminal.ts`) only logs when it launches `claude` with no MCP config: wiring skipped for
 the command (`planMcpWiring` gives `kind: 'skip'`), an unsafe config path, or a config write that throws.
 
-- Chosen: `withMcpWiring` also returns a short notice for those three cases; `launch()` writes it to the terminal stream
-  just before it spawns the PTY, with `io.emit(TERMINAL_DATA, ...)` and `appendScrollback`, so every attached client and
-  a later reattach see it. Form follows `LAUNCH_IGNORED_NOTICE`: `\r\n[Wiretap] claude started without the Wiretap
-  tools: <reason>. The sidecar log has the details.\r\n`. The reason is one of three fixed English phrases (the command
-  has characters Wiretap does not wire; the MCP config path cannot be quoted safely; the MCP config file could not be
-  written). No command text, path or error text goes into the notice.
-- Rejected: the launching socket only (lost on a reload); notices for partial losses (skill folder, answer buttons) and
-  for a missing MCP port: the owner's entry names the no-tools case only.
-- To check in the first end-to-end run: that the notice stays visible above Claude's first screen. If Claude's start
-  erases it, report that before writing tests.
+- Measured (node-pty, 120x40, 2026-12-18): every launch on Windows starts with `ESC[2J ESC[H` from the terminal layer
+  (the e2e marker shows it too), and Claude Code then switches to the alternate screen (`ESC[?1049h`). A notice written
+  into the terminal stream before the launch is erased before the GM can read it, so the plan's approach does not work.
+- Open, for the owner: how the warning reaches the GM. Candidates: a Foundry warning popup sent through the terminal
+  state message (a protocol change), a line beside the terminal in the sidebar, or a notice when the process ends. Item
+  3's notice for a missing working folder follows the same answer.
 
 ### 2. Screen reader label on the connection badge
 
