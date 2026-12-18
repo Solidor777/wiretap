@@ -312,6 +312,57 @@ describe('createDocuments: arguments', () => {
       expect(world.classes.Actor.createDocuments.mock.calls[0][0]).toHaveLength(count);
       expect(rows).toHaveLength(count);
    });
+
+   it.each(['ActiveEffect', 'Adventure'])('refuses a Folder of type %s before any gate or write', async (type) => {
+      const error = await failure({
+         documentName: 'Folder',
+         data: [{
+            name: 'MOCK_folder',
+            type,
+         }],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toContain('documents 0');
+      expect(error.message).toContain(type);
+      expect(world.calls).toEqual([]);
+   });
+
+   it('names the index of the refused Folder in a list', async () => {
+      const error = await failure({
+         documentName: 'Folder',
+         data: [
+            {
+               name: 'MOCK_a',
+               type: 'Actor',
+            },
+            {
+               name: 'MOCK_b',
+               type: 'Adventure',
+            },
+         ],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toContain('documents 1');
+   });
+
+   it.each(['Actor', 'Compendium'])('still creates a Folder of type %s', async (type) => {
+      await createDocuments({
+         documentName: 'Folder',
+         data: [{
+            name: 'MOCK_folder',
+            type,
+         }],
+      });
+      expect(world.calls).toContain('Folder.createDocuments');
+   });
+
+   it('leaves a Folder with no string type to Foundry validation', async () => {
+      const outcome = await createDocuments({
+         documentName: 'Folder',
+         data: [{ name: 'MOCK_folder' }],
+      }).catch((e) => e);
+      expect(outcome?.code).not.toBe('ARGS_INVALID');
+   });
 });
 
 describe('createDocuments: unsafe data', () => {

@@ -28,10 +28,6 @@
       client logs how many scripts and skills the sidecar refused but not which or why (the reasons are only in the
       sidecar log). Return `{ name, reason }` for each refused entry (sidecar change, bounded) so the client log can
       name them. Kept by the owner
-- [ ] Refuse folders of type `ActiveEffect` and `Adventure` (no world collection) in `create_documents` (owner
-      decision): Foundry creates them but cannot delete them (client error in `Folders#_onModifyContents`, server
-      error in `Folder#_preDelete`; `docs/POST_WORK_FINDINGS.md`); only retyping one (`folder.update({ type: 'Item'
-      })`) lets it be deleted. e2e does not create them
 - [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
       custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the
       owner: check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world

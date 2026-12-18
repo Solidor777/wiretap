@@ -5,9 +5,11 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
 
 - Title: Folder types without a world collection. Summary: `Folder.create({ type: 'ActiveEffect' })` and `type:
   'Adventure'` succeed on the server but the folder cannot be deleted afterwards (client: `Folders#_onModifyContents`
-  reads `game.collections.get(type)`; server: `Folder#_preDelete` reads a collection the world does not have).
-  MEASURED in the test world on 2026-10-13: two such folders were retyped to `Item` with `folder.update` and then deleted.
-  `tests/e2e/everyType.spec.js` does not create them. Status: Needs review when `create_documents` is built.
+  reads `game.collections.get(type)`; server: `Folder#_preDelete` reads a collection the world does not have). MEASURED
+  in the test world on 2026-10-13: two such folders were retyped to `Item` with `folder.update` and then deleted.
+  `tests/e2e/everyType.spec.js` does not create them. Status: Fixed: `prepareCreate` refuses a Folder whose type is
+  neither Compendium nor a world collection with `ARGS_INVALID`, before any gate (covers `create_documents`, `batch`,
+  `fromUuids` copies and backup restore). Not covered: changing an existing folder's type with an update or replace.
 
 - Title: Compact view tuple count under 2 KB. Summary: with synthetic `MOCK_` data (`tests/unit/scriptShape.test.js`) a
   compact view of an actor with 120 embedded items lists all 40 tuples only when item names are short (`i<n>`, 16-character

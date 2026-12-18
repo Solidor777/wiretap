@@ -503,6 +503,29 @@ describe('restoreBackup: applying lines', () => {
       expect(result.rows.every((row) => row.length === 2)).toBe(true);
    });
 
+   it('fails the restore line of a Folder of type ActiveEffect with the ARGS_INVALID reason', async () => {
+      const result = await restoreLines([
+         {
+            uuid: 'Folder.MOCKFOLDER000002',
+            documentName: 'Folder',
+            data: {
+               _id: 'MOCKFOLDER000002',
+               name: 'MOCK_folder',
+               type: 'ActiveEffect',
+            },
+         },
+      ]);
+      expect(result.created).toBe(0);
+      expect(result.failed).toBe(1);
+      expect(result.rows).toHaveLength(1);
+      expect(result.rows[0].slice(0, 2)).toEqual([
+         'Folder.MOCKFOLDER000002',
+         'failed',
+      ]);
+      expect(result.rows[0][2]).toContain('ARGS_INVALID');
+      expect(world.calls).toEqual([]);
+   });
+
    it('restores a document whose folder is gone and not in the backup outside any folder, reason FOLDER_GONE',
       async () => {
          const result = await restoreLines([actorLine('MOCKDELETED00001', { folder: 'MOCKGONEFOLDER01' })]);
