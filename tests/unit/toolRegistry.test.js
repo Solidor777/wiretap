@@ -759,8 +759,12 @@ describe('sanitizeAgentDefinition', () => {
       expect(outcome.tool.schemaSignature).toBe(run([entry()]).outcome.tools[0].schemaSignature);
    });
 
-   it('lists a saved tool as destructive', () => {
-      expect(sanitizeAgentDefinition(script('agent__writer', { mutates: true }), SHA).tool.destructive).toBe(true);
+   it('lists a saved tool as destructive even when its definition declares destructive false', () => {
+      const definition = script('agent__writer', {
+         mutates: true,
+         destructive: false,
+      });
+      expect(sanitizeAgentDefinition(definition, SHA).tool.destructive).toBe(true);
    });
 
    it('accepts an array with no maxItems and refuses a keyword the converter does not support', () => {

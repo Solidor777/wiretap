@@ -85,8 +85,12 @@ drawing.
   `signature`, the plugin `OPTIONAL_FIELDS`, and the router's declared-versus-listed comparison that already guards
   `mutates` (a difference is `TOOL_GONE`). `syncRegistryTools` lists `destructiveHint: false` beside `readOnlyHint:
   false` for such a tool. Agent-saved scripts never carry it: their entries are built by the sidecar.
-- Shipped scripts that get `destructive: false`: `create_documents`, `place_tokens`, `place_tiles`, `create_pack` and
-  `roll` (each only adds). `draw_table` stays destructive (it marks results drawn and can reset a table).
+- A script declares `destructive: false` only when it never deletes or overwrites existing content; a side effect
+  Foundry applies on its own, such as another scene becoming inactive when an active scene is created, does not count.
+- Shipped scripts that get `destructive: false`: `create_documents`, `place_tiles`, `create_pack` and `roll`.
+  `place_tokens` stays destructive: turning a condition on for a linked token's world actor can delete a condition the
+  actor already had, on a system that overrides the toggle. `draw_table` stays destructive (it marks results drawn and
+  can reset a table).
 - Rejected: widening `mutates` to an enum (breaks every plugin); a name list in the sidecar (no plugin support).
 - Not covered: the sidecar's built-in tools (backup tools, `save_script`) list no annotations today; unchanged.
 
