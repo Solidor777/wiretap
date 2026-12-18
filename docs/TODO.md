@@ -23,9 +23,6 @@
       which endpoint draws it, and the 480,000 px default image area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result
       enforcer does not check today. D37 is edited in place once the design is agreed
 
-- [ ] External access (docs/PLAN.md M10, dropped by D38): a non-loopback bind with a required token on `/mcp` and on
-      `bridge:identify`, configurable CORS and TLS guidance; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
-      Revisit if Wiretap must be reached from another machine
 - [ ] Persistent handles (docs/PLAN.md M19, dropped by D32): an opt-in setting that saves result handles to a
       protected file so they survive a sidecar restart; scope in `docs/specs/2026-10-completed-milestone-specs.md`.
       Revisit if lost handles cost agents real work
