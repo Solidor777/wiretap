@@ -1111,7 +1111,8 @@ export function startMcpServer(
                   description: tool.description,
                   inputSchema: argumentSchema(tool),
                   // A script that does not mutate is read-only. A mutating script is destructive by the protocol
-                  // default unless its definition declared `destructive: false` (it only adds).
+                  // default unless its definition declared `destructive: false` (it never deletes or overwrites
+                  // existing content).
                   annotations: {
                      readOnlyHint: !tool.mutates,
                      ...(tool.destructive === false ? { destructiveHint: false } : {}),
