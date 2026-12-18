@@ -19,11 +19,14 @@
    }
 
    /**
-    * Restart the terminal with the configured command.
+    * Restart the terminal with the configured command in the configured folder.
     * @returns {void}
     */
    function restart() {
-      connection.restart(game.settings.get('wiretap', 'terminalCommand'));
+      connection.restart(
+         game.settings.get('wiretap', 'terminalCommand'),
+         game.settings.get('wiretap', 'terminalCwd'),
+      );
    }
 </script>
 

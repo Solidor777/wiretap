@@ -31,7 +31,6 @@
 
 ## Carried-over cleanups
 
-- [ ] Configurable terminal working directory (`terminalCwd`). Kept by the owner
 - [ ] Reattach fidelity for full-screen TUIs: a reattach replays a cut-off slice of the scrollback, which can leave a
       full-screen program (Claude Code) garbled until it redraws; force a repaint on reconnect (resize nudge) and cover
       reattach-after-reload and resize reflow in e2e

@@ -26,14 +26,17 @@
    const showTerminal = $derived(foundryApp.isPopout || !popoutState.open);
 
    /**
-    * Toggle the terminal: launch the configured command if idle, otherwise close it.
+    * Toggle the terminal: launch the configured command in the configured folder if idle, otherwise close it.
     * @returns {void}
     */
    function toggle() {
       if (connection.running) {
          connection.close();
       } else {
-         connection.launch(game.settings.get('wiretap', 'terminalCommand'));
+         connection.launch(
+            game.settings.get('wiretap', 'terminalCommand'),
+            game.settings.get('wiretap', 'terminalCwd'),
+         );
       }
    }
 </script>

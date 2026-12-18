@@ -58,6 +58,8 @@ export function scrollbackChars(value) {
  * @property {number} rows - Initial row count.
  * @property {number} [scrollback] - Characters of output the sidecar keeps for the reattach replay; a value that is
  * not a positive integer gives `TERMINAL_SCROLLBACK_DEFAULT`.
+ * @property {string} [cwd] - The folder to start the PTY in; present only when the client's `terminalCwd` setting is
+ * not empty. The sidecar uses it only when it is an absolute path to an existing directory.
  */
 
 /**

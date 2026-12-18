@@ -60,6 +60,10 @@
             "Name": "Terminal Command",
             "Hint": "Command launched in the terminal (default `claude`)."
          },
+         "TerminalCwd": {
+            "Name": "Terminal Starting Folder",
+            "Hint": "Absolute path of the folder the terminal command starts in. Leave empty to start in the folder the sidecar was started in. If the folder is not found, the terminal starts there and shows a warning."
+         },
          "TerminalTheme": {
             "Name": "Terminal Theme",
             "Hint": "Color theme for the embedded terminal."

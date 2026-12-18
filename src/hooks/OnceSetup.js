@@ -6,6 +6,7 @@ const GM_SHOWN_CLIENT_SETTINGS = [
    'terminalCommand',
    'terminalTheme',
    'terminalFontSize',
+   'terminalCwd',
 ];
 
 /**

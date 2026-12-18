@@ -11,6 +11,7 @@ const PER_CLIENT_KEYS = [
    'terminalCommand',
    'terminalTheme',
    'terminalFontSize',
+   'terminalCwd',
 ];
 
 describe('onceSetup sidebar tab', () => {
@@ -93,7 +94,7 @@ describe('onceSetup per-client settings', () => {
       };
    });
 
-   it('hides the four per-client settings from Configure Settings for a player and keeps them registered', () => {
+   it('hides the five per-client settings from Configure Settings for a player and keeps them registered', () => {
       /** @type {Map<string, object>} Each setting's configuration object as registered, before the hook runs. */
       const before = new Map(registered);
       globalThis.game.user = { isGM: false };
@@ -106,7 +107,7 @@ describe('onceSetup per-client settings', () => {
       }
    });
 
-   it('leaves the four per-client settings shown in Configure Settings for a GM', () => {
+   it('leaves the five per-client settings shown in Configure Settings for a GM', () => {
       globalThis.game.user = { isGM: true };
       onceSetup();
       for (const key of PER_CLIENT_KEYS) {

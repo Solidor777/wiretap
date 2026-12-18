@@ -1,3 +1,5 @@
+import { statSync } from 'node:fs';
+import { isAbsolute } from 'node:path';
 import * as pty from 'node-pty';
 import type { Server, Socket } from 'socket.io';
 import {
@@ -46,6 +48,47 @@ interface LaunchPayload {
    cols?: number;
    rows?: number;
    scrollback?: unknown;
+   cwd?: unknown;
+}
+
+/** The folder a launch starts its PTY in, and whether the folder the launch named was found. */
+interface StartFolder {
+   /** The folder to start the PTY in. */
+   folder: string;
+   /** False when the launch named a folder that is not an absolute path to an existing directory. */
+   found: boolean;
+}
+
+/**
+ * Choose the folder a launch starts its PTY in. No `cwd` starts in the sidecar's own folder; a string that is an
+ * absolute path to an existing directory starts there; any other string (relative, empty, a file, a missing path, or
+ * one whose check throws) starts in the sidecar's own folder and is reported as not found.
+ * @param {unknown} cwd - The launch payload's `cwd`, already known to be absent or a string.
+ * @returns {StartFolder} The folder to start in and whether the named folder was found.
+ */
+function startFolder(cwd: unknown): StartFolder {
+   if (cwd === undefined) {
+      return {
+         folder: process.cwd(),
+         found: true,
+      };
+   }
+   if (typeof cwd === 'string' && isAbsolute(cwd)) {
+      try {
+         if (statSync(cwd).isDirectory()) {
+            return {
+               folder: cwd,
+               found: true,
+            };
+         }
+      } catch {
+         // A path that cannot be read counts as not found.
+      }
+   }
+   return {
+      folder: process.cwd(),
+      found: false,
+   };
 }
 
 /** Options for the terminal manager. */
@@ -296,7 +339,11 @@ export function createTerminalManager(
     * an untrusted socket event. An absent `cols` or `rows` keeps the stored size. The
     * payload's `scrollback` sets the replay size for this PTY (any value that is not a positive integer gives the
     * default); a size past `TERMINAL_SCROLLBACK_WARN` is kept and logged once. The launch state, and every state
-    * of this PTY run, carries the codes of its launch warnings (the wiring warning, when there is one).
+    * of this PTY run, carries the codes of its launch warnings (the wiring warning, then `cwd-missing`, when there are
+    * any). A `cwd` that is neither absent nor a string launches nothing, before any file is written. The PTY starts in
+    * `cwd` when it is an absolute path to an existing directory; any other string starts it in the sidecar's own folder
+    * with the `cwd-missing` warning, whose code carries no path. Absent, it starts in the sidecar's own folder. The MCP
+    * config root does not depend on `cwd`.
     * @param {Socket} socket - The socket that asked for the launch.
     * @param {LaunchPayload} payload - The launch parameters.
     */
@@ -311,6 +358,10 @@ export function createTerminalManager(
          (payload.command !== undefined && typeof payload.command !== 'string')
       ) {
          console.warn('Wiretap sidecar | terminal launch ignored: the payload command is not a string');
+         return;
+      }
+      if (payload.cwd !== undefined && typeof payload.cwd !== 'string') {
+         console.warn('Wiretap sidecar | terminal launch ignored: the payload cwd is not a string');
          return;
       }
       if (
@@ -330,6 +381,11 @@ export function createTerminalManager(
       const launchWarnings: string[] = [];
       if (wired.warning !== undefined) {
          launchWarnings.push(wired.warning);
+      }
+      // The folder to start the PTY in.
+      const start: StartFolder = startFolder(payload.cwd);
+      if (!start.found) {
+         launchWarnings.push(TERMINAL_WARNINGS.CWD_MISSING);
       }
       size = { cols: payload.cols ?? size.cols, rows: payload.rows ?? size.rows };
       scrollback = '';
@@ -351,7 +407,7 @@ export function createTerminalManager(
          name: 'xterm-color',
          cols: size.cols,
          rows: size.rows,
-         cwd: process.cwd(),
+         cwd: start.folder,
          env: process.env as { [key: string]: string },
          ...resolvePtyOptions(process.platform, process.env),
       });

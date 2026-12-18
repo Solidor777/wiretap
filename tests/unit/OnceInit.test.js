@@ -4,6 +4,7 @@ import { bridgeState, reidentifyBridge } from '~/bridge/foundryBridge.js';
 import { GATES } from '$shared/gates.js';
 import { savedPrompts } from '~/components/savedPrompts.svelte.js';
 import { WRITE_PERMISSIONS } from '$shared/writePermissions.js';
+import lang from '../../lang/en.json';
 
 // The real tab class extends a Foundry global at import time, which the unit environment does not provide.
 vi.mock('~/apps/WiretapSidebarTab.js', () => ({ default: class {} }));
@@ -65,6 +66,21 @@ describe('onceInit settings registration', () => {
    it('registers serverUrl with the IPv4 loopback default the sidecar binds', () => {
       onceInit();
       expect(registered.get('serverUrl').default).toBe('http://127.0.0.1:31416');
+   });
+
+   it('registers terminalCwd as a client String setting with an empty default shown in Configure Settings', () => {
+      onceInit();
+      const config = registered.get('terminalCwd');
+      expect(config.scope).toBe('client');
+      expect(config.config).toBe(true);
+      expect(config.type).toBe(String);
+      expect(config.default).toBe('');
+      expect(config.name).toBe('WIRETAP.Settings.TerminalCwd.Name');
+      expect(config.hint).toBe('WIRETAP.Settings.TerminalCwd.Hint');
+      expect(typeof lang.WIRETAP.Settings.TerminalCwd.Name).toBe('string');
+      expect(lang.WIRETAP.Settings.TerminalCwd.Name).not.toBe('');
+      expect(typeof lang.WIRETAP.Settings.TerminalCwd.Hint).toBe('string');
+      expect(lang.WIRETAP.Settings.TerminalCwd.Hint).not.toBe('');
    });
 
    it('registers endpointKind as a hidden client String setting choosing human or agent, default human', () => {

@@ -22,7 +22,7 @@ import {
  * @returns {void}
  */
 export default function onceInit() {
-   // The four client-scope terminal settings below register on every client with `config: true`; `onceSetup` hides
+   // The five client-scope terminal settings below register on every client with `config: true`; `onceSetup` hides
    // them from Configure Settings for a player, since `game.user` is still null here.
 
    // The sidecar URL is per-client (each GM's machine runs its own sidecar), so the setting is client-scoped.
@@ -43,6 +43,17 @@ export default function onceInit() {
       config: true,
       type: String,
       default: 'claude',
+   });
+
+   // The folder the terminal command starts in (per-client, since a path belongs to one machine); empty starts it in
+   // the sidecar's own folder. The launch sends it only when it is not empty.
+   game.settings.register('wiretap', 'terminalCwd', {
+      name: 'WIRETAP.Settings.TerminalCwd.Name',
+      hint: 'WIRETAP.Settings.TerminalCwd.Hint',
+      scope: 'client',
+      config: true,
+      type: String,
+      default: '',
    });
 
    // Color theme for the embedded terminal; Foundry renders `choices` as a dropdown. Applied live via the

@@ -135,4 +135,19 @@ describe('terminal socket payload validation', () => {
          expect(warnSpy).not.toHaveBeenCalled();
       });
    });
+
+   describe('launch cwd', () => {
+      it.each([[7], [true], [{}], [['a']], [null]])('launches nothing for a non-string cwd %j', (cwd) => {
+         const { handlers, spawn } = createManager();
+         expect(() => handlers[TERMINAL_LAUNCH]({
+            command: 'x',
+            cwd,
+         })).not.toThrow();
+         expect(spawn).not.toHaveBeenCalled();
+         expect(warnSpy).toHaveBeenCalledTimes(1);
+         expect(warnSpy).toHaveBeenCalledWith(
+            'Wiretap sidecar | terminal launch ignored: the payload cwd is not a string',
+         );
+      });
+   });
 });

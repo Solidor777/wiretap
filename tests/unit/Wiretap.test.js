@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, fireEvent } from '@testing-library/svelte';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import Wiretap from '~/components/Wiretap.svelte';
 import { popoutState } from '~/bridge/popoutState.svelte.js';
@@ -112,6 +112,27 @@ describe('Wiretap.svelte', () => {
       expect(badge.getAttribute('aria-live')).toBe('polite');
       expect(badge.classList.contains('wiretap__status')).toBe(true);
       expect(badge.textContent.trim()).toBe('connected');
+   });
+
+   it('clicking Launch passes the terminal command and the terminal folder settings', async () => {
+      connection.status = 'connected';
+      const original = game.settings.get;
+      const answers = {
+         terminalCommand: 'mock-command',
+         terminalCwd: 'C:/mock/dir',
+      };
+      const get = vi.spyOn(game.settings, 'get').mockImplementation((module, key) => {
+         return answers[key] ?? original(module, key);
+      });
+      const launch = vi.spyOn(connection, 'launch').mockImplementation(() => {});
+      try {
+         render(Wiretap, { props: { foundryApp: {} } });
+         await fireEvent.click(screen.getByRole('button', { name: 'WIRETAP.Launch' }));
+         expect(launch).toHaveBeenCalledWith('mock-command', 'C:/mock/dir');
+      } finally {
+         get.mockRestore();
+         launch.mockRestore();
+      }
    });
 
    it('hides the terminal toolbar when the sidecar is disconnected', () => {

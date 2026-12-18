@@ -86,8 +86,9 @@ export class TerminalConnection {
    #rows = 24;
 
    /**
-    * A command to launch once the current PTY exits, set by restart() while a PTY is still running.
-    * @type {string | null}
+    * The command and starting folder to launch once the current PTY exits, set by restart() while a PTY is still
+    * running.
+    * @type {{ command: string, cwd: string } | null}
     */
    #pendingRelaunch = null;
 
@@ -189,9 +190,9 @@ export class TerminalConnection {
          this.running = false;
          this.claude = false;
          if (this.#pendingRelaunch !== null) {
-            const command = this.#pendingRelaunch;
+            const { command, cwd } = this.#pendingRelaunch;
             this.#pendingRelaunch = null;
-            this.launch(command);
+            this.launch(command, cwd);
          }
       });
    }
@@ -251,30 +252,41 @@ export class TerminalConnection {
 
    /**
     * Request the sidecar spawn a PTY at the most recently reported size, keeping the scrollback size for its replay.
+    * The payload carries `cwd` only when a folder is given; the sidecar starts in its own folder without one.
     * @param {string} command - The command line to run.
+    * @param {string} [cwd] - The folder to start the command in (the `terminalCwd` setting); empty sends none.
     * @returns {void}
     */
-   launch(command) {
-      this.#socket?.emit(TERMINAL_LAUNCH, {
+   launch(command, cwd = '') {
+      /** @type {import('$shared/protocol.js').TerminalLaunch} The launch payload. */
+      const payload = {
          command,
          cols: this.#cols,
          rows: this.#rows,
          scrollback: this.#scrollback,
-      });
+      };
+      if (cwd !== '') {
+         payload.cwd = cwd;
+      }
+      this.#socket?.emit(TERMINAL_LAUNCH, payload);
    }
 
    /**
     * Restart the terminal: relaunch the command, closing any running PTY first. While a PTY is running the
     * relaunch is deferred until the PTY's exit is observed, so only one PTY exists at a time.
     * @param {string} command - The command line to run.
+    * @param {string} [cwd] - The folder to start the command in (the `terminalCwd` setting); empty sends none.
     * @returns {void}
     */
-   restart(command) {
+   restart(command, cwd = '') {
       if (this.running) {
-         this.#pendingRelaunch = command;
+         this.#pendingRelaunch = {
+            command,
+            cwd,
+         };
          this.close();
       } else {
-         this.launch(command);
+         this.launch(command, cwd);
       }
    }
 

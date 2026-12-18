@@ -26,6 +26,7 @@ const PER_CLIENT_IDS = [
    'wiretap.terminalCommand',
    'wiretap.terminalTheme',
    'wiretap.terminalFontSize',
+   'wiretap.terminalCwd',
 ];
 
 /** @type {import('@playwright/test').BrowserContext | undefined} The browser context the player logs in through. */
@@ -120,7 +121,7 @@ test.describe('wiretap sidebar tab is GM-only', () => {
       )).toEqual([]);
    });
 
-   test('the GM\'s Configure Settings shows the four per-client Wiretap settings', async ({ page }) => {
+   test('the GM\'s Configure Settings shows the five per-client Wiretap settings', async ({ page }) => {
       await openConfigureSettings(page);
       await expect(page.locator(WIRETAP_SECTION)).toHaveCount(1, { timeout: POLL_MS });
       for (const id of PER_CLIENT_IDS) {

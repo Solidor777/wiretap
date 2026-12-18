@@ -190,6 +190,46 @@ describe('TerminalConnection', () => {
       expect(sent.find((s) => s.event === TERMINAL_LAUNCH).payload.scrollback).toBe(TERMINAL_SCROLLBACK_DEFAULT);
    });
 
+   it('sends cwd with the launch only when it is not empty', () => {
+      const { socket, fire, sent } = makeFakeSocket();
+      const conn = new TerminalConnection();
+      conn.connect('http://127.0.0.1:31416', () => socket);
+      fire('connect');
+      conn.launch('claude', 'C:/mock/dir');
+      conn.launch('claude');
+      conn.launch('claude', '');
+      const payloads = sent.filter((s) => s.event === TERMINAL_LAUNCH).map((s) => s.payload);
+      expect(payloads[0]).toEqual({
+         command: 'claude',
+         cols: 80,
+         rows: 24,
+         scrollback: TERMINAL_SCROLLBACK_DEFAULT,
+         cwd: 'C:/mock/dir',
+      });
+      expect(payloads[1]).not.toHaveProperty('cwd');
+      expect(payloads[2]).not.toHaveProperty('cwd');
+   });
+
+   it('keeps the folder for the relaunch of a restart', () => {
+      const { socket, fire, sent } = makeFakeSocket();
+      const conn = new TerminalConnection();
+      conn.connect('http://127.0.0.1:31416', () => socket);
+      fire('connect');
+      fire('terminal:state', { running: true, claude: false, cols: 80, rows: 24 });
+      conn.restart('claude', 'C:/mock/dir');
+      fire('terminal:exit', { code: 0 });
+      expect(sent.find((s) => s.event === TERMINAL_LAUNCH).payload.cwd).toBe('C:/mock/dir');
+   });
+
+   it('restarts a stopped terminal with the folder at once', () => {
+      const { socket, fire, sent } = makeFakeSocket();
+      const conn = new TerminalConnection();
+      conn.connect('http://127.0.0.1:31416', () => socket);
+      fire('connect');
+      conn.restart('claude', 'C:/mock/dir');
+      expect(sent.find((s) => s.event === TERMINAL_LAUNCH).payload.cwd).toBe('C:/mock/dir');
+   });
+
    it('restart while idle launches immediately', () => {
       const { socket, fire, sent } = makeFakeSocket();
       const conn = new TerminalConnection();
