@@ -28,8 +28,6 @@
       use an MCP client other than Claude Code
 - [ ] Show a notice in the terminal stream when `claude` launches without the Wiretap tools: when the MCP config write
       fails (today only the sidecar logs it) and when wiring is skipped (unsafe command or path). Kept by the owner
-- [ ] MCP auto-wiring when the module directory is read-only or the sidecar runs relocated (the config root is derived
-      from `import.meta.url`, so `<module root>/.wiretap/` cannot be written): choose a fallback location
 - [ ] POSIX mode assertions (`.wiretap` 0o700, config file 0o600 in `tests/unit/mcpConfigFile.test.js`) are skipped on
       Windows and have never run here; needs a Linux CI job to execute them
 - [ ] `server/index.ts` invalid-`WIRETAP_MODE` branch (`process.exit(1)` before listening) is untested; the entry file
