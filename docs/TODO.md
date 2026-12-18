@@ -68,7 +68,6 @@ Wiretap is done.
 
 - [ ] `batch` cannot re-check compendium pack operations after a failure (the ghost and phantom repair reads the world
       database only).
-- [ ] `APPROVAL_ASK_CAUSES` (`shared/approvalAsk.js`) is exported but only its test reads it. Use it or remove it.
 
 - [ ] File tools beyond listing user data (not built in M23): uploading files, file previews (names are enough for
       now), and file sources other than Foundry user data (core `public` files, S3)
