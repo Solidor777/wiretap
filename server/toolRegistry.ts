@@ -575,7 +575,8 @@ function listTool(validated: ValidatedScript, route: ListRoute): ToolOutcome {
    // Whether the human is prompted before every call; forced by name so no client can list such a tool without it.
    const prompted: boolean =
       route.source !== 'agent' && (requiresUserInteraction === true || USER_INTERACTION_TOOLS.includes(name));
-   // Whether MCP clients are told the tool may destroy: only a registry definition can declare that it only adds.
+   // Whether MCP clients are told the tool may destroy: only a registry definition can declare that it never deletes
+   // or overwrites existing content.
    const destructive: boolean = route.source === 'agent' || declaredDestructive !== false;
    // The change signature: an agent tool's saved entry is identified by its name, version and code hash.
    const signature: string =
