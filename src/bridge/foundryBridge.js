@@ -405,7 +405,7 @@ export function initFoundryBridge(connection, { scripts = scriptRegistry, skills
                      const warning = [
                         `Wiretap | bridge registry: the sidecar accepted ${ack.accepted} and refused ${ack.refused} ` +
                            `scripts, accepted ${ack.skillsAccepted} and refused ${ack.skillsRefused} skills; the ` +
-                           'sidecar log gives the reasons.',
+                           'first refusals follow, and the sidecar log has them all.',
                      ];
                      appendRefusals(warning, 'Refused scripts:', ack.refusals);
                      appendRefusals(warning, 'Refused skills:', ack.skillRefusals);

@@ -57,6 +57,10 @@ Wiretap is done.
       start with an uppercase character"), and in `README.md` the "Calling a saved tool" paragraph of "Agent-saved
       scripts", the line that opens "client with the `runAgentScript` operation", is 134 columns wide
 
+- [ ] Status announced twice (inferred, not measured): with the pop-out open and the sidebar tab visible, two
+      `src/components/Wiretap.svelte` panels each have a polite status live region, so a screen reader may announce a
+      connection status change twice
+
 ## Terminal buttons (known limits to improve)
 
 - [ ] Answer panel limits (README "Terminal buttons", `wiretap-sidecar` references/answer-buttons.md): a key typed in
