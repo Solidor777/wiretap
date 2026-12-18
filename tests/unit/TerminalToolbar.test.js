@@ -73,6 +73,22 @@ describe('TerminalToolbar.svelte', () => {
       expect(spy).toHaveBeenCalled();
    });
 
+   it('clicking Restart passes the terminal command and the terminal folder settings', async () => {
+      connection.running = true;
+      const original = game.settings.get;
+      const answers = {
+         terminalCommand: 'mock-command',
+         terminalCwd: 'C:/mock/dir',
+      };
+      vi.spyOn(game.settings, 'get').mockImplementation((module, key) => {
+         return answers[key] ?? original(module, key);
+      });
+      const spy = vi.spyOn(connection, 'restart').mockImplementation(() => {});
+      render(TerminalToolbar);
+      await fireEvent.click(screen.getByRole('button', { name: 'WIRETAP.Toolbar.Restart' }));
+      expect(spy).toHaveBeenCalledWith('mock-command', 'C:/mock/dir');
+   });
+
    it('clicking Font + persists an increased size', async () => {
       const spy = vi.spyOn(game.settings, 'set').mockImplementation(() => {});
       terminalFontSize.size = 16;

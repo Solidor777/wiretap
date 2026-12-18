@@ -266,6 +266,15 @@ describe('terminal manager scrollback', () => {
 /** @type {string} The gitignored scratch root every real config write of these tests lands in. */
 const SCRATCH_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'test', 'tmp', 'terminal');
 
+/** @type {string} An absolute path to an existing folder: the repository's `tests` folder. */
+const TESTS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** @type {string} An absolute path to an existing file: this test file. */
+const THIS_FILE = fileURLToPath(import.meta.url);
+
+/** @type {string} An absolute path to a folder that is never created. */
+const MISSING_DIR = path.join(SCRATCH_ROOT, 'mock-missing-folder');
+
 describe('terminal manager MCP auto-wiring', () => {
    /** @type {string} The scratch root passed as `configRoot`; the real module directory is never reachable. */
    const root = SCRATCH_ROOT;
@@ -841,5 +850,143 @@ describe('terminal manager onEnd', () => {
       expect(seen).not.toContain(TERMINAL_EXIT);
       expect(io.emit.mock.calls.map((call) => call[0])).toContain(TERMINAL_EXIT);
       manager.dispose();
+   });
+});
+
+describe('terminal start folder', () => {
+   beforeEach(() => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+   });
+
+   afterEach(() => {
+      vi.restoreAllMocks();
+   });
+
+   it('starts the PTY in an absolute existing folder the launch names, with no warning', () => {
+      const { io, handlers, spawn } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({
+         command: 'node x.js',
+         cols: 80,
+         rows: 24,
+         cwd: TESTS_DIR,
+      });
+      expect(spawn.mock.calls[0][2].cwd).toBe(TESTS_DIR);
+      expect(stateCalls(io)[0]).not.toHaveProperty('warnings');
+   });
+
+   it.each([
+      ['a relative path', 'tests'],
+      ['a file', THIS_FILE],
+      ['a missing folder', MISSING_DIR],
+      ['an empty string', ''],
+   ])('starts in the sidecar folder and warns cwd-missing for %s', (title, cwd) => {
+      const { io, handlers, spawn } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({
+         command: 'node x.js',
+         cols: 80,
+         rows: 24,
+         cwd,
+      });
+      expect(spawn.mock.calls[0][2].cwd).toBe(process.cwd());
+      expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, {
+         running: true,
+         claude: false,
+         cols: 80,
+         rows: 24,
+         warnings: ['cwd-missing'],
+      });
+   });
+
+   it('puts no folder path on the wire', () => {
+      const { io, manager, handlers, socket } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({
+         command: 'node x.js',
+         cols: 80,
+         rows: 24,
+         cwd: MISSING_DIR,
+      });
+      const second = { emit: vi.fn(), on: vi.fn() };
+      manager.handleConnection(second);
+      expect(stateCalls(io)[0].warnings).toEqual(['cwd-missing']);
+      const wire = JSON.stringify([...io.emit.mock.calls, ...socket.emit.mock.calls, ...second.emit.mock.calls]);
+      expect(wire).not.toContain(JSON.stringify(MISSING_DIR).slice(1, -1));
+      expect(wire).not.toContain(MISSING_DIR.replaceAll('\\', '/'));
+   });
+
+   it('starts in the sidecar folder with no warning when the launch sends no cwd', () => {
+      const { io, handlers, spawn } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({ command: 'node x.js', cols: 80, rows: 24 });
+      expect(spawn.mock.calls[0][2].cwd).toBe(process.cwd());
+      expect(stateCalls(io)[0]).not.toHaveProperty('warnings');
+   });
+
+   it('lists the wiring warning first and cwd-missing second', () => {
+      const { io, handlers } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({
+         command: 'claude --model "x"',
+         cols: 80,
+         rows: 24,
+         cwd: MISSING_DIR,
+      });
+      expect(stateCalls(io)[0].warnings).toEqual(['unwired-command', 'cwd-missing']);
+   });
+
+   it('keeps cwd-missing in the state of a socket that attaches later and drops it on exit', () => {
+      const { manager, handlers, child } = createWiredManager();
+      handlers[TERMINAL_LAUNCH]({
+         command: 'node x.js',
+         cols: 80,
+         rows: 24,
+         cwd: MISSING_DIR,
+      });
+      const second = { emit: vi.fn(), on: vi.fn() };
+      manager.handleConnection(second);
+      const reattach = second.emit.mock.calls.find(([event]) => event === TERMINAL_STATE)[1];
+      expect(reattach.warnings).toEqual(['cwd-missing']);
+      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+      const later = { emit: vi.fn(), on: vi.fn() };
+      manager.handleConnection(later);
+      const state = later.emit.mock.calls.find(([event]) => event === TERMINAL_STATE)[1];
+      expect(state).not.toHaveProperty('warnings');
+   });
+
+   it('keeps the MCP config root when a folder is named', () => {
+      const writeConfig = vi.fn(() => '/tmp/mcp-31417.json');
+      const named = createWiredManager({
+         writeConfig,
+         configRoot: SCRATCH_ROOT,
+      });
+      named.handlers[TERMINAL_LAUNCH]({
+         command: 'claude',
+         cols: 80,
+         rows: 24,
+         cwd: TESTS_DIR,
+      });
+      expect(named.spawn.mock.calls[0][2].cwd).toBe(TESTS_DIR);
+      expect(writeConfig).toHaveBeenCalledWith(31417, SCRATCH_ROOT);
+      writeConfig.mockClear();
+      const plain = createWiredManager({
+         writeConfig,
+         configRoot: SCRATCH_ROOT,
+      });
+      plain.handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
+      expect(writeConfig).toHaveBeenCalledWith(31417, SCRATCH_ROOT);
+   });
+
+   it.each([[7], [true], [{}], [['a']], [null]])('launches nothing and writes no config for a cwd of %j', (cwd) => {
+      const writeConfig = vi.fn(() => '/tmp/mcp-31417.json');
+      const { handlers, spawn } = createWiredManager({ writeConfig });
+      handlers[TERMINAL_LAUNCH]({
+         command: 'claude',
+         cols: 80,
+         rows: 24,
+         cwd,
+      });
+      expect(spawn).not.toHaveBeenCalled();
+      expect(writeConfig).not.toHaveBeenCalled();
+      expect(console.warn).toHaveBeenCalledWith(
+         'Wiretap sidecar | terminal launch ignored: the payload cwd is not a string',
+      );
    });
 });
