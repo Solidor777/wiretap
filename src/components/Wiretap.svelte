@@ -45,6 +45,8 @@
       <span
          class="wiretap__status"
          data-status={connection.status}
+         role="status"
+         aria-live="polite"
       >
          {connection.status}
       </span>
