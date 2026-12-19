@@ -24,7 +24,8 @@ other than Claude Code.
 - No stdio transport (dropped by the owner).
 - No world setting or sidecar switch for the mode.
 - No per-script picking of which tools a session sees.
-- No change to how scripts are registered, sanitized or routed.
+- No change to how scripts are registered or routed. The one sanitizing change: the four dispatcher tool names are
+  reserved for every source, so no registered or saved tool can take one.
 
 ## Anti-goals (a failure even if it works)
 
@@ -129,8 +130,8 @@ listed tools (a `requiresUserInteraction` tool appearing or vanishing) still sen
 The shipped guide and add-on guides name tools as `mcp__wiretap__<tool>`, which a dispatcher session does not list. In a
 dispatcher session `read_skill` puts one fixed line before every file it returns: a tool named
 `mcp__wiretap__<tool>` is run with `run_script` or `run_change_script` and `name: "<tool>"` (or called directly when
-listed). The guide files themselves are unchanged. The run tools also accept the full `mcp__wiretap__<tool>` form of a
-name, so a name copied from a guide works.
+listed). The guide files themselves are unchanged. The run tools and `describe_script` also accept the full
+`mcp__wiretap__<tool>` form of a name, so a name copied from a guide works.
 
 ### Instructions
 
