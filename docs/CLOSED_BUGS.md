@@ -4,8 +4,8 @@
 
 - **Was:** an element under a `display: contents` ancestor that sets `overflow` was reported `hidden: 'outside parent'`
   while it showed.
-- **Cause (read):** `clippingAncestor` (`src/bridge/inspect/elements.js`) tested such an ancestor as a possible containing
-  block and clipper, but CSS Display Level 3 gives `display: contents` no box of its own.
+- **Cause (read):** `clippingAncestor` (`src/bridge/inspect/elements.js`) tested such an ancestor as a possible
+  containing block and clipper, but CSS Display Level 3 gives `display: contents` no box of its own.
 - **Fixed:** `clippingAncestor` skips a `display: contents` ancestor both as a containing block and as a clipper. Tests:
   `inspectElements` unit tests.
 
@@ -13,10 +13,11 @@
 
 - **Was:** an element the browser clips could lack its `outside parent` reason when its containing block came from
   `will-change` naming `translate`, `rotate`, `scale`, `backdrop-filter` or `contain`, or from `container-type`.
-- **Cause (read):** `establishesBlock` read `will-change` for `transform`, `perspective` and `filter` only and did not read
-  `container-type`. The properties `translate`, `rotate`, `scale`, `backdrop-filter` and `contain` were already read.
+- **Cause (read):** `establishesBlock` read `will-change` for `transform`, `perspective` and `filter` only and did not
+  read `container-type`. The properties `translate`, `rotate`, `scale`, `backdrop-filter` and `contain` were already
+  read.
 - **Fixed:** `establishesBlock` matches whole names in `will-change` (CSS Will Change Level 1) and reads
-  `container-type` `size` or `inline-size` (CSS Containment Level 2). Tests: `inspectElements` unit tests.
+  `container-type` `size` or `inline-size` (CSS Containment Level 3). Tests: `inspectElements` unit tests.
 
 ## A Setting create with a stored key added a second copy
 

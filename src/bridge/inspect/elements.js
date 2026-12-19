@@ -325,7 +325,7 @@ const BLOCK_PROPERTIES = [
 
 /**
  * Matches a will-change list that names a property which, when set, makes a containing block. Whole names only, so
- * `will-change: opacity` does not match; `filter` also covers `backdrop-filter` through its own alternative.
+ * `will-change: opacity` does not match and `backdrop-filter` needs its own alternative.
  * @type {RegExp}
  */
 const WILL_CHANGE_BLOCK =
@@ -336,9 +336,9 @@ const WILL_CHANGE_BLOCK =
  * containment or will-change, rather than through its position.
  * Source: CSS Positioned Layout Module Level 3, containing blocks of positioned boxes; CSS Transforms Level 1 and 2
  * (transform, and the individual translate, rotate, scale and perspective properties); Filter Effects Level 1 and 2
- * (filter and backdrop-filter); CSS Containment Level 2 (layout, paint, strict and content containment, and
- * container-type size or inline-size, which apply layout containment); CSS Will Change Level 1 (naming a property that
- * would make a containing block in will-change does the same).
+ * (filter and backdrop-filter); CSS Containment Level 2 (layout, paint, strict and content containment); CSS
+ * Containment Level 3 (container-type size or inline-size, which apply layout containment); CSS Will Change Level 1
+ * (naming a property that would make a containing block in will-change does the same).
  * @param {CSSStyleDeclaration} style - The computed style.
  * @returns {boolean} True when the element establishes such a containing block.
  */
