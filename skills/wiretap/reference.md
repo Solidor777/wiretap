@@ -118,10 +118,40 @@ documents the pack holds. `PACK_LOCKED`: the GM unlocks it; `PACK_NOT_FOUND`; sy
 - **`mcp__wiretap__restore_backup`.** `dryRun` checks the real gates and write permissions, as a real run would, and
 writes nothing. Embedded documents below the first level (an effect on an item inside an actor) get default ownership.
 
+## Inspecting elements
+
+`mcp__wiretap__inspect_element` reads the page of a GM client with a DOM. Give exactly one of `selector` (CSS) and
+`window` (an open window's title; an exact match, else a title that contains the text, any case). When several match
+and no `match` is given, the result is `{ matches, list }`: the first 10 as `match` (from 1), `tag`, `path`, `label`
+and `box`; pass `match` to pick one. `depth` (0 to 3, default 1) sets how many levels of child rows come back, at most
+40 rows; `rowsCut` counts the rows left out, and the text is held to 4,000 bytes by cutting rows from the end.
+
+The element row has `tag`, `id`, `classes`, `box` (`[x, y, width, height]` in page pixels), `display`, `position`,
+`font`, `color`, `background`, `path` and `rules`. `hidden` is the first reason that applies: `display:none`,
+`visibility`, `zero size`, `opacity 0` or `outside parent`; `by` names the ancestor when it is the cause. `cut`
+(`scroll` and `client` sizes) means content overflows a clipping box. `rules` holds ten properties, each with the
+computed `value` and the `rule` that wins: a selector, `inline` (the style attribute), `none` (no readable rule
+declares it), `unknown` (some style sheets could not be read, `sheetsUnread` counts them) or `search stopped` (the
+rule search reached its cap, `ruleSearch: "stopped"`). `inherited` names the ancestor that supplies an inherited value.
+
+`picture: true` adds one PNG of the element and a `picture` label: `method` `exact` (a crop of the shared tab) or
+`redrawn` (the page drawn again by a library) and `scale` (CSS pixels per image pixel). `method` (`auto`, `exact`,
+`redrawn`; needs `picture: true`) defaults to `auto`: exact when tab sharing is on and the element is fully on screen
+and uncovered, else redrawn. A human GM turns sharing on with the Allow capture button in the Wiretap tab; the agent
+browser starts it itself. If the picture cannot be made the numbers still come back with `picture: { failed:
+"CAPTURE_FAILED" }`. The game board is never pictured here: use `view_scene`.
+
+Limits: `@container` rules are treated as matching; nested style rules, `@scope`, `@starting-style` and constructed
+(adopted) style sheets are not read; shadow roots and iframes are not reached. A GM who picks a browser tab in the share
+prompt is not detected (only a window or screen is refused). In a redraw a few icons can still draw as empty boxes, and
+the redraw of a large window is slow (seconds).
+
 ## Codes of one tool
 
 `TABLE_EMPTY` (nothing left to draw), `MACRO_FAILED` (did not compile, so nothing ran; or threw, so it may have partly
 run), `USER_OFFLINE`, `SHEET_DENIED` (no OBSERVER), `SHEET_UNAVAILABLE`, `SHEET_QUERY_FAILED`, `DELETE_REFUSED` (the
 signed-in user or last GM), `BACKUP_NOT_FOUND`, `BACKUP_BUSY` (one at a time; retry), `FILE_NOT_FOUND`,
-`IMAGE_UNREADABLE`, `PATTERN_TIMEOUT`, `MATCH_LIMIT` (over 1,000 matches), `PACK_LOCKED`.
+`IMAGE_UNREADABLE`, `PATTERN_TIMEOUT`, `MATCH_LIMIT` (over 1,000 matches), `PACK_LOCKED`, `ELEMENT_NOT_FOUND` (nothing or too few matches),
+`CAPTURE_USE_VIEW_SCENE`, `CAPTURE_NOT_ALLOWED` (sharing is off), `CAPTURE_NOT_VISIBLE` (exact needs the element fully on
+screen), `CAPTURE_TOO_LARGE`.
 

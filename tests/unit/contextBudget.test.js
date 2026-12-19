@@ -154,6 +154,7 @@ describe('context budgets of the real MCP server', () => {
             'edit_tokens',
             'place_tiles',
             'update_matching',
+            'inspect_element',
             'read_handle',
             'read_skill',
             'replace_document',

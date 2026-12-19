@@ -30,6 +30,8 @@ import { browseFilesDefinition, findFilesDefinition } from '~/bridge/scripts/fil
 import { findFilesHandler } from '~/bridge/scripts/findFiles.js';
 import { resetFogDefinition } from '~/bridge/scripts/fogDefinitions.js';
 import { getDocumentHandler } from '~/bridge/scripts/getDocument.js';
+import { inspectElementDefinition } from '~/bridge/scripts/inspectDefinitions.js';
+import { inspectElementHandler } from '~/bridge/scripts/inspectElement.js';
 import { listDocumentTypesHandler } from '~/bridge/scripts/listDocumentTypes.js';
 import { executeMacroDefinition } from '~/bridge/scripts/macroDefinitions.js';
 import { updateMatchingDefinition } from '~/bridge/scripts/matchDefinitions.js';
@@ -148,6 +150,10 @@ export const SHIPPED_SCRIPTS = Object.freeze([
    {
       definition: updateMatchingDefinition,
       handler: updateMatchingHandler,
+   },
+   {
+      definition: inspectElementDefinition,
+      handler: inspectElementHandler,
    },
 ]);
 
