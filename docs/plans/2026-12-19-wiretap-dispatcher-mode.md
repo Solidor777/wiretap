@@ -1007,6 +1007,8 @@ Execution method: one at a time (superpowers:subagent-driven-development with di
 wiretap:wiretap-coder, reviewers wiretap:wiretap-spec-reviewer then wiretap:wiretap-code-reviewer, final review
 sdd-final-reviewer.
 
+Loop owner: mainline (owner delegated process calls 2026-12-19).
+
 ## Buddy-check directives
 
 Owner 2026-12-19: buddy check Task 2 only, with wiretap:wiretap-spec-reviewer and wiretap:wiretap-code-reviewer as the
