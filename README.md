@@ -272,7 +272,7 @@ method `405`.
   coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on the number of tools or on their total
   size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack`, `delete_pack`, `reset_fog`,
   `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are listed with `readOnlyHint` false; `open_sheet`,
-  `close_sheet`, `browse_files`, `find_files` and `view_scene` with true. `create_documents`, `roll`, `create_pack` and
+  `close_sheet`, `browse_files`, `find_files`, `view_scene` and `inspect_element` with true. `create_documents`, `roll`, `create_pack` and
   `place_tiles` declare `destructive: false` and are listed with `destructiveHint` false. A tool added during a `claude`
   session was deferred (found through `ToolSearch`) and callable in the same session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
@@ -516,6 +516,17 @@ method `405`.
   every user: explored areas cannot be restored, so it is judged as a map delete by the [write
   permissions](#write-permissions) (`mapDeletes`, Ask by default). It sends Foundry's own `resetFog` message, which has
   no reply, and returns `{ uuid, reset: true }`; an unknown scene is `SCENE_NOT_FOUND`.
+- **Inspecting the page.** `inspect_element` shows an agent how any rendered element of the Foundry page (a sheet, a
+  dialog, a sidebar) is drawn, beside `view_scene`, which draws scenes. It takes exactly one of `selector` (a CSS
+  selector, at most 500 characters) or `window` (an open window's title, at most 200), `match` (which of several
+  matches; without it, several matches return a short list and inspect nothing), `depth` (0 to 3, default 1: how many
+  levels of children get rows), `picture` (default false) and `method` (`auto`, `exact` or `redrawn`). The text part is
+  at most 4,000 bytes: the element row and child rows with the box, why an element is hidden or cut off, the font and
+  colours, and for the inspected element the stylesheet rule that set each reported property. A picture is one PNG
+  under `view_scene`'s image limits, labelled with its method: exact by tab sharing (in a GM tab after the GM clicks
+  Allow capture in the Wiretap tab; in the agent browser, which launches with the auto-accept switch) or redrawn with
+  `html-to-image`, which can miss images from other sites and some effects. The game board is left to `view_scene`. The
+  tool only reads, requires the DOM and routes as `view_scene` does.
 - **Building scenes.** `place_tokens` takes `scene` (a world scene id), `level` (a level id; the scene's initial level
   by default) and `groups`. Each group places `count` tokens (default 1) of one `actor`, a world or compendium uuid; a
   compendium actor is imported into the world once, at the root, and reused by later calls; before any import, every
@@ -749,7 +760,7 @@ built-in tools: `mcp__wiretap__list_document_types`, `mcp__wiretap__get_document
 `mcp__wiretap__delete_documents`, `mcp__wiretap__replace_document`, `mcp__wiretap__batch`, `mcp__wiretap__open_sheet`,
 `mcp__wiretap__close_sheet`, `mcp__wiretap__roll`, `mcp__wiretap__draw_table`, `mcp__wiretap__execute_macro`,
 `mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`, `mcp__wiretap__browse_files`, `mcp__wiretap__find_files`,
-`mcp__wiretap__view_scene`, `mcp__wiretap__reset_fog`, `mcp__wiretap__place_tokens`, `mcp__wiretap__edit_tokens`,
+`mcp__wiretap__view_scene`, `mcp__wiretap__inspect_element`, `mcp__wiretap__reset_fog`, `mcp__wiretap__place_tokens`, `mcp__wiretap__edit_tokens`,
 `mcp__wiretap__place_tiles`, `mcp__wiretap__update_matching`, `mcp__wiretap__backup_documents`,
 `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`, `mcp__wiretap__delete_backup`,
 `mcp__wiretap__save_script`, `mcp__wiretap__disable_script`, `mcp__wiretap__read_handle`,
