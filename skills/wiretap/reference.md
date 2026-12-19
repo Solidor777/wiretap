@@ -144,7 +144,8 @@ browser starts it itself. If the picture cannot be made the numbers still come b
 Limits: `@container` rules are treated as matching; nested style rules, `@scope`, `@starting-style` and constructed
 (adopted) style sheets are not read; shadow roots and iframes are not reached. A GM who picks a browser tab in the share
 prompt is not detected (only a window or screen is refused). In a redraw a few icons can still draw as empty boxes, and
-the redraw of a large window is slow (seconds).
+the redraw of a large window is slow (seconds). An inherited property with no author rule names the nearest ancestor's
+rule, though the value may come from the browser's default style on the element itself.
 
 ## Codes of one tool
 

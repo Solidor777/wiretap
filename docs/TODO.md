@@ -53,6 +53,16 @@ Wiretap is done.
       `src/components/Wiretap.svelte` panels each have a polite status live region, so a screen reader may announce a
       connection status change twice
 
+## Element capture (inspect_element)
+
+- [ ] Tab capture is unmeasured on the Edge channel of the agent browser and on a custom `browserPath` agent browser;
+      the readings cover the default, `chromium` and `chrome` Playwright settings only. Measure each before claiming
+      exact pictures there
+- [ ] The redraw plus the style rule search run against the 8 s script limit and are unmeasured on module-heavy worlds.
+      Pass the call's abort signal to `takePicture` so a timed-out redraw and its font downloads stop
+- [ ] `ensureCapture` has no time bound: a share request that never answers (possible on an unmeasured browser) holds
+      every later automatic picture until the script timeout. Add a bound
+
 ## Terminal buttons (known limits to improve)
 
 - [ ] Answer panel limits (README "Terminal buttons", `wiretap-sidecar` references/answer-buttons.md): a key typed in

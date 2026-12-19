@@ -594,7 +594,8 @@ Test tiers:
   recorded and torn down per §4.8.
 
 **Order:** M5 → M6 → M21 → M18 → M15a → M7 → M20 → M16 (if D21) → M22 → M9 → M23 → M24 → M25 → M26 → M12. M11 is
-dropped (D27); M17 is dropped (D29); M15b is replaced by `inspect_element` (D37); M10 is dropped (D38); M19 is dropped (D32).
+dropped (D27); M17 is dropped (D29); M15b is replaced by `inspect_element` (D37); M10 is dropped (D38); M19 is dropped
+(D32).
 
 ### M5 — Core write tools
 
@@ -920,10 +921,10 @@ dependency:** `playwright-core` (approved). **In:**
   the agent client, per connection key, for 5 minutes.
 - **Protocol 7:** `bridge:approvalAsk` is added; nothing keeps protocol 6.
 
-**Non-goals:** external access to the sidecar (not built, D38); a picture of the game board from `inspect_element` (`view_scene` draws scenes, D37); a `list_endpoints` tool and more
-than one agent browser (`docs/TODO.md`); a Foundry settings form for agent logins, a `bridge:credentials` push and an
-env-var credential file; creating Foundry users or changing roles (the owner creates the agent user by hand);
-downloading a browser.
+**Non-goals:** external access to the sidecar (not built, D38); a picture of the game board from `inspect_element`
+(`view_scene` draws scenes, D37); a `list_endpoints` tool and more than one agent browser (`docs/TODO.md`); a Foundry
+settings form for agent logins, a `bridge:credentials` push and an env-var credential file; creating Foundry users or
+changing roles (the owner creates the agent user by hand); downloading a browser.
 
 **Tests:** unit: agent file parsing and every refusal; no password in any log line (a logger spy over every path); the
 browser pick order; the supervisor with a fake launcher (login, ready only after the registry shows the agent, leaving

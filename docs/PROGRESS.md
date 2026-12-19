@@ -132,19 +132,31 @@ Done 2026-12-18, on branch `backlog-fixes`. It built the nine backlog entries th
 
 ## Element capture status
 
-`inspect_element` shipped (2026-12-19): one core DOM script that returns layout numbers for an element named by a CSS selector or an open window's title (box, why hidden or cut off, font and colours, the stylesheet rule behind each reported property) and, on request, one PNG labelled with its method. D37 now describes it and replaces the M15b scripts. The agent browser launches with `--auto-accept-this-tab-capture`, so its pictures are exact; a GM tab takes an exact picture after the GM clicks Allow capture in the Wiretap tab, else the picture is redrawn with `html-to-image`. Readings taken before the build: [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md).
+`inspect_element` shipped (2026-12-19): one core DOM script that returns layout numbers for an element named by a CSS
+selector or an open window's title (box, why hidden or cut off, font and colours, the stylesheet rule behind each
+reported property) and, on request, one PNG labelled with its method. D37 now describes it and replaces the M15b
+scripts. The agent browser launches with `--auto-accept-this-tab-capture`, so its pictures are exact; a GM tab takes an
+exact picture after the GM clicks Allow capture in the Wiretap tab, else the picture is redrawn with `html-to-image`.
+Readings taken before the build:
+[`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md).
 
 Phase run (MEASURED, 2026-12-19, start 00:36:46, end 00:40:37 PST, 3 min 51 s, inside the 10-minute limit):
 
-- `npx vitest run` of the milestone's unit tests, `viewScene`, `Wiretap`, `agentBrowser`, `shippedScriptList`, `writeScripts`, `contextBudget`, `shippedSkill` and `tests/integration/readTools.test.js`: 15 files, 267 passed.
-- `npm run typecheck` and `npm run stylelint`: exit 0. `npx eslint shared src tests`: 0 errors, 1 warning (`src/components/terminalController.js` line 23, `jsdoc/require-description-complete-sentence`, a file this milestone did not change).
-- `npx playwright test tests/e2e/inspectElement.spec.js tests/e2e/viewScene.spec.js tests/e2e/agentTools.spec.js`: 41 passed.
+- `npx vitest run` of the milestone's unit tests, `viewScene`, `Wiretap`, `agentBrowser`, `shippedScriptList`,
+  `writeScripts`, `contextBudget`, `shippedSkill` and `tests/integration/readTools.test.js`: 15 files, 267 passed.
+- `npm run typecheck` and `npm run stylelint`: exit 0. `npx eslint shared src tests`: 0 errors, 1 warning
+  (`src/components/terminalController.js` line 23, `jsdoc/require-description-complete-sentence`, a file this milestone
+  did not change).
+- `npx playwright test tests/e2e/inspectElement.spec.js tests/e2e/viewScene.spec.js tests/e2e/agentTools.spec.js`: 41
+  passed.
 - After recycling the e2e chunks, `npm run build` and `npm run check:release`: exit 0. `graphify update .`: exit 0.
 
 Open items:
 
-- The owner's manual check: the first real Allow capture click in their own GM tab (Chrome). The e2e proves the exact path with the browser's auto-accept switch, not with a person's click.
-- The Edge channel of the agent browser is unmeasured for tab capture; the readings cover the default, `chromium` and `chrome` Playwright settings only.
+- The owner's manual check: the first real Allow capture click in their own GM tab (Chrome). The e2e proves the exact
+  path with the browser's auto-accept switch, not with a person's click.
+- The Edge channel of the agent browser is unmeasured for tab capture; the readings cover the default, `chromium` and
+  `chrome` Playwright settings only.
 
 ## M12 status
 
