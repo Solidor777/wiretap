@@ -140,6 +140,19 @@ describe('inspectElementHandler', () => {
       expect(result.picture).toBeUndefined();
    });
 
+   it('names the human endpoint in the element report', async () => {
+      document.body.innerHTML = '<div id="target"></div>';
+      const result = await inspectElementHandler({ selector: '#target' }, ctx);
+      expect(result.endpoint).toBe('human');
+   });
+
+   it('names the agent endpoint in the element report', async () => {
+      endpointKind = 'agent';
+      document.body.innerHTML = '<div id="target"></div>';
+      const result = await inspectElementHandler({ selector: '#target' }, ctx);
+      expect(result.endpoint).toBe('agent');
+   });
+
    it('refuses a picture of the board with CAPTURE_USE_VIEW_SCENE', async () => {
       document.body.innerHTML = '<div id="board"></div>';
       await expect(inspectElementHandler({
