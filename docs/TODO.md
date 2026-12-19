@@ -2,14 +2,6 @@
 
 ## AI bridge roadmap (terminal-relay design)
 
-- [ ] Element capture tool (owner wants it built; replaces the sheet-only DOM scripts of docs/PLAN.md M15b, which D37
-      dropped): one general tool that captures any rendered element of the Foundry page (a sheet, a dialog, a sidebar, a
-      canvas region), so an agent can see and diagnose how something is drawn when it was not trained on it. Needs a
-      design walkthrough first: what it returns (picture, size and layout numbers, or both), how an element is named,
-      which endpoint draws it, what page access a `requires: 'dom'` script gets (`ctx.dom` is `{ document }` only
-      today), and the 480,000 px default image area (`IMAGE_DEFAULT_MAX_PIXELS`), which the result enforcer does not
-      check today. D37 is edited in place once the design is agreed
-
 - [ ] Script dispatcher mode for MCP clients that do not defer tool schemas: `list_scripts` / `describe_script` /
       `run_script` (docs/PLAN.md D19; per-script deferred tools are the primary mode). Kept by the owner for people who
       use an MCP client other than Claude Code

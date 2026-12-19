@@ -37,6 +37,7 @@ document, so none are stated here; the count at the time this file was written i
 | M12 Live e2e matrix and documentation | Done 2026-12-13 | 2026-12-13 | `485c71e`, `eaae3c6`, `81535c6`, `7e0c04b` and `docs: M12 done` | [`specs/2026-12-13-wiretap-m12-live-matrix-design.md`](specs/2026-12-13-wiretap-m12-live-matrix-design.md), [`plans/2026-12-13-wiretap-m12-live-matrix.md`](plans/2026-12-13-wiretap-m12-live-matrix.md), [`experiments/2026-12-m12-token-calibration.md`](experiments/2026-12-m12-token-calibration.md) |
 | Terminal buttons and answer buttons | Done 2026-12-16 | 2026-12-15 to 2026-12-16 | `ba00526`, `ed0505a`, `9baa23a`, `e301916` (design, measurements and approval); `43ca0c3` (plan); `35deb54` (launch with the answer hooks, the `claude` terminal state); `96b463f`, `fd84cb8` (hook route and request store, deep-body fix); `b8243f4`, `0685f78`, `3c5fdb7` (second row, saved prompts and their fixes); `949885d`, `f8f9683` (answer panel and the test setup fix); `cbbc523`, `6f263c5`, `b9b5f31`, `f9aafd9`, `e9d14f4`, `74d9c5a` (live e2e and style); `docs: terminal buttons and answer buttons` | [`specs/2026-12-15-wiretap-terminal-buttons-design.md`](specs/2026-12-15-wiretap-terminal-buttons-design.md), [`plans/2026-12-16-wiretap-terminal-buttons-plan.md`](plans/2026-12-16-wiretap-terminal-buttons-plan.md); "Terminal buttons status" below; D44 |
 | Backlog fixes (nine backlog items) | Done 2026-12-18 | 2026-12-17 to 2026-12-18 | `12edd65`, `d229564` (design); `6f8a6d0` (plan); `f274a13` (approval cause); `10345c8`, `8f5bf0c` (Folder types); `5e1b444` (status badge); `1d41f92` (power reasons); `1a1df2c`, `bb3a111` (registry refusals); `9a9923f`, `95acc0a`, `782a85c` (`destructive`); `d99d794`, `8b336ad`, `eed075e`, `577e440` (design and plan updates); `d1113b9` (unwired `claude` popups); `a6a9e17` (`terminalCwd`); `9b4f06c` (reattach measured); `1fdff52`, `53409c9`, `4ca618b` (secrets in test output); `docs: backlog fixes in the README, progress and docs index` | [`specs/2026-12-18-backlog-fixes-design.md`](specs/2026-12-18-backlog-fixes-design.md), [`plans/2026-12-18-backlog-fixes.md`](plans/2026-12-18-backlog-fixes.md); "Backlog fixes status" below |
+| Element capture (`inspect_element`) | Done 2026-12-19 | 2026-12-18 to 2026-12-19 | `5f24f0c`, `c748651` (design and plan); `36e7793` (`html-to-image` and the readings); `0022613`, `a1bf213` (element rows); `9527e1c`, `a094e4e` (rule finder); `5ed158d`, `621cb6e` (Allow capture button and tab capture); `a0956d1`, `78a558f` (pictures); `fa055d0`, `36051f7` (the tool); `afea97d`, `58fd96b` (agent browser switch and e2e); `docs: record the inspect_element milestone` | [`specs/2026-12-18-wiretap-element-capture-design.md`](specs/2026-12-18-wiretap-element-capture-design.md), [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md); "Element capture status" below; D37 |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -128,6 +129,22 @@ Done 2026-12-18, on branch `backlog-fixes`. It built the nine backlog entries th
     the `cwd-missing` warning; a non-string `cwd` launches nothing.
   - The reattach entry's e2e coverage was dropped, since the measurement found no garble.
 - **Suite** (2026-12-18, `npm test` at `4ca618b`): 235 test files, 4,660 tests passed, 3 skipped (196.5 s).
+
+## Element capture status
+
+`inspect_element` shipped (2026-12-19): one core DOM script that returns layout numbers for an element named by a CSS selector or an open window's title (box, why hidden or cut off, font and colours, the stylesheet rule behind each reported property) and, on request, one PNG labelled with its method. D37 now describes it and replaces the M15b scripts. The agent browser launches with `--auto-accept-this-tab-capture`, so its pictures are exact; a GM tab takes an exact picture after the GM clicks Allow capture in the Wiretap tab, else the picture is redrawn with `html-to-image`. Readings taken before the build: [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md).
+
+Phase run (MEASURED, 2026-12-19, start 00:36:46, end 00:40:37 PST, 3 min 51 s, inside the 10-minute limit):
+
+- `npx vitest run` of the milestone's unit tests, `viewScene`, `Wiretap`, `agentBrowser`, `shippedScriptList`, `writeScripts`, `contextBudget`, `shippedSkill` and `tests/integration/readTools.test.js`: 15 files, 267 passed.
+- `npm run typecheck` and `npm run stylelint`: exit 0. `npx eslint shared src tests`: 0 errors, 1 warning (`src/components/terminalController.js` line 23, `jsdoc/require-description-complete-sentence`, a file this milestone did not change).
+- `npx playwright test tests/e2e/inspectElement.spec.js tests/e2e/viewScene.spec.js tests/e2e/agentTools.spec.js`: 41 passed.
+- After recycling the e2e chunks, `npm run build` and `npm run check:release`: exit 0. `graphify update .`: exit 0.
+
+Open items:
+
+- The owner's manual check: the first real Allow capture click in their own GM tab (Chrome). The e2e proves the exact path with the browser's auto-accept switch, not with a person's click.
+- The Edge channel of the agent browser is unmeasured for tab capture; the readings cover the default, `chromium` and `chrome` Playwright settings only.
 
 ## M12 status
 
