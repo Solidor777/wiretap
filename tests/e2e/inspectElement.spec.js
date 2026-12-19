@@ -1,7 +1,8 @@
 /**
  * `inspect_element` on the live world, through the gate sidecar with only the human GM tab connected, so a pass also
  * proves that a `requires: 'dom'` tool falls back to a human GM tab. The target is the settings configuration window,
- * placed at a known size (Foundry titles it Game Settings), with a style rule pair the test adds to check the cascade the tool reports.
+ * placed at a known size (Foundry titles it Game Settings), with a style rule pair the test adds to check the cascade
+ * the tool reports.
  */
 import { test, expect } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
@@ -99,7 +100,8 @@ function pngWidth(base64) {
 test.describe('wiretap inspect_element', () => {
    test.beforeEach(async ({ page }) => {
       await login(page);
-      // Foundry's permanent toast would cover part of the window; clear it and let clicks pass through, as openTab does.
+      // Foundry's permanent toast would cover part of the window; clear it and let clicks pass through, as openTab
+      // does.
       await page.addStyleTag({ content: '#notifications, #notifications * { pointer-events: none !important; }' });
       await page.evaluate(() => globalThis.ui?.notifications?.clear?.());
       await page.evaluate(async (width) => {
