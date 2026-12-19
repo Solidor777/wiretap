@@ -153,7 +153,7 @@ export function expandKeys(value) {
 
 /**
  * The top-level keys a class keeps when it is cleaned; a class not listed here keeps every key. `Setting` has only
- * `key` and `value`, so a `namespace` is pruned as Foundry's schema cleaning prunes it
+ * `key`, `value` and `user`, so a `namespace` is pruned as Foundry's schema cleaning prunes it
  * (`common/documents/setting.mjs`).
  * @type {Record<string, string[]>}
  */
@@ -162,6 +162,7 @@ export const SCHEMA_KEYS = {
       '_id',
       'key',
       'value',
+      'user',
       'invalid',
       '_stats',
    ],
