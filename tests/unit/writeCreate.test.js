@@ -1059,7 +1059,7 @@ describe('createDocuments: a Setting whose key is already stored', () => {
          error = caught;
       }
       expect(error?.code).toBe('ARGS_INVALID');
-      expect(error.message).toContain('already exists');
+      expect(error.message).toBe("Setting 'world.mockKey' already exists. Use update_documents to change its value.");
       expect(foundry.documents.modifyBatch).not.toHaveBeenCalled();
    });
 
@@ -1091,6 +1091,38 @@ describe('createDocuments: a Setting whose key is already stored', () => {
       });
       expect(error.code).toBe('ARGS_INVALID');
       expect(error.message).toBe("Setting 'world.otherKey' is given twice in this call.");
+      expect(world.classes.Setting.createDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a stored key given with whitespace that cleaning trims', async () => {
+      const error = await failure({
+         documentName: 'Setting',
+         data: [{
+            key: 'world.mockKey ',
+            value: '"x"',
+         }],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toBe("Setting 'world.mockKey' already exists. Use update_documents to change its value.");
+      expect(world.classes.Setting.createDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses a free key given twice when one copy has whitespace that cleaning trims', async () => {
+      const error = await failure({
+         documentName: 'Setting',
+         data: [
+            {
+               key: 'world.newKey',
+               value: '"a"',
+            },
+            {
+               key: 'world.newKey ',
+               value: '"b"',
+            },
+         ],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toBe("Setting 'world.newKey' is given twice in this call.");
       expect(world.classes.Setting.createDocuments).not.toHaveBeenCalled();
    });
 

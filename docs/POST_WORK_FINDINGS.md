@@ -334,3 +334,10 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   after the others. Other builds were running and 44 to 81 threads waited for a processor. Inferred cause: machine load.
   On 2026-12-13, with less running, the spec passed, teardown included. Status: Needs review if it repeats in a quiet
   run.
+
+- Title: Two-client terminal answer test failed once in a full unit run. Summary: on 2026-12-18, one full `npm test` run
+  failed `tests/integration/claudeRequests.test.js` "the first of two clients answers and both lists empty" (the
+  posted decision did not match, line 149). Two runs of that file alone passed, 8 of 8. The run was a re-run after an
+  earlier full run on a busy machine whose forks workers timed out on start. The change under test did not touch the
+  file or the terminal request route. Inferred cause: machine load or a race between the two answers. Status: Needs
+  review if it repeats in a quiet run.
