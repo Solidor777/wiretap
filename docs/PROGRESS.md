@@ -153,10 +153,10 @@ Phase run (MEASURED, 2026-12-19, start 00:36:46, end 00:40:37 PST, 3 min 51 s, i
 
 Open items:
 
-- The owner's manual check: the first real Allow capture click in their own GM tab (Chrome). The e2e proves the exact
-  path with the browser's auto-accept switch, not with a person's click.
-- The Edge channel of the agent browser is unmeasured for tab capture; the readings cover the default, `chromium` and
-  `chrome` Playwright settings only.
+- The Allow capture click was simulated in Playwright GM sessions on the `chrome` (160) and `msedge` (159) channels:
+  `tests/e2e/inspectElement.spec.js`, 5 passed on each (readings R8). The share prompt itself is answered by the
+  auto-accept switch in those runs, not by a person.
+- Tab capture on a custom `browserPath` agent browser is unmeasured.
 
 ## M12 status
 

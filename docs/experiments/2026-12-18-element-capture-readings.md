@@ -102,3 +102,13 @@ or a descendant at all five points:
 - top right (560, 70): `SECTION.window-content standard-form`
 - bottom left (80, 470): `BUTTON.reset-defaults`
 - bottom right (560, 470): `BUTTON`
+
+## R8: Edge and Chrome channels (2026-12-19)
+
+- Standalone probe, headless, a localhost page, `getDisplayMedia({ video: true, audio: false, preferCurrentTab: true })`:
+  - `msedge` 159.0.4402.55 with `--auto-accept-this-tab-capture`: 800x600 frames, `displaySurface` `browser`, from a
+    click and from a timer.
+  - `chrome` 160.0.8195.44 with the switch: the same.
+  - Either channel without the switch: the request does not settle within 5 s (the prompt is never answered).
+- `tests/e2e/inspectElement.spec.js` run with its channel set to `chrome` and then `msedge` (the spec unchanged
+  otherwise): 5 passed on each, including the Allow capture click and the exact picture.

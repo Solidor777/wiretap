@@ -55,9 +55,8 @@ Wiretap is done.
 
 ## Element capture (inspect_element)
 
-- [ ] Tab capture is unmeasured on the Edge channel of the agent browser and on a custom `browserPath` agent browser;
-      the readings cover the default, `chromium` and `chrome` Playwright settings only. Measure each before claiming
-      exact pictures there
+- [ ] Tab capture is unmeasured on a custom `browserPath` agent browser; the readings cover the default, `chromium`,
+      `chrome` and `msedge` Playwright settings only. Measure it before claiming exact pictures there
 - [ ] The redraw plus the style rule search run against the 8 s script limit and are unmeasured on module-heavy worlds.
       Pass the call's abort signal to `takePicture` so a timed-out redraw and its font downloads stop
 - [ ] `ensureCapture` has no time bound: a share request that never answers (possible on an unmeasured browser) holds
