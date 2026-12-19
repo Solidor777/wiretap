@@ -151,7 +151,7 @@ the redraw of a large window is slow (seconds).
 `TABLE_EMPTY` (nothing left to draw), `MACRO_FAILED` (did not compile, so nothing ran; or threw, so it may have partly
 run), `USER_OFFLINE`, `SHEET_DENIED` (no OBSERVER), `SHEET_UNAVAILABLE`, `SHEET_QUERY_FAILED`, `DELETE_REFUSED` (the
 signed-in user or last GM), `BACKUP_NOT_FOUND`, `BACKUP_BUSY` (one at a time; retry), `FILE_NOT_FOUND`,
-`IMAGE_UNREADABLE`, `PATTERN_TIMEOUT`, `MATCH_LIMIT` (over 1,000 matches), `PACK_LOCKED`, `ELEMENT_NOT_FOUND` (nothing or too few matches),
-`CAPTURE_USE_VIEW_SCENE`, `CAPTURE_NOT_ALLOWED` (sharing is off), `CAPTURE_NOT_VISIBLE` (exact needs the element fully on
-screen), `CAPTURE_TOO_LARGE`.
+`IMAGE_UNREADABLE`, `PATTERN_TIMEOUT`, `MATCH_LIMIT` (over 1,000 matches), `PACK_LOCKED`, `ELEMENT_NOT_FOUND` (nothing
+or too few matches), `CAPTURE_USE_VIEW_SCENE`, `CAPTURE_NOT_ALLOWED` (sharing is off), `CAPTURE_NOT_VISIBLE` (exact
+needs the element fully on screen), `CAPTURE_TOO_LARGE`.
 

@@ -19,8 +19,9 @@ needs `documentName`; narrow with `type`, `query` (name text), `filters` (`path=
 `mcp__wiretap__describe_schema` (`documentName`, `subtype`; `path` narrows it) shows the data shape to create.
 - **Files, views, fog, elements.** `mcp__wiretap__browse_files` lists a user-data folder, `mcp__wiretap__find_files`
 finds files by `name` (text or `/regex/`) below `path`. `mcp__wiretap__view_scene` draws a scene level as a PNG with
-numbered walls, tokens, tiles, lights. `mcp__wiretap__reset_fog` (`scene`): no undo; asks as a map delete.
-`mcp__wiretap__inspect_element` (`selector` or `window` title): why it draws wrong; `picture: true` adds a PNG.
+numbered walls, tokens, tiles, lights. `mcp__wiretap__reset_fog` (`scene`) resets its fog for all players; no undo;
+asks as a map delete. `mcp__wiretap__inspect_element` (`selector` or `window` title) for an element drawn wrong or an
+unknown window's layout; `picture: true` adds a PNG labelled exact or redrawn.
 - **Build scenes.** `mcp__wiretap__place_tokens` (`scene`, `level`, `groups`: `actor` uuid, `count`, `at` to spread to
 reachable free spaces, or `positions`) and `mcp__wiretap__place_tiles` (`tiles`: `src`, `at` or `next`, one size
 form) only create, so they never ask. `mcp__wiretap__edit_tokens` picks `tokens` (ids or view numbers like `t3`) or a
@@ -36,7 +37,7 @@ compendium, `keepId` to keep each `_id`. Ack: `{uuid, name, type}` each; `paths`
 `data`, plus `pack` or `parentUuid` as for `data`: one call; the source body never enters your context (what a copy
 keeps: `reference.md`). **Build an actor** in two calls: the Actor, its items and effects inline in `data`, then
 `documentName: "Item"`, `parentUuid` the new actor, `fromUuids` the compendium items. **Re-read only on change:** pass a
-`get_document` result's `version` as `ifChanged`.
+`get_document` `version` as `ifChanged`.
 - **Update documents.** `mcp__wiretap__update_documents` takes `updates`, one patch per entry: `uuid`, `path`, `value`
 (JSON text, so a string is `"\"x\""`) and `op`: `set` merges (default), `replace` swaps the whole value, `delete`
 removes the field (no value). Entries with one uuid form one update; embedded ones use `items.<_id>.system.x` (ids from
@@ -53,8 +54,8 @@ a write only checks that user's permission first (`ACT_AS_DENIED`).
 - **Compendium packs.** `mcp__wiretap__create_pack` (`label`, `type` like `Actor`) makes an empty world pack;
 `mcp__wiretap__delete_pack` (`id` `world.<name>`) needs `allowPackDeletion`; Claude Code prompts on every call.
 - **Changes and deletes may need approval.** `update_documents`, `delete_documents`, `replace_document`, `batch`,
-`edit_tokens`, `update_matching`, `restore_backup` may ask (not creates or `dryRun`; up to 120 s) in a GM tab's
-window, or your MCP client's user (headless agent). Pass a short `reason` (at most 500 characters); delete together.
+`edit_tokens`, `update_matching`, `restore_backup` may ask (not creates, `dryRun`; up to 120 s) in a GM tab's window, or
+your MCP client's user (headless agent). Pass a short `reason` (up to 500 characters); delete related items in one call.
 - **Backups.** Before a bulk update (about 10+ documents), any `replace_document`, delete or `delete_pack`, or a
 document-changing `execute_macro`, make or offer `mcp__wiretap__backup_documents`: `uuids` (an embedded one saves its
 parent) or one `folderUuid`, `documentName` or `pack` (`pack` before `delete_pack`), and a `note`. Tell the user its
@@ -77,11 +78,10 @@ RollTable `uuid` (drawn results are marked); `toChat` (default false) posts to c
 a Macro `uuid` for `actorUuid` / `tokenUuid` (on the viewed scene), needs `allowMacroExecution` and returns its value
 within `timeoutMs` (default 8 s; a null `value` or `tooLarge`: `reference.md`).
 - **Errors you may meet.** `ARGS_INVALID` (names the argument), `DOC_NOT_FOUND`, `DOC_EXCLUDED`, `PATH_*`,
-`CURSOR_INVALID`, `SCRIPT_BUSY` (retry), `VALIDATION_FAILED` (up to 10 failures and the count; nothing written); one
-tool's own codes are in `reference.md`. `RESULT_TOO_LARGE`: read with `paths`. `WRITE_NOT_APPLIED`, `SCRIPT_TIMEOUT`,
-`ENDPOINT_TIMEOUT`, or your MCP client giving up before `timeoutMs` (a macro may run on): it may still have applied;
-check before retrying. `GATE_DENIED`: a GM setting is closed (`allowMacroExecution`: execute_macro, writing macro code;
-a write permission set to Always deny; others), or the write is never allowed (a `wiretap.*` setting, a User password,
-the `flags.wiretap` scope, erasing `flags`). Tell the user which setting; you cannot open it. `APPROVAL_DENIED`: the GM
-or user said no, or your MCP client cannot ask (the text names the settings); ask the user before retrying.
-`APPROVAL_STALE`: targets changed while asked; read, then call again.
+`CURSOR_INVALID`, `SCRIPT_BUSY` (retry), `VALIDATION_FAILED` (up to 10 failures and count; nothing written); a tool's
+own codes: `reference.md`. `RESULT_TOO_LARGE`: read with `paths`. `WRITE_NOT_APPLIED`, `SCRIPT_TIMEOUT`,
+`ENDPOINT_TIMEOUT`, or your MCP client giving up before `timeoutMs` (a macro may run on): may have applied; check first.
+`GATE_DENIED`: a GM setting is closed (`allowMacroExecution`: execute_macro, writing macro code; a write permission set
+to Always deny; others), or never allowed (a `wiretap.*` setting, a User password, the `flags.wiretap` scope, erasing
+`flags`). Tell the user which setting; you cannot open it. `APPROVAL_DENIED`: the GM or user said no or your MCP client
+cannot ask (text names settings); ask the user first. `APPROVAL_STALE`: targets changed while asked; re-read, retry.
