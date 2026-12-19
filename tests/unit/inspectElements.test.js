@@ -35,6 +35,15 @@ function makeView({ styles = new Map(), rects = new Map(), scrollX = 0, scrollY 
          overflowX: 'visible',
          overflowY: 'visible',
          position: 'static',
+         transform: 'none',
+         translate: 'none',
+         rotate: 'none',
+         scale: 'none',
+         perspective: 'none',
+         filter: 'none',
+         backdropFilter: 'none',
+         contain: 'none',
+         willChange: 'auto',
          fontSize: '16px',
          fontFamily: '"Open Sans", sans-serif',
          color: 'rgb(0, 0, 0)',
@@ -462,6 +471,162 @@ describe('buildRow', () => {
          by: 'div.scroller',
       });
       expect(buildRow(document.querySelector('.scroller'), view, false)).not.toHaveProperty('hidden');
+   });
+
+   it('does not report display: contents as zero size or outside its parent', () => {
+      mount('<div class="scroller"><span id="c"></span></div>');
+      const child = document.querySelector('#c');
+      const scroller = document.querySelector('.scroller');
+      const view = makeView({
+         styles: new Map([
+            [
+               child,
+               { display: 'contents' },
+            ],
+            [
+               scroller,
+               { overflowY: 'hidden' },
+            ],
+         ]),
+         rects: new Map([
+            [
+               child,
+               {
+                  x: 0,
+                  y: 500,
+                  width: 0,
+                  height: 0,
+               },
+            ],
+            [
+               scroller,
+               {
+                  x: 0,
+                  y: 0,
+                  width: 100,
+                  height: 100,
+               },
+            ],
+         ]),
+      });
+      expect(buildRow(child, view, false)).not.toHaveProperty('hidden');
+   });
+
+   describe('outside parent follows the containing block', () => {
+      /** The box of the clipping ancestor. */
+      const clipBox = {
+         x: 0,
+         y: 0,
+         width: 100,
+         height: 100,
+      };
+      /** A box well outside the clipping ancestor. */
+      const farBox = {
+         x: 0,
+         y: 500,
+         width: 20,
+         height: 20,
+      };
+
+      /**
+       * Build an outer clipper, a middle box and a child, and read the child's row.
+       * @param {object} middle - Style of the middle element.
+       * @param {object} outer - Style of the outer element.
+       * @param {object} child - Style of the child.
+       * @returns {object} The child's row.
+       */
+      const rowOf = (middle, outer, child) => {
+         mount('<div id="o"><div id="m"><b id="c"></b></div></div>');
+         const get = (id) => document.querySelector('#' + id);
+         return buildRow(
+            get('c'),
+            makeView({
+               styles: new Map([
+                  [
+                     get('o'),
+                     outer,
+                  ],
+                  [
+                     get('m'),
+                     middle,
+                  ],
+                  [
+                     get('c'),
+                     child,
+                  ],
+               ]),
+               rects: new Map([
+                  [
+                     get('o'),
+                     clipBox,
+                  ],
+                  [
+                     get('m'),
+                     clipBox,
+                  ],
+                  [
+                     get('c'),
+                     farBox,
+                  ],
+               ]),
+            }),
+            false,
+         );
+      };
+
+      it('hides an in-flow child outside a clipping parent', () => {
+         expect(rowOf({}, { overflowX: 'hidden' }, {})).toMatchObject({
+            hidden: 'outside parent',
+            by: 'div#o',
+         });
+      });
+
+      it('clips an absolute child by an overflow ancestor above its positioned ancestor', () => {
+         expect(rowOf({ position: 'relative' }, { overflowX: 'hidden' }, { position: 'absolute' })).toMatchObject({
+            hidden: 'outside parent',
+            by: 'div#o',
+         });
+      });
+
+      it('clips an absolute child by an overflow ancestor that is its positioned ancestor', () => {
+         expect(
+            rowOf(
+               {},
+               {
+                  overflowX: 'hidden',
+                  position: 'relative',
+               },
+               { position: 'absolute' },
+            ),
+         ).toMatchObject({
+            hidden: 'outside parent',
+            by: 'div#o',
+         });
+      });
+
+      it('does not clip an absolute child by an overflow parent that is not positioned', () => {
+         expect(rowOf({ overflowX: 'hidden' }, {}, { position: 'absolute' })).not.toHaveProperty('hidden');
+      });
+
+      it('does not clip a fixed child by an overflow ancestor', () => {
+         expect(rowOf({}, { overflowX: 'hidden' }, { position: 'fixed' })).not.toHaveProperty('hidden');
+      });
+
+      it('clips a fixed child by an overflow ancestor that has a transform', () => {
+         expect(
+            rowOf(
+               {},
+               {
+                  overflowX: 'hidden',
+                  transform: 'matrix(1, 0, 0, 1, 0, 0)',
+               },
+               { position: 'fixed' },
+            ),
+         ).toMatchObject({
+            hidden: 'outside parent',
+            by: 'div#o',
+         });
+      });
    });
 
    it('names an ancestor with opacity 0', () => {

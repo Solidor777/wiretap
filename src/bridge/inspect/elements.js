@@ -309,6 +309,73 @@ function intersects(first, second) {
 }
 
 /**
+ * The computed properties whose value, when not "none", makes an element the containing block of its absolute and
+ * fixed descendants.
+ * @type {string[]}
+ */
+const BLOCK_PROPERTIES = [
+   'transform',
+   'translate',
+   'rotate',
+   'scale',
+   'perspective',
+   'filter',
+   'backdropFilter',
+];
+
+/**
+ * Tell whether an element is the containing block of absolute and fixed descendants through a transform, a filter,
+ * containment or will-change, rather than through its position.
+ * Source: CSS Positioned Layout Module Level 3, containing blocks of positioned boxes; CSS Transforms Level 1 and
+ * Filter Effects Level 1 (a transform or filter makes the element a fixed containing block); CSS Containment Level 2
+ * (layout and paint containment do the same).
+ * @param {CSSStyleDeclaration} style - The computed style.
+ * @returns {boolean} True when the element establishes such a containing block.
+ */
+function establishesBlock(style) {
+   return (
+      BLOCK_PROPERTIES.some((name) => style[name] !== 'none') ||
+      /layout|paint|strict|content/.test(style.contain) ||
+      /transform|perspective|filter/.test(style.willChange)
+   );
+}
+
+/**
+ * Find the nearest element whose clip can hide an element: the first ancestor that is, or contains, the element's
+ * containing block and whose overflow is not visible. Algorithm: CSS 2.1 section 11.1.1 says the overflow property
+ * affects the clipping of all of an element's content except any descendant whose containing block is the viewport or
+ * an ancestor of the element. The containing block is found by CSS 2.1 section 10.1 and CSS Positioned Layout Level 3.
+ * An in-flow element has its parent as containing block; an
+ * absolute one has the nearest positioned ancestor, or one that establishes a block through establishesBlock; a fixed
+ * one has only an ancestor that establishes a block, else the viewport, which clips nothing here.
+ * @param {Element} element - The element to test.
+ * @param {InspectView} view - The browser view.
+ * @returns {Element | null} The clipping ancestor, or null when no ancestor clips the element.
+ */
+function clippingAncestor(element, view) {
+   /** @type {string} The element's computed position. */
+   const position = view.getComputedStyle(element).position;
+   /** @type {Element | null} The containing block element; null for the viewport. */
+   let block = element.parentElement;
+   if (position === 'absolute' || position === 'fixed') {
+      while (block) {
+         /** @type {CSSStyleDeclaration} The candidate's computed style. */
+         const style = view.getComputedStyle(block);
+         if ((position === 'absolute' && style.position !== 'static') || establishesBlock(style)) {
+            break;
+         }
+         block = block.parentElement;
+      }
+   }
+   for (; block; block = block.parentElement) {
+      if (clips(view.getComputedStyle(block))) {
+         return block;
+      }
+   }
+   return null;
+}
+
+/**
  * Find why an element is hidden: the first reason that applies, and the ancestor to blame when it is not the element.
  * @param {Element} element - The element to test.
  * @param {InspectView} view - The browser view.
@@ -342,9 +409,11 @@ function hiddenReason(element, view) {
    if (visibility === 'hidden' || visibility === 'collapse') {
       return { hidden: 'visibility' };
    }
+   /** @type {boolean} True for display: contents, which has no box of its own while its children show. */
+   const boxless = view.getComputedStyle(element).display === 'contents';
    /** @type {{ x: number, y: number, width: number, height: number }} The element's box. */
    const rect = view.rectOf(element);
-   if (rect.width === 0 || rect.height === 0) {
+   if (!boxless && (rect.width === 0 || rect.height === 0)) {
       return { hidden: 'zero size' };
    }
    /** @type {Element | undefined} The first element in the chain with opacity 0. */
@@ -352,8 +421,8 @@ function hiddenReason(element, view) {
    if (faded) {
       return reason('opacity 0', faded);
    }
-   /** @type {Element | undefined} The nearest ancestor that clips. */
-   const clipper = chain.slice(1).find((link) => clips(view.getComputedStyle(link)));
+   /** @type {Element | null} The ancestor whose clip applies to the element. */
+   const clipper = boxless ? null : clippingAncestor(element, view);
    if (clipper && !intersects(rect, view.rectOf(clipper))) {
       return reason('outside parent', clipper);
    }

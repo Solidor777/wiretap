@@ -178,8 +178,38 @@ describe('takePicture', () => {
       expect(ensureCapture).toHaveBeenCalledTimes(1);
    });
 
+   it('redraws a scaled window at its untransformed layout size', async () => {
+      const { element } = elementWithChild();
+      Object.defineProperty(element, 'offsetWidth', { value: 1000 });
+      Object.defineProperty(element, 'offsetHeight', { value: 600 });
+      const rect = { x: 0, y: 0, width: 500, height: 300 };
+      const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas });
+      expect(toCanvas).toHaveBeenCalledWith(element, expect.objectContaining({
+         pixelRatio: 1,
+         width: 1000,
+         height: 600,
+      }));
+      expect(result.scale).toBe(1);
+   });
+
+   it('never starts capture on a non-agent client, whatever method is asked', async () => {
+      const { element, child } = elementWithChild();
+      const rect = { x: 100, y: 50, width: 600, height: 400 };
+      vi.mocked(captureFrame).mockResolvedValue({ frame: {}, width: 1280, height: 720 });
+      for (const status of ['on', 'off']) {
+         captureState.status = status;
+         for (const method of ['auto', 'exact', 'redrawn']) {
+            const deps = { view: viewOf(rect, child), agent: false, createCanvas };
+            await takePicture(element, method, deps).catch(() => {});
+         }
+      }
+      expect(ensureCapture).not.toHaveBeenCalled();
+   });
+
    it('redraws with html-to-image at a pixel ratio that keeps the longest side at 1280', async () => {
       const { element } = elementWithChild();
+      Object.defineProperty(element, 'offsetWidth', { value: 2560 });
+      Object.defineProperty(element, 'offsetHeight', { value: 400 });
       const rect = { x: 0, y: 0, width: 2560, height: 400 };
       const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas });
       expect(toCanvas).toHaveBeenCalledWith(element, expect.objectContaining({
