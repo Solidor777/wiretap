@@ -1,5 +1,14 @@
 # Closed bugs
 
+## A Setting create with a stored key added a second copy
+
+- **Was:** `create_documents` (and `batch` creates) with `documentName: 'Setting'` and a `key` that a stored Setting
+  already had reported success but changed nothing the game reads. MEASURED on Foundry 14.364.
+- **Cause (measured, read):** Foundry has no unique-key check on Setting documents, so a second document with the key
+  was created; `WorldSettings#getSetting` returns the first match of `key` and `user`, so the first value stayed.
+- **Fixed:** `refuseTakenSettingKeys` (`src/bridge/scripts/writes.js`) refuses, with `ARGS_INVALID` and on a dry run
+  too, a key and user that a stored world Setting has or that the call gives twice. Tests: `writeCreate` unit tests.
+
 ## A failing spawn assertion printed the test process environment
 
 - **Was:** a failing assertion on the node-pty `spawn` mock in `tests/unit/sidecarPty.test.js` printed the whole spawn

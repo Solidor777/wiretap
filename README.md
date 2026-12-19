@@ -364,7 +364,9 @@ method `405`.
   create. It has a new `_id` unless `keepId`, and no `folder`, `sort` or `flags.wiretap`; a copy of a compendium
   document sets `_stats.compendiumSource` to the source uuid. Secret-named values of the source are copied as Foundry's
   own import copies them, and every read of the copy stays redacted. A `User` cannot be copied (`ARGS_INVALID`), a
-  missing source is `DOC_NOT_FOUND`, and a source a read refuses gets the read's code (for example `DOC_EXCLUDED`).
+  missing source is `DOC_NOT_FOUND`, and a source a read refuses gets the read's code (for example `DOC_EXCLUDED`). A
+  `Setting` whose key a stored Setting already has (for the same user, when the data names one) is refused with
+  `ARGS_INVALID`, on a dry run too: change its value with `update_documents`.
   `update_documents` takes `updates`, one patch per entry (`uuid`, `path`, `value` as JSON text, `op` of `set`,
   `replace` or `delete`), `dryRun` and `paths`; entries with one uuid form that document's update, paths such as
   `items.<_id>.system.x` are grouped into one `updateEmbeddedDocuments` call per collection, `replace` and `delete`

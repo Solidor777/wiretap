@@ -3,6 +3,7 @@ import { GATE_DENIED } from '$shared/protocol.js';
 import { getBudget } from '$shared/budgets.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { createDocuments } from '~/bridge/scripts/writes.js';
+import { batchDocuments } from '~/bridge/scripts/writeBatch.js';
 import { MockValidationError, installWriteWorld } from './mockWriteWorld.js';
 import { settingsGetter } from './writePermissionsFixture.js';
 
@@ -1000,5 +1001,141 @@ describe('createDocuments: the partial read-back notice', () => {
          readback: true,
       });
       expect(whole[0].partial).toBeUndefined();
+   });
+});
+
+describe('createDocuments: a Setting whose key is already stored', () => {
+   beforeEach(() => {
+      gates.allowSettingWrites = true;
+      world.add('Setting', {
+         key: 'world.mockKey',
+         value: '"stored"',
+      });
+   });
+
+   it('refuses a create with the key of a stored world Setting and sends nothing', async () => {
+      const error = await failure({
+         documentName: 'Setting',
+         data: [{
+            key: 'world.mockKey',
+            value: '"x"'
+         }],
+      });
+      expect(error).toBeInstanceOf(ScriptError);
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toBe("Setting 'world.mockKey' already exists. Use update_documents to change its value.");
+      expect(world.classes.Setting.createDocuments).not.toHaveBeenCalled();
+   });
+
+   it('refuses the same create on a dry run', async () => {
+      const error = await failure({
+         documentName: 'Setting',
+         data: [{
+            key: 'world.mockKey',
+            value: '"x"'
+         }],
+         dryRun: true,
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toContain('already exists');
+      expect(error.message).toContain('update_documents');
+   });
+
+   it('refuses the same create through batch and sends no batch', async () => {
+      let error;
+      try {
+         await batchDocuments({
+            creates: [
+               {
+                  documentName: 'Setting',
+                  data: [{
+                     key: 'world.mockKey',
+                     value: '"x"'
+                  }],
+               },
+            ],
+         });
+      } catch (caught) {
+         error = caught;
+      }
+      expect(error?.code).toBe('ARGS_INVALID');
+      expect(error.message).toContain('already exists');
+      expect(foundry.documents.modifyBatch).not.toHaveBeenCalled();
+   });
+
+   it('creates a Setting whose key is free', async () => {
+      const rows = await createDocuments({
+         documentName: 'Setting',
+         data: [{
+            key: 'world.otherKey',
+            value: '"x"'
+         }],
+      });
+      expect(rows[0].name).toBe('world.otherKey');
+      expect(world.classes.Setting.createDocuments).toHaveBeenCalledTimes(1);
+   });
+
+   it('refuses a free key given twice in one call', async () => {
+      const error = await failure({
+         documentName: 'Setting',
+         data: [
+            {
+               key: 'world.otherKey',
+               value: '"a"'
+            },
+            {
+               key: 'world.otherKey',
+               value: '"b"'
+            },
+         ],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toBe("Setting 'world.otherKey' is given twice in this call.");
+      expect(world.classes.Setting.createDocuments).not.toHaveBeenCalled();
+   });
+
+   it('judges a user-scoped key per user', async () => {
+      world.add('Setting', {
+         key: 'world.userKey',
+         value: '"stored"',
+         user: 'MOCKUSERID000001',
+      });
+      const error = await failure({
+         documentName: 'Setting',
+         data: [{
+            key: 'world.userKey',
+            value: '"x"',
+            user: 'MOCKUSERID000001'
+         }],
+      });
+      expect(error.code).toBe('ARGS_INVALID');
+      expect(error.message).toBe(
+         "Setting 'world.userKey' already exists for that user. Use update_documents to change its value.",
+      );
+      const rows = await createDocuments({
+         documentName: 'Setting',
+         data: [{
+            key: 'world.userKey',
+            value: '"x"',
+            user: 'MOCKUSERID000002'
+         }],
+      });
+      expect(rows[0].name).toBe('world.userKey');
+      expect(world.classes.Setting.createDocuments).toHaveBeenCalledTimes(1);
+   });
+
+   it('keeps the guard first for a stored wiretap key', async () => {
+      world.add('Setting', {
+         key: 'wiretap.mockKey',
+         value: '"stored"',
+      });
+      const error = await failure({
+         documentName: 'Setting',
+         data: [{
+            key: 'wiretap.mockKey',
+            value: '"x"'
+         }],
+      });
+      expect(error.code).toBe(GATE_DENIED);
    });
 });

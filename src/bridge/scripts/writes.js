@@ -404,6 +404,51 @@ async function refuseTakenIds(documentName, target, data) {
 }
 
 /**
+ * Refuse Setting data whose key and user a stored world Setting already has, or that the call gives twice. Foundry
+ * has no unique-key check on Setting documents: a second document with a stored key is created beside the first, and
+ * `game.settings` goes on reading the first (`WorldSettings#getSetting` in
+ * `client/documents/collections/world-settings.mjs` returns the first match of `key` and `user`). The `user`
+ * field is id-only (`common/documents/setting.mjs`), so a stored source holds a user id or null, the form compared
+ * here. A key that is not a string is left to the guard, which refuses it.
+ * @param {Record<string, unknown>[]} data - The data of each Setting.
+ * @returns {void}
+ * @throws {ScriptError} `ARGS_INVALID` for a key and user that are stored, or that the call gives twice.
+ */
+function refuseTakenSettingKeys(data) {
+   /** @type {Set<string>} The key and user pairs seen in this call, as JSON text. */
+   const seen = new Set();
+   /** @type {{ _source: { key?: unknown, user?: unknown } }[]} The stored world Settings. */
+   const stored = [...(game.collections.get('Setting')?.values() ?? [])];
+   for (const item of data) {
+      /** @type {unknown} The key the data names. */
+      const key = item.key;
+      if (typeof key !== 'string') {
+         continue;
+      }
+      /** @type {unknown} The user the data names, or null for a world-wide value. */
+      const user = item.user ?? null;
+      /** @type {string} The key as it is shown in a message. */
+      const shown = cleanForLog(key, ECHO_MAX_BYTES);
+      /** @type {string} The key and user as one entry of `seen`. */
+      const pair = JSON.stringify([
+         key,
+         user,
+      ]);
+      if (seen.has(pair)) {
+         throw new ScriptError('ARGS_INVALID', `Setting '${shown}' is given twice in this call.`);
+      }
+      seen.add(pair);
+      if (stored.some((setting) => setting._source.key === key && (setting._source.user ?? null) === user)) {
+         throw new ScriptError(
+            'ARGS_INVALID',
+            `Setting '${shown}' already exists${user === null ? '' : ' for that user'}. Use update_documents to ` +
+               'change its value.',
+         );
+      }
+   }
+}
+
+/**
  * Build the row that acknowledges one document.
  * @param {{ uuid: string | null, name?: unknown, key?: unknown, type?: unknown }} document - The document, or the
  * in-memory document of a dry run.
@@ -523,6 +568,9 @@ export async function prepareCreate({
       agentData,
       ...(documentName === 'Setting' ? { settingTargets: data.map((item) => settingKeyOf(item.key)) } : {}),
    });
+   if (documentName === 'Setting') {
+      refuseTakenSettingKeys(data);
+   }
    /** @type {Record<string, unknown>[]} The data with the idempotency record added. */
    let records = data;
    /** @type {boolean} Whether the documents are created with the ids the idempotency records name. */
