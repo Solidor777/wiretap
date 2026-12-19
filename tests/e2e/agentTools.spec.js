@@ -15,6 +15,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { getBudget } from '../../shared/budgets.js';
 import { GATES } from '../../shared/gates.js';
 import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
+import { INSPECT_TEXT_MAX_BYTES } from '../../src/bridge/scripts/inspectDefinitions.js';
 import { VIEW_TEXT_MAX_BYTES } from '../../src/bridge/scripts/viewDefinitions.js';
 import { createAgentUser, readObservation, waitForAgentLogout } from './agentUser.js';
 import { createBuildScene, GOBLIN_NAME } from './buildScenes.js';
@@ -110,8 +111,8 @@ const OPEN_GATES = [
 /**
  * @typedef {object} ToolCase
  * @property {string} name - The tool name.
- * @property {string} budget - The name of the `BUDGETS` entry that bounds the result's text, or `'VIEW'` for the
- * `view_scene` text bound its definition holds.
+ * @property {string} budget - The name of the `BUDGETS` entry that bounds the result's text, or `'VIEW'` or
+ * `'INSPECT'` for the `view_scene` or `inspect_element` text bound its definition holds.
  * @property {(state: MatrixState, callRaw: CallRaw) => object | Promise<object>} args - Build the call's arguments.
  * @property {(text: string, state: MatrixState, images: number) => void} verify - Check that the result's text and
  * number of PNG images show the tool did its job.
@@ -330,10 +331,13 @@ function namesOf(cases) {
  * @returns {number} The bound in UTF-8 bytes, from `BUDGETS` or the `view_scene` definition.
  */
 function limitOf(entry) {
+   if (entry.budget === 'INSPECT') {
+      return INSPECT_TEXT_MAX_BYTES;
+   }
    return entry.budget === 'VIEW' ? VIEW_TEXT_MAX_BYTES : getBudget(entry.budget).value;
 }
 
-/** @type {ToolCase[]} The 32 built-in tools, in the order they are called; each is called once. */
+/** @type {ToolCase[]} The 33 built-in tools, in the order they are called; each is called once. */
 const MATRIX = [
    {
       name: 'list_document_types',
@@ -591,6 +595,18 @@ const MATRIX = [
       }),
       verify: (text, s, images) => {
          expect(JSON.parse(text).scene).toBe(s.scene.sceneId);
+         expect(images).toBe(1);
+      },
+   },
+   {
+      name: 'inspect_element',
+      budget: 'INSPECT',
+      args: () => ({
+         selector: 'body',
+         picture: true,
+      }),
+      verify: (text, s, images) => {
+         expect(JSON.parse(text).picture.method).toBe('exact');
          expect(images).toBe(1);
       },
    },
