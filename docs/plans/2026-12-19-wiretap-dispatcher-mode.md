@@ -1009,4 +1009,7 @@ sdd-final-reviewer.
 
 ## Buddy-check directives
 
-To be decided by the owner at hand-off.
+Owner 2026-12-19: buddy check Task 2 only, with wiretap:wiretap-spec-reviewer and wiretap:wiretap-code-reviewer as the
+two reviewers (project rule for high-risk work), in place of Task 2's ordinary review pair. Focus: no dispatched call
+skips a requiresUserInteraction prompt, a gate, a write permission or the GM approval, and a dispatched call matches
+the direct call.
