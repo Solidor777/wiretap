@@ -1,0 +1,400 @@
+/**
+ * The picture of one inspected element: an exact crop of the shared tab, or a redraw made by html-to-image, encoded
+ * as PNG within the image size bound.
+ */
+
+import { toCanvas } from 'html-to-image';
+import { getBudget } from '$shared/budgets.js';
+import { ScriptError } from '~/bridge/scripts/registry.js';
+import { captureFrame, captureState, ensureCapture } from '~/bridge/inspect/capture.svelte.js';
+import { encodeWithin, IMAGE_BASE64_MAX } from '~/bridge/view/encode.js';
+
+/**
+ * A finished picture.
+ * @typedef {object} Picture
+ * @property {'exact' | 'redrawn'} method - How the picture was made.
+ * @property {number} scale - CSS pixels per image pixel, rounded to 2 decimals.
+ * @property {string} data - The base64 PNG data.
+ */
+
+/**
+ * The state that decides the picture method.
+ * @typedef {object} MethodState
+ * @property {boolean} sharing - Whether tab sharing is on.
+ * @property {boolean} visible - Whether the element is fully on screen and uncovered.
+ * @property {boolean} agent - Whether this client is an agent endpoint.
+ */
+
+/**
+ * What a picture needs from the page.
+ * @typedef {object} PictureDeps
+ * @property {import('~/bridge/inspect/elements.js').InspectView} view - The browser view.
+ * @property {boolean} agent - Whether this client is an agent endpoint.
+ * @property {(width: number, height: number) => PictureCanvas} [createCanvas] - Makes a canvas; defaults to a page
+ * canvas.
+ */
+
+/**
+ * A drawing surface: a canvas or an offscreen stand-in with the same calls.
+ * @typedef {object} PictureCanvas
+ * @property {number} width - Width in pixels.
+ * @property {number} height - Height in pixels.
+ * @property {(kind: '2d') => { drawImage: (...args: unknown[]) => void }} getContext - The 2D context.
+ * @property {(type: string) => string} toDataURL - The data URL of the canvas.
+ */
+
+/** @type {number} The CSS type value of a font-face rule (CSSRule.FONT_FACE_RULE). */
+const FONT_FACE_RULE = 5;
+
+/** @type {number} The CSS type value of an import rule (CSSRule.IMPORT_RULE). */
+const IMPORT_RULE = 3;
+
+/**
+ * The inline style the redraw puts on the cloned root. The html-to-image library copies the element's computed style onto its
+ * clone, including the window's left and top, so the window would be drawn offset inside the picture and cut off at
+ * the right and bottom; the logical inset properties are reset too because the copy lists them after left and top
+ * and they would win. A dialog is centred with the same offsets and margins, so it needs the reset to appear at all.
+ * @type {Record<string, string>}
+ */
+const ROOT_RESET = {
+   insetInlineStart: '0px',
+   insetBlockStart: '0px',
+   left: '0px',
+   top: '0px',
+   right: 'auto',
+   bottom: 'auto',
+   margin: '0px',
+   transform: 'none',
+   translate: 'none',
+};
+
+/** @type {{ code: string, message: string }} The refusal when no render of the picture fits the image size bound. */
+const TOO_LARGE = {
+   code: 'CAPTURE_TOO_LARGE',
+   message: 'The picture does not fit the image size bound; inspect a smaller element.',
+};
+
+/** @type {{ failed: 'CAPTURE_FAILED' }} The note that stands in for a picture that could not be made. */
+const FAILED = { failed: 'CAPTURE_FAILED' };
+
+/**
+ * Pick exact or redrawn from the request and the live state.
+ * @param {'auto' | 'exact' | 'redrawn'} requested - The method the caller asked for.
+ * @param {MethodState} state - Sharing, visibility and endpoint kind.
+ * @returns {'exact' | 'redrawn'} The method to use.
+ * @throws {ScriptError} CAPTURE_NOT_ALLOWED or CAPTURE_NOT_VISIBLE when exact was asked and cannot be done.
+ */
+export function choosePictureMethod(requested, state) {
+   if (requested === 'redrawn') {
+      return 'redrawn';
+   }
+   if (requested === 'exact') {
+      if (!state.sharing) {
+         throw new ScriptError(
+            'CAPTURE_NOT_ALLOWED',
+            state.agent
+               ? 'The agent browser could not start tab capture.'
+               : 'Ask the GM to press Allow capture in the Wiretap tab.',
+         );
+      }
+      if (!state.visible) {
+         throw new ScriptError(
+            'CAPTURE_NOT_VISIBLE',
+            'The element is not fully on screen and uncovered; pass method auto or redrawn.',
+         );
+      }
+      return 'exact';
+   }
+   return state.sharing && state.visible ? 'exact' : 'redrawn';
+}
+
+/**
+ * Tell whether an element is entirely inside the viewport and uncovered. Five points are hit-tested: the centre and
+ * the corners of the box inset by 10 percent of its size; each must land on the element or one of its descendants.
+ * @param {Element} element - The element to test.
+ * @param {import('~/bridge/inspect/elements.js').InspectView} view - The browser view.
+ * @returns {boolean} True when the element is fully on screen and uncovered.
+ */
+export function isFullyVisible(element, view) {
+   /** @type {{ x: number, y: number, width: number, height: number }} The box in viewport pixels. */
+   const rect = view.rectOf(element);
+   /** @type {{ width: number, height: number }} The viewport size. */
+   const viewport = view.viewport();
+   if (
+      rect.x < 0 ||
+      rect.y < 0 ||
+      rect.x + rect.width > viewport.width ||
+      rect.y + rect.height > viewport.height
+   ) {
+      return false;
+   }
+   /** @type {number} The inset from the left and right edges. */
+   const insetX = rect.width * 0.1;
+   /** @type {number} The inset from the top and bottom edges. */
+   const insetY = rect.height * 0.1;
+   /** @type {[number, number][]} The points to hit-test. */
+   const points = [
+      [rect.x + rect.width / 2, rect.y + rect.height / 2],
+      [rect.x + insetX, rect.y + insetY],
+      [rect.x + rect.width - insetX, rect.y + insetY],
+      [rect.x + insetX, rect.y + rect.height - insetY],
+      [rect.x + rect.width - insetX, rect.y + rect.height - insetY],
+   ];
+   return points.every(([x, y]) => {
+      /** @type {Element | null} The topmost element at the point. */
+      const hit = view.elementFromPoint(x, y);
+      return hit !== null && element.contains(hit);
+   });
+}
+
+/**
+ * Read a font file as a data URL.
+ * @param {string} url - The absolute URL of the file.
+ * @returns {Promise<string | null>} The data URL, or null when the file cannot be loaded.
+ */
+async function loadAsDataUrl(url) {
+   try {
+      /** @type {Response} The response for the file. */
+      const response = await fetch(url);
+      if (!response.ok) {
+         return null;
+      }
+      /** @type {Blob} The file contents. */
+      const blob = await response.blob();
+      return await new Promise((resolve, reject) => {
+         /** @type {FileReader} The reader that encodes the blob. */
+         const reader = new FileReader();
+         reader.onload = () => resolve(String(reader.result));
+         reader.onerror = () => reject(reader.error);
+         reader.readAsDataURL(blob);
+      });
+   } catch {
+      return null;
+   }
+}
+
+/**
+ * Collect the font-face rules of a style sheet list, entering imports and grouping rules. A sheet whose rules the
+ * browser refuses to read (another origin) is skipped.
+ * @param {{ cssRules: ArrayLike<object> }[]} sheets - The style sheets to walk.
+ * @param {object[]} found - Receives each font-face rule.
+ * @returns {void}
+ */
+function collectFontRules(sheets, found) {
+   for (const sheet of sheets) {
+      /** @type {ArrayLike<object>} The sheet's rules. */
+      let rules;
+      try {
+         rules = sheet.cssRules;
+      } catch {
+         continue;
+      }
+      for (const rule of Array.from(rules)) {
+         if (rule.type === FONT_FACE_RULE) {
+            found.push(rule);
+         } else if (rule.type === IMPORT_RULE) {
+            if (rule.styleSheet) {
+               collectFontRules([rule.styleSheet], found);
+            }
+         } else if (rule.cssRules) {
+            collectFontRules([rule], found);
+         }
+      }
+   }
+}
+
+/**
+ * Build the CSS the redraw needs to keep the page's fonts: every font-face rule the page can read, with each font
+ * file inlined as a data URL. The library cannot do this itself for Foundry's sheets, and an image drawn from SVG
+ * cannot load files, so the fonts must travel inside the CSS. A rule with a file that cannot be loaded is left out.
+ * @param {{ styleSheets: ArrayLike<object>, baseURI: string }} doc - The document to read.
+ * @param {(url: string) => Promise<string | null>} [load] - Reads one font file as a data URL.
+ * @returns {Promise<string>} The CSS text; empty when no font could be read.
+ */
+export async function buildFontCss(doc, load = loadAsDataUrl) {
+   /** @type {object[]} The font-face rules found. */
+   const rules = [];
+   collectFontRules(Array.from(doc.styleSheets), rules);
+   /** @type {Map<string, Promise<string | null>>} The loads in flight or done, one per URL. */
+   const loads = new Map();
+   /** @type {string[]} The finished rules. */
+   const parts = [];
+   for (const rule of rules) {
+      /** @type {string} The URL that relative font paths resolve against. */
+      const base = rule.parentStyleSheet?.href ?? doc.baseURI;
+      /** @type {string} The rule text, rewritten as the files load. */
+      let text = rule.cssText;
+      /** @type {boolean} Whether every file of the rule loaded. */
+      let complete = true;
+      for (const match of [...rule.cssText.matchAll(/url\((["']?)(.*?)\1\)/g)]) {
+         if (match[2].startsWith('data:')) {
+            continue;
+         }
+         /** @type {string} The absolute URL of the file. */
+         const absolute = new URL(match[2], base).href;
+         if (!loads.has(absolute)) {
+            loads.set(absolute, load(absolute));
+         }
+         /** @type {string | null} The file as a data URL. */
+         const data = await loads.get(absolute);
+         if (data === null) {
+            complete = false;
+            break;
+         }
+         text = text.replace(match[0], () => 'url("' + data + '")');
+      }
+      if (complete) {
+         parts.push(text);
+      }
+   }
+   return parts.join('\n');
+}
+
+/**
+ * Make a canvas of a size.
+ * @param {number} width - Width in pixels.
+ * @param {number} height - Height in pixels.
+ * @returns {PictureCanvas} A new canvas.
+ */
+function newCanvas(width, height) {
+   /** @type {HTMLCanvasElement} The canvas that is returned. */
+   const canvas = globalThis.document.createElement('canvas');
+   canvas.width = width;
+   canvas.height = height;
+   return canvas;
+}
+
+/**
+ * Crop the element out of a frame of the shared tab.
+ * @param {{ x: number, y: number, width: number, height: number }} rect - The element box in viewport pixels.
+ * @param {import('~/bridge/inspect/elements.js').InspectView} view - The browser view.
+ * @param {(width: number, height: number) => PictureCanvas} createCanvas - Makes a canvas.
+ * @returns {Promise<PictureCanvas>} A canvas holding only the element.
+ * @throws {ScriptError} CAPTURE_FAILED when the frame cannot be read.
+ */
+async function exactSource(rect, view, createCanvas) {
+   /** @type {{ frame: object, width: number, height: number }} One frame of the shared tab and its size. */
+   const { frame, width, height } = await captureFrame();
+   /** @type {{ width: number, height: number }} The viewport size. */
+   const viewport = view.viewport();
+   /** @type {number} Frame pixels per viewport pixel across. */
+   const ratioX = width / viewport.width;
+   /** @type {number} Frame pixels per viewport pixel down. */
+   const ratioY = height / viewport.height;
+   /** @type {number} The crop width in frame pixels. */
+   const cropWidth = Math.round(rect.width * ratioX);
+   /** @type {number} The crop height in frame pixels. */
+   const cropHeight = Math.round(rect.height * ratioY);
+   /** @type {PictureCanvas} The canvas that receives the crop. */
+   const canvas = createCanvas(cropWidth, cropHeight);
+   canvas.getContext('2d').drawImage(
+      frame,
+      Math.round(rect.x * ratioX),
+      Math.round(rect.y * ratioY),
+      cropWidth,
+      cropHeight,
+      0,
+      0,
+      cropWidth,
+      cropHeight,
+   );
+   return canvas;
+}
+
+/**
+ * Redraw the element with html-to-image, from its own top-left corner, at a pixel ratio that keeps the longest side
+ * within the image bound. The redraw takes 2.5 to 3.5 seconds on a large window, so it runs once per call.
+ * @param {Element} element - The element to draw.
+ * @param {{ width: number, height: number }} rect - The element's CSS size.
+ * @returns {Promise<PictureCanvas>} The canvas the library drew.
+ */
+async function redrawnSource(element, rect) {
+   /** @type {number} The longest image side allowed. */
+   const sideMax = getBudget('IMAGE_MAX_SIDE_PIXELS').value;
+   /** @type {string} The page fonts as CSS; empty when they cannot be read, so the redraw falls back to defaults. */
+   let fontEmbedCSS = '';
+   try {
+      fontEmbedCSS = await buildFontCss(globalThis.document);
+   } catch {
+      fontEmbedCSS = '';
+   }
+   return toCanvas(element, {
+      pixelRatio: Math.min(1, sideMax / Math.max(rect.width, rect.height)),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height),
+      fontEmbedCSS,
+      style: ROOT_RESET,
+   });
+}
+
+/**
+ * Take the picture of one element.
+ * @param {Element} element - The element to picture.
+ * @param {'auto' | 'exact' | 'redrawn'} requested - The method the caller asked for.
+ * @param {PictureDeps} deps - The browser view, whether this client is an agent endpoint, and a canvas factory.
+ * @returns {Promise<Picture | { failed: 'CAPTURE_FAILED' }>} The picture, or the failed note.
+ * @throws {ScriptError} CAPTURE_NOT_ALLOWED, CAPTURE_NOT_VISIBLE or CAPTURE_TOO_LARGE.
+ */
+export async function takePicture(element, requested, deps) {
+   /** @type {(width: number, height: number) => PictureCanvas} Makes a canvas. */
+   const createCanvas = deps.createCanvas ?? newCanvas;
+   /** @type {{ x: number, y: number, width: number, height: number }} The element box in viewport pixels. */
+   const rect = deps.view.rectOf(element);
+   if (!(rect.width > 0) || !(rect.height > 0)) {
+      return FAILED;
+   }
+   if (deps.agent && requested !== 'redrawn') {
+      await ensureCapture();
+   }
+   /** @type {'exact' | 'redrawn'} The method in use; becomes 'redrawn' when an exact capture fails in auto. */
+   let method = choosePictureMethod(requested, {
+      sharing: captureState.status === 'on',
+      visible: requested === 'redrawn' ? false : isFullyVisible(element, deps.view),
+      agent: deps.agent,
+   });
+   /** @type {PictureCanvas | undefined} The canvas to encode. */
+   let source;
+   if (method === 'exact') {
+      try {
+         source = await exactSource(rect, deps.view, createCanvas);
+      } catch {
+         if (requested === 'exact') {
+            return FAILED;
+         }
+         method = 'redrawn';
+      }
+   }
+   try {
+      source ??= await redrawnSource(element, rect);
+      /** @type {number} The scale that brings the longest source side within the image bound. */
+      const base = Math.min(1, getBudget('IMAGE_MAX_SIDE_PIXELS').value / Math.max(source.width, source.height));
+      /** @type {number} The width of the finished image. */
+      let imageWidth = 0;
+      /** @type {{ data: string }} The encoded picture. */
+      const { data } = await encodeWithin(
+         async (factor) => {
+            /** @type {number} The width of this render. */
+            const width = Math.max(1, Math.round(source.width * base * factor));
+            /** @type {number} The height of this render. */
+            const height = Math.max(1, Math.round(source.height * base * factor));
+            /** @type {PictureCanvas} The canvas of this render. */
+            const canvas = createCanvas(width, height);
+            canvas.getContext('2d').drawImage(source, 0, 0, source.width, source.height, 0, 0, width, height);
+            imageWidth = width;
+            return canvas;
+         },
+         IMAGE_BASE64_MAX,
+         TOO_LARGE,
+      );
+      return {
+         method,
+         scale: Math.round((rect.width / imageWidth) * 100) / 100,
+         data,
+      };
+   } catch (error) {
+      if (error instanceof ScriptError && error.code === TOO_LARGE.code) {
+         throw error;
+      }
+      return FAILED;
+   }
+}

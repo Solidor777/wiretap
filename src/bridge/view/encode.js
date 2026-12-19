@@ -22,10 +22,18 @@ const PNG_DATA_URL_PREFIX = 'data:image/png;base64,';
  * @param {(factor: number) => Promise<{ toDataURL: (type: string) => string }>} render - Draws the view at a shrink
  * factor.
  * @param {number} [budget] - The most base64 characters allowed.
+ * @param {{ code: string, message: string }} [refusal] - The error code and message thrown when no render fits.
  * @returns {Promise<{ data: string, factor: number }>} The base64 PNG data and the factor that produced it.
- * @throws {ScriptError} VIEW_TOO_LARGE when no render fits.
+ * @throws {ScriptError} The refusal (VIEW_TOO_LARGE by default) when no render fits.
  */
-export async function encodeWithin(render, budget = IMAGE_BASE64_MAX) {
+export async function encodeWithin(
+   render,
+   budget = IMAGE_BASE64_MAX,
+   refusal = {
+      code: 'VIEW_TOO_LARGE',
+      message: 'The view does not fit the image size bound; ask for a smaller region.',
+   },
+) {
    /** @type {number} The shrink factor of the next render. */
    let factor = 1;
    for (let attempt = 0; attempt < ENCODE_TRIES; attempt += 1) {
@@ -39,5 +47,5 @@ export async function encodeWithin(render, budget = IMAGE_BASE64_MAX) {
       }
       factor *= SHRINK;
    }
-   throw new ScriptError('VIEW_TOO_LARGE', 'The view does not fit the image size bound; ask for a smaller region.');
+   throw new ScriptError(refusal.code, refusal.message);
 }
