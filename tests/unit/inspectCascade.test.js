@@ -1,4 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import {
+   describe,
+   it,
+   expect,
+   beforeEach,
+} from 'vitest';
 import {
    INSPECT_PROPERTIES,
    collectStyleRules,
@@ -15,7 +20,11 @@ const decl = (over) => ({
    important: false,
    inline: false,
    layer: [],
-   specificity: [0, 0, 0],
+   specificity: [
+      0,
+      0,
+      0,
+   ],
    order: 0,
    ...over,
 });
@@ -123,7 +132,11 @@ const viewOf = (computed) => ({
  * @param {object} [options.inline] - A fake style for the style attribute.
  * @returns {HTMLElement} The element.
  */
-function make(tag, { id, className, inline } = {}) {
+function make(tag, {
+   id,
+   className,
+   inline,
+} = {}) {
    const element = document.createElement(tag);
    if (id) {
       element.id = id;
@@ -141,50 +154,126 @@ function make(tag, { id, className, inline } = {}) {
 describe('compareDeclarations', () => {
    it('ranks important over normal, then inline, then layers, then specificity, then order', () => {
       expect(
-         compareDeclarations(decl({ important: true, specificity: [0, 0, 1] }), decl({ specificity: [1, 0, 0] })),
+         compareDeclarations(decl({
+            important: true,
+            specificity: [
+               0,
+               0,
+               1,
+            ],
+         }), decl({ specificity: [
+            1,
+            0,
+            0,
+         ] })),
       ).toBeGreaterThan(0);
-      expect(compareDeclarations(decl({ inline: true }), decl({ specificity: [9, 9, 9], order: 99 }))).toBeGreaterThan(
+      expect(compareDeclarations(decl({ inline: true }), decl({
+         specificity: [
+            9,
+            9,
+            9,
+         ],
+         order: 99,
+      }))).toBeGreaterThan(
          0,
       );
       expect(
-         compareDeclarations(decl({ specificity: [0, 1, 0] }), decl({ specificity: [0, 0, 9] })),
+         compareDeclarations(decl({ specificity: [
+            0,
+            1,
+            0,
+         ] }), decl({ specificity: [
+            0,
+            0,
+            9,
+         ] })),
       ).toBeGreaterThan(0);
       expect(compareDeclarations(decl({ order: 2 }), decl({ order: 1 }))).toBeGreaterThan(0);
    });
 
    it('puts unlayered after layered for normal and reverses layers for important', () => {
-      expect(compareDeclarations(decl({ layer: [] }), decl({ layer: [3], specificity: [5, 0, 0] }))).toBeGreaterThan(0);
-      expect(compareDeclarations(decl({ layer: [1] }), decl({ layer: [0], specificity: [5, 0, 0] }))).toBeGreaterThan(
+      expect(compareDeclarations(decl({ layer: [] }), decl({
+         layer: [3],
+         specificity: [
+            5,
+            0,
+            0,
+         ],
+      }))).toBeGreaterThan(0);
+      expect(compareDeclarations(decl({ layer: [1] }), decl({
+         layer: [0],
+         specificity: [
+            5,
+            0,
+            0,
+         ],
+      }))).toBeGreaterThan(
          0,
       );
       expect(
-         compareDeclarations(decl({ important: true, layer: [0] }), decl({ important: true, layer: [] })),
+         compareDeclarations(decl({
+            important: true,
+            layer: [0],
+         }), decl({
+            important: true,
+            layer: [],
+         })),
       ).toBeGreaterThan(0);
       expect(
-         compareDeclarations(decl({ important: true, layer: [0] }), decl({ important: true, layer: [1] })),
+         compareDeclarations(decl({
+            important: true,
+            layer: [0],
+         }), decl({
+            important: true,
+            layer: [1],
+         })),
       ).toBeGreaterThan(0);
    });
 
    it("ranks a layer's own rules after its sublayers for normal declarations", () => {
-      expect(compareDeclarations(decl({ layer: [2] }), decl({ layer: [2, 0] }))).toBeGreaterThan(0);
+      expect(compareDeclarations(decl({ layer: [2] }), decl({ layer: [
+         2,
+         0,
+      ] }))).toBeGreaterThan(0);
    });
 });
 
 describe('collectStyleRules', () => {
    it('orders layers by first declaration, including statements, nesting and anonymous blocks', () => {
       const sheet = sheetOf('http://localhost:30000/css/a.css', [
-         new CSSLayerStatementRule(['reset', 'base']),
+         new CSSLayerStatementRule([
+            'reset',
+            'base',
+         ]),
          new CSSLayerBlockRule('base', [new CSSLayerBlockRule('inner', [new CSSStyleRule('.x', { color: 'red' })])]),
          new CSSLayerBlockRule('reset', [new CSSStyleRule('.y')]),
          new CSSLayerBlockRule('', [new CSSStyleRule('.z')]),
          new CSSStyleRule('.w'),
       ]);
       const { rules } = collectStyleRules([sheet], deps);
-      expect(rules.map((rule) => [rule.layerName ?? '', rule.layer])).toEqual([
-         ['base.inner', [1, 0]],
-         ['reset', [0]],
-         ['(anonymous)', [2]],
-         ['', []],
+      expect(rules.map((rule) => [
+         rule.layerName ?? '',
+         rule.layer,
+      ])).toEqual([
+         [
+            'base.inner',
+            [
+               1,
+               0,
+            ],
+         ],
+         [
+            'reset',
+            [0],
+         ],
+         [
+            '(anonymous)',
+            [2],
+         ],
+         [
+            '',
+            [],
+         ],
       ]);
    });
 
@@ -194,10 +283,25 @@ describe('collectStyleRules', () => {
          new CSSLayerBlockRule('b.c', [new CSSStyleRule('.p')]),
          new CSSLayerBlockRule('a', [new CSSStyleRule('.q')]),
       ]);
-      const { rules } = collectStyleRules([first, second], deps);
-      expect(rules.map((rule) => [rule.layerName, rule.layer])).toEqual([
-         ['b.c', [1, 0]],
-         ['a', [0]],
+      const { rules } = collectStyleRules([
+         first,
+         second,
+      ], deps);
+      expect(rules.map((rule) => [
+         rule.layerName,
+         rule.layer,
+      ])).toEqual([
+         [
+            'b.c',
+            [
+               1,
+               0,
+            ],
+         ],
+         [
+            'a',
+            [0],
+         ],
       ]);
    });
 
@@ -209,9 +313,18 @@ describe('collectStyleRules', () => {
          ],
          deps,
       );
-      expect(rules.map((rule) => [rule.sheet, rule.selectors])).toEqual([
-         ['modules/x/style.css', ['.a']],
-         ['<style>', ['.b']],
+      expect(rules.map((rule) => [
+         rule.sheet,
+         rule.selectors,
+      ])).toEqual([
+         [
+            'modules/x/style.css',
+            ['.a'],
+         ],
+         [
+            '<style>',
+            ['.b'],
+         ],
       ]);
       expect(rules[1].order).toBeGreaterThan(rules[0].order);
    });
@@ -244,7 +357,10 @@ describe('collectStyleRules', () => {
 
    it('stops at the visit cap and says so', () => {
       const big = sheetOf(null, Array.from({ length: 20 }, (_, index) => new CSSStyleRule('.r' + index)));
-      const collection = collectStyleRules([big], { ...deps, maxVisits: 5 });
+      const collection = collectStyleRules([big], {
+         ...deps,
+         maxVisits: 5,
+      });
       expect(collection).toMatchObject({ stopped: true });
       expect(collection.rules).toHaveLength(5);
       expect(collectStyleRules([big], deps).stopped).toBe(false);
@@ -267,7 +383,10 @@ describe('findRules', () => {
             throw new DOMException('blocked', 'SecurityError');
          },
       };
-      const collection = collectStyleRules([readable, crossOrigin], deps);
+      const collection = collectStyleRules([
+         readable,
+         crossOrigin,
+      ], deps);
       expect(collection.sheetsUnread).toBe(1);
       expect(findRules(element, collection, viewOf({ width: '120px' })).width).toEqual({
          value: '120px',
@@ -276,16 +395,29 @@ describe('findRules', () => {
    });
 
    it('reports none for a property no rule sets when every sheet was read', () => {
-      const collection = collectStyleRules([sheetOf(null, [new CSSStyleRule('.window-content', { display: 'flex' })])], deps);
+      const only = sheetOf(null, [new CSSStyleRule('.window-content', { display: 'flex' })]);
+      const collection = collectStyleRules([only], deps);
       expect(findRules(element, collection, viewOf({ height: '5px' })).height).toEqual({
          value: '5px',
          rule: 'none',
       });
    });
 
+   it('skips a disabled sheet so its rule is never named as a winner', () => {
+      const disabled = sheetOf(null, [new CSSStyleRule('.window-content', { display: 'grid' })]);
+      disabled.disabled = true;
+      const enabled = sheetOf(null, [new CSSStyleRule('.t', { display: 'flex' })]);
+      const collection = collectStyleRules([enabled, disabled], deps);
+      expect(collection.rules.map((rule) => rule.selectors)).toEqual([['.t']]);
+      expect(findRules(element, collection, viewOf({ display: 'flex' })).display).toMatchObject({ rule: '.t' });
+   });
+
    it('says search stopped for a property not found when the walk stopped', () => {
       const big = sheetOf(null, Array.from({ length: 20 }, (_, index) => new CSSStyleRule('.r' + index)));
-      const collection = collectStyleRules([big], { ...deps, maxVisits: 3 });
+      const collection = collectStyleRules([big], {
+         ...deps,
+         maxVisits: 3,
+      });
       expect(findRules(element, collection, viewOf({})).width).toEqual({
          value: '',
          rule: 'search stopped',
@@ -302,8 +434,14 @@ describe('findRules', () => {
       const module = sheetOf('http://localhost:30000/modules/x/style.css', [
          new CSSStyleRule('.window-content', { display: 'grid' }),
       ]);
-      const collection = collectStyleRules([core, module], deps);
-      const found = findRules(element, collection, viewOf({ display: 'grid', position: 'relative' }));
+      const collection = collectStyleRules([
+         core,
+         module,
+      ], deps);
+      const found = findRules(element, collection, viewOf({
+         display: 'grid',
+         position: 'relative',
+      }));
       expect(found.display).toEqual({
          value: 'grid',
          declared: 'grid',
@@ -335,7 +473,10 @@ describe('findRules', () => {
          deps,
       );
       const found = findRules(element, collection, viewOf({}));
-      expect(found['font-family']).toMatchObject({ rule: '.t', declared: '12px Signika' });
+      expect(found['font-family']).toMatchObject({
+         rule: '.t',
+         declared: '12px Signika',
+      });
       expect(found['font-size']).toMatchObject({ rule: '.t' });
       expect(found['background-color']).toMatchObject({ rule: '.u' });
    });
@@ -345,13 +486,19 @@ describe('findRules', () => {
          [sheetOf(null, [new CSSStyleRule('.t', { 'overflow-y': 'auto' })])],
          deps,
       );
-      expect(findRules(element, collection, viewOf({})).overflow).toMatchObject({ rule: '.t', declared: 'auto' });
+      expect(findRules(element, collection, viewOf({})).overflow).toMatchObject({
+         rule: '.t',
+         declared: 'auto',
+      });
    });
 
    it('ranks an inline style above normal author rules and below important ones', () => {
       const inlineElement = make('div', {
          className: 'forced',
-         inline: makeStyle({ color: 'blue', display: 'inline' }),
+         inline: makeStyle({
+            color: 'blue',
+            display: 'inline',
+         }),
       });
       const collection = collectStyleRules(
          [
@@ -363,9 +510,15 @@ describe('findRules', () => {
          deps,
       );
       const found = findRules(inlineElement, collection, viewOf({}));
-      expect(found.color).toMatchObject({ rule: 'inline', declared: 'blue' });
+      expect(found.color).toMatchObject({
+         rule: 'inline',
+         declared: 'blue',
+      });
       expect(found.color.sheet).toBeUndefined();
-      expect(found.display).toMatchObject({ rule: '.forced', declared: 'block' });
+      expect(found.display).toMatchObject({
+         rule: '.forced',
+         declared: 'block',
+      });
    });
 
    it('takes the most specific matching selector of a selector list', () => {
@@ -379,12 +532,18 @@ describe('findRules', () => {
          deps,
       );
       // div.t.u (0,2,1) beats .window-content.t (0,2,0) although the later rule is later in order.
-      expect(findRules(element, collection, viewOf({})).width).toMatchObject({ rule: 'div.t.u', declared: '10px' });
+      expect(findRules(element, collection, viewOf({})).width).toMatchObject({
+         rule: 'div.t.u',
+         declared: '10px',
+      });
    });
 
    it('skips a selector the engine refuses to match', () => {
       const collection = collectStyleRules(
-         [sheetOf(null, [new CSSStyleRule('!!bad', { width: '1px' }), new CSSStyleRule('.t', { width: '2px' })])],
+         [sheetOf(null, [
+            new CSSStyleRule('!!bad', { width: '1px' }),
+            new CSSStyleRule('.t', { width: '2px' }),
+         ])],
          deps,
       );
       expect(findRules(element, collection, viewOf({})).width).toMatchObject({ rule: '.t' });
@@ -392,7 +551,8 @@ describe('findRules', () => {
 
    it('cuts a long selector to 120 characters', () => {
       const long = '.t' + '.u'.repeat(100);
-      const collection = collectStyleRules([sheetOf(null, [new CSSStyleRule(long + ', .window-content', { width: '1px' })])], deps);
+      const longRule = new CSSStyleRule(long + ', .window-content', { width: '1px' });
+      const collection = collectStyleRules([sheetOf(null, [longRule])], deps);
       const winner = findRules(make('div', { className: 't u' }), collection, viewOf({})).width;
       expect(winner.rule).toHaveLength(120);
       expect(winner.rule.endsWith('…')).toBe(true);
