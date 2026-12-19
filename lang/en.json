@@ -5,6 +5,16 @@
       "Launch": "Launch",
       "Close": "Close",
       "PoppedOut": "Terminal is popped out.",
+      "Capture": {
+         "Allow": "Allow capture",
+         "Stop": "Stop capture",
+         "Status": {
+            "Off": "Capture is off.",
+            "On": "Capture is on: agents can take exact pictures of this tab.",
+            "Cancelled": "Capture was cancelled or refused.",
+            "Unavailable": "Capture is not available in this browser."
+         }
+      },
       "Copied": "Copied to clipboard.",
       "CopyFailed": "Could not copy to clipboard.",
       "Toolbar": {
