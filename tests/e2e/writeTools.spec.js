@@ -535,6 +535,32 @@ test.describe('wiretap core write tools', () => {
       expect(await page.evaluate((uuid) => fromUuid(uuid).then((live) => live), row.uuid)).toBeNull();
    });
 
+   test('refuses a second Setting create with a key already stored, and stores no copy', async ({ page }) => {
+      await openGate(page, 'allowSettingWrites');
+      const key = `${E2E_SETTING_KEY_PREFIX}taken`;
+      const [row] = await callJson('create_documents', createArguments('Setting', [{
+         key,
+         value: '"1"'
+      }]));
+      await record(page, 'Setting', row.uuid);
+      const again = await callText('create_documents', createArguments('Setting', [{
+         key,
+         value: '"2"'
+      }]));
+      expect(again.isError).toBe(true);
+      expect(again.text).toContain('ARGS_INVALID');
+      expect(again.text).toContain('already exists');
+      expect(again.text).toContain('update_documents');
+      expect(
+         await page.evaluate(
+            (name) => game.settings.storage.get('world').filter((live) => live.key === name).length,
+            key,
+         ),
+      ).toBe(1);
+      expect(await page.evaluate((uuid) => fromUuid(uuid).then((live) => live.value), row.uuid)).toBe('1');
+      await callJson('delete_documents', { uuids: [row.uuid] });
+   });
+
    test('needs allowOwnershipWrites for a dotted ownership key, in data and in embedded data', async ({ page }) => {
       const actorType = await firstSubtype(page, 'Actor');
       const itemType = await firstSubtype(page, 'Item');
