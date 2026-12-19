@@ -14,7 +14,10 @@ let capture;
  */
 async function load(present = true) {
    vi.resetModules();
-   track = Object.assign(new EventTarget(), { stop: vi.fn() });
+   track = Object.assign(new EventTarget(), {
+      stop: vi.fn(),
+      getSettings: vi.fn(() => ({ displaySurface: 'browser' })),
+   });
    const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
    getDisplayMedia = vi.fn().mockResolvedValue(stream);
    vi.stubGlobal('navigator', present ? { mediaDevices: { getDisplayMedia } } : {});
@@ -62,6 +65,25 @@ describe('capture state', () => {
       const results = await Promise.all([capture.ensureCapture(), capture.ensureCapture()]);
       expect(results).toEqual([true, true]);
       expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+   });
+
+   it('starts once for two concurrent allowCapture calls', async () => {
+      await Promise.all([capture.allowCapture(), capture.allowCapture()]);
+      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+      expect(capture.captureState.status).toBe('on');
+   });
+
+   it('starts once when allowCapture overlaps ensureCapture', async () => {
+      await Promise.all([capture.ensureCapture(), capture.allowCapture()]);
+      expect(getDisplayMedia).toHaveBeenCalledTimes(1);
+   });
+
+   it('discards a grant that is not this tab', async () => {
+      track.getSettings.mockReturnValue({ displaySurface: 'monitor' });
+      await capture.allowCapture();
+      expect(track.stop).toHaveBeenCalled();
+      expect(capture.captureState.status).toBe('cancelled');
+      await expect(capture.captureFrame()).rejects.toMatchObject({ code: 'CAPTURE_FAILED' });
    });
 
    it('refuses a frame read while off', async () => {
