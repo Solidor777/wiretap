@@ -147,6 +147,7 @@ describe('shipped scripts', () => {
          'edit_tokens',
          'place_tiles',
          'update_matching',
+         'inspect_element',
       ]);
    });
 });

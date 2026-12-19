@@ -20,6 +20,10 @@ describe('SHIPPED_SCRIPTS', () => {
          requires: 'dom',
          mutates: false,
       });
+      expect(byName.inspect_element).toMatchObject({
+         requires: 'dom',
+         mutates: false,
+      });
       expect(byName.reset_fog).toMatchObject({
          requires: 'api',
          mutates: true,

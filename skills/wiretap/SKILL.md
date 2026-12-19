@@ -17,9 +17,10 @@ needs `documentName`; narrow with `type`, `query` (name text), `filters` (`path=
 `parentType` in `reference.md`), `pack` or `parentUuid`. Rows are `[uuid, name, type]`, 20 per page by default
 (`limit`); follow `nextCursor` as `cursor`, also after a `cut`.
 `mcp__wiretap__describe_schema` (`documentName`, `subtype`; `path` narrows it) shows the data shape to create.
-- **Files, views, fog.** `mcp__wiretap__browse_files` lists a user-data folder; `mcp__wiretap__find_files` finds files
-by `name` (text or `/regex/`) below `path`. `mcp__wiretap__view_scene` draws a scene level as a PNG with numbered walls,
-tokens, tiles, lights. `mcp__wiretap__reset_fog` (`scene`) resets its fog for all; no undo; asks as a map delete.
+- **Files, views, fog, elements.** `mcp__wiretap__browse_files` lists a user-data folder, `mcp__wiretap__find_files`
+finds files by `name` (text or `/regex/`) below `path`. `mcp__wiretap__view_scene` draws a scene level as a PNG with
+numbered walls, tokens, tiles, lights. `mcp__wiretap__reset_fog` (`scene`): no undo; asks as a map delete.
+`mcp__wiretap__inspect_element` (`selector` or `window` title): why it draws wrong; `picture: true` adds a PNG.
 - **Build scenes.** `mcp__wiretap__place_tokens` (`scene`, `level`, `groups`: `actor` uuid, `count`, `at` to spread to
 reachable free spaces, or `positions`) and `mcp__wiretap__place_tiles` (`tiles`: `src`, `at` or `next`, one size
 form) only create, so they never ask. `mcp__wiretap__edit_tokens` picks `tokens` (ids or view numbers like `t3`) or a
@@ -52,9 +53,8 @@ a write only checks that user's permission first (`ACT_AS_DENIED`).
 - **Compendium packs.** `mcp__wiretap__create_pack` (`label`, `type` like `Actor`) makes an empty world pack;
 `mcp__wiretap__delete_pack` (`id` `world.<name>`) needs `allowPackDeletion`; Claude Code prompts on every call.
 - **Changes and deletes may need approval.** `update_documents`, `delete_documents`, `replace_document`, `batch`,
-`edit_tokens`, `update_matching` and `restore_backup` may ask (not creates or `dryRun`; up to 120 s) in a GM tab's
-window, or the user in your MCP client on the headless agent. Pass a short `reason` (at most 500 characters); delete
-related items in one call.
+`edit_tokens`, `update_matching`, `restore_backup` may ask (not creates or `dryRun`; up to 120 s) in a GM tab's
+window, or your MCP client's user (headless agent). Pass a short `reason` (at most 500 characters); delete together.
 - **Backups.** Before a bulk update (about 10+ documents), any `replace_document`, delete or `delete_pack`, or a
 document-changing `execute_macro`, make or offer `mcp__wiretap__backup_documents`: `uuids` (an embedded one saves its
 parent) or one `folderUuid`, `documentName` or `pack` (`pack` before `delete_pack`), and a `note`. Tell the user its

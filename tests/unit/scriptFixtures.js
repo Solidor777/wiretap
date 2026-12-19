@@ -27,6 +27,7 @@ import { executeMacroDefinition } from '../../src/bridge/scripts/macroDefinition
 import { updateMatchingDefinition } from '../../src/bridge/scripts/matchDefinitions.js';
 import { createPackDefinition, deletePackDefinition } from '../../src/bridge/scripts/packDefinitions.js';
 import { closeSheetDefinition, openSheetDefinition } from '../../src/bridge/scripts/sheetDefinitions.js';
+import { inspectElementDefinition } from '../../src/bridge/scripts/inspectDefinitions.js';
 import { viewSceneDefinition } from '../../src/bridge/scripts/viewDefinitions.js';
 
 /**
@@ -151,6 +152,7 @@ export function shippedScripts() {
       editTokensDefinition,
       placeTilesDefinition,
       updateMatchingDefinition,
+      inspectElementDefinition,
    ].map((definition) => structuredClone(definition));
 }
 

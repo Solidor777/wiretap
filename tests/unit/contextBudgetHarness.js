@@ -1024,6 +1024,87 @@ export const FIXTURES = {
          },
       },
    ],
+   inspect_element: [
+      {
+         label: 'element row with ten rules, 40 child rows and a cut count; the image is not measured',
+         budget: 'SEARCH_PAGE_MAX_BYTES',
+         run: ({ client, setGmAck }) => {
+            /** @type {string[]} The ten inspected properties. */
+            const properties = [
+               'display',
+               'position',
+               'width',
+               'height',
+               'color',
+               'background-color',
+               'font-size',
+               'opacity',
+               'overflow',
+               'z-index',
+            ];
+            setGmAck({
+               ...okAck({
+                  element: {
+                     tag: 'div',
+                     id: 'MOCK_target',
+                     classes: 'a b c d e f +2',
+                     box: [
+                        10,
+                        20,
+                        300,
+                        200,
+                     ],
+                     display: 'block',
+                     position: 'relative',
+                     font: '16px Signika',
+                     color: 'rgb(0, 0, 0)',
+                     background: 'rgb(255, 255, 255)',
+                     path: 'div#app-1 > section.window-content > div#MOCK_target',
+                     rules: Object.fromEntries(properties.map((property) => [
+                        property,
+                        {
+                           value: 'MOCK',
+                           rule: 'MOCK_selector.a.b.c { MOCK: MOCK } (module.css)',
+                        },
+                     ])),
+                  },
+                  children: Array.from({ length: 40 }, (_, index) => ({
+                     tag: 'p',
+                     classes: `MOCK-row-${index}`,
+                     box: [
+                        10,
+                        20,
+                        300,
+                        20,
+                     ],
+                     display: 'block',
+                     font: '16px Signika',
+                     color: 'rgb(0, 0, 0)',
+                     depth: 1,
+                  })),
+                  rowsCut: 12,
+                  picture: {
+                     method: 'redrawn',
+                     scale: 1,
+                  },
+               }),
+               images: [
+                  {
+                     data: PNG_BASE64,
+                     mimeType: 'image/png',
+                  },
+               ],
+            });
+            return client.callTool({
+               name: 'inspect_element',
+               arguments: {
+                  selector: '#MOCK_target',
+                  picture: true,
+               },
+            });
+         },
+      },
+   ],
    reset_fog: [
       {
          label: 'reset ack',
