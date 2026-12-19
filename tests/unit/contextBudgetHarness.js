@@ -17,6 +17,7 @@ import { createWiretapServer } from '../../server/server.ts';
 import { startMcpServer } from '../../server/mcp.ts';
 import { getBudget } from '../../shared/budgets.js';
 import { HEADER_LINE_BYTES } from '../../shared/backup.js';
+import { INSPECT_PROPERTIES } from '../../src/bridge/inspect/cascade.js';
 import {
    BRIDGE_BACKUP_PIECE,
    BRIDGE_IDENTIFY,
@@ -1029,19 +1030,6 @@ export const FIXTURES = {
          label: 'element row with ten rules, 40 child rows and a cut count; the image is not measured',
          budget: 'SEARCH_PAGE_MAX_BYTES',
          run: ({ client, setGmAck }) => {
-            /** @type {string[]} The ten inspected properties. */
-            const properties = [
-               'display',
-               'position',
-               'width',
-               'height',
-               'color',
-               'background-color',
-               'font-size',
-               'opacity',
-               'overflow',
-               'z-index',
-            ];
             setGmAck({
                ...okAck({
                   element: {
@@ -1060,7 +1048,7 @@ export const FIXTURES = {
                      color: 'rgb(0, 0, 0)',
                      background: 'rgb(255, 255, 255)',
                      path: 'div#app-1 > section.window-content > div#MOCK_target',
-                     rules: Object.fromEntries(properties.map((property) => [
+                     rules: Object.fromEntries(INSPECT_PROPERTIES.map((property) => [
                         property,
                         {
                            value: 'MOCK',

@@ -117,6 +117,16 @@ describe('inspectElementHandler', () => {
          matches: 3,
          list: expect.any(Array),
       });
+      expect(result.list).toHaveLength(3);
+      for (const row of result.list) {
+         expect(Object.keys(row)).toEqual([
+            'match',
+            'tag',
+            'path',
+            'label',
+            'box',
+         ]);
+      }
       expect(takePicture).not.toHaveBeenCalled();
    });
 

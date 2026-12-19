@@ -4,16 +4,13 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 let track;
 /** @type {import('vitest').Mock} The fake getDisplayMedia. */
 let getDisplayMedia;
-/** @type {object} The freshly imported capture module. */
-let capture;
 
 /**
- * Install a fake mediaDevices and import the module fresh.
+ * Install a fresh fake mediaDevices whose getDisplayMedia grants a fresh fake stream.
  * @param {boolean} [present] - Whether navigator.mediaDevices exists.
- * @returns {Promise<void>} Resolves when the module is loaded.
+ * @returns {void}
  */
-async function load(present = true) {
-   vi.resetModules();
+function installMedia(present = true) {
    track = Object.assign(new EventTarget(), {
       stop: vi.fn(),
       getSettings: vi.fn(() => ({ displaySurface: 'browser' })),
@@ -21,15 +18,22 @@ async function load(present = true) {
    const stream = { getVideoTracks: () => [track], getTracks: () => [track] };
    getDisplayMedia = vi.fn().mockResolvedValue(stream);
    vi.stubGlobal('navigator', present ? { mediaDevices: { getDisplayMedia } } : {});
-   capture = await import('~/bridge/inspect/capture.svelte.js');
 }
 
+// The module is imported once, at collection time, with navigator.mediaDevices present. Its first transform is slow
+// and a hook would be held to the hook timeout.
+installMedia();
+/** @type {object} The capture module, loaded with navigator.mediaDevices present. */
+const capture = await import('~/bridge/inspect/capture.svelte.js');
+
 describe('capture state', () => {
-   beforeEach(async () => {
-      await load();
-   }, 30000);
+   beforeEach(() => {
+      installMedia();
+   });
 
    afterEach(() => {
+      // The module keeps its stream and status between tests; stopping resets both.
+      capture.stopCapture();
       vi.unstubAllGlobals();
       vi.restoreAllMocks();
       vi.useRealTimers();
@@ -137,8 +141,11 @@ describe('capture state without mediaDevices', () => {
    });
 
    it('marks capture unavailable and disables the button without mediaDevices', async () => {
-      await load(false);
-      expect(capture.captureState.status).toBe('unavailable');
-      expect(await capture.ensureCapture()).toBe(false);
+      installMedia(false);
+      vi.resetModules();
+      /** @type {object} A fresh copy of the module that loaded without mediaDevices. */
+      const fresh = await import('~/bridge/inspect/capture.svelte.js');
+      expect(fresh.captureState.status).toBe('unavailable');
+      expect(await fresh.ensureCapture()).toBe(false);
    });
 });

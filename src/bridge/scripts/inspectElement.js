@@ -75,7 +75,10 @@ export async function inspectElementHandler(args, ctx) {
    if (collection.stopped) {
       base.ruleSearch = 'stopped';
    }
-   /** @type {import('~/bridge/inspect/picture.js').Picture | { failed: 'CAPTURE_FAILED' } | undefined} The picture taken, when asked. */
+   /**
+    * The picture taken, when asked.
+    * @type {import('~/bridge/inspect/picture.js').Picture | { failed: 'CAPTURE_FAILED' } | undefined}
+    */
    let picture;
    if (args.picture === true) {
       picture = await takePicture(element, args.method ?? 'auto', {
