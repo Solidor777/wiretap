@@ -409,8 +409,10 @@ async function refuseTakenIds(documentName, target, data) {
  * `game.settings` goes on reading the first (`WorldSettings#getSetting` in
  * `client/documents/collections/world-settings.mjs` returns the first match of `key` and `user`). The `user`
  * field is id-only (`common/documents/setting.mjs`), so a stored source holds a user id or null, the form compared
- * here. A key that is not a string is left to the guard, which refuses it.
- * @param {Record<string, unknown>[]} data - The data of each Setting.
+ * here. The data must be cleaned: `key` and `user` are string fields that trim their text on cleaning
+ * (`StringField#clean` in `common/data/fields.mjs`), so raw text with a stray space names the same Setting. A key
+ * that is not a string is left to validation.
+ * @param {Record<string, unknown>[]} data - The cleaned data of each Setting.
  * @returns {void}
  * @throws {ScriptError} `ARGS_INVALID` for a key and user that are stored, or that the call gives twice.
  */
@@ -568,9 +570,6 @@ export async function prepareCreate({
       agentData,
       ...(documentName === 'Setting' ? { settingTargets: data.map((item) => settingKeyOf(item.key)) } : {}),
    });
-   if (documentName === 'Setting') {
-      refuseTakenSettingKeys(data);
-   }
    /** @type {Record<string, unknown>[]} The data with the idempotency record added. */
    let records = data;
    /** @type {boolean} Whether the documents are created with the ids the idempotency records name. */
@@ -673,6 +672,10 @@ export async function prepareCreate({
       values: cleanedItems,
       ...(documentName === 'Setting' ? { settingTargets: cleanedItems.map((item) => settingKeyOf(item.key)) } : {}),
    });
+   if (documentName === 'Setting') {
+      // An entry that failed to clean is missing from `cleanedItems`; its validation failure is reported below.
+      refuseTakenSettingKeys(cleanedItems);
+   }
    if (failures.length > 0) {
       throw validationError(failures, invalid, data.length);
    }

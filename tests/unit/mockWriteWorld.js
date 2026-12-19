@@ -182,8 +182,9 @@ export const IMPORT_INITIALS = {
 };
 
 /**
- * Clean data the way the database backend does before a creation: expand dotted keys, then prune the top-level keys
- * the class schema does not hold.
+ * Clean data the way the database backend does before a creation: expand dotted keys, prune the top-level keys the
+ * class schema does not hold, and trim a Setting's `key` text, as its `StringField` (`trim: true` by default,
+ * `common/data/fields.mjs`) does.
  * @param {string} documentName - The document class.
  * @param {Record<string, unknown>} data - The data to clean.
  * @returns {Record<string, unknown>} The cleaned copy.
@@ -199,7 +200,12 @@ function cleanFor(documentName, data) {
    if (keep === undefined) {
       return expanded;
    }
-   return Object.fromEntries(Object.entries(expanded).filter(([key]) => keep.includes(key)));
+   /** @type {Record<string, unknown>} The copy with only the kept keys. */
+   const kept = Object.fromEntries(Object.entries(expanded).filter(([key]) => keep.includes(key)));
+   if (documentName === 'Setting' && typeof kept.key === 'string') {
+      kept.key = kept.key.trim();
+   }
+   return kept;
 }
 
 /**
