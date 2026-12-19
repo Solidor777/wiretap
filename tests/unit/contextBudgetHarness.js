@@ -1032,6 +1032,7 @@ export const FIXTURES = {
          run: ({ client, setGmAck }) => {
             setGmAck({
                ...okAck({
+                  endpoint: 'human',
                   element: {
                      tag: 'div',
                      id: 'MOCK_target',

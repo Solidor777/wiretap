@@ -61,8 +61,11 @@ export async function inspectElementHandler(args, ctx) {
    });
    /** @type {{ rows: import('~/bridge/inspect/elements.js').Row[], cut: number }} The child rows and the count cut. */
    const { rows, cut } = childRows(element, args.depth ?? 1, view);
+   /** @type {'agent' | 'human'} The kind of tab that answers: an agent browser inspects its own page, not the GM tab. */
+   const endpoint = globalThis.game.settings.get('wiretap', 'endpointKind') === 'agent' ? 'agent' : 'human';
    /** @type {Record<string, unknown>} The text fields other than the children. */
    const base = {
+      endpoint,
       element: {
          ...buildRow(element, view, false),
          path: shortPath(element),
@@ -83,7 +86,7 @@ export async function inspectElementHandler(args, ctx) {
    if (args.picture === true) {
       picture = await takePicture(element, args.method ?? 'auto', {
          view,
-         agent: globalThis.game.settings.get('wiretap', 'endpointKind') === 'agent',
+         agent: endpoint === 'agent',
       });
       base.picture = 'failed' in picture
          ? picture

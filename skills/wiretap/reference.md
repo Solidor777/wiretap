@@ -126,6 +126,10 @@ and no `match` is given, the result is `{ matches, list }`: the first 10 as `mat
 and `box`; pass `match` to pick one. `depth` (0 to 3, default 1) sets how many levels of child rows come back, at most
 40 rows; `rowsCut` counts the rows left out, and the text is held to 4,000 bytes by cutting rows from the end.
 
+The result names `endpoint`, `agent` or `human`: which kind of tab answered. When an agent browser is connected the
+tool inspects the agent's page, not the GM tab, so read `endpoint` before trusting a position or a picture. A session
+limited to the human endpoint always inspects the GM tab.
+
 The element row has `tag`, `id`, `classes`, `box` (`[x, y, width, height]` in page pixels), `display`, `position`,
 `font`, `color`, `background`, `path` and `rules`. `hidden` is the first reason that applies: `display:none`,
 `visibility`, `zero size`, `opacity 0` or `outside parent`; `by` names the ancestor when it is the cause. `cut`
