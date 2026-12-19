@@ -551,6 +551,13 @@ test.describe('wiretap core write tools', () => {
       expect(again.text).toContain('ARGS_INVALID');
       expect(again.text).toContain('already exists');
       expect(again.text).toContain('update_documents');
+      // Foundry trims the key it stores, so a key with a space at its end names the same setting.
+      const spaced = await callText('create_documents', createArguments('Setting', [{
+         key: `${key} `,
+         value: '"3"'
+      }]));
+      expect(spaced.isError).toBe(true);
+      expect(spaced.text).toContain('already exists');
       expect(
          await page.evaluate(
             (name) => game.settings.storage.get('world').filter((live) => live.key === name).length,
