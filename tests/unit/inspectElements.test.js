@@ -612,6 +612,50 @@ describe('buildRow', () => {
          expect(rowOf({}, { overflowX: 'hidden' }, { position: 'fixed' })).not.toHaveProperty('hidden');
       });
 
+      it('skips a display: contents ancestor that sets overflow as a clipper', () => {
+         expect(rowOf({ display: 'contents', overflowX: 'hidden' }, {}, {})).not.toHaveProperty('hidden');
+      });
+
+      it('skips a display: contents ancestor as a containing block of a fixed child', () => {
+         expect(
+            rowOf(
+               {
+                  display: 'contents',
+                  transform: 'matrix(1, 0, 0, 1, 0, 0)',
+               },
+               { overflowX: 'hidden' },
+               { position: 'fixed' },
+            ),
+         ).not.toHaveProperty('hidden');
+      });
+
+      it.each([
+         ['translate', { translate: '10px 0px' }],
+         ['rotate', { rotate: '5deg' }],
+         ['scale', { scale: '2' }],
+         ['backdrop-filter', { backdropFilter: 'blur(4px)' }],
+         ['contain: paint', { contain: 'paint' }],
+         ['contain: layout', { contain: 'layout' }],
+         ['container-type: inline-size', { containerType: 'inline-size' }],
+         ['container-type: size', { containerType: 'size' }],
+         ['will-change: translate', { willChange: 'translate' }],
+         ['will-change: backdrop-filter', { willChange: 'opacity, backdrop-filter' }],
+         ['will-change: contain', { willChange: 'contain' }],
+      ])('clips a fixed child by an overflow ancestor above a block made by %s', (_name, block) => {
+         expect(rowOf(block, { overflowX: 'hidden' }, { position: 'fixed' })).toMatchObject({
+            hidden: 'outside parent',
+            by: 'div#o',
+         });
+      });
+
+      it.each([
+         ['contain: style', { contain: 'style' }],
+         ['container-type: normal', { containerType: 'normal' }],
+         ['will-change: opacity', { willChange: 'opacity' }],
+      ])('does not clip a fixed child past a box with %s', (_name, block) => {
+         expect(rowOf(block, { overflowX: 'hidden' }, { position: 'fixed' })).not.toHaveProperty('hidden');
+      });
+
       it('clips a fixed child by an overflow ancestor that has a transform', () => {
          expect(
             rowOf(

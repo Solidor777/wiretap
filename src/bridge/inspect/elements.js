@@ -324,11 +324,21 @@ const BLOCK_PROPERTIES = [
 ];
 
 /**
+ * Matches a will-change list that names a property which, when set, makes a containing block. Whole names only, so
+ * `will-change: opacity` does not match; `filter` also covers `backdrop-filter` through its own alternative.
+ * @type {RegExp}
+ */
+const WILL_CHANGE_BLOCK =
+   /(?:^|[\s,])(?:transform|translate|rotate|scale|perspective|filter|backdrop-filter|contain)(?=[\s,]|$)/;
+
+/**
  * Tell whether an element is the containing block of absolute and fixed descendants through a transform, a filter,
  * containment or will-change, rather than through its position.
- * Source: CSS Positioned Layout Module Level 3, containing blocks of positioned boxes; CSS Transforms Level 1 and
- * Filter Effects Level 1 (a transform or filter makes the element a fixed containing block); CSS Containment Level 2
- * (layout and paint containment do the same).
+ * Source: CSS Positioned Layout Module Level 3, containing blocks of positioned boxes; CSS Transforms Level 1 and 2
+ * (transform, and the individual translate, rotate, scale and perspective properties); Filter Effects Level 1 and 2
+ * (filter and backdrop-filter); CSS Containment Level 2 (layout, paint, strict and content containment, and
+ * container-type size or inline-size, which apply layout containment); CSS Will Change Level 1 (naming a property that
+ * would make a containing block in will-change does the same).
  * @param {CSSStyleDeclaration} style - The computed style.
  * @returns {boolean} True when the element establishes such a containing block.
  */
@@ -336,7 +346,8 @@ function establishesBlock(style) {
    return (
       BLOCK_PROPERTIES.some((name) => style[name] !== 'none') ||
       /layout|paint|strict|content/.test(style.contain) ||
-      /transform|perspective|filter/.test(style.willChange)
+      /size/.test(style.containerType) ||
+      WILL_CHANGE_BLOCK.test(style.willChange)
    );
 }
 
@@ -361,14 +372,19 @@ function clippingAncestor(element, view) {
       while (block) {
          /** @type {CSSStyleDeclaration} The candidate's computed style. */
          const style = view.getComputedStyle(block);
-         if ((position === 'absolute' && style.position !== 'static') || establishesBlock(style)) {
+         /** @type {boolean} True when the candidate has a box and is positioned or makes a containing block. */
+         const makesBlock = style.display !== 'contents' &&
+            ((position === 'absolute' && style.position !== 'static') || establishesBlock(style));
+         if (makesBlock) {
             break;
          }
          block = block.parentElement;
       }
    }
    for (; block; block = block.parentElement) {
-      if (clips(view.getComputedStyle(block))) {
+      /** @type {CSSStyleDeclaration} The candidate's computed style. */
+      const style = view.getComputedStyle(block);
+      if (style.display !== 'contents' && clips(style)) {
          return block;
       }
    }
