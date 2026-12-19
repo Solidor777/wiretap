@@ -163,8 +163,8 @@ entry says which files its skill covers.
   - Owns: `src/bridge/inspect/**`, `src/bridge/scripts/{inspectDefinitions,inspectElement}.js`,
     `src/components/CaptureControl.svelte`, `tests/unit/{inspect*,captureState,CaptureControl}.test.js`,
     `tests/e2e/inspectElement.spec.js`
-  - Scope: `inspect_element`: the target and layout rows, the stylesheet rule finder, the exact and redrawn pictures, the
-    capture state and the Allow capture button
+  - Scope: `inspect_element`: the target and layout rows, the stylesheet rule finder, the exact and redrawn pictures,
+    the capture state and the Allow capture button
 - `wiretap:wiretap-build`
   - Owns: `src/bridge/scripts/{placement,combat,tokens,tokenEdits,tokenConditions,tokenFailures,tiles}.js`,
     `src/bridge/scripts/{placeTokens,editTokens,placeTiles,buildDefinitions}.js`, their tests,

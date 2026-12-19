@@ -272,9 +272,9 @@ method `405`.
   coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on the number of tools or on their total
   size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack`, `delete_pack`, `reset_fog`,
   `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are listed with `readOnlyHint` false; `open_sheet`,
-  `close_sheet`, `browse_files`, `find_files`, `view_scene` and `inspect_element` with true. `create_documents`, `roll`, `create_pack` and
-  `place_tiles` declare `destructive: false` and are listed with `destructiveHint` false. A tool added during a `claude`
-  session was deferred (found through `ToolSearch`) and callable in the same session.
+  `close_sheet`, `browse_files`, `find_files`, `view_scene` and `inspect_element` with true. `create_documents`, `roll`,
+  `create_pack` and `place_tiles` declare `destructive: false` and are listed with `destructiveHint` false. A tool added
+  during a `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -754,16 +754,16 @@ take a saved tool's name.
 
 ## Wiretap skill for Claude Code
 
-`skills/wiretap/SKILL.md` is a short user-facing skill that tells an agent which Wiretap tools exist (all 32
+`skills/wiretap/SKILL.md` is a short user-facing skill that tells an agent which Wiretap tools exist (all 33
 built-in tools: `mcp__wiretap__list_document_types`, `mcp__wiretap__get_document`, `mcp__wiretap__search_documents`,
 `mcp__wiretap__describe_schema`, `mcp__wiretap__create_documents`, `mcp__wiretap__update_documents`,
 `mcp__wiretap__delete_documents`, `mcp__wiretap__replace_document`, `mcp__wiretap__batch`, `mcp__wiretap__open_sheet`,
 `mcp__wiretap__close_sheet`, `mcp__wiretap__roll`, `mcp__wiretap__draw_table`, `mcp__wiretap__execute_macro`,
 `mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`, `mcp__wiretap__browse_files`, `mcp__wiretap__find_files`,
-`mcp__wiretap__view_scene`, `mcp__wiretap__inspect_element`, `mcp__wiretap__reset_fog`, `mcp__wiretap__place_tokens`, `mcp__wiretap__edit_tokens`,
-`mcp__wiretap__place_tiles`, `mcp__wiretap__update_matching`, `mcp__wiretap__backup_documents`,
-`mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`, `mcp__wiretap__delete_backup`,
-`mcp__wiretap__save_script`, `mcp__wiretap__disable_script`, `mcp__wiretap__read_handle`,
+`mcp__wiretap__view_scene`, `mcp__wiretap__inspect_element`, `mcp__wiretap__reset_fog`, `mcp__wiretap__place_tokens`,
+`mcp__wiretap__edit_tokens`, `mcp__wiretap__place_tiles`, `mcp__wiretap__update_matching`,
+`mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`,
+`mcp__wiretap__delete_backup`, `mcp__wiretap__save_script`, `mcp__wiretap__disable_script`, `mcp__wiretap__read_handle`,
 `mcp__wiretap__read_skill`) and how to use them, including when to make or offer a backup. Its
 `skills/wiretap/reference.md` holds the details that do not fit the main file (what deleting a pack and a restore's dry
 run do, and the ownership a restore gives nested embedded documents); the main file points to it. Wiretap delivers both
