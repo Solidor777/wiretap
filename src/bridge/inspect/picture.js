@@ -50,10 +50,11 @@ const FONT_FACE_RULE = 5;
 const IMPORT_RULE = 3;
 
 /**
- * The inline style the redraw puts on the cloned root. The html-to-image library copies the element's computed style onto its
- * clone, including the window's left and top, so the window would be drawn offset inside the picture and cut off at
- * the right and bottom; the logical inset properties are reset too because the copy lists them after left and top
- * and they would win. A dialog is centred with the same offsets and margins, so it needs the reset to appear at all.
+ * The inline style the redraw puts on the cloned root. The html-to-image library copies the element's computed style
+ * onto its clone, including the window's left and top, so the window would be drawn offset inside the picture and cut
+ * off at the right and bottom; the logical inset properties are reset too because the copy lists them after left and
+ * top and they would win. A dialog is centred with the same offsets and margins, so it needs the reset to appear at
+ * all.
  * @type {Record<string, string>}
  */
 const ROOT_RESET = {
@@ -74,8 +75,14 @@ const TOO_LARGE = {
    message: 'The picture does not fit the image size bound; inspect a smaller element.',
 };
 
-/** @type {{ failed: 'CAPTURE_FAILED' }} The note that stands in for a picture that could not be made. */
-const FAILED = { failed: 'CAPTURE_FAILED' };
+/**
+ * Make the note that stands in for a picture that could not be made. Each failure gets its own object so a caller that
+ * adds a property cannot change a later result.
+ * @returns {{ failed: 'CAPTURE_FAILED' }} A new failed note.
+ */
+function failedNote() {
+   return { failed: 'CAPTURE_FAILED' };
+}
 
 /**
  * Pick exact or redrawn from the request and the live state.
@@ -303,7 +310,8 @@ async function exactSource(rect, view, createCanvas) {
 
 /**
  * Redraw the element with html-to-image, from its own top-left corner, at a pixel ratio that keeps the longest side
- * within the image bound. The redraw takes 2.5 to 3.5 seconds on a large window, so it runs once per call.
+ * within the image bound. The redraw is slow on a large window, so the source is drawn once per call to stay within
+ * the 8 second script limit.
  * @param {Element} element - The element to draw.
  * @param {{ width: number, height: number }} rect - The element's CSS size.
  * @returns {Promise<PictureCanvas>} The canvas the library drew.
@@ -341,7 +349,7 @@ export async function takePicture(element, requested, deps) {
    /** @type {{ x: number, y: number, width: number, height: number }} The element box in viewport pixels. */
    const rect = deps.view.rectOf(element);
    if (!(rect.width > 0) || !(rect.height > 0)) {
-      return FAILED;
+      return failedNote();
    }
    if (deps.agent && requested !== 'redrawn') {
       await ensureCapture();
@@ -359,7 +367,7 @@ export async function takePicture(element, requested, deps) {
          source = await exactSource(rect, deps.view, createCanvas);
       } catch {
          if (requested === 'exact') {
-            return FAILED;
+            return failedNote();
          }
          method = 'redrawn';
       }
@@ -395,6 +403,6 @@ export async function takePicture(element, requested, deps) {
       if (error instanceof ScriptError && error.code === TOO_LARGE.code) {
          throw error;
       }
-      return FAILED;
+      return failedNote();
    }
 }
