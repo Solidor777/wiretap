@@ -229,6 +229,7 @@ describe('browser launch', () => {
       expect(launchOptions({ channel: 'chrome' })).toEqual({
          channel: 'chrome',
          headless: true,
+         args: ['--auto-accept-this-tab-capture'],
          handleSIGINT: false,
          handleSIGTERM: false,
          handleSIGHUP: false,

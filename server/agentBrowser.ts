@@ -86,14 +86,16 @@ export function browserCandidates(browserPath?: string): LaunchCandidate[] {
 
 /**
  * Build the launch options of one candidate. The signal handlers are off so the sidecar's own shutdown orders the
- * teardown; Playwright still kills a launched browser when the process exits.
+ * teardown; Playwright still kills a launched browser when the process exits. The tab capture switch accepts tab
+ * sharing without a prompt, which no one is there to answer.
  * @param {LaunchCandidate} candidate - The browser to start.
- * @returns {LaunchOptions} The candidate, headless, with Playwright's signal handlers off.
+ * @returns {LaunchOptions} The candidate, headless, with tab capture accepted and Playwright's signal handlers off.
  */
 export function launchOptions(candidate: LaunchCandidate): LaunchOptions {
    return {
       ...candidate,
       headless: true,
+      args: ['--auto-accept-this-tab-capture'],
       handleSIGINT: false,
       handleSIGTERM: false,
       handleSIGHUP: false,
