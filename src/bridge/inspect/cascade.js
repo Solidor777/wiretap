@@ -252,12 +252,16 @@ function walkRules(rules, context, sheet, state) {
 
 /**
  * Walk one sheet, counting it as unread when its rules cannot be read.
+ * A disabled sheet applies no rules, so it is skipped.
  * @param {CSSStyleSheet} sheet - The sheet to read.
  * @param {LayerContext} context - The layer the sheet's rules start in.
  * @param {WalkState} state - The state shared by the whole walk.
  * @returns {void}
  */
 function walkSheet(sheet, context, state) {
+   if (sheet.disabled === true) {
+      return;
+   }
    /** @type {CSSRuleList | CSSRule[]} The sheet's rules. */
    let rules;
    try {

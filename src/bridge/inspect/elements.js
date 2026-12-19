@@ -445,7 +445,10 @@ export function childRows(element, depth, view) {
    return {
       rows: found
          .slice(0, CHILD_ROWS_MAX)
-         .map((entry) => ({ ...buildRow(entry.element, view, true), depth: entry.depth })),
+         .map((entry) => ({
+            ...buildRow(entry.element, view, true),
+            depth: entry.depth,
+         })),
       cut: Math.max(0, found.length - CHILD_ROWS_MAX),
    };
 }
