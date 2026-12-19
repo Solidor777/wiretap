@@ -7,6 +7,7 @@
    import TerminalToolbar from '~/components/TerminalToolbar.svelte';
    import ClaudeToolbar from '~/components/ClaudeToolbar.svelte';
    import ClaudePanel from '~/components/ClaudePanel.svelte';
+   import CaptureControl from '~/components/CaptureControl.svelte';
 
    /** @type {{ foundryApp: { isPopout?: boolean } }} */
    let { foundryApp } = $props();
@@ -62,6 +63,8 @@
          {connection.running ? game.i18n.localize('WIRETAP.Close') : game.i18n.localize('WIRETAP.Launch')}
       </button>
    </header>
+
+   <CaptureControl />
 
    {#if !showTerminal}
       <p class="wiretap__popped-out">{game.i18n.localize('WIRETAP.PoppedOut')}</p>

@@ -108,10 +108,16 @@ describe('Wiretap.svelte', () => {
    it('announces the connection status to a screen reader', () => {
       connection.status = 'connected';
       render(Wiretap, { props: { foundryApp: {} } });
-      const badge = screen.getByRole('status');
+      const badge = screen.getAllByRole('status').find((node) => node.classList.contains('wiretap__status'));
       expect(badge.getAttribute('aria-live')).toBe('polite');
       expect(badge.classList.contains('wiretap__status')).toBe(true);
       expect(badge.textContent.trim()).toBe('connected');
+   });
+
+   it('shows the capture control right after the header, outside the terminal conditional', () => {
+      popoutState.open = true;
+      const { container } = render(Wiretap, { props: { foundryApp: { isPopout: false } } });
+      expect(container.querySelector('.wiretap__header + .wiretap__capture')).not.toBeNull();
    });
 
    it('clicking Launch passes the terminal command and the terminal folder settings', async () => {
