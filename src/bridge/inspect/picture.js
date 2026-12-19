@@ -313,7 +313,8 @@ async function exactSource(rect, view, createCanvas) {
  * within the image bound. The redraw is slow on a large window, so the source is drawn once per call to stay within
  * the 8 second script limit.
  * @param {Element} element - The element to draw.
- * @param {{ width: number, height: number }} rect - The element's CSS size.
+ * @param {{ width: number, height: number }} rect - The element's untransformed layout size in CSS pixels, which is
+ * the size the library draws because the root reset removes any transform.
  * @returns {Promise<PictureCanvas>} The canvas the library drew.
  */
 async function redrawnSource(element, rect) {
@@ -351,6 +352,15 @@ export async function takePicture(element, requested, deps) {
    if (!(rect.width > 0) || !(rect.height > 0)) {
       return failedNote();
    }
+   /**
+    * The untransformed layout size; the redraw draws this size because it resets the root transform. An element with
+    * no layout size (an SVG element) falls back to its box.
+    * @type {{ width: number, height: number }}
+    */
+   const layout = {
+      width: element.offsetWidth || rect.width,
+      height: element.offsetHeight || rect.height,
+   };
    if (deps.agent && requested !== 'redrawn') {
       await ensureCapture();
    }
@@ -373,7 +383,7 @@ export async function takePicture(element, requested, deps) {
       }
    }
    try {
-      source ??= await redrawnSource(element, rect);
+      source ??= await redrawnSource(element, layout);
       /** @type {number} The scale that brings the longest source side within the image bound. */
       const base = Math.min(1, getBudget('IMAGE_MAX_SIDE_PIXELS').value / Math.max(source.width, source.height));
       /** @type {number} The width of the finished image. */
@@ -396,7 +406,7 @@ export async function takePicture(element, requested, deps) {
       );
       return {
          method,
-         scale: Math.round((rect.width / imageWidth) * 100) / 100,
+         scale: Math.round(((method === 'redrawn' ? layout.width : rect.width) / imageWidth) * 100) / 100,
          data,
       };
    } catch (error) {
