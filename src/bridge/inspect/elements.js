@@ -52,6 +52,9 @@ const CLASSES_MAX = 6;
 /** @type {number} The most characters of a font family or a text label. */
 const TEXT_MAX = 40;
 
+/** @type {number} The raw text window of a label, in multiples of TEXT_MAX, cut before spaces are collapsed. */
+const TEXT_WINDOW = 8;
+
 /**
  * Build the view over the real window and document.
  * @returns {InspectView} An InspectView that reads window and document.
@@ -114,11 +117,17 @@ function boxOf(element, view) {
    const rect = view.rectOf(element);
    /** @type {{ scrollX: number, scrollY: number }} The page scroll. */
    const { scrollX, scrollY } = view.viewport();
-   return [Math.round(rect.x + scrollX), Math.round(rect.y + scrollY), Math.round(rect.width), Math.round(rect.height)];
+   return [
+      Math.round(rect.x + scrollX),
+      Math.round(rect.y + scrollY),
+      Math.round(rect.width),
+      Math.round(rect.height),
+   ];
 }
 
 /**
- * Label an element for a list: its title attribute, else its aria-label, else the start of its text.
+ * Label an element for a list: its title attribute, else its aria-label, else the start of its text. The text is cut
+ * to a window before whitespace is collapsed, so a long text is never normalised whole.
  * @param {Element} element - The matched element to label.
  * @returns {string} The label; empty when the element has none.
  */
@@ -126,40 +135,53 @@ function labelOf(element) {
    return (
       element.getAttribute('title') ||
       element.getAttribute('aria-label') ||
-      (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX)
+      (element.textContent ?? '').slice(0, TEXT_MAX * TEXT_WINDOW).replace(/\s+/g, ' ').trim().slice(0, TEXT_MAX)
    );
 }
 
 /**
+ * Give a match its label, reading the element only when the match has none yet.
+ * @param {{ element: Element, label?: string }} entry - The match.
+ * @returns {{ element: Element, label: string }} The match with its label.
+ */
+function labelled(entry) {
+   return {
+      element: entry.element,
+      label: entry.label ?? labelOf(entry.element),
+   };
+}
+
+/**
  * Turn matched elements into the rows of a match list.
- * @param {{ element: Element, label: string }[]} entries - The matches in order.
+ * @param {{ element: Element, label?: string }[]} entries - The matches in order.
  * @param {InspectView} view - The browser view.
- * @returns {ListRow[]} The first LIST_MAX rows, numbered from 1.
+ * @returns {ListRow[]} The first LIST_MAX rows, numbered from 1; only these are labelled.
  */
 function listOf(entries, view) {
-   return entries.slice(0, LIST_MAX).map(({ element, label }, index) => ({
-      match: index + 1,
-      tag: element.tagName.toLowerCase(),
-      path: shortPath(element),
-      label,
-      box: boxOf(element, view),
-   }));
+   return entries.slice(0, LIST_MAX).map((entry, index) => {
+      /** @type {{ element: Element, label: string }} The match with its label. */
+      const { element, label } = labelled(entry);
+      return {
+         match: index + 1,
+         tag: element.tagName.toLowerCase(),
+         path: shortPath(element),
+         label,
+         box: boxOf(element, view),
+      };
+   });
 }
 
 /**
  * Turn a list of matches and the optional match number into a target.
- * @param {{ element: Element, label: string }[]} entries - The matches in order.
+ * @param {{ element: Element, label?: string }[]} entries - The matches in order.
  * @param {number | undefined} match - The 1-based match to inspect.
  * @param {InspectView} view - The browser view.
  * @param {string} none - The refusal text for no match.
  * @param {string} noun - The plural noun for the count refusal.
  * @returns {Target} The one element, or the list.
- * @throws {ScriptError} ELEMENT_NOT_FOUND or ARGS_INVALID.
+ * @throws {ScriptError} ELEMENT_NOT_FOUND.
  */
 function pick(entries, match, view, none, noun) {
-   if (match !== undefined && (!Number.isInteger(match) || match < 1)) {
-      throw new ScriptError('ARGS_INVALID', 'match must be a whole number of 1 or more.');
-   }
    if (entries.length === 0) {
       throw new ScriptError('ELEMENT_NOT_FOUND', none);
    }
@@ -167,12 +189,15 @@ function pick(entries, match, view, none, noun) {
       if (match > entries.length) {
          throw new ScriptError('ELEMENT_NOT_FOUND', 'Only ' + entries.length + ' ' + noun + ' match.');
       }
-      return entries[match - 1];
+      return labelled(entries[match - 1]);
    }
    if (entries.length === 1) {
-      return entries[0];
+      return labelled(entries[0]);
    }
-   return { matches: entries.length, list: listOf(entries, view) };
+   return {
+      matches: entries.length,
+      list: listOf(entries, view),
+   };
 }
 
 /**
@@ -208,7 +233,10 @@ function openWindows(deps) {
       const element = elementOfApp(app);
       if (element && !seen.has(element)) {
          seen.add(element);
-         windows.push({ element, label: String(app.title ?? '') });
+         windows.push({
+            element,
+            label: String(app.title ?? ''),
+         });
       }
    }
    return windows;
@@ -238,7 +266,7 @@ export function resolveTarget(args, deps) {
          throw error;
       }
       return pick(
-         found.map((element) => ({ element, label: labelOf(element) })),
+         found.map((element) => ({ element })),
          args.match,
          deps.view,
          'No element matches the selector.',
@@ -298,7 +326,12 @@ function hiddenReason(element, view) {
     * @param {Element} culprit - The element that has the cause.
     * @returns {{ hidden: string, by?: string }} The reason, with `by` only when the culprit is an ancestor.
     */
-   const reason = (hidden, culprit) => (culprit === element ? { hidden } : { hidden, by: segmentOf(culprit) });
+   const reason = (hidden, culprit) => (culprit === element
+      ? { hidden }
+      : {
+         hidden,
+         by: segmentOf(culprit),
+      });
    /** @type {Element | undefined} The first element in the chain whose display is none. */
    const none = chain.find((link) => view.getComputedStyle(link).display === 'none');
    if (none) {
@@ -367,8 +400,14 @@ export function buildRow(element, view, child) {
       (element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight)
    ) {
       row.cut = {
-         scroll: [element.scrollWidth, element.scrollHeight],
-         client: [element.clientWidth, element.clientHeight],
+         scroll: [
+            element.scrollWidth,
+            element.scrollHeight,
+         ],
+         client: [
+            element.clientWidth,
+            element.clientHeight,
+         ],
       };
    }
    return row;
@@ -395,7 +434,10 @@ export function childRows(element, depth, view) {
          return;
       }
       for (const node of parent.children) {
-         found.push({ element: node, depth: level });
+         found.push({
+            element: node,
+            depth: level,
+         });
          walk(node, level + 1);
       }
    };
@@ -425,7 +467,11 @@ export function fitReport(base, rows, alreadyCut, budget) {
    const textWith = (kept) => {
       /** @type {number} The rows left out in all. */
       const cut = alreadyCut + rows.length - kept;
-      return { ...base, children: rows.slice(0, kept), ...(cut > 0 ? { rowsCut: cut } : {}) };
+      return {
+         ...base,
+         children: rows.slice(0, kept),
+         ...(cut > 0 ? { rowsCut: cut } : {}),
+      };
    };
    if (utf8Bytes(JSON.stringify(textWith(rows.length))) <= budget) {
       return textWith(rows.length);
