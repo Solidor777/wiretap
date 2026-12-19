@@ -29,14 +29,11 @@ function clearStream() {
 }
 
 /**
- * Ask the browser to share the current tab. The browser prompt needs a user gesture, so a GM tab calls this only
- * from the Allow capture button. A refused or dismissed prompt sets the status to 'cancelled'.
+ * Ask the browser for a share of the current tab. A grant of anything else (a window or a screen) is stopped and
+ * discarded, so a picture can only ever show this tab. A refused or dismissed prompt sets the status to 'cancelled'.
  * @returns {Promise<void>} Resolves once the prompt is answered.
  */
-export async function allowCapture() {
-   if (captureState.status === 'unavailable' || captureState.status === 'on') {
-      return;
-   }
+async function startCapture() {
    try {
       /** @type {MediaStream} The stream the browser granted. */
       const granted = await navigator.mediaDevices.getDisplayMedia({
@@ -44,6 +41,22 @@ export async function allowCapture() {
          audio: false,
          preferCurrentTab: true,
       });
+      /** @type {boolean} Whether every video track shares a browser tab. */
+      const isTab = granted.getVideoTracks().every((track) => track.getSettings().displaySurface === 'browser');
+      if (!isTab) {
+         for (const track of granted.getTracks()) {
+            track.stop();
+         }
+         stream = null;
+         captureState.status = 'cancelled';
+         return;
+      }
+      // A stream that replaces a live one stops the old tracks first, so no share is left running unreachable.
+      if (stream) {
+         for (const track of stream.getTracks()) {
+            track.stop();
+         }
+      }
       stream = granted;
       for (const track of granted.getVideoTracks()) {
          track.addEventListener('ended', () => {
@@ -60,6 +73,23 @@ export async function allowCapture() {
 }
 
 /**
+ * Ask the browser to share the current tab. The browser prompt needs a user gesture, so a GM tab calls this only
+ * from the Allow capture button. Overlapping calls share one start and one prompt.
+ * @returns {Promise<void>} Resolves once the prompt is answered.
+ */
+export async function allowCapture() {
+   if (captureState.status === 'unavailable' || captureState.status === 'on') {
+      return;
+   }
+   if (!starting) {
+      starting = startCapture().finally(() => {
+         starting = null;
+      });
+   }
+   await starting;
+}
+
+/**
  * Stop sharing: stops every track and sets the status to 'off'.
  * @returns {void}
  */
@@ -73,7 +103,9 @@ export function stopCapture() {
 }
 
 /**
- * Make sure sharing is on, starting it when it is not. Concurrent calls share one start.
+ * Make sure sharing is on, starting it when it is not. This starts sharing for any caller, so only callers on an
+ * agent endpoint may call it; the human GM tab starts sharing only from the Allow capture button. Concurrent calls
+ * share one start.
  * @returns {Promise<boolean>} True when sharing is on afterwards.
  */
 export async function ensureCapture() {
@@ -83,12 +115,7 @@ export async function ensureCapture() {
    if (captureState.status === 'unavailable') {
       return false;
    }
-   if (!starting) {
-      starting = allowCapture().finally(() => {
-         starting = null;
-      });
-   }
-   await starting;
+   await allowCapture();
    return captureState.status === 'on';
 }
 
@@ -113,7 +140,7 @@ function waitForFrame(video) {
 /**
  * Read one frame of the shared tab. The off-page video exists for this call only and is released before returning.
  * @returns {Promise<{ frame: HTMLCanvasElement, width: number, height: number }>} A canvas holding the frame and
- * its size in pixels (the viewport size).
+ * its size in pixels (videoWidth by videoHeight of the shared frame).
  * @throws {ScriptError} CAPTURE_FAILED when sharing is off or no frame arrives in time.
  */
 export async function captureFrame() {
@@ -127,7 +154,10 @@ export async function captureFrame() {
    try {
       /** @type {Promise<void>} The frame wait, registered before play so the first frame is not missed. */
       const arrived = waitForFrame(video);
-      arrived.catch(() => {});
+      // The wait is awaited below; this handler only stops an early rejection from being reported as unhandled.
+      arrived.catch(() => {
+         // Intentionally empty: the awaited promise reports the failure.
+      });
       await video.play();
       await arrived;
       /** @type {number} Frame width in pixels. */
