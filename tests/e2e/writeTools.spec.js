@@ -7,6 +7,7 @@ import { startGateSidecar, stopSidecar } from './sidecar.js';
 import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { createArguments, firstSubtype, idOf, patch } from './writeHelpers.js';
+import { createBuildScene } from './buildScenes.js';
 import {
    E2E_PREFIX,
    E2E_SETTING_KEY_PREFIX,
@@ -109,6 +110,163 @@ async function openGate(page, gate) {
    await page.evaluate((name) => game.settings.set('wiretap', name, true), gate);
    await expect.poll(() => page.evaluate((name) => game.settings.get('wiretap', name), gate), { timeout: POLL_MS })
       .toBe(true);
+}
+
+/**
+ * Make a ghost world actor: the first request of a modifyBatch whose second request reuses a taken embedded id is
+ * only echoed, so the client lists an actor the server does not hold, and any update of it fails the server's
+ * validation pass.
+ * @param {import('@playwright/test').Page} page - The Foundry page.
+ * @param {{ parentUuid: string, itemUuid: string, name: string }} params - A recorded actor, its item, the ghost name.
+ * @returns {Promise<string>} The ghost actor's id.
+ */
+async function makeGhostActor(page, params) {
+   /** @type {string | null} The id of the actor the client lists after the rejected batch, if any. */
+   const ghostId = await page.evaluate(
+      async ({ parentUuid, itemUuid, name }) => {
+         /** @type {Actor} The recorded actor whose item id the second request reuses. */
+         const parent = await fromUuid(parentUuid);
+         /** @type {Item} The item whose id is taken. */
+         const item = await fromUuid(itemUuid);
+         await foundry.documents.modifyBatch([
+            {
+               action: 'create',
+               documentName: 'Actor',
+               data: [
+                  {
+                     name,
+                     type: parent.type,
+                  },
+               ],
+            },
+            {
+               action: 'create',
+               documentName: 'Item',
+               keepId: true,
+               parent,
+               data: [
+                  {
+                     _id: item.id,
+                     name: `${name} duplicate`,
+                     type: item.type,
+                  },
+               ],
+            },
+         ]);
+         return game.actors.find((actor) => actor.name === name)?.id ?? null;
+      },
+      params,
+   );
+   expect(ghostId).not.toBeNull();
+   return ghostId;
+}
+
+/**
+ * @typedef {object} PackActor
+ * @property {string} uuid - The pack actor's uuid.
+ * @property {string} name - The pack actor's name.
+ * @property {string} itemUuid - The uuid of its one item.
+ * @property {string} itemName - The name of its one item.
+ */
+
+/**
+ * Create and record a throwaway unlocked world pack of Actors holding two actors with one item each.
+ * @param {import('@playwright/test').Page} page - The Foundry page.
+ * @param {string} actorType - The Actor subtype.
+ * @param {string} itemType - The Item subtype.
+ * @returns {Promise<{ packId: string, actors: PackActor[] }>} The pack id and its two actors, in creation order.
+ */
+async function createActorPack(page, actorType, itemType) {
+   /** @type {number} The time that makes this pack's label and document names unique. */
+   const stamp = Date.now();
+   /** @type {{ id: string }} The `create_pack` ack. */
+   const pack = await callJson('create_pack', {
+      label: `${E2E_PREFIX}Pack ${stamp}`,
+      type: 'Actor',
+   });
+   await recordDocument(page, {
+      documentName: 'Compendium',
+      id: pack.id,
+      uuid: `Compendium.${pack.id}`,
+      createdBy: 'writeTools.spec',
+   });
+   /** @type {PackActor[]} The pack actors made so far. */
+   const actors = [];
+   for (const label of [
+      'A',
+      'B',
+   ]) {
+      /** @type {{ uuid: string, name: string }} The created pack actor. */
+      const [actor] = await callJson(
+         'create_documents',
+         createArguments('Actor', [
+            {
+               name: `${E2E_PREFIX}Pack ${label} ${stamp}`,
+               type: actorType,
+            },
+         ], { pack: pack.id }),
+      );
+      /** @type {{ uuid: string, name: string }} The created item of the pack actor. */
+      const [item] = await callJson(
+         'create_documents',
+         createArguments('Item', [
+            {
+               name: `${E2E_PREFIX}Pack ${label} Item ${stamp}`,
+               type: itemType,
+            },
+         ], { parentUuid: actor.uuid }),
+      );
+      actors.push({
+         uuid: actor.uuid,
+         name: actor.name,
+         itemUuid: item.uuid,
+         itemName: item.name,
+      });
+   }
+   return {
+      packId: pack.id,
+      actors,
+   };
+}
+
+/**
+ * @typedef {object} ActorReading
+ * @property {boolean} sameObject - Whether the client copy is the object kept before the call.
+ * @property {string | null} clientName - The client copy's name.
+ * @property {string | null} serverName - The name a fresh server read gives.
+ * @property {string | null} packIndexName - The pack index entry's name; null for a world actor.
+ * @property {string | null} documentIndexName - The `game.documentIndex` entry's name.
+ */
+
+/**
+ * Page-side reading of one actor: whether it is the object kept on `window.__wiretapE2eBefore` under `key`, its client
+ * name, a fresh server read of its name, its pack index name and its `game.documentIndex` name.
+ * @param {{ uuid: string, key: string, packId?: string }} target - The actor uuid, its kept key, its pack id if any.
+ * @returns {Promise<ActorReading>} The reading.
+ */
+async function readActor({ uuid, key, packId }) {
+   /** @type {string} The actor id. */
+   const id = uuid.split('.').at(-1);
+   /** @type {object | undefined} The pack, when the actor lives in one. */
+   const pack = packId === undefined ? undefined : game.packs.get(packId);
+   /** @type {Actor | undefined} The client copy now. */
+   const live = pack === undefined ? game.actors.get(id) : pack.get(id);
+   /** @type {Actor[]} The server copies read by id. */
+   const server = await Actor.database.get(Actor, {
+      query: { _id__in: [id] },
+      ...(pack === undefined ? {} : { pack: packId }),
+   });
+   /** @type {object[] | undefined} The document index nodes of the uuid. */
+   const nodes = game.documentIndex.uuids[uuid];
+   /** @type {object | undefined} The document index entry of the uuid. */
+   const indexed = nodes?.[0]?.[foundry.utils.StringTree.leaves]?.find((entry) => entry.uuid === uuid);
+   return {
+      sameObject: live !== undefined && live === window.__wiretapE2eBefore?.[key],
+      clientName: live?.name ?? null,
+      serverName: server[0]?.name ?? null,
+      packIndexName: pack === undefined ? null : pack.index.get(id)?.name ?? null,
+      documentIndexName: indexed?.entry?.name ?? null,
+   };
 }
 
 test.describe('wiretap core write tools', () => {
@@ -1271,45 +1429,12 @@ test.describe('wiretap core write tools', () => {
       );
       // A client-only actor: a batch whose second request the server rejects (a duplicate embedded id) leaves the
       // dry-run echo of its first request in the client collection, which Foundry 14.364 handles as if it were real.
-      const ghostId = await page.evaluate(
-         async ({ type, kind, parentId, itemId, ghostName }) => {
-            await foundry.documents.modifyBatch([
-               {
-                  action: 'create',
-                  documentName: 'Actor',
-                  data: [
-                     {
-                        name: ghostName,
-                        type,
-                     },
-                  ],
-               },
-               {
-                  action: 'create',
-                  documentName: 'Item',
-                  keepId: true,
-                  parent: game.actors.get(parentId),
-                  data: [
-                     {
-                        _id: itemId,
-                        name: `${ghostName} duplicate`,
-                        type: kind,
-                     },
-                  ],
-               },
-            ]);
-            return game.actors.find((actor) => actor.name === ghostName)?.id ?? null;
-         },
-         {
-            type: actorType,
-            kind: itemType,
-            parentId: idOf(parent.uuid),
-            itemId: idOf(item.uuid),
-            ghostName: `${E2E_PREFIX}Ghost ${stamp}`,
-         },
-      );
+      const ghostId = await makeGhostActor(page, {
+         parentUuid: parent.uuid,
+         itemUuid: item.uuid,
+         name: `${E2E_PREFIX}Ghost ${stamp}`,
+      });
       try {
-         expect(ghostId).not.toBeNull();
          // The server does not hold the ghost; the client lists it.
          expect(
             await page.evaluate(
@@ -1373,6 +1498,334 @@ test.describe('wiretap core write tools', () => {
          }, ghostId);
       }
       await callJson('delete_documents', { uuids: [keeper.uuid, parent.uuid] });
+   });
+
+   test('repairs pack, world and embedded echoes of a batch the server rejected', async ({ page }) => {
+      const actorType = await firstSubtype(page, 'Actor');
+      const itemType = await firstSubtype(page, 'Item');
+      const stamp = Date.now();
+      const { packId, actors: [packA, packB] } = await createActorPack(page, actorType, itemType);
+      // A second item under pack actor B, so one batch renames one of its items and deletes the other.
+      const [packBItem2] = await callJson(
+         'create_documents',
+         createArguments('Item', [
+            {
+               name: `${E2E_PREFIX}Pack B Item 2 ${stamp}`,
+               type: itemType,
+            },
+         ], { parentUuid: packB.uuid }),
+      );
+      const [world] = await callJson(
+         'create_documents',
+         createArguments('Actor', [
+            {
+               name: `${E2E_PREFIX}World ${stamp}`,
+               type: actorType,
+            },
+         ]),
+      );
+      await record(page, 'Actor', world.uuid);
+      const [worldItem] = await callJson(
+         'create_documents',
+         createArguments('Item', [
+            {
+               name: `${E2E_PREFIX}World Item ${stamp}`,
+               type: itemType,
+            },
+         ], { parentUuid: world.uuid }),
+      );
+      const ghostId = await makeGhostActor(page, {
+         parentUuid: world.uuid,
+         itemUuid: worldItem.uuid,
+         name: `${E2E_PREFIX}Ghost ${stamp}`,
+      });
+      const newItemName = `${E2E_PREFIX}Pack B New Item ${stamp}`;
+      try {
+         // Both pack actors are loaded into the pack collection, and the renamed actors and the open sheet are kept, so
+         // the reading after the call can tell a repaired object from a replaced one.
+         await page.evaluate(
+            async ({ pack, deletedId, renamedId, worldId }) => {
+               const collection = game.packs.get(pack);
+               await collection.getDocument(deletedId);
+               window.__wiretapE2eBefore = {
+                  packActor: await collection.getDocument(renamedId),
+                  worldActor: game.actors.get(worldId),
+               };
+               await window.__wiretapE2eBefore.worldActor.sheet.render(true);
+            },
+            {
+               pack: packId,
+               deletedId: idOf(packA.uuid),
+               renamedId: idOf(packB.uuid),
+               worldId: idOf(world.uuid),
+            },
+         );
+         await expect
+            .poll(() => page.evaluate(() => window.__wiretapE2eBefore.worldActor.sheet.rendered), { timeout: POLL_MS })
+            .toBe(true);
+
+         // The ghost rename fails the server's validation pass, so every other operation is only echoed in the client.
+         const refused = await callText('batch', {
+            creates: [
+               {
+                  documentName: 'Item',
+                  parentUuid: packB.uuid,
+                  data: JSON.stringify({
+                     name: newItemName,
+                     type: itemType,
+                  }),
+               },
+            ],
+            updates: [
+               patch(packB.uuid, 'name', `${E2E_PREFIX}Pack B renamed ${stamp}`),
+               patch(world.uuid, 'name', `${E2E_PREFIX}World renamed ${stamp}`),
+               patch(packB.itemUuid, 'name', `${E2E_PREFIX}Pack B Item renamed ${stamp}`),
+               patch(`Actor.${ghostId}`, 'name', `${E2E_PREFIX}Renamed ghost`),
+            ],
+            deletes: [
+               packA.uuid,
+               packBItem2.uuid,
+            ],
+         });
+         expect(refused.isError).toBe(true);
+         expect(refused.text).toContain('WRITE_NOT_APPLIED');
+         expect(refused.text).toContain('0 of 7 operations applied');
+         expect(refused.bytes).toBeLessThanOrEqual(ERROR_MAX);
+
+         // The phantom pack delete is put back into the pack collection and its index.
+         expect(
+            await page.evaluate(
+               ({ pack, id }) => {
+                  const collection = game.packs.get(pack);
+                  return {
+                     inCollection: collection.get(id) !== undefined,
+                     inIndex: collection.index.has(id),
+                  };
+               },
+               {
+                  pack: packId,
+                  id: idOf(packA.uuid),
+               },
+            ),
+         ).toEqual({
+            inCollection: true,
+            inIndex: true,
+         });
+         // The renamed actors are the objects held before the call, with the names the server holds.
+         expect(
+            await page.evaluate(readActor, {
+               uuid: packB.uuid,
+               key: 'packActor',
+               packId,
+            }),
+         ).toEqual({
+            sameObject: true,
+            clientName: packB.name,
+            serverName: packB.name,
+            packIndexName: packB.name,
+            documentIndexName: packB.name,
+         });
+         expect(
+            await page.evaluate(readActor, {
+               uuid: world.uuid,
+               key: 'worldActor',
+            }),
+         ).toEqual({
+            sameObject: true,
+            clientName: world.name,
+            serverName: world.name,
+            packIndexName: null,
+            documentIndexName: world.name,
+         });
+         expect(await page.evaluate(() => window.__wiretapE2eBefore.worldActor.sheet.title)).toContain(world.name);
+
+         // Under pack actor B: no echoed item, the renamed item has its old name and the deleted item is back, each
+         // as a fresh read through the parent gives it.
+         const items = await page.evaluate(
+            async ({ pack, parentId }) => {
+               const parent = game.packs.get(pack).get(parentId);
+               const server = await Item.database.get(Item, {
+                  query: {},
+                  parent,
+               });
+               const sorted = (list) => list
+                  .map((item) => [
+                     item.id,
+                     item.name,
+                  ])
+                  .sort((a, b) => a[0].localeCompare(b[0]));
+               return {
+                  client: sorted([...parent.items]),
+                  server: sorted(server),
+               };
+            },
+            {
+               pack: packId,
+               parentId: idOf(packB.uuid),
+            },
+         );
+         const expected = [
+            [
+               idOf(packB.itemUuid),
+               packB.itemName,
+            ],
+            [
+               idOf(packBItem2.uuid),
+               packBItem2.name,
+            ],
+         ].sort((a, b) => a[0].localeCompare(b[0]));
+         expect(items.client).toEqual(expected);
+         expect(items.server).toEqual(expected);
+         expect(items.client.some(([, name]) => name === newItemName)).toBe(false);
+      } finally {
+         await page.evaluate((id) => {
+            window.__wiretapE2eBefore?.worldActor.sheet.close();
+            delete window.__wiretapE2eBefore;
+            game.actors.delete(id);
+         }, ghostId);
+      }
+   });
+
+   test('redraws the viewed scene after a rejected batch moved and deleted its tokens', async ({ page }) => {
+      const itemType = await firstSubtype(page, 'Item');
+      const stamp = Date.now();
+      const viewedBefore = await page.evaluate(() => canvas.scene?.id ?? null);
+      const scene = await createBuildScene(page);
+      const [actorItem] = await callJson(
+         'create_documents',
+         createArguments('Item', [
+            {
+               name: `${E2E_PREFIX}Goblin Item ${stamp}`,
+               type: itemType,
+            },
+         ], { parentUuid: scene.actorUuid }),
+      );
+      const [moved, deleted] = await callJson(
+         'create_documents',
+         createArguments('Token', [
+            {
+               name: `${E2E_PREFIX}Token Moved ${stamp}`,
+               actorId: idOf(scene.actorUuid),
+               x: 100,
+               y: 100,
+            },
+            {
+               name: `${E2E_PREFIX}Token Deleted ${stamp}`,
+               actorId: idOf(scene.actorUuid),
+               x: 300,
+               y: 100,
+            },
+         ], { parentUuid: `Scene.${scene.sceneId}` }),
+      );
+      const ghostId = await makeGhostActor(page, {
+         parentUuid: scene.actorUuid,
+         itemUuid: actorItem.uuid,
+         name: `${E2E_PREFIX}Ghost ${stamp}`,
+      });
+      try {
+         await page.evaluate((id) => game.scenes.get(id).view(), scene.sceneId);
+         // A wait on Foundry drawing the scene's canvas, exempt from the 1,000 ms rule.
+         await page.waitForFunction((id) => canvas.ready && canvas.scene?.id === id, scene.sceneId, {
+            timeout: 30_000,
+         });
+
+         const refused = await callText('batch', {
+            updates: [
+               patch(moved.uuid, 'x', 300),
+               patch(`Actor.${ghostId}`, 'name', `${E2E_PREFIX}Renamed ghost`),
+            ],
+            deletes: [deleted.uuid],
+         });
+         expect(refused.isError).toBe(true);
+         expect(refused.text).toContain('0 of 3 operations applied');
+         expect(refused.bytes).toBeLessThanOrEqual(ERROR_MAX);
+
+         // Foundry sends no echo of a rejected token batch, so the canvas is checked against what the server holds:
+         // the moved token at its old place and the deleted token still drawn.
+         // A wait on Foundry drawing the scene's canvas, exempt from the 1,000 ms rule.
+         await page.waitForFunction(() => canvas.ready, undefined, { timeout: 30_000 });
+         expect(
+            await page.evaluate(
+               ({ movedId, deletedId }) => ({
+                  movedX: canvas.tokens.get(movedId)?.document.x ?? null,
+                  deletedDrawn: canvas.tokens.get(deletedId) !== undefined,
+               }),
+               {
+                  movedId: idOf(moved.uuid),
+                  deletedId: idOf(deleted.uuid),
+               },
+            ),
+         ).toEqual({
+            movedX: 100,
+            deletedDrawn: true,
+         });
+      } finally {
+         await page.evaluate((id) => game.actors.delete(id), ghostId);
+         // With no scene viewed before, the build scene stays viewed until the teardown deletes it.
+         if (viewedBefore !== null) {
+            await page.evaluate((id) => game.scenes.get(id).view(), viewedBefore);
+            // A wait on Foundry drawing the scene's canvas, exempt from the 1,000 ms rule.
+            await page.waitForFunction((id) => canvas.ready && canvas.scene?.id === id, viewedBefore, {
+               timeout: 30_000,
+            });
+         }
+      }
+   });
+
+   test('refuses a batch into a locked pack before Foundry is called', async ({ page }) => {
+      const actorType = await firstSubtype(page, 'Actor');
+      const itemType = await firstSubtype(page, 'Item');
+      const { packId, actors: [packA] } = await createActorPack(page, actorType, itemType);
+      await page.evaluate((id) => game.packs.get(id).configure({ locked: true }), packId);
+      try {
+         await page.evaluate(() => {
+            window.__wiretapE2eErrors = [];
+            window.__wiretapE2eError = ui.notifications.error;
+            ui.notifications.error = (...args) => {
+               window.__wiretapE2eErrors.push(String(args[0]));
+               return window.__wiretapE2eError.apply(ui.notifications, args);
+            };
+         });
+         const refused = await callText('batch', {
+            updates: [patch(packA.uuid, 'name', `${E2E_PREFIX}Pack A locked`)],
+         });
+         expect(refused.isError).toBe(true);
+         expect(refused.text).toBe('PACK_LOCKED: The pack is locked; unlock it in Foundry first.');
+         expect(await page.evaluate(() => window.__wiretapE2eErrors)).toEqual([]);
+         expect(
+            await page.evaluate(
+               async ({ pack, id }) => {
+                  const collection = game.packs.get(pack);
+                  const [server] = await Actor.database.get(Actor, {
+                     query: { _id__in: [id] },
+                     pack,
+                  });
+                  return {
+                     clientName: (await collection.getDocument(id)).name,
+                     serverName: server.name,
+                     indexName: collection.index.get(id)?.name ?? null,
+                  };
+               },
+               {
+                  pack: packId,
+                  id: idOf(packA.uuid),
+               },
+            ),
+         ).toEqual({
+            clientName: packA.name,
+            serverName: packA.name,
+            indexName: packA.name,
+         });
+      } finally {
+         await page.evaluate(() => {
+            if (window.__wiretapE2eError !== undefined) {
+               ui.notifications.error = window.__wiretapE2eError;
+            }
+            delete window.__wiretapE2eError;
+            delete window.__wiretapE2eErrors;
+         });
+         await page.evaluate((id) => game.packs.get(id).configure({ locked: false }), packId);
+      }
    });
 
    test('resets a field the data omits, keeps the Wiretap record and the preserved fields', async ({ page }) => {
