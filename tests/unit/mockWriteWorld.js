@@ -530,16 +530,16 @@ export function installWriteWorld(fn, options = {}) {
          }
 
          /**
-          * The embedded collection fields by name, as Foundry's `Document.hierarchy` lists them
-          * (`common/abstract/document.mjs`).
-          * @returns {Record<string, object>} The fields of the embedded collections.
+          * The hierarchical fields by name, as Foundry's `Document.hierarchy` lists them
+          * (`common/abstract/document.mjs`): every embedded collection and every single embedded document, such as
+          * a Token's `delta`.
+          * @returns {Record<string, object>} The fields of the embedded collections and embedded documents.
           */
          static get hierarchy() {
             return Object.fromEntries(
-               Object.values(children).map((collection) => [
-                  collection,
-                  MockDoc.schema.fields[collection],
-               ]),
+               Object.entries(MockDoc.schema.fields).filter(([, field]) =>
+                  field instanceof FIELD_CLASSES.EmbeddedCollectionField ||
+                  field instanceof FIELD_CLASSES.EmbeddedDocumentField),
             );
          }
 
