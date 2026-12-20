@@ -390,6 +390,9 @@ describe('dispatcher sessions over HTTP', () => {
          MOCK_WRITE,
       ]);
       const client = await dispatcher();
+      const before = await harness.toolNames(client);
+      expect(before).toContain('list_scripts');
+      expect(before).not.toContain('mock_read');
       const count = countListChanged(client);
       await gm.register([
          MOCK_READ,
@@ -400,7 +403,7 @@ describe('dispatcher sessions over HTTP', () => {
       expect(await harness.toolNames(client)).toContain('mock_prompt');
    });
 
-   it('refuses a tool the GM removed after list_scripts', async () => {
+   it('refuses a tool the GM removed mid-session', async () => {
       const gm = await gmWith([MOCK_READ]);
       const client = await dispatcher();
       expect((await run(client, 'run_script', 'mock_read', { text: 'x' })).isError).toBeFalsy();

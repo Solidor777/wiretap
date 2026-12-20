@@ -231,6 +231,7 @@ describe('dispatcher tools', () => {
          strictUnions: true,
          pipeStrategy: 'input',
       }));
+      expect(describedRegistry.inputSchema.properties).toEqual({ text: { type: 'string' } });
       expect(describedRegistry.inputSchema.additionalProperties).toBe(false);
       expect(describedRegistry).toMatchObject({
          name: 'mock_strict',
