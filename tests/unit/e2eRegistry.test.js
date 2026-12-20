@@ -1939,7 +1939,8 @@ describe('run file and settings snapshot', () => {
       expect(await endRun(page, { file: runFile })).toEqual([]);
       expect(fs.readFileSync(runFile, 'utf8')).toBe(cleared);
    });
-   it('a settle moves lastActiveAt to the server time when the run file is pending', async () => {
+
+   it('a settle moves lastActiveAt to the page clock when the run file is pending', async () => {
       mocked.gateKeys = ['wiretap.backupFolder'];
       addSetting('core.a', '2');
       addSetting('wiretap.backupFolder', '"MOCK-later"');
@@ -2027,6 +2028,7 @@ describe('settings skip and run order', () => {
    );
 
    it('global teardown runs finishRun when finalizeRegistry throws and reports both failures', async () => {
+      vi.mocked(finishRun).mockClear();
       vi.mocked(finalizeRegistry).mockImplementationOnce(async () => {
          throw new Error('MOCK registry');
       });
