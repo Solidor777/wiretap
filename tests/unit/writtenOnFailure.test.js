@@ -218,7 +218,7 @@ describe('the documents a failed write call records as written', () => {
       expect([...written]).toEqual([other.uuid]);
    });
 
-   it('a failed batch leaves out a compendium create, which cannot be confirmed', async () => {
+   it('a failed batch counts an echoed compendium create as not written and records nothing', async () => {
       setUp({ packs: { 'world.mock-pack': { documentName: 'Actor' } } });
       world.batch.failure = {
          index: 1,
@@ -241,7 +241,7 @@ describe('the documents a failed write call records as written', () => {
          approval,
       })).rejects.toMatchObject({
          code: 'WRITE_NOT_APPLIED',
-         message: expect.stringContaining('1 of 2 operations applied'),
+         message: expect.stringContaining('0 of 2 operations applied'),
       });
       expect([...written]).toEqual([]);
    });
