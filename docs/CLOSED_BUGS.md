@@ -38,17 +38,18 @@
 - **Cause (read and measured; the stalled step in that run inferred):** `stopSidecar` reads the process table with
   `Get-CimInstance Win32_Process` in a new PowerShell before the kill and on every step of the wait
   (`tests/e2e/sidecar.js`). That read had no bound: `waitForProcessesGone` checked its 30 s deadline only after a read
-  returned, and a read stalled before the kill held the kill itself. Every other step is bounded (the kill by `KILL_MS`,
-  5 s; the port waits, 10 s per port). MEASURED with a scratch script over the gate sidecar: a read takes 0.78 to 0.82 s
+  returned, and a read stalled before the kill held the kill itself; the `taskkill` run had no bound either. The port
+  waits are bounded (10 s per port). MEASURED with a scratch script over the gate sidecar: a read takes 0.78 to 0.82 s
   idle and 4.1 to 4.8 s with all 24 logical processors busy, the tree (`cmd.exe`, `node.exe` ×3, `cmd.exe`) ends by the
   first read after the kill, the ports are free 0 to 1 ms later, and a whole stop takes 1.8 s idle and 9.6 to 10.6 s
   under that load. CPU load alone does not reach 60 s; an unbounded read is the one step that can.
 - **Fixed:** each table read is bounded by `PROCESS_READ_MS` (10 s): `readWithin` fails a read still running then, and
   `execFile` ends its PowerShell. An overlong read before the kill is handled as a failed read (the kill runs, then the
-  stop throws with the read error as its `cause`); one during the wait fails the wait naming the limit. A failed stop
-  now reports within about 51 s. Tests: `tests/unit/e2eSidecarStop.test.js` "rejects when a table read does not finish
-  within its limit" and "kills when the table read before the kill stalls, then reports the overlong read" (both time
-  out without the change); one run of the spec passed.
+  stop throws with the read error as its `cause`); one during the wait fails the wait naming the limit. The
+  `taskkill` run is bounded by `KILL_MS` (5 s). A failed stop reports within about 56 s. Tests:
+  `tests/unit/e2eSidecarStop.test.js` "rejects when a table read does not finish within its limit" and "kills when the
+  table read before the kill stalls, then reports the overlong read" (both time out without the change); one run of the
+  spec passed.
 
 ## The e2e gate restore left a stored Setting behind
 
