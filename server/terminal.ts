@@ -114,6 +114,12 @@ export interface TerminalManagerOptions {
    configRoot?: string;
    /** Called first when the PTY exits, before the exit is broadcast; the sidecar answers its open requests here. */
    onEnd?: () => void;
+   /**
+    * Called with the data of each valid input right after it is written to a running PTY; not for an invalid payload
+    * and not while no PTY runs. The sidecar hands it to the request store, which decides whether the key answered
+    * Claude's permission dialog.
+    */
+   onInput?: (data: string) => void;
 }
 
 /** The command line to spawn and, when `claude` starts without the Wiretap tools, the code of the launch warning. */
@@ -459,7 +465,11 @@ export function createTerminalManager(
                console.warn('Wiretap sidecar | terminal input ignored: the payload data is not a string');
                return;
             }
-            term?.write(payload.data);
+            if (term === null) {
+               return;
+            }
+            term.write(payload.data);
+            options.onInput?.(payload.data);
          });
          socket.on(TERMINAL_RESIZE, (payload: ResizePayload) => {
             if (!isObjectPayload(payload) || !isValidDimension(payload.cols) || !isValidDimension(payload.rows)) {

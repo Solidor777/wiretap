@@ -123,14 +123,16 @@ export function createWiretapServer(
 
    // The questions and permission requests of the running claude, offered to every client; absent in `mcp-only` mode.
    const claudeRequests: ClaudeRequests | undefined = mode === 'full' ? createClaudeRequests(io) : undefined;
-   // The terminal relay; absent in `mcp-only` mode. It shares the skill folder's root for the MCP config, and the end
-   // of the terminal answers every open request with no decision.
+   // The terminal relay; absent in `mcp-only` mode. It shares the skill folder's root for the MCP config, hands every
+   // input to the request store, which decides whether a key answered Claude's permission dialog, and the end of the
+   // terminal answers every open and held request with no decision.
    const terminal: ReturnType<typeof createTerminalManager> | undefined =
       mode === 'full'
          ? createTerminalManager(io, undefined, {
             mcpPort,
             configRoot: options.skills?.root,
             onEnd: (): void => claudeRequests?.clear(),
+            onInput: (data: string): void => claudeRequests?.terminalKey(data),
          })
          : undefined;
    // The write log of mutating calls: the MCP server appends to it and the bridge answers the GM window's reads.
