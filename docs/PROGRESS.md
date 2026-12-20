@@ -208,6 +208,8 @@ token uuid, with no scene, through `Actor#toggleStatusEffect` and the write perm
 - **Shared condition code:** `planConditionNeeds` and `applyConditions` in `tokenConditions.js` hold the need and write
   loops both `edit_tokens` and `edit_conditions` run; `addNeed` moved to `callApproval.js`; the failure factory is
   `createSubjectFailures(key)`, keyed `token` for the token tools and `actor` for `edit_conditions`.
+- **`edit_tokens` change:** a cancel between the repeats of a condition turn-off ends the call with `APPROVAL_DENIED`;
+  before the shared loops it was recorded as that token's failure.
 - **Live readings** (MEASURED, `debug/dumps/edit-conditions-reading-20261220T022600Z.json`): a uuid with an extra
   trailing segment does not resolve in Foundry 14.370, so it is refused as not found. The end-to-end run before the
   tests (`debug/dumps/edit-conditions-run-20261220T025530Z.json`): a world actor on, a token's actor off, one Ask

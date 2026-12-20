@@ -71,8 +71,8 @@ the token ids and the view numbers `mcp__wiretap__view_scene` shows.
 - **Failures.** The token tools add `failed` and `failures` (`token`, `code`, `message`) when Foundry did not apply a
 condition or a combat entry, for example because another module stopped it; `edit_conditions` keys its failures by
 `actor`. The placed tokens stay placed. `place_tokens` also leaves off a condition that may replace another one of a
-linked token; use `edit_tokens` for it. Both token tools fail a token when one condition of the call replaced another:
-ask for only one of them.
+linked token; use `edit_tokens` for it. Both token tools fail a token, and `edit_conditions` fails an actor, when one
+condition of the call replaced another: ask for only one of them.
 - **`mcp__wiretap__edit_tokens`.** `move` takes `at` (spread, with the same reach rule) or `positions`, and `level` to
 change the level; `combat` is `add` or `remove`. Turning a condition off asks as a change of the token's actor (in the
 world for a linked token, under Map changes for an unlinked one), and so does turning one on when the game system may
