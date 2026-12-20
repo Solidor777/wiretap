@@ -200,10 +200,13 @@ test.describe('answering claude with buttons', () => {
 
       await tab.getByRole('button', { name: 'New session' }).click();
       await page.locator('button[data-action="yes"]').click();
-      // Only a live claude echoes the typed command at its prompt, so a dead or blank terminal cannot pass the next
-      // check.
-      await expect(tab.locator('.xterm-rows')).toContainText(/❯\s*\/clear/, { timeout: CLAUDE_TURN_MS });
-      await expect(tab.locator('.xterm-rows')).not.toContainText('777777', { timeout: CLAUDE_TURN_MS });
+      // Only a live claude that ran /clear draws its session header and an input prompt on a screen without the old
+      // answer, so a dead or blank terminal cannot pass. One sample must show all three: before the clear the header
+      // can sit above 777777, and the screen claude draws after the clear may or may not echo the typed command.
+      await expect.poll(async () => {
+         const screen = await tab.locator('.xterm-rows').textContent();
+         return screen.includes('Claude Code') && screen.includes('❯') && !screen.includes('777777');
+      }, { timeout: CLAUDE_TURN_MS }).toBe(true);
    });
 
    test('limit 1: a digit typed in the terminal keeps a two-question panel until the prompt is finished',

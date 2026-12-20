@@ -257,12 +257,27 @@ export async function startWiringSidecar() {
 /**
  * @type {number} The longest wait for a stopped sidecar's processes to end, in milliseconds: a process ending.
  * MEASURED: the agent sidecar's Chrome processes ended 1.3 to 8.1 s after `taskkill` in the agent specs, and up to
- * 26.3 s in an earlier probe; 30 s covers both. With a process table read before the kill and one after the limit (up
- * to 1.8 s each, measured once), a failed wait reports its error about 35 s after the stop starts, inside the 60 s hook
- * limit of the specs whose `afterAll` only stops the sidecar (`playwright.config.mjs` `timeout`) and the agent specs'
- * 180 s.
+ * 26.3 s in an earlier probe; 30 s covers both. With a process table read before the kill and one after the limit, each
+ * bounded by `PROCESS_READ_MS`, and the kill bounded by `KILL_MS`, a failed wait reports its error at most about 56 s
+ * after the stop starts, inside the 60 s hook limit of the specs whose `afterAll` only stops the sidecar
+ * (`playwright.config.mjs` `timeout`) and the agent specs' 180 s. The port waits that follow an ended tree return at
+ * once (MEASURED: 0 to 1 ms per port).
  */
 const PROCESS_END_MS = 30_000;
+
+/**
+ * @type {number} The longest one process table read may take, in milliseconds; a read still running then fails, and
+ * its PowerShell process is ended. MEASURED: a read takes 0.78 to 0.82 s on an idle machine and 4.1 to 4.8 s with all
+ * 24 logical processors busy. A WMI query has no bound of its own, so without this one a stalled read holds the stop
+ * past the hook limit, and a read stalled before the kill leaves the sidecar running.
+ */
+const PROCESS_READ_MS = 10_000;
+
+/**
+ * @type {number} The longest one `taskkill` may run, in milliseconds; it is ended then and the wait that follows
+ * reports what still runs. Unverified: how long taskkill takes under load; it has not been measured.
+ */
+const KILL_MS = 5_000;
 
 /** @type {number} The time between two reads of the process table while a stopped sidecar ends, in milliseconds. */
 const PROCESS_END_STEP_MS = 250;
@@ -290,6 +305,7 @@ function readProcessTable() {
       ], {
          encoding: 'utf8',
          maxBuffer: 16 * 1024 * 1024,
+         timeout: PROCESS_READ_MS,
          windowsHide: true,
       }, (error, stdout) => {
          if (error) {
@@ -324,6 +340,33 @@ export function processTree(table, rootPid) {
 }
 
 /**
+ * Read the process table, failing when the read takes longer than its limit. A read that settles after the limit is
+ * ignored.
+ * @param {() => Promise<ProcessRow[]>} read - Reads the process table.
+ * @param {number} limitMs - The longest the read may take, in milliseconds.
+ * @returns {Promise<ProcessRow[]>} The table the read returned.
+ * @throws {Error} The read's own error, or one naming the limit when the read took longer.
+ */
+async function readWithin(read, limitMs) {
+   /** @type {ReturnType<typeof setTimeout> | undefined} The timer that fails the read at its limit. */
+   let timer;
+   /** @type {Promise<ProcessRow[]>} The read itself; a rejection after the limit is observed here and dropped. */
+   const reading = read();
+   reading.catch(() => {});
+   try {
+      return await Promise.race([
+         reading,
+         new Promise((resolve, reject) => {
+            timer = setTimeout(() => reject(new Error(`e2e sidecar: process table read took over ${limitMs} ms`)),
+               limitMs);
+         }),
+      ]);
+   } finally {
+      clearTimeout(timer);
+   }
+}
+
+/**
  * Wait until none of the given processes runs any more. A process still runs while the table lists its id with the
  * same creation time.
  * @param {ProcessRow[]} processes - The processes awaited.
@@ -331,13 +374,14 @@ export function processTree(table, rootPid) {
  * @param {object} [options] - The wait bounds; a unit test passes short ones.
  * @param {number} [options.limitMs] - The longest wait, in milliseconds.
  * @param {number} [options.stepMs] - The time between two reads, in milliseconds.
+ * @param {number} [options.readLimitMs] - The longest one table read may take, in milliseconds.
  * @returns {Promise<void>} Resolves once none of them is listed.
- * @throws {Error} Naming each process still listed after `limitMs`.
+ * @throws {Error} Naming each process still listed after `limitMs`, or when a table read takes over `readLimitMs`.
  */
 export async function waitForProcessesGone(
    processes,
    read,
-   { limitMs = PROCESS_END_MS, stepMs = PROCESS_END_STEP_MS } = {},
+   { limitMs = PROCESS_END_MS, stepMs = PROCESS_END_STEP_MS, readLimitMs = PROCESS_READ_MS } = {},
 ) {
    /** @type {number} The time after which the wait fails. */
    const deadline = Date.now() + limitMs;
@@ -345,7 +389,7 @@ export async function waitForProcessesGone(
    const awaited = new Set(processes.map((row) => `${row.pid}:${row.started}`));
    for (;;) {
       /** @type {ProcessRow[]} The awaited processes the table still lists. */
-      const alive = (await read()).filter((row) => awaited.has(`${row.pid}:${row.started}`));
+      const alive = (await readWithin(read, readLimitMs)).filter((row) => awaited.has(`${row.pid}:${row.started}`));
       if (alive.length === 0) {
          return;
       }
@@ -361,19 +405,23 @@ export async function waitForProcessesGone(
  * End a process and every process it started on Windows, then wait until each of them has ended. A child that has
  * already exited, before or during the table read, is left alone: Windows may have given its id to another program's
  * process, which `taskkill /T` would end with its whole tree. The tree is read before the kill, so only processes this
- * child started are awaited; a failed read does not stop the kill, only the wait, and is reported after the kill. A
- * child that exits during the read is neither killed nor awaited, and a failed read is then not reported.
+ * child started are awaited; a failed or overlong read does not stop the kill, only the wait, and is reported after the
+ * kill. A child that exits during the read is neither killed nor awaited, and a failed read is then not reported.
  * @param {{ pid: number, exitCode: number | null, signalCode: string | null }} child - The spawned process.
  * @param {object} [options] - The process table reader, the kill and the wait bounds; a unit test passes fakes.
  * @param {() => Promise<ProcessRow[]>} [options.read] - Reads the process table.
  * @param {(pid: number) => void} [options.kill] - Ends a process and its tree.
  * @param {number} [options.limitMs] - The longest wait, in milliseconds.
  * @param {number} [options.stepMs] - The time between two reads, in milliseconds.
+ * @param {number} [options.readLimitMs] - The longest one table read may take, in milliseconds.
  * @returns {Promise<void>} Resolves once every process of the tree has ended, or at once for an exited child.
  * @throws {Error} When the table could not be read before the kill (the read error as its cause), or naming each
- * process still alive after `limitMs`.
+ * process still alive after `limitMs`, or when a table read after the kill takes over `readLimitMs`.
  */
-export async function killAndAwaitTree(child, { read = readProcessTable, kill = killTree, limitMs, stepMs } = {}) {
+export async function killAndAwaitTree(
+   child,
+   { read = readProcessTable, kill = killTree, limitMs, stepMs, readLimitMs = PROCESS_READ_MS } = {},
+) {
    if (child.exitCode !== null || child.signalCode !== null) {
       return;
    }
@@ -382,7 +430,7 @@ export async function killAndAwaitTree(child, { read = readProcessTable, kill = 
    /** @type {unknown} The error of the process table read before the kill. */
    let readError = null;
    try {
-      tree = processTree(await read(), child.pid);
+      tree = processTree(await readWithin(read, readLimitMs), child.pid);
    } catch (error) {
       readError = error;
    }
@@ -397,6 +445,7 @@ export async function killAndAwaitTree(child, { read = readProcessTable, kill = 
    await waitForProcessesGone(tree, read, {
       limitMs,
       stepMs,
+      readLimitMs,
    });
 }
 
@@ -407,9 +456,12 @@ export async function killAndAwaitTree(child, { read = readProcessTable, kill = 
  */
 function killTree(pid) {
    try {
-      execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
+      execSync(`taskkill /PID ${pid} /T /F`, {
+         stdio: 'ignore',
+         timeout: KILL_MS,
+      });
    } catch {
-      // Already gone.
+      // Already gone, or taskkill ran past KILL_MS and was ended; the wait that follows names any process left.
    }
 }
 

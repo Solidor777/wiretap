@@ -1,5 +1,69 @@
 # Closed bugs
 
+## The answer buttons e2e waited 30 s for a claude start that can take 43 s
+
+- **Was:** `tests/e2e/answerButtons.spec.js` "limit 3: a terminal Enter on a long call clears the panel in a
+  second page…" (line 242) failed once in a run of the file alone (2026-12-20): `awaitClaudeConnected` saw no MCP
+  request from the fourth claude launched in the file within 30,000 ms, while the terminal showed that claude running
+  at an empty prompt; the observer listed only the 12 requests of the three earlier launches. The other three tests of
+  the file passed.
+- **Cause (measured):** a normal claude start can take longer than `CONNECT_MS` (30,000 ms). 44 launches through the
+  tab with no prompt typed (claude 2.1.353, `debug/dumps/answer-limit3-readings-20261220T130603Z.json`): click to
+  `tools/list` min 4,916 ms, median 8,827 ms, 90th percentile 14,855 ms, max 42,919 ms; every launch connected.
+  claude draws its prompt before it starts its MCP connections. Excluded: a previous claude still running (0 of 44),
+  the config file rewritten while read (written before the spawn, a second launch refused while a PTY runs).
+- **Fixed:** `CONNECT_MS` in `tests/e2e/launchedClaude.js` is 60,000 ms, about 1.4 times the slowest start measured.
+
+## The New session check of the answer buttons e2e waited for an echo claude does not always draw
+
+- **Was:** `tests/e2e/answerButtons.spec.js` "a permission request is answered with Allow, and New session clears the
+  chat" failed once in a full e2e run: the terminal never matched `/❯\s*\/clear/` within 60,000 ms, while its last
+  frames showed the cleared session (fresh header, empty prompt, `777777` gone)
+  (`debug/dumps/e2e-registry-full-20261220T110621Z.txt`).
+- **Cause (read, part inferred):** New session sends `/clear` and Enter in one write (`ClaudeToolbar.svelte`
+  `newSession`). In the failing run the frame sampled just before the clear still showed claude's turn running
+  (`Pouncing… (5s)` under `777777`), and the frames after it showed a fresh header and an empty prompt with no echo of
+  the command. Inferred: a `/clear` typed while the turn is still finishing runs once the turn ends, and the screen
+  claude draws then carries no `❯ /clear` line; typed at an idle prompt, the echo shows. The check waited for the echo,
+  which is not part of every cleared screen.
+- **Fixed:** the check polls the screen until one sample shows claude's session header (`Claude Code`) and its input
+  prompt (`❯`) without `777777`; only a live claude that ran the clear draws that, and before the clear the header can
+  sit above `777777` only together with it. One run of the spec passed this test (24.4 s); the flake was seen once in
+  full runs, so one run does not prove it gone.
+
+## The inspect element e2e afterAll ran past its hook limit while stopping the sidecar
+
+- **Was:** `tests/e2e/inspectElement.spec.js` failed once in a full e2e run on its `afterAll`: `stopSidecar` ran past
+  the 60,000 ms hook limit (`debug/dumps/e2e-settings-measure-1-20261220T102056Z.txt`; the log holds no step timings).
+- **Cause (read and measured; the stalled step in that run inferred):** `stopSidecar` reads the process table with
+  `Get-CimInstance Win32_Process` in a new PowerShell before the kill and on every step of the wait
+  (`tests/e2e/sidecar.js`). That read had no bound: `waitForProcessesGone` checked its 30 s deadline only after a read
+  returned, and a read stalled before the kill held the kill itself; the `taskkill` run had no bound either. The port
+  waits are bounded (10 s per port). MEASURED with a scratch script over the gate sidecar: a read takes 0.78 to 0.82 s
+  idle and 4.1 to 4.8 s with all 24 logical processors busy, the tree (`cmd.exe`, `node.exe` ×3, `cmd.exe`) ends by the
+  first read after the kill, the ports are free 0 to 1 ms later, and a whole stop takes 1.8 s idle and 9.6 to 10.6 s
+  under that load. CPU load alone does not reach 60 s; an unbounded read is the one step that can.
+- **Fixed:** each table read is bounded by `PROCESS_READ_MS` (10 s): `readWithin` fails a read still running then, and
+  `execFile` ends its PowerShell. An overlong read before the kill is handled as a failed read (the kill runs, then the
+  stop throws with the read error as its `cause`); one during the wait fails the wait naming the limit. The
+  `taskkill` run is bounded by `KILL_MS` (5 s). A failed stop reports within about 56 s. Tests:
+  `tests/unit/e2eSidecarStop.test.js` "rejects when a table read does not finish within its limit" and "kills when the
+  table read before the kill stalls, then reports the overlong read" (both time out without the change); one run of the
+  spec passed.
+
+## The e2e gate restore left a stored Setting behind
+
+- **Was:** `restoreGateSettings` in `tests/e2e/gates.js` put a gate back with `game.settings.set`, which creates a
+  stored Setting document where none existed before the spec opened the gate (MEASURED in a full e2e run:
+  `wiretap.allowPackDeletion` logged `added` after `agentTools.spec.js`, `debug/dumps/e2e-settings-measure-1-*.txt`).
+  On a world with no stored document for a gate, the first spec that opened it left one behind.
+- **Cause (read):** the gate record held only values read through `game.settings.get`, which gives the registered
+  default when no document is stored, so the restore could not tell "no stored document" from a stored default.
+- **Fixed:** the record also holds `stored`, whether each recorded setting had a stored world Setting document, and the
+  restore deletes the stored document of a key that had none, else sets the old value as before. Tests:
+  `tests/unit/e2eGateRestore.test.js` (fails without the change), and a full e2e run with the settle restoring and
+  failing on any changed setting reported none (`debug/dumps/e2e-registry-full-20261220T110621Z.txt`).
+
 ## create_documents refused a Folder into a compendium pack
 
 - **Was:** `create_documents` and the core op `ctx.core.batchDocuments` refused a Folder create into a compendium pack

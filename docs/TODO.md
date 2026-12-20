@@ -9,14 +9,6 @@
 - [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
       custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the
       owner: check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world
-- [ ] e2e registry (docs/PLAN.md section 4.8): the running list records world documents and whole world compendium
-      packs (`Compendium`, id `world.<name>`) only; embedded documents are removed with their recorded parent and
-      documents inside a pack with the pack. Add `parent`, `packId` and `sceneId` fields with the first flow that must
-      create an embedded document under a document it did not create, or a document inside a pack it did not create;
-      also the TITAN safety net's chat messages since the run start and the E2E users' broken hotbar entries, and the
-      restore of world settings other than the risk gates. The sweep and census cover prefixed world documents of the
-      types in `ALLOWED_DOCUMENT_NAMES` (ChatMessage by `flavor`, Setting by key prefix), world packs by title, combats
-      and orphan tokens (`tests/e2e/registryCore.js`). Kept by the owner
 
 ## After M7: ideas from the foundry-vtt-mcp survey
 

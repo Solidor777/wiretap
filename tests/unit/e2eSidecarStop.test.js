@@ -48,11 +48,23 @@ const TABLE = [
    },
 ];
 
-/** @type {{ limitMs: number, stepMs: number }} Short wait bounds for the tests. */
+/** @type {{ limitMs: number, stepMs: number, readLimitMs: number }} Short wait bounds for the tests. */
 const BOUNDS = {
    limitMs: 50,
    stepMs: 1,
+   readLimitMs: 50,
 };
+
+/** @type {number} The limit of a test whose read never settles: a stop without a read bound runs into it. */
+const STALLED_READ_TEST_LIMIT_MS = 2000;
+
+/**
+ * Read a process table that never arrives, as a stalled WMI query does.
+ * @returns {Promise<ProcessRow[]>} A promise that never settles.
+ */
+function stalledRead() {
+   return new Promise(() => {});
+}
 
 describe('processTree', () => {
    it('lists the root and every descendant, and no other process', () => {
@@ -125,6 +137,12 @@ describe('waitForProcessesGone', () => {
          'e2e sidecar: processes still alive 50 ms after taskkill: chrome.exe 102, chrome.exe 103',
       );
    });
+
+   it('rejects when a table read does not finish within its limit', async () => {
+      await expect(waitForProcessesGone(processTree(TABLE, 100), stalledRead, BOUNDS)).rejects.toThrow(
+         'e2e sidecar: process table read took over 50 ms',
+      );
+   }, STALLED_READ_TEST_LIMIT_MS);
 });
 
 describe('killAndAwaitTree', () => {
@@ -242,6 +260,26 @@ describe('killAndAwaitTree', () => {
          'kill 100',
       ]);
    });
+
+   it('kills when the table read before the kill stalls, then reports the overlong read', async () => {
+      /** @type {ReturnType<typeof fakes>} Fakes whose every read never settles. */
+      const fake = fakes(stalledRead);
+      /** @type {Promise<void>} The stop whose rejection is checked. */
+      const ending = killAndAwaitTree({
+         pid: 100,
+         exitCode: null,
+         signalCode: null,
+      }, {
+         ...fake,
+         ...BOUNDS,
+      });
+      await expect(ending).rejects.toThrow('e2e sidecar: process table read failed before taskkill of 100');
+      await expect(ending).rejects.toHaveProperty('cause.message', 'e2e sidecar: process table read took over 50 ms');
+      expect(fake.calls).toEqual([
+         'read',
+         'kill 100',
+      ]);
+   }, STALLED_READ_TEST_LIMIT_MS);
 });
 
 /** @type {number} The per-test limit of a test that starts and stops a real process: table reads and a kill. */
