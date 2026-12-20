@@ -151,9 +151,11 @@ describe('claude hook route', () => {
       const posted = raw(mcpPort, { path: '/claude-hook', body: BASH });
       await poll(() => a.lists.at(-1)?.length === 1 && b.lists.at(-1)?.length === 1, 'the open request');
       const { id } = a.lists.at(-1)[0];
+      // Two sockets give no order between their messages, so the second answer is sent once the first one has
+      // been applied; it then names a request the store no longer holds and changes nothing.
       a.socket.emit(TERMINAL_ANSWER, { id, allow: true });
-      b.socket.emit(TERMINAL_ANSWER, { id, allow: false });
       expect(JSON.parse((await posted).text)).toEqual(decision({ behavior: 'allow' }));
+      b.socket.emit(TERMINAL_ANSWER, { id, allow: false });
       await poll(() => a.lists.at(-1)?.length === 0 && b.lists.at(-1)?.length === 0, 'both lists empty');
    });
 
