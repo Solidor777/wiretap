@@ -25,7 +25,10 @@ const REFUSAL = {
 const WRITE_CALLS = [
    'createDocuments',
    'update',
+   'delete',
+   'createEmbeddedDocuments',
    'updateEmbeddedDocuments',
+   'deleteEmbeddedDocuments',
    'deleteDocuments',
    'modifyBatch',
    'deleteCompendium',
@@ -415,6 +418,18 @@ describe('the locked-pack refusal', () => {
                      value: 3,
                   },
                ],
+            },
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'GATE_DENIED' });
+      await expect(createDocuments({
+         documentName: 'Actor',
+         pack: OPEN,
+         data: [
+            {
+               name: 'MOCK_new',
+               type: 'npc',
+               ownership: { default: 3 },
             },
          ],
          approval,
