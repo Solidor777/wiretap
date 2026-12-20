@@ -189,25 +189,35 @@ describe('claude hook route', () => {
       await poll(() => lists.at(-1)?.length === 0, 'the empty list');
    });
 
-   it('refuses a hostile Origin, a foreign Host, a GET, a big body and a body that is not JSON', async () => {
-      const mcpPort = await start();
-      const { lists } = await connect();
-      await poll(() => lists.length === 1, 'the connect-time list');
-      const hostile = await raw(mcpPort, {
-         path: '/claude-hook',
-         body: BASH,
-         headers: { Origin: 'http://evil.example' },
-      });
-      const foreign = await raw(mcpPort, { path: '/claude-hook', body: BASH, headers: { Host: 'evil.example' } });
-      const get = await raw(mcpPort, { method: 'GET', path: '/claude-hook' });
-      const big = await raw(mcpPort, { path: '/claude-hook', body: { pad: 'x'.repeat(1_048_576) } });
-      const bad = await postText(mcpPort, '{not json');
-      expect([hostile.status, foreign.status, get.status, big.status, bad.status]).toEqual([403, 403, 405, 413, 400]);
-      expect(get.headers.allow).toBe('POST');
-      // Socket events are handled in order, so a round trip proves no list was sent for the refused posts.
-      await connect();
-      expect(lists).toHaveLength(1);
-   });
+   it(
+      'refuses a hostile Origin, a foreign Host, a GET and a body that is not JSON, ' +
+         'and answers a big body with no decision',
+      async () => {
+         const mcpPort = await start();
+         const { lists } = await connect();
+         await poll(() => lists.length === 1, 'the connect-time list');
+         const hostile = await raw(mcpPort, {
+            path: '/claude-hook',
+            body: BASH,
+            headers: { Origin: 'http://evil.example' },
+         });
+         const foreign = await raw(mcpPort, { path: '/claude-hook', body: BASH, headers: { Host: 'evil.example' } });
+         const get = await raw(mcpPort, { method: 'GET', path: '/claude-hook' });
+         const big = await raw(mcpPort, { path: '/claude-hook', body: { pad: 'x'.repeat(1_048_576) } });
+         const bad = await postText(mcpPort, '{not json');
+         expect([hostile.status, foreign.status, get.status, big.status, bad.status]).toEqual([
+            403,
+            403,
+            405,
+            200,
+            400,
+         ]);
+         expect(get.headers.allow).toBe('POST');
+         // Socket events are handled in order, so a round trip proves no list was sent for the refused posts.
+         await connect();
+         expect(lists).toHaveLength(1);
+      },
+   );
 
    it('is absent in mcp-only mode', async () => {
       const mcpPort = await start('mcp-only');

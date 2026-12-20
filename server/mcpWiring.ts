@@ -16,12 +16,21 @@ const SETTINGS_FLAG: RegExp = /(?:^|\s)--settings(?:\s|=|$)/;
 export const CLAUDE_HOOK_PATH: string = '/claude-hook';
 
 // Seconds the PermissionRequest hook may stay open: the documented default for an HTTP hook, because the request
-// stays open until the question is answered in the terminal or with a button.
-const PERMISSION_HOOK_TIMEOUT_SECONDS: number = 600;
+// stays open until the question is answered in the terminal or with a button. The request store reads it to tell
+// Claude's own timeout from a terminal deny when a held hook connection closes.
+export const PERMISSION_HOOK_TIMEOUT_SECONDS: number = 600;
 
-// Seconds the PostToolUse and PostToolUseFailure hooks may take; a short bound keeps a slow sidecar from holding up
-// every finished tool call.
+// Seconds the PostToolUse, PostToolUseFailure and sweep hooks may take; a short bound keeps a slow sidecar from
+// holding up every finished tool call or the end of a session.
 const POST_TOOL_HOOK_TIMEOUT_SECONDS: number = 5;
+
+// The hook events that end every request of a session in the request store (the sweep); the settings file and the
+// store read this one list. `SessionEnd` is listed because a permission request denied with feedback in the terminal
+// (option No, Tab to amend, text, Enter) keeps its hook connection open with no finish and no hang-up until the session
+// ends, and no dialog can be open once the session has ended (measured with Claude Code 2.1.353). `Stop` is not listed
+// because it fires while a background subagent's request is still live, and `UserPromptSubmit` is not listed because
+// it fires then too and blocks the prompt the GM submits until the hook answers.
+export const SWEEP_EVENTS: readonly string[] = Object.freeze(['SessionEnd']);
 
 // The executable must be exactly `claude`: followed by whitespace or the end of the command line.
 const CLAUDE_EXECUTABLE: RegExp = /^claude(?=\s|$)/;
@@ -64,9 +73,10 @@ export function passesSettings(command: string): boolean {
 }
 
 /**
- * Build the JSON text of a Claude settings file whose hooks post the permission request and the end of every tool
- * call to the hook route of the Wiretap MCP server. `PostToolUseFailure` is included because a tool that was allowed in
- * the terminal and then fails sends no `PostToolUse`, so its request would stay open.
+ * Build the JSON text of a Claude settings file whose hooks post the permission request, the end of every tool call
+ * and each `SWEEP_EVENTS` event to the hook route of the Wiretap MCP server, in that order. `PostToolUseFailure` is
+ * included because a tool that was allowed in the terminal and then fails sends no `PostToolUse`, so its request would
+ * stay open. The sweep events use the short finish timeout, since the store answers them at once.
  * @param {number} mcpPort - The loopback port the Wiretap MCP server listens on.
  * @returns {string} The JSON settings text.
  */
@@ -79,13 +89,16 @@ export function buildClaudeSettings(mcpPort: number): string {
     * @returns {object[]} The matcher groups of the event.
     */
    const hook = (timeout: number): object[] => [{ hooks: [{ type: 'http', url, timeout }] }];
-   return JSON.stringify({
-      hooks: {
-         PermissionRequest: hook(PERMISSION_HOOK_TIMEOUT_SECONDS),
-         PostToolUse: hook(POST_TOOL_HOOK_TIMEOUT_SECONDS),
-         PostToolUseFailure: hook(POST_TOOL_HOOK_TIMEOUT_SECONDS),
-      },
-   });
+   // The hook groups by event name, in the order Claude reads them.
+   const hooks: Record<string, object[]> = {
+      PermissionRequest: hook(PERMISSION_HOOK_TIMEOUT_SECONDS),
+      PostToolUse: hook(POST_TOOL_HOOK_TIMEOUT_SECONDS),
+      PostToolUseFailure: hook(POST_TOOL_HOOK_TIMEOUT_SECONDS),
+   };
+   for (const event of SWEEP_EVENTS) {
+      hooks[event] = hook(POST_TOOL_HOOK_TIMEOUT_SECONDS);
+   }
+   return JSON.stringify({ hooks });
 }
 
 /**

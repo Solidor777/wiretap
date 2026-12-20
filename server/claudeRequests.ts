@@ -1,8 +1,20 @@
+/**
+ * The store of the questions and permission requests that Claude's hooks post to the sidecar. The sidecar decides for
+ * every browser which requests the panel shows: a button answer is sent to Claude, a terminal key that answers the
+ * oldest permission request moves it to a held list and keeps its hook connection open until Claude posts the finish
+ * (allowed) or hangs up (denied), and a finish of a call a button already answered is consumed by a tombstone. Every
+ * answer the store sends on its own is `{}`, so it never gives Claude a decision; every doubtful case leaves a stale
+ * panel, whose late button answer Claude ignores, rather than hiding a prompt Claude still shows.
+ */
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Server, Socket } from 'socket.io';
 import { TERMINAL_ANSWER, TERMINAL_REQUESTS } from '../shared/protocol.js';
 import { schemaProcessProblem } from '../shared/schemaValidate.js';
+import { PERMISSION_HOOK_TIMEOUT_SECONDS, SWEEP_EVENTS } from './mcpWiring.ts';
+
+// The most tombstones kept; adding one past it drops the oldest.
+export const HIDDEN_MAX: number = 16;
 
 // The one line logged for an answer that does not fit the open request; it carries no payload text.
 const ANSWER_IGNORED_LINE: string =
@@ -19,6 +31,12 @@ const PLAN_TOOL: string = 'ExitPlanMode';
 
 // The hook events that report the end of a tool call.
 const FINISHED_EVENTS: ReadonlySet<string> = new Set(['PostToolUse', 'PostToolUseFailure']);
+
+// The terminal inputs other than a digit that answer Claude's permission dialog: Enter (yes) and Esc (no).
+const ANSWER_KEYS: ReadonlySet<string> = new Set(['\r', '\x1b']);
+
+// A single digit, which picks an option of Claude's permission dialog.
+const DIGIT_KEY: RegExp = /^[0-9]$/;
 
 /** One option of a question, as offered to the clients. */
 interface ClaudeOption {
@@ -43,7 +61,19 @@ type ClaudeRequest =
    | { id: string; kind: 'question'; questions: ClaudeQuestion[] }
    | { id: string; kind: 'permission'; toolName: string; input: Record<string, unknown> };
 
-/** An open request with what the store keeps to answer it and to match the end of its call. */
+/** A call as the store matches it: a finished call, or the marker of a call a button answered. */
+interface Tombstone {
+   /** The `session_id` of the hook body. */
+   sessionId: string;
+   /** The `tool_name` of the hook body. */
+   toolName: string;
+   /** The `tool_input` of the hook body, exactly as received. */
+   toolInput: Record<string, unknown>;
+   /** The `tool_use_id` of the hook body, when it is a non-empty string. */
+   toolUseId?: string;
+}
+
+/** An open or held request with what the store keeps to answer it and to match the end of its call. */
 interface OpenRequest {
    /** The request as the clients see it. */
    request: ClaudeRequest;
@@ -53,6 +83,10 @@ interface OpenRequest {
    toolName: string;
    /** The `tool_input` of the hook body, exactly as received. */
    toolInput: Record<string, unknown>;
+   /** The `tool_use_id` of the hook body, when it is a non-empty string. */
+   toolUseId?: string;
+   /** `Date.now()` when the post reached the store; a held hang-up this old is Claude's hook timeout. */
+   receivedAt: number;
    /** Sends the hook's answer; called at most once. */
    respond: (answer: object) => void;
 }
@@ -63,7 +97,13 @@ export interface ClaudeRequests {
    receive: (body: unknown, respond: (answer: object) => void) => () => void;
    /** Send the open requests to a new socket and listen for its answers. */
    handleConnection: (socket: Socket) => void;
-   /** Answer every open request with no decision; called when the terminal ends. */
+   /**
+    * Take one terminal input. Enter, Esc or one digit while the oldest open request is a permission request and no
+    * request is held moves that request to the held list and sends the new list; Claude is sent nothing, and the held
+    * hook connection stays open until Claude posts the finish or hangs up. Any other input does nothing.
+    */
+   terminalKey: (data: string) => void;
+   /** Answer every open and held request with no decision and forget every tombstone; called when the terminal ends. */
    clear: () => void;
 }
 
@@ -155,15 +195,25 @@ function decisionOutput(decision: object): object {
 }
 
 /**
- * Create the store of open requests. Each hook body that asks for a decision is offered to every connected client; the
- * first answer is returned to Claude and the request is removed. Processes on this machine are trusted to post
- * (`wiretap:wiretap-sidecar` boundary); a posted body and a client answer are checked before use.
+ * Create the store. Each hook body that asks for a decision is offered to every connected client in `open`; the first
+ * button answer is returned to Claude, the request is removed and, for an allow or a question answer, a tombstone of
+ * the call is kept for its finish to consume. A terminal key moves the oldest open permission request to `held` (see
+ * `terminalKey`), whose finish or hang-up later removes it. A finish consumes one entry, from the first list that has a
+ * match: `held`, then `tombstones`, then `open`. A `SWEEP_EVENTS` post removes every entry of its session. Processes
+ * on this machine are trusted to post (`wiretap:wiretap-sidecar` boundary); a posted body and a client answer are
+ * checked before use. Every path that answers an entry removes it from its list first, so the drop its closing response
+ * triggers finds nothing.
  * @param {Pick<Server, 'emit'>} io - The Socket.IO server that broadcasts the list of open requests.
  * @returns {ClaudeRequests} The store.
  */
 export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
-   // The open requests, oldest first.
+   // The requests shown on the panel, oldest first.
    let open: OpenRequest[] = [];
+   // The permission requests answered in the terminal whose hook connection stays open, oldest first; never broadcast.
+   // The key gate keeps it at one entry at most.
+   let held: OpenRequest[] = [];
+   // The markers of calls a button answered, oldest first, at most HIDDEN_MAX; never broadcast.
+   let tombstones: Tombstone[] = [];
 
    /**
     * Send the open requests to every client.
@@ -184,27 +234,97 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
    }
 
    /**
-    * Report whether a finished call is the call of an open request. The call is matched by content because a
-    * permission request carries no call id; for AskUserQuestion only the questions are compared, since Claude adds the
-    * answers to the input of the finished call.
-    * @param {OpenRequest} entry - The open request.
-    * @param {string} sessionId - The `session_id` of the finished call.
-    * @param {string} toolName - The `tool_name` of the finished call.
-    * @param {Record<string, unknown>} toolInput - The `tool_input` of the finished call.
+    * Keep a tombstone of a call, dropping the oldest first when HIDDEN_MAX are already kept.
+    * @param {Tombstone} call - The call; only its matching fields are copied.
+    * @returns {void}
+    */
+   function addTombstone(call: Tombstone): void {
+      if (tombstones.length >= HIDDEN_MAX) {
+         tombstones = tombstones.slice(tombstones.length - HIDDEN_MAX + 1);
+      }
+      // The marker kept for the call's finish.
+      const stone: Tombstone = {
+         sessionId: call.sessionId,
+         toolName: call.toolName,
+         toolInput: call.toolInput,
+      };
+      if (call.toolUseId !== undefined) {
+         stone.toolUseId = call.toolUseId;
+      }
+      tombstones.push(stone);
+   }
+
+   /**
+    * Report whether a call is the call of a stored entry. The call is matched by content because a permission request
+    * carries no call id (measured with Claude Code 2.1.353), so two equal calls cannot be told apart; for
+    * AskUserQuestion only the questions are compared, since Claude adds the answers to the input of the finished call.
+    * @param {Tombstone} entry - The stored entry: an open or held request, or a tombstone.
+    * @param {Tombstone} call - The finished call.
     * @returns {boolean} True when it is the same call.
     */
-   function sameCall(
-      entry: OpenRequest,
-      sessionId: string,
-      toolName: string,
-      toolInput: Record<string, unknown>,
-   ): boolean {
-      if (entry.sessionId !== sessionId || entry.toolName !== toolName) {
+   function sameCall(entry: Tombstone, call: Tombstone): boolean {
+      if (entry.sessionId !== call.sessionId || entry.toolName !== call.toolName) {
          return false;
       }
-      return toolName === QUESTION_TOOL
-         ? isDeepStrictEqual(entry.toolInput.questions, toolInput.questions)
-         : isDeepStrictEqual(entry.toolInput, toolInput);
+      return call.toolName === QUESTION_TOOL
+         ? isDeepStrictEqual(entry.toolInput.questions, call.toolInput.questions)
+         : isDeepStrictEqual(entry.toolInput, call.toolInput);
+   }
+
+   /**
+    * Consume the one entry a finished call ends: the oldest match in `held` (answered `{}`, which closes its
+    * connection), else in `tombstones`, else in `open` (answered `{}` and the new list sent).
+    * @param {Tombstone} call - The finished call.
+    * @returns {void}
+    */
+   function finish(call: Tombstone): void {
+      // The held request of the call, allowed in the terminal.
+      const heldEntry: OpenRequest | undefined = held.find((entry: OpenRequest): boolean => sameCall(entry, call));
+      if (heldEntry !== undefined) {
+         held = held.filter((candidate: OpenRequest): boolean => candidate !== heldEntry);
+         heldEntry.respond({});
+         return;
+      }
+      // The marker of the call, answered by a button.
+      const stone: Tombstone | undefined = tombstones.find((entry: Tombstone): boolean => sameCall(entry, call));
+      if (stone !== undefined) {
+         tombstones = tombstones.filter((candidate: Tombstone): boolean => candidate !== stone);
+         return;
+      }
+      // The open request of the call, answered in the terminal without a key the store acts on.
+      const openEntry: OpenRequest | undefined = open.find((entry: OpenRequest): boolean => sameCall(entry, call));
+      if (openEntry !== undefined) {
+         remove(openEntry);
+         openEntry.respond({});
+      }
+   }
+
+   /**
+    * Remove every open request, held request and tombstone of a session, answer each removed request `{}`, and send
+    * the new list once when an open request was removed.
+    * @param {string} sessionId - The `session_id` of the sweep post.
+    * @returns {void}
+    */
+   function sweep(sessionId: string): void {
+      /**
+       * Report whether an entry belongs to another session.
+       * @param {Tombstone} entry - The entry.
+       * @returns {boolean} True when the sweep keeps it.
+       */
+      const kept = (entry: Tombstone): boolean => entry.sessionId !== sessionId;
+      // The requests of the session, answered below.
+      const removedOpen: OpenRequest[] = open.filter((entry: OpenRequest): boolean => !kept(entry));
+      // The held requests of the session, answered below.
+      const removedHeld: OpenRequest[] = held.filter((entry: OpenRequest): boolean => !kept(entry));
+      open = open.filter(kept);
+      held = held.filter(kept);
+      tombstones = tombstones.filter(kept);
+      if (removedOpen.length > 0) {
+         broadcast();
+      }
+      for (const entry of [...removedOpen, ...removedHeld]) {
+         entry.respond({});
+      }
    }
 
    /**
@@ -217,7 +337,8 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
          console.warn(ANSWER_IGNORED_LINE);
          return;
       }
-      // The open request the answer names; a late answer of a second client finds none and is ignored silently.
+      // The open request the answer names; a late answer of a second client, or an answer to a request a terminal key
+      // moved to `held`, finds none and is ignored silently: Claude already took the first answer.
       const entry: OpenRequest | undefined = open.find(
          (candidate: OpenRequest): boolean => candidate.request.id === payload.id,
       );
@@ -226,6 +347,8 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
       }
       // The hook output to send, once the payload is known to fit.
       let output: object;
+      // Whether the answer lets the call run, so its finish will come and a tombstone must consume it.
+      let runs: boolean;
       if (entry.request.kind === 'question') {
          // The questions of the open request.
          const questions: ClaudeQuestion[] = entry.request.questions;
@@ -241,21 +364,37 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
                .join(', ');
          });
          output = decisionOutput({ behavior: 'allow', updatedInput: { ...entry.toolInput, answers } });
+         runs = true;
       } else {
          if (typeof payload.allow !== 'boolean') {
             console.warn(ANSWER_IGNORED_LINE);
             return;
          }
          output = decisionOutput(payload.allow ? { behavior: 'allow' } : { behavior: 'deny', message: DENY_MESSAGE });
+         // A call denied by a hook posts no finish (measured with Claude Code 2.1.353), so a deny keeps no tombstone.
+         runs = payload.allow;
       }
       remove(entry);
       entry.respond(output);
+      if (runs) {
+         addTombstone(entry);
+      }
    }
 
    return {
       receive(body: unknown, respond: (answer: object) => void): () => void {
+         if (!isRecord(body)) {
+            respond({});
+            return () => undefined;
+         }
+         if (SWEEP_EVENTS.includes(body.hook_event_name as string)) {
+            if (typeof body.session_id === 'string') {
+               sweep(body.session_id);
+            }
+            respond({});
+            return () => undefined;
+         }
          if (
-            !isRecord(body) ||
             typeof body.session_id !== 'string' ||
             typeof body.tool_name !== 'string' ||
             !isRecord(body.tool_input) ||
@@ -270,15 +409,20 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
          const sessionId: string = body.session_id;
          const toolName: string = body.tool_name;
          const toolInput: Record<string, unknown> = body.tool_input;
+         // The call id of the body; absent unless it is a non-empty string.
+         const toolUseId: string | undefined =
+            typeof body.tool_use_id === 'string' && body.tool_use_id !== '' ? body.tool_use_id : undefined;
          if (FINISHED_EVENTS.has(body.hook_event_name as string)) {
-            // The oldest open request of the finished call.
-            const finished: OpenRequest | undefined = open.find((entry: OpenRequest): boolean =>
-               sameCall(entry, sessionId, toolName, toolInput),
-            );
-            if (finished !== undefined) {
-               remove(finished);
-               finished.respond({});
+            // The finished call.
+            const call: Tombstone = {
+               sessionId,
+               toolName,
+               toolInput,
+            };
+            if (toolUseId !== undefined) {
+               call.toolUseId = toolUseId;
             }
+            finish(call);
             respond({});
             return () => undefined;
          }
@@ -300,12 +444,33 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
             request = { id: randomUUID(), kind: 'permission', toolName, input: toolInput };
          }
          // The stored request.
-         const entry: OpenRequest = { request, sessionId, toolName, toolInput, respond };
+         const entry: OpenRequest = {
+            request,
+            sessionId,
+            toolName,
+            toolInput,
+            receivedAt: Date.now(),
+            respond,
+         };
+         if (toolUseId !== undefined) {
+            entry.toolUseId = toolUseId;
+         }
          open.push(entry);
          broadcast();
          return (): void => {
             if (open.includes(entry)) {
                remove(entry);
+               return;
+            }
+            if (!held.includes(entry)) {
+               return;
+            }
+            held = held.filter((candidate: OpenRequest): boolean => candidate !== entry);
+            // A hang-up at or after Claude's hook timeout is not a deny: the call may still run and post its finish,
+            // so a tombstone keeps that finish from consuming an equal open request. A hang-up before it is a terminal
+            // deny, which posts no finish, so it leaves nothing that could swallow a later equal finish.
+            if (Date.now() - entry.receivedAt >= PERMISSION_HOOK_TIMEOUT_SECONDS * 1000) {
+               addTombstone(entry);
             }
          };
       },
@@ -315,14 +480,31 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
          socket.on(TERMINAL_ANSWER, answer);
       },
 
-      clear(): void {
-         if (open.length === 0) {
+      terminalKey(data: string): void {
+         if ((!ANSWER_KEYS.has(data) && !DIGIT_KEY.test(data)) || held.length > 0) {
             return;
          }
-         // The requests being answered with no decision.
-         const closing: OpenRequest[] = open;
-         open = [];
+         // The request whose dialog Claude shows; only the oldest, since Claude shows one dialog at a time.
+         const first: OpenRequest | undefined = open[0];
+         if (first === undefined || first.request.kind !== 'permission') {
+            return;
+         }
+         open = open.slice(1);
+         held.push(first);
          broadcast();
+      },
+
+      clear(): void {
+         // Whether the panel showed anything, so the empty list must be sent.
+         const hadOpen: boolean = open.length > 0;
+         // The requests being answered with no decision.
+         const closing: OpenRequest[] = [...open, ...held];
+         open = [];
+         held = [];
+         tombstones = [];
+         if (hadOpen) {
+            broadcast();
+         }
          for (const entry of closing) {
             entry.respond({});
          }

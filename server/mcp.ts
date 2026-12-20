@@ -1534,8 +1534,11 @@ export function startMcpServer(
 
    /**
     * Serve one Claude hook post: the body goes to the request store, and the response is held until the store answers
-    * (a client's answer, the end of the call or the end of the terminal) or Claude hangs up. The response's `close`
-    * event fires on both a hang-up and a normal answer, and drops the request only when it is still open.
+    * (a client's answer, the end of the call, a sweep or the end of the terminal) or Claude hangs up. The response's
+    * `close` event fires on both a hang-up and a normal answer and calls the store's drop, which finds nothing for an
+    * entry the store already answered. A body over `bodyMaxBytes` is answered 200 `{}` (no decision) before the store
+    * sees it, so Claude shows no hook error: a finish loses nothing, and a permission request over 1,048,576 bytes gets
+    * no panel and is answered in the terminal. Past the drain bound the connection is destroyed, as for `/mcp`.
     * @param {ClaudeRequests} requests - The request store.
     * @param {http.IncomingMessage} req - The request.
     * @param {http.ServerResponse} res - The response.
@@ -1551,6 +1554,10 @@ export function startMcpServer(
          return;
       }
       const read: BodyResult = await readJsonBody(req, bodyMaxBytes);
+      if (!read.ok && read.tooLarge) {
+         rejectRequest(req, res, 200, { 'Content-Type': 'application/json' }, '{}');
+         return;
+      }
       if (!read.ok) {
          refuseBody(req, res, read);
          return;
