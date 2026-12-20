@@ -288,14 +288,16 @@ function revertedKeys(documentClass, update) {
 }
 
 /**
- * Tell whether an embedded operation's parent, or any ancestor of it, is a target of a delete operation of the same
- * call. A delete is matched by class, id, parent and pack, so a document of the same id elsewhere does not count.
+ * Tell whether an embedded operation's parent, or any ancestor of it, is a target of a delete operation sent before
+ * the first failed operation. The failed delete and those after it never reach the server, so the parent is still
+ * there and a read through it is evidence. A delete is matched by class, id, parent and pack, so a document of the
+ * same id elsewhere does not count.
  * @param {SettleEntry} entry - The operation.
- * @param {SettleEntry[]} entries - Every operation of the call, in send order.
+ * @param {SettleEntry[]} entries - The operations before the first failed one, in send order.
  * @returns {boolean} True when the batch deletes a document the operation lies under.
  */
 function underDeletedParent(entry, entries) {
-   /** @type {SettleEntry[]} The delete operations of the call. */
+   /** @type {SettleEntry[]} The delete operations before the first failed one. */
    const deletes = entries.filter((other) => other.kind === 'delete');
    for (let ancestor = entry.parent; ancestor; ancestor = ancestor.parent) {
       if (deletes.some((other) => other.operation.documentName === ancestor.documentName &&
@@ -317,14 +319,14 @@ function underDeletedParent(entry, entries) {
  * a difference (`common/utils/helpers.mjs` `_diffObject`), so a written update would read as unwritten. An entry with
  * no touched key is no evidence either way.
  *
- * An embedded operation under a parent that the same batch deletes is no evidence either: once the server has deleted
- * the parent, a read through it finds no child whether or not the operation was written.
+ * An embedded operation under a parent that a delete before the first failed operation deletes is no evidence either:
+ * once the server has deleted the parent, a read through it finds no child whether or not the operation was written.
  * @param {SettleEntry} entry - The answered operation.
  * @param {object[]} documents - The documents Foundry reported for it.
- * @param {SettleEntry[]} entries - Every operation of the call, in send order.
+ * @param {SettleEntry[]} entries - The operations before the first failed one, in send order.
  * @returns {Promise<boolean | null>} True when the server holds the operation's change, false when it holds none of
- * it, null when this cannot be told (a mixed answer, no touched key, a missing pack or server document, a parent the
- * batch deletes, a read that throws).
+ * it, null when this cannot be told (a mixed answer, no touched key, a missing pack or server document, a parent a
+ * delete before the failure deletes, a read that throws).
  */
 async function checkWritten(entry, documents, entries) {
    if (packGone(entry) || underDeletedParent(entry, entries)) {
@@ -405,7 +407,7 @@ async function decideOutcome(entries, states, firstFailed) {
          continue;
       }
       /** @type {boolean | null} Whether the server wrote this operation. */
-      const written = await checkWritten(entries[index], result.documents, entries);
+      const written = await checkWritten(entries[index], result.documents, entries.slice(0, firstFailed));
       if (written !== null) {
          return written ? 'sequential' : 'validation';
       }
@@ -544,10 +546,12 @@ async function repairEcho(entry, documents) {
 
 /**
  * After a failure, tell the outcome of the batch and act on it. Validation pass: every answered operation becomes
- * `echo` and is repaired, then the canvas is redrawn once when a repaired document is the viewed scene or lies under
+ * `echo` and is repaired, then the canvas is redrawn once when a touched document is the viewed scene or lies under
  * it, since `collection.set`, `collection.delete` and `updateSource` draw, move or destroy no placeable object. A
- * repair that throws skips its operation alone: the operation stays `echo` with its client copy part repaired, and
- * the other repairs, the redraw and the caller's `WRITE_NOT_APPLIED` still follow.
+ * repair that throws skips the rest of its operation alone: the operation stays `echo` with its client copy part
+ * repaired, its documents still count as touched for the redraw, and the other repairs, the redraw and the caller's
+ * `WRITE_NOT_APPLIED` still follow. A repair skipped before it changed anything (a gone pack, a read that throws)
+ * touches nothing.
  * Sequential pass: nothing changes, the client already holds what the server wrote. Unknown: every answered operation
  * before the failure becomes `unverified` and nothing is repaired, because the right repair is unknown.
  * @param {SettleEntry[]} entries - The operations.
@@ -570,14 +574,14 @@ export async function confirmAfterFailure(entries, states) {
    }
    /** @type {number[]} The positions of the echoed operations. */
    const echoed = states.flatMap((result, index) => (isAnswered(result) ? [index] : []));
-   /** @type {number[]} The positions of the echoed operations whose repair finished. */
-   const repaired = [];
+   /** @type {number[]} The positions of the echoed operations whose repair changed or may have changed the client. */
+   const touched = [];
    for (const index of echoed) {
       states[index].state = 'echo';
-      /** @type {boolean} Whether the repair of this operation finished. */
-      const done = await repairEcho(entries[index], states[index].documents).catch(() => false);
-      if (done) {
-         repaired.push(index);
+      /** @type {boolean} Whether the repair ran past its skip checks; a throw past them may have changed the client. */
+      const started = await repairEcho(entries[index], states[index].documents).catch(() => true);
+      if (started) {
+         touched.push(index);
       }
    }
    /** @type {object | null | undefined} The viewed scene; absent in a client with the canvas off. */
@@ -585,8 +589,8 @@ export async function confirmAfterFailure(entries, states) {
    if (!scene) {
       return;
    }
-   /** @type {object[]} The top-level documents of the repaired operations. */
-   const roots = repaired.flatMap((index) => (entries[index].parent
+   /** @type {object[]} The top-level documents of the touched operations. */
+   const roots = touched.flatMap((index) => (entries[index].parent
       ? [rootOf(entries[index].parent)]
       : states[index].documents));
    if (roots.some((root) => root.uuid === scene.uuid)) {
