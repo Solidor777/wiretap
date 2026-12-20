@@ -312,6 +312,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
                gate: z.string().max(64).optional(),
                budgetBytes: z.number().int().min(1).optional(),
             },
+            mutates: true,
             handler: (args: SaveArgs): Promise<CallToolResult> => saveScript(args, endpoint),
             requiresUserInteraction: true,
          },
@@ -321,6 +322,7 @@ export function createAgentScriptTools(deps: AgentScriptToolsDeps): AgentScriptT
             inputSchema: {
                name: z.string().min(1).max(43).describe('Short name; the tool is agent__<name>.'),
             },
+            mutates: true,
             handler: (args: DisableArgs): Promise<CallToolResult> => disableScript(args, endpoint),
          },
       ],

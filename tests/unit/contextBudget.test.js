@@ -45,6 +45,7 @@ function makeTool(name, description, inputSchema = {}) {
       name,
       description,
       inputSchema,
+      mutates: false,
       handler: async () => ({
          content: [
             {

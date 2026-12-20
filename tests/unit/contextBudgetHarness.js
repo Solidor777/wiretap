@@ -127,6 +127,7 @@ function makeHelperTool() {
       name: HELPER_TOOL_NAME,
       description: 'Test-only tool returning a synthetic document over the result cap.',
       inputSchema: { unused: z.string().optional() },
+      mutates: false,
       handler: async () => ({
          content: [
             {

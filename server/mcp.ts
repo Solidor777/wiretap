@@ -94,6 +94,33 @@ export interface ToolRegistration {
    budgetBytes?: number;
    /** Set when the MCP client must ask the human before each call. */
    requiresUserInteraction?: true;
+   /**
+    * Whether a call changes the world or a file Wiretap keeps for the GM (backups, saved scripts); listed as the
+    * inverse of `readOnlyHint`.
+    */
+   mutates: boolean;
+   /** Set on a changing tool that never deletes or overwrites existing content; listed as `destructiveHint: false`. */
+   destructive?: false;
+}
+
+/**
+ * Build the MCP annotations a tool is listed with. A tool that does not mutate is read-only. A mutating tool is
+ * destructive by the protocol default unless it declares `destructive: false` (it never deletes or overwrites
+ * existing content), which is listed as `destructiveHint: false`. Serves both the built-ins and the registry tools.
+ * @param {{ mutates: boolean, destructive?: boolean }} tool - The tool's change flags.
+ * @returns {{ readOnlyHint: boolean, destructiveHint?: false }} The annotations the tool is listed with.
+ */
+export function toolAnnotations(tool: { mutates: boolean; destructive?: boolean }): {
+   readOnlyHint: boolean;
+   destructiveHint?: false;
+} {
+   if (tool.destructive === false) {
+      return {
+         readOnlyHint: !tool.mutates,
+         destructiveHint: false,
+      };
+   }
+   return { readOnlyHint: !tool.mutates };
 }
 
 /** A tool a session sync may list, marked with whether it is a saved tool of the agent script store. */
@@ -595,9 +622,10 @@ function makeRegistryToolHandler(
 /**
  * Construct an MCP server for one session with the built-in tools and the given extra tools registered, each behind
  * the result enforcer: `read_handle`, `read_skill`, then the session's backup tools, then `save_script` and
- * `disable_script`, then the extra tools. A tool that sets `requiresUserInteraction` is listed with the
- * user-interaction meta entry; no other fixed tool has a `_meta`. The enforcer and `read_handle` use the session id as
- * the handle owner, so a session reads only the handles its own calls stored.
+ * `disable_script`, then the extra tools. Each tool is listed with the hints of `toolAnnotations`. A tool that sets
+ * `requiresUserInteraction` is listed with the user-interaction meta entry; no other fixed tool has a `_meta`. The
+ * enforcer and `read_handle` use the session id as the handle owner, so a session reads only the handles its own calls
+ * stored.
  * @param {FoundryBridge} bridge - The Foundry bridge passed to the tool handler.
  * @param {HandleStore} store - The store receiving results over the limit.
  * @param {ToolRegistration} skillTool - The `read_skill` tool built for the session's endpoint kind.
@@ -652,6 +680,7 @@ function buildServer(
                .optional()
                .describe('Result size limit.'),
          },
+         mutates: false,
          handler: makeReadHandleHandler(store, ownerKey, logPaths),
       },
       skillTool,
@@ -665,6 +694,7 @@ function buildServer(
          {
             description: tool.description,
             inputSchema: tool.inputSchema,
+            annotations: toolAnnotations(tool),
             ...(tool.requiresUserInteraction ? { _meta: { [USER_INTERACTION_META_KEY]: true } } : {}),
          },
          // The registry erases each handler's argument type; the zod shape above has validated the arguments.
@@ -1113,10 +1143,7 @@ export function startMcpServer(
                   // A script that does not mutate is read-only. A mutating script is destructive by the protocol
                   // default unless its definition declared `destructive: false` (it never deletes or overwrites
                   // existing content).
-                  annotations: {
-                     readOnlyHint: !tool.mutates,
-                     ...(tool.destructive === false ? { destructiveHint: false } : {}),
-                  },
+                  annotations: toolAnnotations(tool),
                   ...meta,
                },
                // A saved tool runs through the agent script route; a GM client's tool through `callTool`.
