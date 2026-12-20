@@ -931,7 +931,7 @@ async function windowAndHotbar({ prefix, window, clear }) {
       }
       lines.push(...ids.map((id) => `ChatMessage ${id} (since run start)`));
    }
-   /** @type {Set<any>} The e2e users, the signed-in user included once. */
+   /** @type {Set<User>} The e2e users, the signed-in user included once. */
    const users = new Set([...game.users].filter(
       (user) => typeof user.name === 'string' && user.name.startsWith(prefix),
    ));
@@ -1170,7 +1170,7 @@ export function assertSettled({ swept, census }) {
    /** @type {string[]} The problems found. */
    const problems = [];
    if (swept.length > 0) {
-      problems.push(`the sweep deleted ${swept.length} unrecorded e2e documents: ${listed(swept)}`);
+      problems.push(`the sweep removed ${swept.length} unrecorded e2e items: ${listed(swept)}`);
    }
    if (census.length > 0) {
       problems.push(`the census found ${census.length} leftovers: ${listed(census)}`);

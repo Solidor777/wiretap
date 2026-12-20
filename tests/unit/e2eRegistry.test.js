@@ -1341,7 +1341,7 @@ describe('settleRegistry and assertSettled', () => {
          runFile: absentRunFile(),
       });
       expect(result.swept).toEqual([`Actor ${E2E_PREFIX}doc 1`]);
-      expect(() => assertSettled(result)).toThrow(/sweep deleted 1 unrecorded e2e documents: Actor/);
+      expect(() => assertSettled(result)).toThrow(/sweep removed 1 unrecorded e2e items: Actor/);
    });
 
    it('fails the run when the census is not empty', async () => {
@@ -2049,6 +2049,7 @@ describe('run file and settings snapshot', () => {
       });
       expect(fs.existsSync(absent)).toBe(false);
    });
+
    it('sweeps and reports unflavored messages stamped at or after the run start and leaves earlier ones', async () => {
       writeRun({
          ...pendingRun(),
