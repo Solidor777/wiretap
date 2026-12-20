@@ -787,8 +787,8 @@ export async function runCreate(plan, readback = false, approval = undefined) {
  * run one after another.
  * @param {CreateParams} params - What to create.
  * @returns {Promise<CreatedRow[]>} One row per document, in the order of `data`.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `VALIDATION_FAILED`, `ACT_AS_DENIED`,
- * `IDEMPOTENCY_CONFLICT` or `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `GATE_DENIED`, `VALIDATION_FAILED`,
+ * `ACT_AS_DENIED`, `IDEMPOTENCY_CONFLICT` or `WRITE_NOT_APPLIED`.
  */
 export async function createDocuments(params) {
    if (params.idempotencyKey === undefined) {
@@ -1299,8 +1299,8 @@ export async function runUpdates(
  * and a dry run stops before it. A database error at a later update leaves the earlier ones applied.
  * @param {UpdateParams} params - What to update.
  * @returns {Promise<UpdatedRow[]>} One row per update, in the order given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `GATE_DENIED`, `APPROVAL_DENIED`,
- * `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, a `PATH_*` code, `GATE_DENIED`,
+ * `APPROVAL_DENIED`, `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function updateDocuments({ updates, dryRun = false, readback = false, actAs, reason, approval }) {
    /** @type {string | undefined} The reason that passed the length check, shown with the approval question. */
@@ -1616,8 +1616,8 @@ export async function runDeletes(documents, approval = undefined) {
  * @param {DeleteParams} params - What to delete.
  * @returns {Promise<CreatedRow[] | DeletePreview>} The rows `{ uuid, name, type }` of the deleted documents, or the
  * preview of a dry run.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `APPROVAL_DENIED`, `APPROVAL_STALE`,
- * `DELETE_REFUSED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `GATE_DENIED`, `APPROVAL_DENIED`,
+ * `APPROVAL_STALE`, `DELETE_REFUSED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function deleteDocuments({ uuids, dryRun = false, actAs, reason, approval }) {
    /** @type {string | undefined} The reason that passed the length check, shown with the approval question. */

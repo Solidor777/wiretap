@@ -493,8 +493,8 @@ export async function runReplace(plan, readback = false, approval = undefined) {
  * Replace a document with the data given. See the file header for the exact semantics.
  * @param {ReplaceParams} params - What to replace.
  * @returns {Promise<ReplacedRow>} The acknowledgement: the uuid and the top-level fields written.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `APPROVAL_DENIED`,
- * `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`,
+ * `APPROVAL_DENIED`, `APPROVAL_STALE`, `VALIDATION_FAILED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function replaceDocument({ uuid, data, dryRun = false, readback = false, actAs, reason, approval }) {
    /** @type {string | undefined} The reason that passed the length check, shown with the approval question. */

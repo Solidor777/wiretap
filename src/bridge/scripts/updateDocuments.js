@@ -71,7 +71,8 @@ export function notePatchesPerDocument(notes, updates) {
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context.
  * @returns {Promise<Record<string, unknown>[]>} One row `{ uuid, changed }` per document (`dryRun: true` on a dry
  * run), with `values` and `missing` when `paths` was given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `VALIDATION_FAILED` or a `PATH_*` code.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `GATE_DENIED`, `VALIDATION_FAILED` or a
+ * `PATH_*` code.
  */
 export async function updateDocumentsHandler(args, ctx) {
    /** @type {SizeNotes} The best-practice sizes this call passes, written as one line before the updates run. */

@@ -72,8 +72,8 @@ function groupCreates(entries) {
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context.
  * @returns {Promise<Record<string, unknown>>} `{ created, updated, deleted }` rows (`dryRun: true` on a dry run),
  * shaped to fit the batch acknowledgement budget.
- * @throws {import('~/bridge/scripts/registry.js').ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`,
- * `VALIDATION_FAILED`, `DELETE_REFUSED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
+ * @throws {import('~/bridge/scripts/registry.js').ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`,
+ * `GATE_DENIED`, `VALIDATION_FAILED`, `DELETE_REFUSED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function batchHandler(args, ctx) {
    /** @type {Array<{ data?: string }>} The create entries. */

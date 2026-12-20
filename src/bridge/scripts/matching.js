@@ -339,7 +339,7 @@ async function entryOf(match, changes) {
  * @param {ParsedChange[]} changes - The parsed changes.
  * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what needs approval.
  * @returns {Promise<MatchPlan>} The matched uuids, the plans and the failures.
- * @throws {ScriptError} `DOC_NOT_FOUND`, a `PATH_*` code, `STATS_READ_ONLY` or `GATE_DENIED`.
+ * @throws {ScriptError} `DOC_NOT_FOUND`, `PACK_LOCKED`, a `PATH_*` code, `STATS_READ_ONLY` or `GATE_DENIED`.
  */
 async function planMatches(matches, changes, needs) {
    /** @type {MatchFailure[]} The matches left out. */

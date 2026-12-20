@@ -13,8 +13,8 @@ import { ackDocuments, fitPreview } from '~/bridge/scripts/writeAck.js';
  * @param {import('~/bridge/scripts/ctx.js').ScriptContext} ctx - The call context.
  * @returns {Promise<Record<string, unknown> | Record<string, unknown>[]>} The rows `{ uuid, name, type }` of the
  * deleted documents, or on a dry run `{ dryRun, rows: [uuid, name, type][], total, cut? }` within the default cap.
- * @throws {import('~/bridge/scripts/registry.js').ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`,
- * `DELETE_REFUSED` or `WRITE_NOT_APPLIED`.
+ * @throws {import('~/bridge/scripts/registry.js').ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`,
+ * `GATE_DENIED`, `DELETE_REFUSED` or `WRITE_NOT_APPLIED`.
  */
 export async function deleteDocumentsHandler(args, ctx) {
    /** @type {SizeNotes} The best-practice sizes this call passes, written as one line. */
