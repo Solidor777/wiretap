@@ -117,7 +117,9 @@ The write log keeps its own list (`LOGGED_SIDECAR_TOOLS`) unchanged.
 tool. Both look the tool up in the session's table at call time, check `args` against that tool's own zod shape (strict
 when the tool is strict) and refuse a bad call with the same validation issues the SDK would give for a direct call,
 before anything is sent. Then they call the tool's own handler, so the result enforcer, write log, approval ask, cancel
-signal and reply wait are the ones a direct call uses. An unknown name is an error naming `list_scripts`.
+signal and reply wait are the ones a direct call uses. An unknown name is an error naming `list_scripts`. One stated exception to "the same check": a run call with no `args`
+is checked as `{}`, so a tool whose arguments are all optional runs through the dispatcher even though a direct call
+that omits `arguments` entirely is refused by the protocol layer. It only accepts more, never skips a protection.
 
 ### Tool changes while the session runs
 
