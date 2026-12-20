@@ -2020,10 +2020,7 @@ export async function collectReport({
    const names = new Set(tools.map((tool) => tool.name));
    if (names.has('list_scripts')) {
       /** @type {{ content: { text: string }[] }} The dispatched tool list. */
-      const listed = await client.callTool({
-         name: 'list_scripts',
-         arguments: {},
-      });
+      const listed = await callOrThrow(client, 'list_scripts', {});
       /** @type {{ handle?: string, scripts?: [string, string, boolean][] }} The parsed list, or a stored handle. */
       const parsed = JSON.parse(listed.content[0].text);
       if (parsed.handle !== undefined) {
