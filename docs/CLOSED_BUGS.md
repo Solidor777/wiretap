@@ -1,5 +1,19 @@
 # Closed bugs
 
+## create_documents refused a Folder into a compendium pack
+
+- **Was:** `create_documents` and the core op `ctx.core.batchDocuments` refused a Folder create into a compendium pack
+  with `ARGS_INVALID` "Pack '<id>' holds another class.", although a Foundry pack holds Folders of its own
+  (`CompendiumCollection#folders`).
+- **Cause (read):** `resolveCreateTarget` in `src/bridge/scripts/writes.js` compared the pack's `documentName` with
+  the created class for every class. Foundry's server routes a Folder in a pack to the pack's Folder store
+  (`dist/database/backend/server-backend.mjs`) and only requires the Folder's type to be the pack's class
+  (`dist/database/documents/folder.mjs` `_preCreate`).
+- **Fixed:** `resolveCreateTarget` lets a Folder into any pack, and `refuseFolderTypes` refuses a pack Folder whose type
+  is not the pack's class (`ARGS_INVALID` naming both types) after the `PACK_LOCKED` check. Tests:
+  `tests/unit/writePackFolder.test.js` (both routes), `tests/e2e/writeTools.spec.js` (a Folder created in a throwaway
+  pack and found in `pack.folders`).
+
 ## An answer panel integration test assumed the order of two sockets
 
 - **Was:** `tests/integration/claudeRequests.test.js` "the first of two clients answers and both lists empty" failed
