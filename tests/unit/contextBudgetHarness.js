@@ -328,16 +328,15 @@ function backupExportHandler() {
 }
 
 /**
- * Call a backup or agent script tool and return its result, failing on an error result: an error text is at most 512
- * bytes, well under every backup budget, so a fixture that measured one would pass without building the result it
- * names.
+ * Call a tool and return its result, failing on an error result: an error text is at most 512 bytes, well under every
+ * budget it is used for, so a fixture that measured one would pass without building the result it names.
  * @param {Client} client - The SDK client of the running fixture.
  * @param {string} name - The tool to call.
  * @param {Record<string, unknown>} args - The arguments of the call.
  * @returns {Promise<{ content: { text: string }[] }>} The successful result.
  * @throws {Error} When the call returns an error result; the message carries its text.
  */
-async function callBackupTool(client, name, args) {
+async function callOrThrow(client, name, args) {
    /** @type {{ isError?: boolean, content: { text: string }[] }} The result of the call. */
    const result = await client.callTool({
       name,
@@ -358,7 +357,7 @@ async function callBackupTool(client, name, args) {
  */
 async function makeBackup({ client, setGmHandler }, note) {
    setGmHandler(backupExportHandler());
-   return callBackupTool(client, 'backup_documents', {
+   return callOrThrow(client, 'backup_documents', {
       uuids: ['Actor.x'],
       ...(note === undefined ? {} : { note }),
    });
@@ -516,7 +515,7 @@ export const FIXTURES = {
                await makeBackup(context, `MOCK_NOTE_${String(index).padStart(2, '0')}_${'n'.repeat(187)}`);
             }
             /** @type {{ content: { text: string }[] }} The listing of every backup made above. */
-            const result = await callBackupTool(context.client, 'list_backups', { limit: 50 });
+            const result = await callOrThrow(context.client, 'list_backups', { limit: 50 });
             // A listing that is not cut measures fewer rows than the budget holds, so it does not stand for the case.
             if (JSON.parse(result.content[0].text).cut !== true) {
                throw new Error(`list_backups kept every row of ${LIST_FIXTURE_BACKUPS} backups, so nothing was cut`);
@@ -533,7 +532,7 @@ export const FIXTURES = {
             /** @type {string} The backup file to restore. */
             const { file } = JSON.parse((await makeBackup(context)).content[0].text);
             context.setGmHandler(restoreHandler());
-            return callBackupTool(context.client, 'restore_backup', { file });
+            return callOrThrow(context.client, 'restore_backup', { file });
          },
       },
    ],
@@ -544,7 +543,7 @@ export const FIXTURES = {
          run: async (context) => {
             /** @type {string} The backup file to recycle. */
             const { file } = JSON.parse((await makeBackup(context)).content[0].text);
-            return callBackupTool(context.client, 'delete_backup', { file });
+            return callOrThrow(context.client, 'delete_backup', { file });
          },
       },
    ],
@@ -554,9 +553,9 @@ export const FIXTURES = {
          budget: 'ACK_MAX_BYTES',
          run: async ({ client }) => {
             /** @type {{ content: { text: string }[] }} The result of the save. */
-            const saved = await callBackupTool(client, 'save_script', budgetProbeScript());
+            const saved = await callOrThrow(client, 'save_script', budgetProbeScript());
             // The probe is disabled again so no saved tool stays listed for the other fixtures and the totals.
-            await callBackupTool(client, 'disable_script', { name: BUDGET_PROBE_NAME });
+            await callOrThrow(client, 'disable_script', { name: BUDGET_PROBE_NAME });
             return saved;
          },
       },
@@ -566,8 +565,45 @@ export const FIXTURES = {
          label: 'disable ack',
          budget: 'ACK_MAX_BYTES',
          run: async ({ client }) => {
-            await callBackupTool(client, 'save_script', budgetProbeScript());
-            return callBackupTool(client, 'disable_script', { name: BUDGET_PROBE_NAME });
+            await callOrThrow(client, 'save_script', budgetProbeScript());
+            return callOrThrow(client, 'disable_script', { name: BUDGET_PROBE_NAME });
+         },
+      },
+   ],
+   list_scripts: [
+      {
+         label: 'the dispatched tool list',
+         budget: 'RESULT_HARD_CAP_DEFAULT_BYTES',
+         run: ({ client }) => callOrThrow(client, 'list_scripts', {}),
+      },
+   ],
+   describe_script: [
+      {
+         label: 'the create_documents description',
+         budget: 'RESULT_HARD_CAP_DEFAULT_BYTES',
+         run: ({ client }) => callOrThrow(client, 'describe_script', { name: 'create_documents' }),
+      },
+   ],
+   run_script: [
+      {
+         label: 'list_document_types through the dispatcher',
+         budget: 'DOCUMENT_TYPES_MAX_BYTES',
+         run: ({ client, setGmAck }) => {
+            setGmAck(okAck(mockDocumentTypes()));
+            return callOrThrow(client, 'run_script', { name: 'list_document_types' });
+         },
+      },
+   ],
+   run_change_script: [
+      {
+         label: 'ack of 50 created documents through the dispatcher',
+         budget: 'ACK_BATCH_MAX_BYTES',
+         run: ({ client, setGmAck }) => {
+            setGmAck(okAck(mockAckRows(50)));
+            return callOrThrow(client, 'run_change_script', {
+               name: 'create_documents',
+               args: mockCreateArguments(),
+            });
          },
       },
    ],
@@ -1668,6 +1704,8 @@ function shippedSkills() {
  * sidecar built-ins (`read_handle`, `read_skill` and the four backup tools), the test-local helper tool, `extraTools`,
  * and the scripts the fake GM client registers: the shipped scripts and those in `registry` before the session starts,
  * and later ones through the returned `registerTools`. Every registry it sends carries the shipped `wiretap` skill.
+ * A dispatcher session lists only `read_handle`, `read_skill`, the four dispatcher tools and the tools that prompt the
+ * human; the others are reached through the dispatcher.
  * @param {object} [options] - What to register.
  * @param {import('../../server/mcp.ts').ToolRegistration[]} [options.tools] - Tools registered after the helper tool.
  * @param {string} [options.instructions] - The server instructions text; the production text when absent.
@@ -1675,6 +1713,8 @@ function shippedSkills() {
  * before the SDK client connects.
  * @param {import('../../server/backups.ts').BackupStoreOptions} [options.backups] - The backup store of the sidecar
  * and of the MCP server under test; default a new scratch root whose recycle bin is `fakeTrash(<root>/bin)`.
+ * @param {boolean} [options.dispatcher] - True to connect the SDK client to `/mcp?tools=dispatcher`, a dispatcher
+ * session; default a normal session.
  * @returns {Promise<{ client: Client, gm: import('socket.io-client').Socket, setGmAck: Function,
  * setGmHandler: Function, registerTools: Function, nextToolListChange: Function, close: Function }>} The client, the
  * fake GM socket, the controls for the fake GM client's answers (`setGmAck(ack)` answers with a fixed ack and drops
@@ -1683,7 +1723,7 @@ function shippedSkills() {
  * ack, which counts the shipped scripts too), `nextToolListChange()` (resolves when the client receives its next
  * `notifications/tools/list_changed`, rejects after one second) and the teardown.
  */
-export async function startHarness({ tools = [], instructions, registry, backups } = {}) {
+export async function startHarness({ tools = [], instructions, registry, backups, dispatcher = false } = {}) {
    /** @type {Array<() => unknown>} Teardown steps for what has been started, in start order. */
    const teardown = [];
    /**
@@ -1780,7 +1820,9 @@ export async function startHarness({ tools = [], instructions, registry, backups
          }
       });
       teardown.push(() => client.close());
-      await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${mcp.port()}/mcp`)));
+      /** @type {string} The MCP URL; the query opens a dispatcher session when asked. */
+      const url = `http://127.0.0.1:${mcp.port()}/mcp${dispatcher ? '?tools=dispatcher' : ''}`;
+      await client.connect(new StreamableHTTPClientTransport(new URL(url)));
       return {
          client,
          gm,
@@ -1870,7 +1912,9 @@ function makeBreachRecorder(failures, warnings) {
 /**
  * Measure a server and report every budget breach: per-tool name, definition and description sizes, a fixture for every
  * listed tool, each fixture result against its budget, and every tool mentioned by the server instructions or a shipped
- * skill. The tool count and total definition size are reported in `totals` and bound by no budget.
+ * skill. When the session lists `list_scripts` (a dispatcher session), the names of its rows count as listed for the
+ * mention check, since the run tools reach them; a `list_scripts` result stored behind a handle is a failure, because
+ * those names cannot be read. The tool count and total definition size are reported in `totals` and bound by no budget.
  * @param {object} options - What to check.
  * @param {Client} options.client - The SDK client connected to the server under test.
  * @param {(ack: GmAck) => void} options.setGmAck - Sets the fake GM client's answer.
@@ -1974,6 +2018,24 @@ export async function collectReport({
    }
    /** @type {Set<string>} The listed tool names. */
    const names = new Set(tools.map((tool) => tool.name));
+   if (names.has('list_scripts')) {
+      /** @type {{ content: { text: string }[] }} The dispatched tool list. */
+      const listed = await client.callTool({
+         name: 'list_scripts',
+         arguments: {},
+      });
+      /** @type {{ handle?: string, scripts?: [string, string, boolean][] }} The parsed list, or a stored handle. */
+      const parsed = JSON.parse(listed.content[0].text);
+      if (parsed.handle !== undefined) {
+         report.failures.push(
+            'list_scripts: returned a handle, so the dispatched names could not be read for the mention check',
+         );
+      } else {
+         for (const [name] of parsed.scripts) {
+            names.add(name);
+         }
+      }
+   }
    /** @type {string} The server instructions, empty when there are none. */
    const instructions = client.getInstructions() ?? '';
    breach('INSTRUCTIONS_MAX_CHARS', instructions.length, 'server instructions', 'length');
