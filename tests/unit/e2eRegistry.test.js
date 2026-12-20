@@ -405,6 +405,18 @@ function absentRunFile() {
    return path.join(SCRATCH, `run-absent-${serial}.json`);
 }
 
+/**
+ * Name the files of a teardown or sweep in the test now running: its running list and a run file no test writes, so
+ * the suite's real run file is never read.
+ * @returns {{ file: string, runFile: string }} The running-list file and the absent run file.
+ */
+function ownFiles() {
+   return {
+      file,
+      runFile: absentRunFile(),
+   };
+}
+
 /** @type {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} A page whose evaluate runs in place. */
 const page = { evaluate: async (fn, arg) => fn(arg) };
 
@@ -696,7 +708,7 @@ describe('embedded and pack-document entries', () => {
       const actor = addDocument('Actor', 1);
       const item = addEmbedded(actor, 'Item', 2);
       writeRaw(pendingOf([entryFor(item)]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([`Actor.${idOf(1)}.Item.${idOf(2)}`]);
       expect(documents.has(`Actor.${idOf(1)}`)).toBe(true);
    });
@@ -704,10 +716,10 @@ describe('embedded and pack-document entries', () => {
    it('refuses an unprefixed embedded document and one whose root is in a pack, deleting nothing', async () => {
       const unprefixed = addEmbedded(addDocument('Actor', 1), 'Item', 2, { name: 'MOCK unprefixed item' });
       writeRaw(pendingOf([entryFor(unprefixed)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
       const inPack = addEmbedded(addDocument('Actor', 3, { pack: 'world.pk' }), 'Item', 4);
       writeRaw(pendingOf([entryFor(inPack)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/in a compendium/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/in a compendium/);
       expect(deleted).toEqual([]);
    });
 
@@ -715,7 +727,7 @@ describe('embedded and pack-document entries', () => {
       const pack = addPack('pk', { locked: true });
       const leaf = addPackDocument(pack, 'Item', 1);
       writeRaw(pendingOf([entryFor(leaf)]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(pack.configure.mock.calls).toEqual([
          [{ locked: false }],
          [{ locked: true }],
@@ -728,7 +740,7 @@ describe('embedded and pack-document entries', () => {
       const pack = addPack('pk', { metadata: { packageType: 'module' } });
       const leaf = addPackDocument(pack, 'Item', 1);
       writeRaw(pendingOf([entryFor(leaf)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not in a world pack/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not in a world pack/);
       expect(deleted).toEqual([]);
    });
 
@@ -739,7 +751,7 @@ describe('embedded and pack-document entries', () => {
          throw new Error('MOCK refusal');
       });
       writeRaw(pendingOf([entryFor(leaf)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/MOCK refusal/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/MOCK refusal/);
       expect(pack.configure.mock.calls.at(-1)).toEqual([{ locked: true }]);
       expect(pack.locked).toBe(true);
    });
@@ -755,7 +767,7 @@ describe('embedded and pack-document entries', () => {
             createdBy: 'unit',
          },
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([`Actor.${idOf(1)}`]);
    });
 
@@ -768,7 +780,7 @@ describe('embedded and pack-document entries', () => {
          entryFor(embeddedItem),
          entryFor(packItem),
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([
          packItem.uuid,
          embeddedItem.uuid,
@@ -812,7 +824,7 @@ describe('teardownRecorded', () => {
          entryOf('Actor', 1),
          entryOf('Item', 2),
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted.sort()).toEqual([
          `Actor.${idOf(1)}`,
          `Item.${idOf(2)}`,
@@ -831,7 +843,7 @@ describe('teardownRecorded', () => {
          entryOf('Folder', 1),
          entryOf('Actor', 2),
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([
          `Actor.${idOf(2)}`,
          `Folder.${idOf(1)}`,
@@ -840,14 +852,14 @@ describe('teardownRecorded', () => {
 
    it('skips a recorded document that no longer exists', async () => {
       writeRaw(pendingOf([entryOf('Actor', 1)]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([]);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).pending).toBe(false);
    });
 
    it('does nothing when nothing is pending or no file exists', async () => {
       addDocument('Actor', 1);
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       await teardownRecorded(page, { file: path.join(SCRATCH, 'never-written.json') });
       expect(deleted).toEqual([]);
    });
@@ -861,7 +873,7 @@ describe('teardownRecorded', () => {
             uuid: `Compendium.mockmodule.pack.Actor.${idOf(2)}`,
          },
       ]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not in a world pack/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not in a world pack/);
       expect(deleted).toEqual([]);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).pending).toBe(true);
    });
@@ -876,7 +888,7 @@ describe('teardownRecorded', () => {
             uuid: `Adventure.${idOf(2)}`,
          },
       ]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/allowed/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/allowed/);
       expect(deleted).toEqual([]);
    });
 
@@ -886,7 +898,7 @@ describe('teardownRecorded', () => {
          ...pendingOf([entryOf('Actor', 1)]),
          world: 'live-campaign',
       });
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/belongs to world 'live-campaign'/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/belongs to world 'live-campaign'/);
       expect(deleted).toEqual([]);
    });
 
@@ -894,13 +906,13 @@ describe('teardownRecorded', () => {
       addDocument('Actor', 1);
       writeRaw(pendingOf([entryOf('Actor', 1)]));
       globalThis.game.world.id = 'live-campaign';
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/only runs in/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/only runs in/);
       expect(deleted).toEqual([]);
    });
 
    it('throws for a record that is not valid JSON', async () => {
       fs.writeFileSync(file, '{ not json');
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not valid JSON/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not valid JSON/);
    });
 
    it('refuses a document whose type differs from the recorded one, and deletes nothing', async () => {
@@ -910,7 +922,7 @@ describe('teardownRecorded', () => {
          entryOf('Actor', 1),
          entryOf('Actor', 2),
       ]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/resolves to a Item, not a Actor/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/resolves to a Item, not a Actor/);
       expect(deleted).toEqual([]);
    });
 
@@ -921,21 +933,21 @@ describe('teardownRecorded', () => {
          entryOf('Actor', 1),
          entryOf('Actor', 2),
       ]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
       expect(deleted).toEqual([]);
    });
 
    it('refuses a document in a compendium pack, and deletes nothing', async () => {
       addDocument('Actor', 1, { pack: 'world.monsters' });
       writeRaw(pendingOf([entryOf('Actor', 1)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/in a compendium/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/in a compendium/);
       expect(deleted).toEqual([]);
    });
 
    it('refuses an embedded document, and deletes nothing', async () => {
       addDocument('Item', 1, { parent: { id: 'MOCKPARENT' } });
       writeRaw(pendingOf([entryOf('Item', 1)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not a world document/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not a world document/);
       expect(deleted).toEqual([]);
    });
 });
@@ -962,7 +974,7 @@ describe('identity rules and deletion order', () => {
          entryOf('ChatMessage', 5),
          entryOf('Setting', 6),
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([
          `ChatMessage.${idOf(5)}`,
          `Combat.${idOf(4)}`,
@@ -990,7 +1002,7 @@ describe('identity rules and deletion order', () => {
          name: undefined,
          key: `${E2E_SETTING_KEY_PREFIX}mine`,
       });
-      expect((await sweepUnrecorded(page)).sort()).toEqual([
+      expect((await sweepUnrecorded(page, ownFiles())).sort()).toEqual([
          `ChatMessage ${E2E_PREFIX}mine`,
          `Setting ${E2E_SETTING_KEY_PREFIX}mine`,
       ]);
@@ -999,9 +1011,9 @@ describe('identity rules and deletion order', () => {
          `Setting.${idOf(2)}`,
       ]);
       writeRaw(pendingOf([entryOf('ChatMessage', 1)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
       writeRaw(pendingOf([entryOf('Setting', 2)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
       expect(deleted).toHaveLength(2);
    });
 
@@ -1035,10 +1047,10 @@ describe('identity rules and deletion order', () => {
          role: 1,
       });
       writeRaw(pendingOf([entryOf('User', 1)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/signed-in user or a game master/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/signed-in user or a game master/);
       writeRaw(pendingOf([entryOf('User', 2)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/signed-in user or a game master/);
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: User/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/signed-in user or a game master/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete: User/);
       // Nothing is deleted, not even the account that is neither the signed-in user nor a game master.
       expect(deleted).toEqual([]);
       expect(documents.size).toBe(3);
@@ -1097,14 +1109,14 @@ describe('safety of the record, the sweep and the world guard', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
       expect(deleted).not.toContain(`Actor.${idOf(1)}`);
    });
 
    it('deletes nothing in a sweep that finds a violation, even for documents that are safe', async () => {
       addDocument('Actor', 1);
       addDocument('Item', 2, { pack: 'world.items' });
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete/);
       expect(deleted).toEqual([]);
    });
 
@@ -1114,14 +1126,26 @@ describe('safety of the record, the sweep and the world guard', () => {
       globalThis.game.world.id = 'live-campaign';
       try {
          delete process.env.WIRETAP_E2E_ALLOW_WORLD;
-         await expect(sweepUnrecorded(page, { world: 'live-campaign' })).rejects.toThrow(/test-/);
+         await expect(sweepUnrecorded(page, {
+            ...ownFiles(),
+            world: 'live-campaign',
+         })).rejects.toThrow(/test-/);
          process.env.WIRETAP_E2E_ALLOW_WORLD = 'another-world';
-         await expect(sweepUnrecorded(page, { world: 'live-campaign' })).rejects.toThrow(/test-/);
+         await expect(sweepUnrecorded(page, {
+            ...ownFiles(),
+            world: 'live-campaign',
+         })).rejects.toThrow(/test-/);
          process.env.WIRETAP_E2E_ALLOW_WORLD = 'live-campaign';
-         await expect(sweepUnrecorded(page, { world: 'live-campaign' })).resolves.toEqual([]);
+         await expect(sweepUnrecorded(page, {
+            ...ownFiles(),
+            world: 'live-campaign',
+         })).resolves.toEqual([]);
          globalThis.game.world.id = 'test-spare';
          delete process.env.WIRETAP_E2E_ALLOW_WORLD;
-         await expect(sweepUnrecorded(page, { world: 'test-spare' })).resolves.toEqual([]);
+         await expect(sweepUnrecorded(page, {
+            ...ownFiles(),
+            world: 'test-spare',
+         })).resolves.toEqual([]);
       } finally {
          if (previous === undefined) {
             delete process.env.WIRETAP_E2E_ALLOW_WORLD;
@@ -1144,12 +1168,12 @@ describe('safety of the record, the sweep and the world guard', () => {
          name: undefined,
          key: `${E2E_SETTING_KEY_PREFIX}real`,
       });
-      expect(await sweepUnrecorded(page)).toEqual([`Setting ${E2E_SETTING_KEY_PREFIX}real`]);
+      expect(await sweepUnrecorded(page, ownFiles())).toEqual([`Setting ${E2E_SETTING_KEY_PREFIX}real`]);
       expect(documents.size).toBe(2);
       writeRaw(pendingOf([entryOf('Setting', 1)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
       writeRaw(pendingOf([entryOf('Setting', 2)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
    });
 
    it('tears down a recorded prefixed Assistant user', async () => {
@@ -1159,7 +1183,7 @@ describe('safety of the record, the sweep and the world guard', () => {
          role: 3,
       });
       writeRaw(pendingOf([entryOf('User', 1)]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([`User.${idOf(1)}`]);
       expect(documents.size).toBe(0);
    });
@@ -1171,7 +1195,7 @@ describe('safety of the record, the sweep and the world guard', () => {
          role: 3,
       });
       // An Assistant holds game-master powers, so the sweep reports it like a Gamemaster and leaves it in place.
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: User/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete: User/);
       expect(deleted).toEqual([]);
       expect(documents.size).toBe(1);
    });
@@ -1182,7 +1206,7 @@ describe('safety of the record, the sweep and the world guard', () => {
          isGM: false,
          role: 1,
       });
-      expect(await sweepUnrecorded(page)).toEqual([`User ${E2E_PREFIX}doc 3`]);
+      expect(await sweepUnrecorded(page, ownFiles())).toEqual([`User ${E2E_PREFIX}doc 3`]);
       expect(documents.size).toBe(0);
    });
 
@@ -1193,8 +1217,8 @@ describe('safety of the record, the sweep and the world guard', () => {
          role: 3,
       });
       writeRaw(pendingOf([entryOf('User', 1)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/signed-in user or a game master/);
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: User/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/signed-in user or a game master/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete: User/);
       expect(deleted).toEqual([]);
    });
 
@@ -1211,7 +1235,7 @@ describe('safety of the record, the sweep and the world guard', () => {
       });
       // Refused at the inspection.
       writeRaw(pendingOf([entryOf('User', 2)]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/signed-in user or a game master/);
+      await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(/signed-in user or a game master/);
       // Refused right before the delete when the inspection passed.
       writeRaw(pendingOf([entryOf('User', 1)]));
       /** @type {number} The evaluate calls made so far. */
@@ -1227,9 +1251,9 @@ describe('safety of the record, the sweep and the world guard', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
       // Refused by the sweep.
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: User/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete: User/);
       expect(deleted).toEqual([]);
    });
 });
@@ -1241,7 +1265,7 @@ describe('sweepUnrecorded', () => {
       addDocument('Scene', 3);
       addDocument('Actor', 4, { name: 'MOCK_player_character' });
       addDocument('Actor', 5, { name: `Prefix inside ${E2E_PREFIX}not at the start` });
-      const swept = await sweepUnrecorded(page);
+      const swept = await sweepUnrecorded(page, ownFiles());
       expect(swept.sort()).toEqual([
          `Actor ${E2E_PREFIX}doc 1`,
          `Item ${E2E_PREFIX}doc 2`,
@@ -1257,7 +1281,7 @@ describe('sweepUnrecorded', () => {
    it('deletes a Folder after the documents', async () => {
       addDocument('Folder', 1);
       addDocument('Actor', 2);
-      await sweepUnrecorded(page);
+      await sweepUnrecorded(page, ownFiles());
       expect(deleted).toEqual([
          `Actor.${idOf(2)}`,
          `Folder.${idOf(1)}`,
@@ -1266,21 +1290,23 @@ describe('sweepUnrecorded', () => {
 
    it('returns nothing when nothing is named with the prefix', async () => {
       addDocument('Actor', 1, { name: 'MOCK_other' });
-      expect(await sweepUnrecorded(page)).toEqual([]);
+      expect(await sweepUnrecorded(page, ownFiles())).toEqual([]);
       expect(deleted).toEqual([]);
    });
 
    it('refuses to delete a prefixed document that is in a pack or embedded, and throws', async () => {
       addDocument('Actor', 1, { pack: 'world.monsters' });
       addDocument('Item', 2, { parent: { id: 'MOCKPARENT' } });
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: Actor Actor\.\w+; Item Item\.\w+/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(
+         /refuses to delete: Actor Actor\.\w+; Item Item\.\w+/,
+      );
       expect(deleted).toEqual([]);
    });
 
    it('throws in a world other than the test world and deletes nothing', async () => {
       addDocument('Actor', 1);
       globalThis.game.world.id = 'live-campaign';
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/only runs in/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/only runs in/);
       expect(deleted).toEqual([]);
    });
 });
@@ -1376,7 +1402,7 @@ describe('compendium packs', () => {
          packEntryOf('locked'),
          packEntryOf('open'),
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(locked.configure).toHaveBeenCalledTimes(1);
       expect(locked.configure).toHaveBeenCalledWith({ locked: false });
       expect(locked.configure.mock.invocationCallOrder[0]).toBeLessThan(
@@ -1411,7 +1437,9 @@ describe('compendium packs', () => {
             ],
          ]) {
             writeRaw(pendingOf(entries));
-            await expect(teardownRecorded(page, { file })).rejects.toThrow(/refuses to delete: world\.(system|human)/);
+            await expect(teardownRecorded(page, ownFiles())).rejects.toThrow(
+               /refuses to delete: world\.(system|human)/,
+            );
             expect(JSON.parse(fs.readFileSync(file, 'utf8')).pending).toBe(true);
          }
          for (const pack of [
@@ -1442,14 +1470,14 @@ describe('compendium packs', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, { file })).rejects.toThrow(/world\.racing/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/world\.racing/);
       expect(pack.configure).not.toHaveBeenCalled();
       expect(pack.deleteCompendium).not.toHaveBeenCalled();
    });
 
    it('skips a recorded pack that no longer exists', async () => {
       writeRaw(pendingOf([packEntryOf('gone')]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([]);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).pending).toBe(false);
    });
@@ -1463,7 +1491,7 @@ describe('compendium packs', () => {
          entryOf('Folder', 1),
          entryOf('Actor', 2),
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(deleted).toEqual([
          `Actor.${idOf(2)}`,
          `Folder.${idOf(1)}`,
@@ -1490,7 +1518,7 @@ describe('compendium packs', () => {
          }),
       ];
       addDocument('Folder', 1);
-      expect(await sweepUnrecorded(page)).toEqual([
+      expect(await sweepUnrecorded(page, ownFiles())).toEqual([
          `Folder ${E2E_PREFIX}doc 1`,
          `Compendium ${E2E_PREFIX}pack locked`,
          `Compendium ${E2E_PREFIX}pack open`,
@@ -1513,7 +1541,7 @@ describe('compendium packs', () => {
       /** @type {Record<string, any>} A module pack titled with the prefix. */
       const foreign = addPack('foreign', { metadata: { packageType: 'module' } });
       addDocument('Actor', 1);
-      await expect(sweepUnrecorded(page)).rejects.toThrow(/refuses to delete: Compendium world\.foreign/);
+      await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete: Compendium world\.foreign/);
       expect(safe.deleteCompendium).not.toHaveBeenCalled();
       expect(foreign.deleteCompendium).not.toHaveBeenCalled();
       expect(deleted).toEqual([]);
@@ -1570,7 +1598,7 @@ describe('compendiumConfiguration keys of e2e packs', () => {
          packEntryOf('wiretap-e2e-open'),
          packEntryOf('wiretap-e2e-gone'),
       ]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(packConfiguration).toEqual({
          [UNRELATED_PACK_KEY]: { folder: null },
          'world.wiretap-e2e-unrecorded': {
@@ -1583,7 +1611,7 @@ describe('compendiumConfiguration keys of e2e packs', () => {
    it('the teardown writes no setting when no recorded pack has a key', async () => {
       addPack('wiretap-e2e-open');
       writeRaw(pendingOf([packEntryOf('wiretap-e2e-open')]));
-      await teardownRecorded(page, { file });
+      await teardownRecorded(page, ownFiles());
       expect(settingsSet).not.toHaveBeenCalled();
       expect(packConfiguration).toEqual({ [UNRELATED_PACK_KEY]: { folder: null } });
    });
@@ -1599,7 +1627,7 @@ describe('compendiumConfiguration keys of e2e packs', () => {
          folder: null,
          locked: false,
       };
-      expect(await sweepUnrecorded(page)).toEqual([`Compendium ${E2E_PREFIX}pack wiretap-e2e-locked`]);
+      expect(await sweepUnrecorded(page, ownFiles())).toEqual([`Compendium ${E2E_PREFIX}pack wiretap-e2e-locked`]);
       expect(packConfiguration).toEqual({
          [UNRELATED_PACK_KEY]: { folder: null },
          'world.human': { locked: true },
@@ -1621,6 +1649,74 @@ describe('compendiumConfiguration keys of e2e packs', () => {
       expect(await censusPrefixed(page, { runFile: absentRunFile() })).toEqual([
          'compendiumConfiguration world.wiretap-e2e-pack-1',
       ]);
+   });
+
+   it('the sweep deletes the stored setting it empties when the run started without one', async () => {
+      const stored = { delete: vi.fn(async () => {}) };
+      game.settings.storage = new Map([
+         [
+            'world',
+            { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
+         ],
+      ]);
+      packConfiguration = { 'world.wiretap-e2e-locked': { locked: true } };
+      addPack('wiretap-e2e-locked', { locked: true });
+      settingsSet.mockClear();
+      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
+      writeRun(pendingRun());
+      expect(await sweepUnrecorded(page, { runFile })).toEqual([`Compendium ${E2E_PREFIX}pack wiretap-e2e-locked`]);
+      expect(stored.delete).toHaveBeenCalledTimes(1);
+      expect(settingsSet).not.toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
+   });
+
+   it('the teardown deletes the stored setting it empties when the run started without one', async () => {
+      const stored = { delete: vi.fn(async () => {}) };
+      game.settings.storage = new Map([
+         [
+            'world',
+            { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
+         ],
+      ]);
+      packConfiguration = { 'world.wiretap-e2e-locked': { locked: true } };
+      addPack('wiretap-e2e-locked', { locked: true });
+      settingsSet.mockClear();
+      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
+      writeRun(pendingRun());
+      writeRaw(pendingOf([packEntryOf('wiretap-e2e-locked')]));
+      await teardownRecorded(page, {
+         file,
+         runFile,
+      });
+      expect(deleted).toEqual(['world.wiretap-e2e-locked']);
+      expect(stored.delete).toHaveBeenCalledTimes(1);
+      expect(settingsSet).not.toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
+   });
+
+   it('the sweep and the teardown write the emptied setting when the run started with it stored', async () => {
+      const stored = { delete: vi.fn(async () => {}) };
+      game.settings.storage = new Map([
+         [
+            'world',
+            { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
+         ],
+      ]);
+      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
+      writeRun(pendingRun([snapOf('core.compendiumConfiguration', '{}')]));
+      packConfiguration = { 'world.wiretap-e2e-swept': { locked: true } };
+      addPack('wiretap-e2e-swept', { locked: true });
+      settingsSet.mockClear();
+      await sweepUnrecorded(page, { runFile });
+      expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
+      packConfiguration = { 'world.wiretap-e2e-recorded': { locked: false } };
+      addPack('wiretap-e2e-recorded');
+      writeRaw(pendingOf([packEntryOf('wiretap-e2e-recorded')]));
+      settingsSet.mockClear();
+      await teardownRecorded(page, {
+         file,
+         runFile,
+      });
+      expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
+      expect(stored.delete).not.toHaveBeenCalled();
    });
 });
 
