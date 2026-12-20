@@ -10,26 +10,16 @@
 
 import { cleanForLog } from '$shared/logText.js';
 import { groupWrites } from '$shared/docPath.js';
-import { GATE_DENIED, WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
-import { permissionDenial } from '$shared/writePermissions.js';
-import { approveWrite, checkReason, readPermission } from '~/bridge/approvals/callApproval.js';
-import { needOf } from '~/bridge/approvals/needs.js';
-import { areaOf } from '~/bridge/approvals/writeAreas.js';
+import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
+import { addNeed, approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { addToCombat, combatantsOf } from '~/bridge/scripts/combat.js';
 import { unchangedByFoundry } from '~/bridge/scripts/foundryDiff.js';
 import { createPatternMatcher } from '~/bridge/scripts/patternMatcher.js';
 import { SPREAD_RINGS_MAX, spreadPositions } from '~/bridge/scripts/placement.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { FILTER_PATTERN_MAX_CHARS, FILTER_PATTERN_TIME_MAX_MS } from '~/bridge/scripts/searchFilters.js';
-import {
-   addCondition,
-   createConditionRecord,
-   isCondition,
-   mayRemoveCondition,
-   mayReplaceCondition,
-   removeCondition,
-} from '~/bridge/scripts/tokenConditions.js';
-import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
+import { applyConditions, isCondition, planConditionNeeds } from '~/bridge/scripts/tokenConditions.js';
+import { createSubjectFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
 import { onLevel } from '~/bridge/view/numbers.js';
@@ -76,8 +66,8 @@ const NAME_PATTERN_FLAGS = Object.freeze([
  * @typedef {object} EditTokensResult
  * @property {number} changed - How many selected tokens were changed with no failure.
  * @property {number} [failed] - How many selected tokens had a write fail; only when any did.
- * @property {import('~/bridge/scripts/tokenFailures.js').TokenFailure[]} [failures] - The first 10 failures; only when
- * any token failed.
+ * @property {import('~/bridge/scripts/tokenFailures.js').SubjectFailure[]} [failures] - The first 10 failures; only
+ * when any token failed.
  * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
  * order (the tokens Foundry updated, the condition effects created and deleted, the combatants added and removed).
  * Only the write log reads it; the sidecar removes it before the agent sees the result.
@@ -441,29 +431,6 @@ function tokenPatches(selection, skipped, { positions, level, hidden, name, valu
 }
 
 /**
- * Add the need of a write the update guard does not judge: refused under Always deny, listed under Ask, passed under
- * Always allow. A condition turned off, or one turned on that may replace another, is a change of its actor, though
- * Foundry deletes an effect; a combat removal is a delete of the combatant.
- * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what the call must ask about.
- * @param {object} document - The actor whose condition changes, or the combatant that is deleted.
- * @param {import('$shared/writePermissions.js').WriteArea} area - Where the document lives: `world` or `maps`.
- * @param {import('$shared/writePermissions.js').WriteAction} action - `change` for a condition, `delete` for a
- * combatant.
- * @returns {void}
- * @throws {ScriptError} GATE_DENIED when the area's permission for the action is Always deny.
- */
-function addNeed(needs, document, area, action) {
-   /** @type {import('$shared/writePermissions.js').WritePermission} The permission of the write. */
-   const permission = readPermission(area, action);
-   if (permission === 'deny') {
-      throw new ScriptError(GATE_DENIED, permissionDenial(area, action));
-   }
-   if (permission === 'ask') {
-      needs.add(needOf(document, area, action));
-   }
-}
-
-/**
  * Change tokens on a scene level with one approval for the whole call. The tokens are chosen by `tokens` (ids or view
  * numbers) or by `filter`. Token fields become one update of the scene through `prepareUpdates` and `runUpdates`; a
  * condition is turned on or off with `Actor#toggleStatusEffect` (`client/documents/actor.mjs:542`); combat adds go
@@ -579,20 +546,7 @@ export async function editTokens({
                patches,
             },
          ], { needs });
-      for (const id of conditions?.on ?? []) {
-         for (const token of selection) {
-            if (token.actor && mayReplaceCondition(token.actor, id)) {
-               addNeed(needs, token.actor, areaOf(token.actor), 'change');
-            }
-         }
-      }
-      for (const id of conditions?.off ?? []) {
-         for (const token of selection) {
-            if (token.actor && mayRemoveCondition(token.actor, id)) {
-               addNeed(needs, token.actor, areaOf(token.actor), 'change');
-            }
-         }
-      }
+      planConditionNeeds(needs, selection, conditions, addNeed);
       /** @type {object[]} The combatants removed. */
       const combatants = combat === 'remove' ? combatantsOf(target.scene, ids) : [];
       for (const combatant of combatants) {
@@ -610,8 +564,8 @@ export async function editTokens({
       };
    });
 
-   /** @type {import('~/bridge/scripts/tokenFailures.js').TokenFailures} The first failure of each token. */
-   const failures = createTokenFailures();
+   /** @type {import('~/bridge/scripts/tokenFailures.js').SubjectFailures} The first failure of each token. */
+   const failures = createSubjectFailures();
    /** @type {string[]} The uuids of the documents the call writes, in write order, for the write log. */
    const written = [];
    /**
@@ -656,42 +610,13 @@ export async function editTokens({
          }
       }
    }
-   /** @type {import('~/bridge/scripts/tokenConditions.js').ConditionRecord} The conditions the call turns on. */
-   const turnedOn = createConditionRecord();
-   for (const id of conditions?.on ?? []) {
-      for (const token of selection) {
-         approval?.stopIfCancelled();
-         try {
-            /** @type {Awaited<ReturnType<typeof addCondition>>} Whether the condition is on, and what was written. */
-            const condition = await addCondition(token, id);
-            note([
-               ...condition.created,
-               ...condition.deleted,
-            ]);
-            turnedOn.note(token, id, condition);
-            if (!condition.added) {
-               failures.notApplied(token.id, `Foundry did not add condition ${id}.`);
-            }
-         } catch (error) {
-            failures.record(token.id, error);
-         }
-      }
-   }
-   for (const { token, id } of turnedOn.replaced()) {
-      failures.notApplied(token, `Condition ${id} was replaced by another condition of this call.`);
-   }
-   for (const id of conditions?.off ?? []) {
-      for (const token of selection) {
-         approval?.stopIfCancelled();
-         try {
-            if (!await removeCondition(token, id, note, () => approval?.stopIfCancelled())) {
-               failures.notApplied(token.id, `Foundry did not delete the effect of condition ${id}.`);
-            }
-         } catch (error) {
-            failures.record(token.id, error);
-         }
-      }
-   }
+   await applyConditions({
+      subjects: selection,
+      conditions,
+      approval,
+      note,
+      failures,
+   });
    if (combat === 'add' && selection.length > 0) {
       approval?.stopIfCancelled();
       try {

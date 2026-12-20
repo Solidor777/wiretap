@@ -4,12 +4,13 @@ import {
    DETAIL_WARN_CHARS,
    REASON_MAX_CHARS,
    TURN_GRANT_MS,
+   permissionDenial,
    permissionSetting,
    sanitizePermission,
 } from '$shared/writePermissions.js';
 import { GATE_DENIED } from '$shared/protocol.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
-import { createNeedList, needKey, summarizeNeeds } from '~/bridge/approvals/needs.js';
+import { createNeedList, needKey, needOf, summarizeNeeds } from '~/bridge/approvals/needs.js';
 
 /**
  * @typedef {object} ApprovalRequest
@@ -135,6 +136,29 @@ export function readPermission(area, action) {
       return sanitizePermission(game.settings.get('wiretap', permissionSetting(area, action)));
    } catch {
       return 'ask';
+   }
+}
+
+/**
+ * Add the need of a write the update guard does not judge: refused under Always deny, listed under Ask, passed under
+ * Always allow. A condition turned off, or one turned on that may replace another, is a change of its actor, though
+ * Foundry deletes an effect; a combat removal is a delete of the combatant.
+ * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what the call must ask about.
+ * @param {object} document - The actor whose condition changes, or the combatant that is deleted.
+ * @param {import('$shared/writePermissions.js').WriteArea} area - Where the document lives: `world` or `maps`.
+ * @param {import('$shared/writePermissions.js').WriteAction} action - `change` for a condition, `delete` for a
+ * combatant.
+ * @returns {void}
+ * @throws {ScriptError} GATE_DENIED when the area's permission for the action is Always deny.
+ */
+export function addNeed(needs, document, area, action) {
+   /** @type {import('$shared/writePermissions.js').WritePermission} The permission of the write. */
+   const permission = readPermission(area, action);
+   if (permission === 'deny') {
+      throw new ScriptError(GATE_DENIED, permissionDenial(area, action));
+   }
+   if (permission === 'ask') {
+      needs.add(needOf(document, area, action));
    }
 }
 

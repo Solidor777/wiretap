@@ -1,7 +1,7 @@
 /**
- * The per-token failures of a scene building call: the first failure of each token, in the order they happened, and the
- * `failed` and `failures` fields a result carries when any token failed. The failures are keyed by `token`, not
- * `uuid`, so the write log does not list a failed token as written.
+ * The per-subject failures of a call that writes for tokens or actors: the first failure of each subject, in the order
+ * they happened, and the `failed` and `failures` fields a result carries when any subject failed. The failures are
+ * keyed by `token` or `actor`, never `uuid`, so the write log does not list a failed subject as written.
  */
 
 import { cleanForLog } from '$shared/logText.js';
@@ -26,40 +26,43 @@ const FAILURE_MESSAGE_MAX_BYTES = 120;
 export const NOT_IN_COMBAT = 'Foundry did not add the token to the scene combat.';
 
 /**
- * @typedef {object} TokenFailure
- * @property {string} token - The id of the token whose write failed.
+ * @typedef {object} SubjectFailure
+ * @property {string} [token] - The id of the token whose write failed; the key of a record made with `token`.
+ * @property {string} [actor] - The uuid of the actor whose write failed; the key of a record made with `actor`.
  * @property {string} code - The error code.
  * @property {string} message - The error text, at most `FAILURE_MESSAGE_MAX_BYTES` UTF-8 bytes.
  */
 
 /**
- * @typedef {object} TokenFailures
- * @property {(token: string, error: unknown) => void} record - Records what a token's write threw, unless the token
- * already has a failure.
- * @property {(token: string, message: string) => void} notApplied - Records `WRITE_NOT_APPLIED` with a text, unless the
- * token already has a failure.
- * @property {() => number} count - How many tokens failed.
- * @property {() => { failed?: number, failures?: TokenFailure[] }} fields - The result fields: the count and the first
- * `FAILURES_MAX` failures, or no field when no token failed.
+ * @typedef {object} SubjectFailures
+ * @property {(subject: string, error: unknown) => void} record - Records what a subject's write threw, unless the
+ * subject already has a failure.
+ * @property {(subject: string, message: string) => void} notApplied - Records `WRITE_NOT_APPLIED` with a text, unless
+ * the subject already has a failure.
+ * @property {() => number} count - How many subjects failed.
+ * @property {() => { failed?: number, failures?: SubjectFailure[] }} fields - The result fields: the count and the
+ * first `FAILURES_MAX` failures, or no field when no subject failed.
  */
 
 /**
  * Make the failure record of one call.
- * @returns {TokenFailures} The empty record.
+ * @param {'token' | 'actor'} [key] - The field that names the failed subject, first in each failure: `token` for a
+ * token id, `actor` for an actor uuid.
+ * @returns {SubjectFailures} The empty record.
  */
-export function createTokenFailures() {
-   /** @type {Map<string, TokenFailure>} The first failure of each token, in the order they happened. */
+export function createSubjectFailures(key = 'token') {
+   /** @type {Map<string, SubjectFailure>} The first failure of each subject, in the order they happened. */
    const failures = new Map();
    /**
-    * Record what a token's write threw, unless the token already has a failure.
-    * @param {string} token - The id of the token.
+    * Record what a subject's write threw, unless the subject already has a failure.
+    * @param {string} subject - The token id or actor uuid of the subject.
     * @param {unknown} error - What its write threw.
     * @returns {void}
     */
-   const record = (token, error) => {
-      if (!failures.has(token)) {
-         failures.set(token, {
-            token,
+   const record = (subject, error) => {
+      if (!failures.has(subject)) {
+         failures.set(subject, {
+            [key]: subject,
             code: error instanceof ScriptError ? error.code : 'OP_FAILED',
             message: cleanForLog(String(error?.message ?? error), FAILURE_MESSAGE_MAX_BYTES),
          });
@@ -67,7 +70,7 @@ export function createTokenFailures() {
    };
    return {
       record,
-      notApplied: (token, message) => record(token, new ScriptError('WRITE_NOT_APPLIED', message)),
+      notApplied: (subject, message) => record(subject, new ScriptError('WRITE_NOT_APPLIED', message)),
       count: () => failures.size,
       fields: () => (failures.size === 0
          ? {}

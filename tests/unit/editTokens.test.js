@@ -1991,4 +1991,48 @@ describe('editTokens approval and writes', () => {
          'combat',
       ]);
    });
+
+   it('a selected token with no actor adds no need under Ask and fails, and the others are written', async () => {
+      const effect = {
+         ...makeEffect('poisoned', {}),
+         uuid: `${tokens[0].actor.uuid}.ActiveEffect.POISONED00000001`,
+      };
+      tokens[0].actor.effects = [effect];
+      tokens[0].actor.toggleStatusEffect = vi.fn(async () => {
+         tokens[0].actor.effects = [];
+         tokens[0].actor.statuses = new Set();
+         return undefined;
+      });
+      tokens[1].actor = null;
+      const result = await editTokens({
+         scene: SCENE_ID,
+         level: L1,
+         tokens: [
+            't1',
+            't2',
+         ],
+         conditions: { off: ['poisoned'] },
+         approval,
+      });
+      expect(service.request).toHaveBeenCalledTimes(1);
+      expect(service.request.mock.calls[0][0].rows).toEqual([
+         expect.objectContaining({
+            area: 'maps',
+            action: 'change',
+            count: 1,
+         }),
+      ]);
+      expect(result).toEqual({
+         changed: 1,
+         failed: 1,
+         failures: [
+            {
+               token: tokenId(2),
+               code: 'OP_FAILED',
+               message: expect.any(String),
+            },
+         ],
+         [WRITTEN_UUIDS_KEY]: [effect.uuid],
+      });
+   });
 });

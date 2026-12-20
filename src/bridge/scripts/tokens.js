@@ -23,7 +23,7 @@ import {
    isCondition,
    mayReplaceCondition,
 } from '~/bridge/scripts/tokenConditions.js';
-import { createTokenFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
+import { createSubjectFailures, NOT_IN_COMBAT } from '~/bridge/scripts/tokenFailures.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
 import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
 import { guardWrite } from '~/bridge/scripts/writeGuard.js';
@@ -59,7 +59,7 @@ import { viewNumbers } from '~/bridge/view/viewCore.js';
  * @typedef {object} PlaceTokensResult
  * @property {PlacedGroup[]} groups - One entry per group, in argument order.
  * @property {number} [failed] - How many placed tokens miss a condition or their combatant; only when any does.
- * @property {import('~/bridge/scripts/tokenFailures.js').TokenFailure[]} [failures] - The first 10 of them; only when
+ * @property {import('~/bridge/scripts/tokenFailures.js').SubjectFailure[]} [failures] - The first 10 of them; only when
  * any placed token failed.
  * @property {string[]} writtenUuids - Under `WRITTEN_UUIDS_KEY`: the uuids of every document the call wrote, in write
  * order (an imported actor, the tokens, the condition effects created or deleted, the combatants added). Only the write
@@ -434,8 +434,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
       token._id,
       token,
    ]));
-   /** @type {import('~/bridge/scripts/tokenFailures.js').TokenFailures} The first failure of each placed token. */
-   const failures = createTokenFailures();
+   /** @type {import('~/bridge/scripts/tokenFailures.js').SubjectFailures} The first failure of each placed token. */
+   const failures = createSubjectFailures();
    /**
     * The conditions left off a linked token, by token id: each may take away a condition its world actor had before
     * the call, which this op cannot ask about. An unlinked token's conditions are its own, new with it.

@@ -1,9 +1,18 @@
 /**
- * Turning a condition on or off for a token, told apart from a change a hook stopped. A game system may override
+ * Turning a condition on or off for a token or an actor, told apart from a change a hook stopped, and the need and
+ * write loops the token tools share. A game system may override
  * `Actor#toggleStatusEffect`: Foundry's own answers the created effect, or `true` when the status was already on
  * (`client/documents/actor.mjs:547`), while a system that keeps conditions as items may answer nothing for one it
  * added. So an empty answer alone does not show that the condition is missing, and the actor's effects alone do not
  * show what turning it off deletes; the effects and items of the actor before and after the toggle do.
+ */
+
+import { areaOf } from '~/bridge/approvals/writeAreas.js';
+
+/**
+ * What a condition is turned on or off for: a Token document, or an actor entry `{ id: <canonical uuid>, actor }`.
+ * Only `id` and `actor` are read; `actor` is null for a token whose actor is gone.
+ * @typedef {{ id: string, actor: object | null }} ConditionSubject
  */
 
 /**
@@ -54,19 +63,19 @@ export function mayReplaceCondition(actor, id) {
 }
 
 /**
- * Turn a condition on for a token's actor.
- * @param {{ actor: object }} token - The Token document.
+ * Turn a condition on for a subject's actor.
+ * @param {ConditionSubject} subject - The token or actor entry.
  * @param {string} id - The status effect id.
- * @returns {Promise<{ added: boolean, created: string[], deleted: string[] }>} Whether the token has the condition, and
- * the uuids of the effects and items the toggle created and deleted.
+ * @returns {Promise<{ added: boolean, created: string[], deleted: string[] }>} Whether the subject has the condition,
+ * and the uuids of the effects and items the toggle created and deleted.
  */
-export async function addCondition(token, id) {
+export async function addCondition(subject, id) {
    /** @type {string[]} The actor's effects and items before the toggle. */
-   const before = childUuids(token.actor);
+   const before = childUuids(subject.actor);
    /** @type {object | true | undefined} The created effect, `true` when the status was already on, or nothing. */
-   const answer = await token.actor.toggleStatusEffect(id, { active: true });
+   const answer = await subject.actor.toggleStatusEffect(id, { active: true });
    /** @type {string[]} The actor's effects and items after the toggle. */
-   const after = childUuids(token.actor);
+   const after = childUuids(subject.actor);
    /** @type {Set<string>} The created documents: the one answered and every one new on the actor. */
    const created = new Set(after.filter((uuid) => !before.includes(uuid)));
    if (typeof answer === 'object') {
@@ -81,26 +90,27 @@ export async function addCondition(token, id) {
 
 /**
  * @typedef {object} ConditionRecord
- * @property {(token: object, id: string, written: { created: string[], deleted: string[] }) => void} note - Notes what
- * `addCondition` wrote for a token, right after it ran.
- * @property {() => Array<{ token: string, id: string }>} replaced - Lists each token id and condition id whose every
- * effect and item a later condition of the call deleted, and whose status no other effect gives the actor.
+ * @property {(subject: ConditionSubject, id: string, written: { created: string[], deleted: string[] }) => void} note -
+ * Notes what `addCondition` wrote for a subject, right after it ran.
+ * @property {() => Array<{ token: string, id: string }>} replaced - Lists each subject and condition id whose every
+ * effect and item a later condition of the call deleted, and whose status no other effect gives the actor; `token`
+ * holds the subject's `id`.
  */
 
 /**
  * Make the record of the conditions one call turns on. `addCondition` answers for its own toggle only, while a game
- * system's toggle for a later condition of the call may delete an earlier one. Deletions are matched by uuid across all
- * tokens, because linked tokens can share an actor, and a uuid counts as held again once it is created again, because a
- * status with a fixed `_id` gives each of its effects the same one.
+ * system's toggle for a later condition of the call may delete an earlier one. Deletions are matched by uuid across
+ * all subjects, because linked tokens can share an actor, and a uuid counts as held again once it is created again,
+ * because a status with a fixed `_id` gives each of its effects the same one.
  * @returns {ConditionRecord} The empty record.
  */
 export function createConditionRecord() {
-   /** @type {Array<{ token: object, id: string, uuids: string[] }>} What gives each token each condition. */
+   /** @type {Array<{ subject: ConditionSubject, id: string, uuids: string[] }>} What gives each subject a condition. */
    const held = [];
    /** @type {Set<string>} The uuids the call deleted and did not create again. */
    const gone = new Set();
    return {
-      note: (token, id, { created, deleted }) => {
+      note: (subject, id, { created, deleted }) => {
          for (const uuid of created) {
             gone.delete(uuid);
          }
@@ -108,22 +118,22 @@ export function createConditionRecord() {
             gone.add(uuid);
          }
          held.push({
-            token,
+            subject,
             id,
             uuids: [
                ...created,
-               ...token.actor.effects
+               ...subject.actor.effects
                   .filter((effect) => effect.active && effect.statuses.has(id))
                   .map((effect) => effect.uuid),
             ],
          });
       },
       replaced: () => held
-         .filter(({ token, id, uuids }) => uuids.length > 0
+         .filter(({ subject, id, uuids }) => uuids.length > 0
             && uuids.every((uuid) => gone.has(uuid))
-            && !token.actor.statuses.has(id))
-         .map(({ token, id }) => ({
-            token: token.id,
+            && !subject.actor.statuses.has(id))
+         .map(({ subject, id }) => ({
+            token: subject.id,
             id,
          })),
    };
@@ -163,9 +173,9 @@ export function mayRemoveCondition(actor, id) {
 }
 
 /**
- * Turn a condition off for a token's actor. A game system's toggle may delete one copy of a condition the actor has
+ * Turn a condition off for a subject's actor. A game system's toggle may delete one copy of a condition the actor has
  * twice, so the toggle runs until it has nothing left to delete; each run must delete something for another to follow.
- * @param {{ actor: object }} token - The Token document.
+ * @param {ConditionSubject} subject - The token or actor entry.
  * @param {string} id - The status effect id.
  * @param {(uuids: string[]) => void} note - Receives the uuids of the effects and items each run deleted.
  * @param {() => void} stopIfCancelled - Throws when the call was cancelled; runs before each repeat.
@@ -173,25 +183,111 @@ export function mayRemoveCondition(actor, id) {
  * toggle leaves alone still gives the actor the status.
  * @throws {Error} What `stopIfCancelled` throws.
  */
-export async function removeCondition(token, id, note, stopIfCancelled) {
+export async function removeCondition(subject, id, note, stopIfCancelled) {
    /** @type {string[]} The effects Foundry's own toggle deletes. */
-   const doomed = toggleDeleted(token.actor, id).map((effect) => effect.uuid);
+   const doomed = toggleDeleted(subject.actor, id).map((effect) => effect.uuid);
    /** @type {string[]} The actor's effects and items before the next run. */
-   let before = childUuids(token.actor);
+   let before = childUuids(subject.actor);
    for (;;) {
       /** @type {boolean | undefined} `false` when the toggle had something to delete, which a hook can have kept. */
-      const answer = await token.actor.toggleStatusEffect(id, { active: false });
+      const answer = await subject.actor.toggleStatusEffect(id, { active: false });
       /** @type {string[]} The actor's effects and items after the run. */
-      const after = childUuids(token.actor);
+      const after = childUuids(subject.actor);
       /** @type {string[]} The effects and items the run deleted. */
       const deleted = before.filter((uuid) => !after.includes(uuid));
       note(deleted);
       if (answer !== false || deleted.length === 0) {
          return answer !== false
             && !doomed.some((uuid) => after.includes(uuid))
-            && !token.actor.statuses.has(id);
+            && !subject.actor.statuses.has(id);
       }
       before = after;
       stopIfCancelled();
+   }
+}
+
+/**
+ * Add the needs of a call's conditions before anything is written: a change in the actor's area for every subject whose
+ * actor a condition turned on may lose another condition to (`mayReplaceCondition`), then for every one a condition
+ * turned off may delete something from (`mayRemoveCondition`). A subject with no actor adds no need; its toggle fails
+ * when the writes run.
+ * @param {import('~/bridge/approvals/needs.js').NeedList} needs - Receives what the call must ask about.
+ * @param {ConditionSubject[]} subjects - The tokens or actor entries the conditions are turned on or off for.
+ * @param {{ on?: string[], off?: string[] } | undefined} conditions - The status effect ids turned on and off.
+ * @param {typeof import('~/bridge/approvals/callApproval.js').addNeed} addNeed - Adds one need under the permission of
+ * its area and action.
+ * @returns {void}
+ * @throws {import('~/bridge/scripts/registry.js').ScriptError} What `addNeed` throws: GATE_DENIED under Always deny.
+ */
+export function planConditionNeeds(needs, subjects, conditions, addNeed) {
+   for (const id of conditions?.on ?? []) {
+      for (const subject of subjects) {
+         if (subject.actor && mayReplaceCondition(subject.actor, id)) {
+            addNeed(needs, subject.actor, areaOf(subject.actor), 'change');
+         }
+      }
+   }
+   for (const id of conditions?.off ?? []) {
+      for (const subject of subjects) {
+         if (subject.actor && mayRemoveCondition(subject.actor, id)) {
+            addNeed(needs, subject.actor, areaOf(subject.actor), 'change');
+         }
+      }
+   }
+}
+
+/**
+ * Turn a call's conditions on, then off, for every subject, after its approval. Every `on` id is turned on for every
+ * subject, then a subject whose condition a later one of the call deleted fails, then every `off` id is turned off. The
+ * cancel is checked before each toggle and between the repeats of a toggle off. A toggle that throws is recorded as the
+ * subject's failure and the rest go on.
+ * @param {object} params - The conditions and where their writes are recorded.
+ * @param {ConditionSubject[]} params.subjects - The tokens or actor entries, in the order their toggles run.
+ * @param {{ on?: string[], off?: string[] } | undefined} params.conditions - The status effect ids turned on and off.
+ * @param {import('~/bridge/approvals/callApproval.js').CallApproval | undefined} params.approval - The call's approval,
+ * checked for a cancel.
+ * @param {(uuids: string[]) => void} params.note - Receives the uuids of the effects and items each toggle created or
+ * deleted, right after it ran.
+ * @param {import('~/bridge/scripts/tokenFailures.js').SubjectFailures} params.failures - Receives each subject's first
+ * failure, keyed by the subject's `id`.
+ * @returns {Promise<void>} Resolves once every toggle ran or failed.
+ * @throws {Error} What `approval.stopIfCancelled` throws once the call is cancelled.
+ */
+export async function applyConditions({ subjects, conditions, approval, note, failures }) {
+   /** @type {ConditionRecord} The conditions the call turns on. */
+   const turnedOn = createConditionRecord();
+   for (const id of conditions?.on ?? []) {
+      for (const subject of subjects) {
+         approval?.stopIfCancelled();
+         try {
+            /** @type {Awaited<ReturnType<typeof addCondition>>} Whether the condition is on, and what was written. */
+            const condition = await addCondition(subject, id);
+            note([
+               ...condition.created,
+               ...condition.deleted,
+            ]);
+            turnedOn.note(subject, id, condition);
+            if (!condition.added) {
+               failures.notApplied(subject.id, `Foundry did not add condition ${id}.`);
+            }
+         } catch (error) {
+            failures.record(subject.id, error);
+         }
+      }
+   }
+   for (const { token, id } of turnedOn.replaced()) {
+      failures.notApplied(token, `Condition ${id} was replaced by another condition of this call.`);
+   }
+   for (const id of conditions?.off ?? []) {
+      for (const subject of subjects) {
+         approval?.stopIfCancelled();
+         try {
+            if (!await removeCondition(subject, id, note, () => approval?.stopIfCancelled())) {
+               failures.notApplied(subject.id, `Foundry did not delete the effect of condition ${id}.`);
+            }
+         } catch (error) {
+            failures.record(subject.id, error);
+         }
+      }
    }
 }
