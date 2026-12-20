@@ -65,10 +65,12 @@ test.describe('e2e document registry safety nets', () => {
    });
 
    test('tears down a recorded embedded document and leaves its parent', async ({ page }) => {
+      const parentName = `${E2E_PREFIX}Embedded Parent ${Date.now()}`;
+      let swept = [];
       try {
-         const made = await page.evaluate(async (prefix) => {
+         const made = await page.evaluate(async ({ prefix, actorName }) => {
             const actor = await Actor.create({
-               name: `${prefix}Embedded Parent ${Date.now()}`,
+               name: actorName,
                type: game.documentTypes.Actor.find((type) => type !== CONST.BASE_DOCUMENT_TYPE),
             });
             const [item] = await actor.createEmbeddedDocuments('Item', [
@@ -82,7 +84,10 @@ test.describe('e2e document registry safety nets', () => {
                itemUuid: item.uuid,
                itemId: item.id,
             };
-         }, E2E_PREFIX);
+         }, {
+            prefix: E2E_PREFIX,
+            actorName: parentName,
+         });
          await recordDocument(page, {
             documentName: 'Item',
             id: made.itemId,
@@ -96,15 +101,19 @@ test.describe('e2e document registry safety nets', () => {
          );
       } finally {
          // The spec made the unrecorded parent itself, so it sweeps it before the settle.
-         await sweepUnrecorded(page);
+         swept = await sweepUnrecorded(page);
       }
+      // Anything else the sweep found was left by an earlier spec, so it is reported here, not removed in silence.
+      expect(swept).toEqual([`Actor ${parentName}`]);
    });
 
    test('tears down a recorded document in a locked world pack and leaves the pack locked', async ({ page }) => {
+      const packLabel = `${E2E_PREFIX}Locked Pack ${Date.now()}`;
+      let swept = [];
       try {
-         const made = await page.evaluate(async (prefix) => {
+         const made = await page.evaluate(async ({ prefix, label }) => {
             const pack = await foundry.documents.collections.CompendiumCollection.createCompendium({
-               label: `${prefix}Locked Pack ${Date.now()}`,
+               label,
                type: 'Item',
             });
             const item = await Item.create({
@@ -117,7 +126,10 @@ test.describe('e2e document registry safety nets', () => {
                itemUuid: item.uuid,
                itemId: item.id,
             };
-         }, E2E_PREFIX);
+         }, {
+            prefix: E2E_PREFIX,
+            label: packLabel,
+         });
          await recordDocument(page, {
             documentName: 'Item',
             id: made.itemId,
@@ -139,8 +151,10 @@ test.describe('e2e document registry safety nets', () => {
          });
       } finally {
          // The spec made the unrecorded pack itself, so it sweeps it before the settle.
-         await sweepUnrecorded(page);
+         swept = await sweepUnrecorded(page);
       }
+      // Anything else the sweep found was left by an earlier spec, so it is reported here, not removed in silence.
+      expect(swept).toEqual([`Compendium ${packLabel}`]);
    });
 
    test('deleting a recorded scene deletes its combat', async ({ page }) => {
@@ -175,7 +189,12 @@ test.describe('e2e document registry safety nets', () => {
       try {
          const line = `ChatMessage ${id} (since run start)`;
          expect(await censusPrefixed(page)).toContain(line);
-         expect((await settleRegistry(page)).swept).toContain(line);
+         // The settle runs against the run's real snapshot, so it must find this message and nothing else.
+         expect(await settleRegistry(page)).toEqual({
+            swept: [line],
+            census: [],
+            settings: [],
+         });
          expect(await page.evaluate((messageId) => game.messages.has(messageId), id)).toBe(false);
       } finally {
          // The spec made this message itself, so it removes it itself when the settle did not.
@@ -240,7 +259,12 @@ test.describe('e2e document registry safety nets', () => {
          }, E2E_PREFIX);
          const line = `Hotbar ${userName} slot 10`;
          expect(await censusPrefixed(page)).toContain(line);
-         expect((await settleRegistry(page)).swept).toContain(line);
+         // The settle runs against the run's real snapshot, so it must find this slot and nothing else.
+         expect(await settleRegistry(page)).toEqual({
+            swept: [line],
+            census: [],
+            settings: [],
+         });
          expect(await page.evaluate(() => game.user.hotbar[10])).toBeUndefined();
       } finally {
          // The spec filled slot 10 itself, so it empties it itself when the settle did not.
