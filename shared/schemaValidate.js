@@ -223,10 +223,10 @@ export const TYPE_KEYWORDS = Object.freeze({
 
 /**
  * The shipped tools whose list arguments have no item cap: a call carries as many documents, update entries, uuids,
- * paths, fields, filters, token and tile groups and placements as the GM sends, so the item guideline
- * (`maxItemsMissing`, `maxItems`) does not apply to their arrays. A call stays bounded by `VALUE_NODES_MAX`, the MCP
- * request body bound (inline arguments) and the sidecar's 64 MB handle-input total (handle arguments); the scripts log
- * one warning line past each best-practice size (`src/bridge/scripts/sizeNotes.js`). Implicit coupling:
+ * paths, fields, filters, token and tile groups, placements, actors and conditions as the GM sends, so the item
+ * guideline (`maxItemsMissing`, `maxItems`) does not apply to their arrays. A call stays bounded by `VALUE_NODES_MAX`,
+ * the MCP request body bound (inline arguments) and the sidecar's 64 MB handle-input total (handle arguments); the
+ * scripts log one warning line past each best-practice size (`src/bridge/scripts/sizeNotes.js`). Implicit coupling:
  * `server/toolRegistry.ts` judges the same names.
  * @type {readonly string[]}
  */
@@ -240,6 +240,7 @@ export const UNCAPPED_LIST_TOOLS = Object.freeze([
    'search_documents',
    'place_tokens',
    'edit_tokens',
+   'edit_conditions',
    'place_tiles',
    'update_matching',
 ]);

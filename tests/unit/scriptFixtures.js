@@ -9,6 +9,7 @@ import {
    placeTilesDefinition,
    placeTokensDefinition,
 } from '../../src/bridge/scripts/buildDefinitions.js';
+import { editConditionsDefinition } from '../../src/bridge/scripts/conditionDefinitions.js';
 import {
    batchDefinition,
    createDocumentsDefinition,
@@ -150,6 +151,7 @@ export function shippedScripts() {
       resetFogDefinition,
       placeTokensDefinition,
       editTokensDefinition,
+      editConditionsDefinition,
       placeTilesDefinition,
       updateMatchingDefinition,
       inspectElementDefinition,

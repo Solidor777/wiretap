@@ -8,6 +8,7 @@
 
 import { getBudget } from '../../../shared/budgets.js';
 import { REASON_MAX_CHARS } from '../../../shared/writePermissions.js';
+import { CONDITION_CHANGES_SCHEMA } from './conditionDefinitions.js';
 
 /**
  * A point in scene pixels, both coordinates required.
@@ -154,14 +155,7 @@ export const editTokensDefinition = {
             additionalProperties: false,
          },
          hidden: { type: 'boolean' },
-         conditions: {
-            type: 'object',
-            properties: {
-               on: CONDITIONS_SCHEMA,
-               off: CONDITIONS_SCHEMA,
-            },
-            additionalProperties: false,
-         },
+         conditions: CONDITION_CHANGES_SCHEMA,
          values: VALUES_SCHEMA,
          name: { type: 'string' },
          combat: {

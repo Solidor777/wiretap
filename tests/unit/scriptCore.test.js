@@ -74,6 +74,7 @@ describe('scriptCore', () => {
          'deleteDocuments',
          'describeSchema',
          'documentTypes',
+         'editConditions',
          'editTokens',
          'placeTiles',
          'placeTokens',

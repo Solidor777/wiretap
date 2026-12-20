@@ -7,6 +7,7 @@ import { getBudget } from '$shared/budgets.js';
 import { utf8Bytes } from '$shared/utf8.js';
 import { approveChange } from '~/bridge/approvals/approveChange.js';
 import { exportDocument, resolveDocument } from '~/bridge/scripts/canonical.js';
+import { editConditions } from '~/bridge/scripts/conditions.js';
 import { resetFog } from '~/bridge/scripts/fog.js';
 import { updateMatching } from '~/bridge/scripts/matching.js';
 import { describeSchema } from '~/bridge/scripts/schemaDescribe.js';
@@ -123,16 +124,16 @@ function approveChangeUnbound(params) {
 
 /**
  * The frozen core operation table a script receives as `ctx.core`: the reads, the writes, the scene view and its
- * numbering, the fog reset, the token and tile placement, the token edits, the edit of every search match, and the
- * approval of a change that is not a document with its cancel check.
+ * numbering, the fog reset, the token and tile placement, the token edits, the condition edits of actors, the edit of
+ * every search match, and the approval of a change that is not a document with its cancel check.
  * @type {Readonly<{ documentTypes: typeof documentTypes, readDocument: typeof readDocument,
  * searchDocuments: typeof searchDocuments, describeSchema: typeof describeSchema,
  * createDocuments: typeof createDocuments, updateDocuments: typeof updateDocuments,
  * deleteDocuments: typeof deleteDocuments, replaceDocument: typeof replaceDocument,
  * batchDocuments: typeof batchDocuments, viewScene: typeof viewScene, viewNumbers: typeof viewNumbers,
  * resetFog: typeof resetFog, placeTokens: typeof placeTokens, editTokens: typeof editTokens,
- * placeTiles: typeof placeTiles, updateMatching: typeof updateMatching, approveChange: typeof approveChangeUnbound,
- * stopIfCancelled: typeof stopIfCancelledUnbound }>}
+ * editConditions: typeof editConditions, placeTiles: typeof placeTiles, updateMatching: typeof updateMatching,
+ * approveChange: typeof approveChangeUnbound, stopIfCancelled: typeof stopIfCancelledUnbound }>}
  */
 export const scriptCore = Object.freeze({
    documentTypes,
@@ -149,6 +150,7 @@ export const scriptCore = Object.freeze({
    resetFog,
    placeTokens,
    editTokens,
+   editConditions,
    placeTiles,
    updateMatching,
    approveChange: approveChangeUnbound,
@@ -157,14 +159,15 @@ export const scriptCore = Object.freeze({
 
 /**
  * Bind a call's approval into the write operations of the core table. The returned table is a frozen copy of
- * `scriptCore` whose ten approval-taking writes (`createDocuments`, `updateDocuments`, `deleteDocuments`,
- * `replaceDocument`, `batchDocuments`, `resetFog`, `placeTokens`, `editTokens`, `placeTiles` and `updateMatching`)
- * receive `approval` with their params: all but the three that only create (`createDocuments`, `placeTokens` and
- * `placeTiles`) ask for approval through it, and all ten check it right before each write, so a cancelled call writes
- * nothing more. The bound approval replaces any `approval` a script put in its params, so a script cannot swap in an
- * approval of its own. `approveChange` asks through the same approval with `owner` as the owner of its items, and
- * the params' own `approval` and `owner` are never read; `stopIfCancelled` is the approval's own check, which a
- * caller of `approveChange` runs right before its write. Every other member is the one of `scriptCore`.
+ * `scriptCore` whose eleven approval-taking writes (`createDocuments`, `updateDocuments`, `deleteDocuments`,
+ * `replaceDocument`, `batchDocuments`, `resetFog`, `placeTokens`, `editTokens`, `editConditions`, `placeTiles` and
+ * `updateMatching`) receive `approval` with their params: all but the three that only create (`createDocuments`,
+ * `placeTokens` and `placeTiles`) ask for approval through it, and all eleven check it right before each write, so a
+ * cancelled call writes nothing more. The bound approval replaces any `approval` a script put in its params, so a
+ * script cannot swap in an approval of its own. `approveChange` asks through the same approval with `owner` as the
+ * owner of its items, and the params' own `approval` and `owner` are never read; `stopIfCancelled` is the approval's
+ * own check, which a caller of `approveChange` runs right before its write. Every other member is the one of
+ * `scriptCore`.
  *
  * A shipped script's table also has `recordWritten`, which names documents the script wrote through Foundry itself, not
  * through this table, so the write log can name them when the call fails later; the writes of this table record their
@@ -192,6 +195,7 @@ export function bindCore(approval, owner = 'wiretap', shipped = false) {
       resetFog: bound(resetFog),
       placeTokens: bound(placeTokens),
       editTokens: bound(editTokens),
+      editConditions: bound(editConditions),
       placeTiles: bound(placeTiles),
       updateMatching: bound(updateMatching),
       approveChange: (params) => approveChange(params, {
