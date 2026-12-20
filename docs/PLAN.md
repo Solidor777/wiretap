@@ -552,11 +552,53 @@ files:
   `global-setup.js`, first lines of `globalSetup`).
 
 Wiretap adopts the same pattern for its e2e suite, with its own prefix `Wiretap E2E ` (it does not start with
-`E2E `, so TITAN's sweep never touches Wiretap documents and TITAN's documents never match Wiretap's census). The
-running list is `test/state/registry.json`, gitignored and overwritten, never deleted. Constraint (READ `census.js:91-96,158-162`): TITAN's sweep deletes **every** combat and every
-orphan token in `test-titan` and fails its run when it does; Wiretap tests must therefore not leave
-combats or orphan tokens in that world, and must not run concurrently with a TITAN e2e run. The Wiretap e2e users
-include `E2E GM 1` (READ `tests/e2e/users.js:2`); INFERRED: the same world.
+`E2E `, so TITAN's sweep never touches Wiretap documents and TITAN's documents never match Wiretap's census), and
+widens it:
+
+- **Running list.** `test/state/registry.json`, gitignored, overwritten, never deleted. An entry is
+  `{ documentName, id, uuid, createdBy }`, and the uuid alone locates the document and tells its kind: a world document
+  `<Type>.<id>`, a world pack `Compendium.world.<name>`, an embedded document `<Root>.<id>(.<Name>.<id>)+`, or a
+  document inside a world pack `Compendium.world.<pack>.<Name>.<id>(.<Name>.<id>)*`. The entry has no `parent`,
+  `packId` or `sceneId`. Embedded and pack-document entries are torn down before the world entries, the last recorded
+  first, each judged on its own leaf (recorded class, e2e prefix; an embedded root in no pack, a pack document in a
+  world pack); a locked world pack is unlocked for the delete and locked again even when it throws. Unrecorded
+  embedded documents are not swept.
+- **Combats go with their scene.** Foundry deletes a scene's combats when the scene is deleted, so a spec that makes a
+  combat on a recorded test scene leaves it to the scene's teardown and deletes no combat itself.
+- **Run file.** `test/state/run.json`, gitignored, overwritten, never deleted: `{ pending, world, runStartedAt,
+  lastActiveAt, settings }`. The global setup starts the run after every restore; the stamps read `Date.now()` in the
+  page, because `game.time.serverTime` counts from the world launch. The suite runs on one machine, so the page clock
+  is the clock that stamps documents; a server on another machine with a skewed clock would shift the run window (a
+  known limit). A corrupt or foreign-world run file is never replaced: the run fails instead.
+- **Chat run window.** Every settle deletes the chat messages stamped at or after `runStartedAt` with one
+  `ChatMessage.deleteDocuments` call, and the census counts them. This is the one deletion not keyed on the prefix, so
+  it is bounded to the run: between runs other suites and people use the world.
+- **Hotbar scan.** Every settle empties the hotbar slots of the e2e users (every user named with the prefix, plus the
+  signed-in GM) whose Macro is gone, and the census counts them. There is no hotbar recorder.
+- **Settings compare.** The run start snapshots every Setting of the world setting collection (world and user scope)
+  except the `wiretap-e2e.` keys and `SETTINGS_IGNORED` (keys that Foundry, the system or a module write on their own,
+  each with a one-line reason; empty while no such key is found). Every settle compares the live settings with the
+  snapshot by key and user, puts back what differs (a changed value is set back, a removed Setting created again, an
+  added one deleted so the setting reads its default), fails the spec on any restore and moves `lastActiveAt`. The
+  settle skips the keys whose own record is still pending and puts them back later: the gate record's keys, the
+  fixture record's `core.moduleConfiguration`, and `core.compendiumConfiguration` while the running list holds a world
+  pack. A user-scope setting of a user who no longer exists is left and logged; no user is recreated. Client-scope
+  settings are not restored.
+- **End-of-run backstop.** The global teardown restores the fixture and gate records, settles the running list, then
+  ends the run even when the settle failed: it compares with no skip, puts back every difference, clears the run file
+  and fails the run when it restored any setting.
+- **Bounded crash recovery.** The global setup cleans up a run that crashed only up to its last settle: a crashed-run
+  settle tears down the recorded and prefixed documents and deletes the messages stamped from `runStartedAt` to
+  `lastActiveAt` (later ones are logged and left), then the settings removed, or changed or added at or before
+  `lastActiveAt`, are put back and the later ones are logged and left. A crashed run's leftovers are warnings, not
+  failures of the new run.
+- **Run order.** Setup: build, build check, fixture install, fixture record, gate record, crashed-run settle, crashed
+  run's settings, run start. Teardown: fixture record, gate record, settle, run end.
+
+Constraint (READ `census.js:91-96,158-162`): TITAN's sweep deletes **every** combat and every orphan token in
+`test-titan` and fails its run when it does; Wiretap tests must therefore not leave combats or orphan tokens in that
+world, and must not run concurrently with a TITAN e2e run. The Wiretap e2e users include `E2E GM 1` (READ
+`tests/e2e/users.js:2`); INFERRED: the same world.
 
 ## 5. Milestones
 
