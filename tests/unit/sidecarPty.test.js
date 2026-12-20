@@ -10,6 +10,7 @@ import { spawnCalls } from './spawnCalls.js';
 import {
    TERMINAL_DATA,
    TERMINAL_EXIT,
+   TERMINAL_INPUT,
    TERMINAL_LAUNCH,
    TERMINAL_STATE,
    TERMINAL_SCROLLBACK_DEFAULT,
@@ -851,6 +852,71 @@ describe('terminal manager onEnd', () => {
       expect(seen).not.toContain(TERMINAL_EXIT);
       expect(io.emit.mock.calls.map((call) => call[0])).toContain(TERMINAL_EXIT);
       manager.dispose();
+   });
+});
+
+describe('terminal manager onInput', () => {
+   /**
+    * Build a terminal manager over a fake PTY, a fake io and one fake socket whose handlers are recorded.
+    * @returns {{ child: object, handlers: Record<string, Function>, onInput: Function, manager: object }} The parts.
+    */
+   function inputManager() {
+      /** @type {object} The fake PTY the spawn returns. */
+      const child = {
+         onData: vi.fn(),
+         onExit: vi.fn(),
+         write: vi.fn(),
+         resize: vi.fn(),
+         kill: vi.fn(),
+      };
+      /** @type {Record<string, Function>} The socket handlers by event name. */
+      const handlers = {};
+      /** @type {Function} The input callback under test. */
+      const onInput = vi.fn();
+      /** @type {object} The terminal manager under test. */
+      const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child), { onInput });
+      manager.handleConnection({
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      return {
+         child,
+         handlers,
+         onInput,
+         manager,
+      };
+   }
+
+   it('calls onInput once per valid input with its data, after writing it to the PTY', () => {
+      const { child, handlers, onInput, manager } = inputManager();
+      /** @type {number[]} The PTY write count seen by each onInput call. */
+      const writesSeen = [];
+      onInput.mockImplementation(() => writesSeen.push(child.write.mock.calls.length));
+      handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
+      handlers[TERMINAL_INPUT]({ data: '\r' });
+      handlers[TERMINAL_INPUT]({ data: 'ab' });
+      expect(onInput.mock.calls).toEqual([['\r'], ['ab']]);
+      expect(child.write.mock.calls).toEqual([['\r'], ['ab']]);
+      expect(writesSeen).toEqual([1, 2]);
+      manager.dispose();
+   });
+
+   it('does not call onInput for an invalid payload or when no PTY runs', () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const { child, handlers, onInput, manager } = inputManager();
+      handlers[TERMINAL_INPUT]({ data: '\r' });
+      handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
+      handlers[TERMINAL_INPUT](null);
+      handlers[TERMINAL_INPUT]({ data: 5 });
+      handlers[TERMINAL_INPUT]('\r');
+      expect(onInput).not.toHaveBeenCalled();
+      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+      handlers[TERMINAL_INPUT]({ data: '\r' });
+      expect(onInput).not.toHaveBeenCalled();
+      manager.dispose();
+      warn.mockRestore();
    });
 });
 

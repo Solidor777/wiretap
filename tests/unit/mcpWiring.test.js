@@ -11,6 +11,7 @@ import {
    buildClaudeSettings,
    claudeSettingsFileName,
    wireClaudeSettings,
+   SWEEP_EVENTS,
 } from '../../server/mcpWiring.ts';
 
 describe('buildMcpConfig', () => {
@@ -158,15 +159,28 @@ describe('isClaudeCommand', () => {
    });
 });
 
-it('buildClaudeSettings posts the three hooks to the hook route of the port', () => {
-   const url = 'http://127.0.0.1:31417/claude-hook';
-   const hook = (timeout) => [{ hooks: [{ type: 'http', url, timeout }] }];
-   expect(JSON.parse(buildClaudeSettings(31417))).toEqual({
-      hooks: {
-         PermissionRequest: hook(600),
-         PostToolUse: hook(5),
-         PostToolUseFailure: hook(5),
-      },
+describe('buildClaudeSettings', () => {
+   it('lists the permission, finish and sweep hooks with the hook route and their timeouts', () => {
+      const url = 'http://127.0.0.1:31417/claude-hook';
+      const hook = (timeout) => [{ hooks: [{ type: 'http', url, timeout }] }];
+      const settings = JSON.parse(buildClaudeSettings(31417));
+      expect(Object.keys(settings.hooks)).toEqual([
+         'PermissionRequest',
+         'PostToolUse',
+         'PostToolUseFailure',
+         ...SWEEP_EVENTS,
+      ]);
+      expect(settings.hooks.PermissionRequest).toEqual(hook(600));
+      expect(settings.hooks.PostToolUse).toEqual(hook(5));
+      expect(settings.hooks.PostToolUseFailure).toEqual(hook(5));
+      for (const event of SWEEP_EVENTS) {
+         expect(settings.hooks[event]).toEqual(hook(5));
+      }
+   });
+
+   it('names exactly the measured sweep events', () => {
+      expect(SWEEP_EVENTS).toEqual(['SessionEnd']);
+      expect(Object.isFrozen(SWEEP_EVENTS)).toBe(true);
    });
 });
 

@@ -5,7 +5,14 @@ import { io as ioClient } from 'socket.io-client';
 import { createWiretapServer } from '../../server/server.ts';
 import { startMcpServer } from '../../server/mcp.ts';
 import { createClaudeRequests } from '../../server/claudeRequests.ts';
-import { TERMINAL_ANSWER, TERMINAL_LAUNCH, TERMINAL_REQUESTS } from '../../shared/protocol.js';
+import {
+   TERMINAL_ANSWER,
+   TERMINAL_CLOSE,
+   TERMINAL_INPUT,
+   TERMINAL_LAUNCH,
+   TERMINAL_REQUESTS,
+} from '../../shared/protocol.js';
+import { SWEEP_EVENTS } from '../../server/mcpWiring.ts';
 import { reservePort } from '../portPool.js';
 import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { raw } from './mcpHttp.js';
@@ -218,6 +225,81 @@ describe('claude hook route', () => {
          expect(lists).toHaveLength(1);
       },
    );
+
+   it('a terminal Enter takes the permission request off every list and keeps its hook connection open', async () => {
+      const mcpPort = await start();
+      const a = await connect();
+      const b = await connect();
+      a.socket.emit(TERMINAL_LAUNCH, { command: 'node tests/e2e/marker.js', cols: 80, rows: 24 });
+      let settled = false;
+      const posted = raw(mcpPort, { path: '/claude-hook', body: BASH }).then((response) => {
+         settled = true;
+         return response;
+      });
+      await poll(() => a.lists.at(-1)?.length === 1 && b.lists.at(-1)?.length === 1, 'the open request');
+      a.socket.emit(TERMINAL_INPUT, { data: '\r' });
+      await poll(() => a.lists.at(-1)?.length === 0 && b.lists.at(-1)?.length === 0, 'both lists empty');
+      const c = await connect();
+      await poll(() => c.lists.length === 1, 'the connect-time list');
+      expect(c.lists[0]).toEqual([]);
+      expect(settled).toBe(false);
+      const finish = await raw(mcpPort, { path: '/claude-hook', body: { ...BASH, hook_event_name: 'PostToolUse' } });
+      expect(finish.status).toBe(200);
+      const response = await posted;
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.text)).toEqual({});
+      a.socket.emit(TERMINAL_CLOSE);
+   });
+
+   it('answers an oversize finish with no decision', async () => {
+      const mcpPort = await start();
+      const response = await raw(mcpPort, {
+         path: '/claude-hook',
+         body: {
+            ...BASH,
+            hook_event_name: 'PostToolUse',
+            tool_input: { command: 'x'.repeat(1_048_576) },
+         },
+      });
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.text)).toEqual({});
+   });
+
+   it('answers an oversize permission request with no decision and stores nothing', async () => {
+      const mcpPort = await start();
+      const { lists } = await connect();
+      await poll(() => lists.length === 1, 'the connect-time list');
+      const response = await raw(mcpPort, {
+         path: '/claude-hook',
+         body: {
+            ...BASH,
+            tool_input: { command: 'x'.repeat(1_048_576) },
+         },
+      });
+      expect(response.status).toBe(200);
+      expect(JSON.parse(response.text)).toEqual({});
+      // Socket events are handled in order, so a round trip proves no list was sent for the oversize request.
+      await connect();
+      expect(lists).toHaveLength(1);
+   });
+
+   it('a sweep post empties its session', async () => {
+      const mcpPort = await start();
+      const { lists } = await connect();
+      const posted = raw(mcpPort, { path: '/claude-hook', body: BASH });
+      await poll(() => lists.at(-1)?.length === 1, 'the open request');
+      const sweep = await raw(mcpPort, {
+         path: '/claude-hook',
+         body: {
+            hook_event_name: SWEEP_EVENTS[0],
+            session_id: 's1',
+         },
+      });
+      expect(sweep.status).toBe(200);
+      expect(JSON.parse(sweep.text)).toEqual({});
+      expect(JSON.parse((await posted).text)).toEqual({});
+      await poll(() => lists.at(-1)?.length === 0, 'the empty list');
+   });
 
    it('is absent in mcp-only mode', async () => {
       const mcpPort = await start('mcp-only');
