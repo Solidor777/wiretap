@@ -4,6 +4,7 @@ import { getBudget } from '../shared/budgets.js';
 import { BridgeError, formatBridgeError } from './endpoints.ts';
 import type { HandleStore, PutResult } from './handles.ts';
 import { cleanForLog, describeCause } from './logText.ts';
+import { errorResult } from './resultContent.ts';
 import { truncateUtf8 } from './utf8.ts';
 
 // Most top-level keys a summary lists, and how many of them get a count.
@@ -104,23 +105,6 @@ export interface ResultSummary {
    name?: string;
    /** The top-level `type` when it is a string. */
    type?: string;
-}
-
-/**
- * Build an error tool result.
- * @param {string} text - The error text, already within its budget.
- * @returns {CallToolResult} The result.
- */
-function errorResult(text: string): CallToolResult {
-   return {
-      content: [
-         {
-            type: 'text',
-            text,
-         },
-      ],
-      isError: true,
-   };
 }
 
 /**
