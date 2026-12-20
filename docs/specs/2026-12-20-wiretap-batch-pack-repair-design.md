@@ -1,6 +1,6 @@
 # Batch pack repair design
 
-Date: 2026-12-20. Status: design, waiting for the owner's approval.
+Date: 2026-12-20. Status: approved by the controller under the owner's delegation, after an Opus second opinion.
 
 ## Intent
 

@@ -1,6 +1,6 @@
 # Dispatcher mode design
 
-Date: 2026-12-19. Status: design, waiting for the owner's approval. Decision D19 in `docs/PLAN.md`.
+Date: 2026-12-19. Status: approved by the owner on 2026-12-19. Decision D19 in `docs/PLAN.md`.
 
 ## Intent
 

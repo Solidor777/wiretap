@@ -19,7 +19,7 @@ tools sends `tools/list_changed`.
 `server/zod-json-schema-compat.js`), zod 4.4.3, vitest 4, Socket.IO fake v7 GM clients in tests.
 
 **Spec:** `docs/specs/2026-12-19-wiretap-dispatcher-mode-design.md` (approved by the owner). The owner's own words for
-this run: `C:/Users/emper/.claude/work/dispatcher-mode/user-words.md` (reviewers receive both).
+this run: `~/.claude/work/dispatcher-mode/user-words.md` (reviewers receive both).
 
 **Test order (project testing rule).** New behaviour is run once end to end and shown to the owner before its tests are
 written. So Tasks 1 and 2 build the change without new tests (existing tests must stay green), Task 2 ends with one live
@@ -93,7 +93,7 @@ task named.
   `tests/unit/contextBudgetHarness.js`, `tests/unit/contextBudget.test.js` and the test-local tool registrations listed
   in Task 1.
 - Docs: `docs/PLAN.md`, `README.md`, `docs/TODO.md`, `docs/PROGRESS.md`; skills under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
+  `~/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
 - Scratch (gitignored, recycled in Task 7): `debug/dispatcher-live.mjs` and its dump under `debug/dumps/`.
 
 ---
@@ -954,7 +954,7 @@ Claude-Session: https://claude.ai/code/session_01GuTjnWMoGZ1pmZto7TwRum"
 
 The project requires every `wiretap-*` skill whose files the work touched to describe the built state (current state
 only, no changelog) before the plan is complete. The skill files live in
-`C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`, outside the repository, so their edits are not
+`~/.claude/plugins/local/personal-skills/wiretap/skills/`, outside the repository, so their edits are not
 committed. Each `SKILL.md` must stay under 20,000 characters (Claude Code re-attaches only that much after a
 compaction); several are close (measured before this work: `wiretap-mcp-sessions` 19,106, `wiretap-mcp-bridge` 19,716,
 `wiretap-backups` 19,878, `wiretap-agent-scripts` 19,173, `wiretap-codebase-core` 19,810), so put detail in a

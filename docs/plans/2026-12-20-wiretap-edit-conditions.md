@@ -19,7 +19,7 @@ writes does not change.
 vitest 4 with mock Foundry globals, Playwright headless e2e on the live test-titan world through the gate sidecar.
 
 **Spec:** `docs/specs/2026-12-20-wiretap-edit-conditions-design.md` (decided by the controller under the owner's
-delegation). The owner's own words for this run: `C:/Users/emper/.claude/work/dispatcher-mode/user-words.md` (reviewers
+delegation). The owner's own words for this run: `~/.claude/work/dispatcher-mode/user-words.md` (reviewers
 receive both).
 
 **Test order (project testing rule).** Task 1 is a live reading with no verdict. Task 2 is a refactor guarded by the
@@ -95,7 +95,7 @@ The five inputs the spec implies but its own test list does not pin, most likely
 - Tests: create `tests/unit/tokenFailures.test.js`, `tests/unit/editConditions.test.js`; modify the unit, integration
   and e2e files each task lists.
 - Docs: `README.md`, `CHANGELOG.md`, `docs/PLAN.md`, `docs/TODO.md`, `docs/PROGRESS.md`, `.claude/CLAUDE.md`; skills
-  under `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
+  under `~/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
 - Scratch (untracked, recycled in Task 6): `tests/e2e/editConditionsReading.spec.js`,
   `tests/e2e/editConditionsRun.spec.js`. Their dumps `debug/dumps/edit-conditions-*.json` (gitignored) stay for the
   owner.
@@ -712,7 +712,7 @@ skills.
   code, the e2e cases, the listed size measured in Task 3), `.claude/CLAUDE.md` (the `wiretap:wiretap-build` owned-files
   line gains `conditions`, `conditionDefinitions`, `editConditions` and their tests; its scope gains `edit_conditions`);
   `docs/OPEN_BUGS.md` / `docs/CLOSED_BUGS.md` only for a bug found during this work.
-- Modify (skills, under `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`, not committed):
+- Modify (skills, under `~/.claude/plugins/local/personal-skills/wiretap/skills/`, not committed):
   `wiretap-build/SKILL.md` (files, the tool and its order, `planConditionNeeds` / `applyConditions`,
   `createSubjectFailures` and its key, the new tests, the e2e cases, the listed size), `wiretap-scripts/SKILL.md`
   (`SHIPPED_SCRIPTS`, `scriptCore`, `bindCore` eleven ops, the guide's line cap 87 as `shippedSkill.test.js` pins),
