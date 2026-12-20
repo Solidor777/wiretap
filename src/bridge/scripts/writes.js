@@ -379,7 +379,9 @@ async function resolveCreateTarget(documentName, parentUuid, pack) {
  * Foundry 14.364's server `_createDocuments` (`dist/database/backend/server-backend.mjs`) throws "The _id [..] already
  * exists within the parent collection" for a taken embedded id (MEASURED: the create rejects with that text and the
  * stored item is unchanged) and has no such check for a top-level document: a taken world id resolves and overwrites
- * the stored document (MEASURED), and the client's world collection then holds the new document under that id.
+ * the stored document (MEASURED), and the client's world collection then holds the new document under that id. In a
+ * pack a Folder id is looked up in the pack's Folder collection (`CompendiumCollection#folders`) and any other id in
+ * the pack index, which holds no Folders.
  * @param {string} documentName - The class created.
  * @param {Awaited<ReturnType<typeof resolveCreateTarget>>} target - Where the documents land.
  * @param {Record<string, unknown>[]} data - The data of each document.
@@ -389,7 +391,11 @@ async function resolveCreateTarget(documentName, parentUuid, pack) {
 async function refuseTakenIds(documentName, target, data) {
    /** @type {Set<string>} The ids seen in this call. */
    const seen = new Set();
-   /** @type {{ index?: { has: (id: string) => boolean }, getIndex?: Function } | undefined} The pack, if any. */
+   /**
+    * The pack, if any.
+    * @type {{ index?: { has: (id: string) => boolean }, folders?: { has: (id: string) => boolean },
+    * getIndex?: Function } | undefined}
+    */
    const compendium = target.pack === null ? undefined : game.packs.get(target.pack);
    await compendium?.getIndex?.();
    for (const item of data) {
@@ -410,7 +416,9 @@ async function refuseTakenIds(documentName, target, data) {
             ? target.parent.getEmbeddedCollection(documentName).get(id) !== undefined
             : compendium === undefined
                ? game.collections.get(documentName)?.get(id) !== undefined
-               : compendium.index?.has(id) === true;
+               : documentName === 'Folder'
+                  ? compendium.folders?.has(id) === true
+                  : compendium.index?.has(id) === true;
       if (taken) {
          throw new ScriptError(
             'ARGS_INVALID',

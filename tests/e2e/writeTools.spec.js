@@ -1927,15 +1927,15 @@ test.describe('wiretap core write tools', () => {
          label: `${E2E_PREFIX}Pack ${stamp}`,
          type: 'Actor',
       });
-      await recordDocument(page, {
-         documentName: 'Compendium',
-         id: pack.id,
-         uuid: `Compendium.${pack.id}`,
-         createdBy: 'writeTools.spec',
-      });
       /** @type {string | undefined} The uuid of the created Folder, once the create answered. */
       let folderUuid;
       try {
+         await recordDocument(page, {
+            documentName: 'Compendium',
+            id: pack.id,
+            uuid: `Compendium.${pack.id}`,
+            createdBy: 'writeTools.spec',
+         });
          const [row] = await callJson(
             'create_documents',
             createArguments('Folder', [
