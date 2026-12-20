@@ -89,7 +89,10 @@ interface OpenRequest {
    toolInput: Record<string, unknown>;
    /** The `tool_use_id` of the hook body, when it is a non-empty string. */
    toolUseId?: string;
-   /** `Date.now()` when the post reached the store; a held hang-up this old is Claude's hook timeout. */
+   /**
+    * `Date.now()` when the post reached the store; a held hang-up within `HOOK_TIMEOUT_MARGIN_MS` of Claude's hook
+    * timeout at this age counts as that timeout.
+    */
    receivedAt: number;
    /**
     * Whether the body carries a non-empty string `agent_id`: the request of a background subagent, which Claude answers
