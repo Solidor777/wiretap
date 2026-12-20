@@ -17,6 +17,15 @@ import {
    sweepUnrecorded,
    teardownRecorded,
 } from '../e2e/registryCore.js';
+import {
+   compareSettings,
+   differenceLine,
+   endRun,
+   readValidRunRecord,
+   runRecordProblem,
+   startRun,
+   touchRun,
+} from '../e2e/runRecord.js';
 
 /** @type {string} The scratch directory of these tests; its files are overwritten, never deleted. */
 const SCRATCH = path.resolve('test', 'tmp', 'e2e-registry-unit');
@@ -1485,5 +1494,346 @@ describe('compendiumConfiguration keys of e2e packs', () => {
       };
       packConfiguration['world.e2e-other-project'] = { locked: false };
       expect(await censusPrefixed(page)).toEqual(['compendiumConfiguration world.wiretap-e2e-pack-1']);
+   });
+});
+
+/** @type {string} A mock user id of a user-scope setting. */
+const U = 'MOCKUSER00000001';
+
+/** @type {string} A second mock user id holding the same keys as `U`. */
+const U2 = 'MOCKUSER00000002';
+
+/** @type {string} A mock user id no mock user has. */
+const GONE_USER = 'MOCKGONEUSER0001';
+
+/**
+ * A `Map` of mock Setting documents by key and user that iterates its values, as the world setting collection does.
+ * @extends {Map<string, object>}
+ */
+class MockSettings extends Map {
+   /**
+    * Iterate the settings, not the entries.
+    * @returns {IterableIterator<object>} An iterator over the mock settings, in insertion order.
+    */
+   [Symbol.iterator]() {
+      return this.values();
+   }
+
+   /**
+    * Find the setting of a key and user, as `WorldSettings#getSetting` does.
+    * @param {string} key - The `<namespace>.<name>` key to find.
+    * @param {string | null} [user] - The user id of a user-scope setting.
+    * @returns {object | undefined} The mock setting of that key and user, if one exists.
+    */
+   getSetting(key, user = null) {
+      return this.get(JSON.stringify([
+         key,
+         user,
+      ]));
+   }
+}
+
+/** @type {MockSettings} The mock world setting collection. */
+let worldSettings;
+
+/**
+ * Add a mock Setting document.
+ * @param {string} key - The `<namespace>.<name>` key of the new setting.
+ * @param {string | null} value - The stored JSON string.
+ * @param {string | null} [user] - The user id of a user-scope setting.
+ * @param {{ modifiedTime?: number, lastModifiedBy?: string }} [stats] - The `_stats` fields.
+ * @returns {object} The mock setting.
+ */
+function addSetting(key, value, user = null, stats = {}) {
+   /** @type {object} The mock setting. */
+   const setting = {
+      key,
+      user,
+      _source: {
+         key,
+         user,
+         value,
+      },
+      _stats: {
+         modifiedTime: 5000,
+         lastModifiedBy: U,
+         ...stats,
+      },
+      update: vi.fn(),
+      delete: vi.fn(),
+   };
+   worldSettings.set(JSON.stringify([
+      key,
+      user,
+   ]), setting);
+   return setting;
+}
+
+/**
+ * Build a setting snapshot entry.
+ * @param {string} key - The setting key.
+ * @param {string | null} value - The snapshot value.
+ * @param {string | null} [user] - The user id of a user-scope setting.
+ * @returns {{ key: string, user: string | null, value: string | null }} The snapshot entry.
+ */
+function snapOf(key, value, user = null) {
+   return {
+      key,
+      user,
+      value,
+   };
+}
+
+/**
+ * Build a numbered world setting snapshot entry.
+ * @param {number} number - The counter placed in the key.
+ * @returns {{ key: string, user: null, value: string }} The snapshot entry `core.s<number>`.
+ */
+function snap(number) {
+   return snapOf(`core.s${number}`, '1');
+}
+
+/**
+ * Build a pending run record of the test world.
+ * @param {object[]} [settings] - The setting snapshot.
+ * @returns {object} The run record, started at 10 and last active at 20.
+ */
+function pendingRun(settings = []) {
+   return {
+      pending: true,
+      world: TEST_WORLD,
+      runStartedAt: 10,
+      lastActiveAt: 20,
+      settings,
+   };
+}
+
+/**
+ * Write a run record straight to the run file.
+ * @param {object | string} record - The record to write as JSON, or raw text.
+ * @returns {void}
+ */
+function writeRun(record) {
+   fs.mkdirSync(SCRATCH, { recursive: true });
+   fs.writeFileSync(runFile, typeof record === 'string' ? record : JSON.stringify(record));
+}
+
+/** @type {string} The run file of the test now running. */
+let runFile;
+
+describe('run file and settings snapshot', () => {
+   beforeEach(() => {
+      runFile = path.join(SCRATCH, `run-${serial}.json`);
+      writeRun({
+         pending: false,
+         world: TEST_WORLD,
+         runStartedAt: null,
+         lastActiveAt: null,
+         settings: [],
+      });
+      worldSettings = new MockSettings();
+      game.settings.storage = new Map([
+         [
+            'world',
+            worldSettings,
+         ],
+      ]);
+      game.users = { get: (id) => (id === U ? { name: 'E2E GM 1' } : (id === U2 ? { name: 'E2E GM 2' } : undefined)) };
+      vi.spyOn(Date, 'now').mockReturnValue(1000);
+   });
+
+   afterEach(() => {
+      vi.restoreAllMocks();
+   });
+
+   it('runRecordProblem refuses a bad pending record and accepts a good one', () => {
+      expect(runRecordProblem({
+         ...pendingRun(),
+         runStartedAt: 'x',
+      }, TEST_WORLD)).toMatch(/runStartedAt is not a number/);
+      expect(runRecordProblem({
+         ...pendingRun(),
+         runStartedAt: 20,
+         lastActiveAt: 10,
+      }, TEST_WORLD)).toMatch(/lastActiveAt is before runStartedAt/);
+      expect(runRecordProblem(pendingRun([snapOf('core.a', '1', 'bad')]), TEST_WORLD)).toMatch(/bad user id/);
+      expect(runRecordProblem(pendingRun(Array.from({ length: 5001 }, (_, n) => snap(n))), TEST_WORLD)).toMatch(/5000/);
+      expect(runRecordProblem(pendingRun(), 'live-campaign')).toMatch(/belongs to world/);
+      expect(runRecordProblem(pendingRun(), TEST_WORLD)).toBeNull();
+   });
+
+   it('every run-file writer refuses a corrupt file and leaves it as it was', async () => {
+      writeRun('{ not json');
+      expect(() => readValidRunRecord(runFile, TEST_WORLD)).toThrow(/not valid JSON/);
+      await expect(startRun(page, { file: runFile })).rejects.toThrow(/not valid JSON/);
+      await expect(touchRun(page, { file: runFile })).rejects.toThrow(/not valid JSON/);
+      await expect(endRun(page, { file: runFile })).rejects.toThrow(/not valid JSON/);
+      expect(fs.readFileSync(runFile, 'utf8')).toBe('{ not json');
+      expect(readValidRunRecord(path.join(SCRATCH, `run-missing-${serial}.json`), TEST_WORLD)).toBeNull();
+   });
+
+   it('startRun snapshots every world-collection setting but the e2e ones, stamped with the page clock', async () => {
+      addSetting('core.a', '1');
+      addSetting('core.b', '"x"', U);
+      addSetting(`${E2E_SETTING_KEY_PREFIX}x`, '2');
+      const record = await startRun(page, { file: runFile });
+      const expected = {
+         pending: true,
+         world: TEST_WORLD,
+         runStartedAt: 1000,
+         lastActiveAt: 1000,
+         settings: [
+            snapOf('core.a', '1'),
+            snapOf('core.b', '"x"', U),
+         ],
+      };
+      expect(record).toEqual(expected);
+      expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual(expected);
+   });
+
+   it('startRun refuses a pending run file and leaves it as it was', async () => {
+      writeRun(pendingRun([snap(1)]));
+      const before = fs.readFileSync(runFile, 'utf8');
+      await expect(startRun(page, { file: runFile })).rejects.toThrow(/is pending: restore it first/);
+      expect(fs.readFileSync(runFile, 'utf8')).toBe(before);
+   });
+
+   it('compareSettings finds changed, removed and added settings keyed by key and user', async () => {
+      addSetting('core.a', '3');
+      addSetting('core.b', '"x"', U);
+      addSetting('core.b', '"z"', U2);
+      addSetting('core.new', '4');
+      const snapshot = [
+         snapOf('core.a', '1'),
+         snapOf('core.b', '"x"', U),
+         snapOf('core.b', '"y"', U2),
+         snapOf('core.gone', '2'),
+      ];
+      expect(await compareSettings(page, snapshot, new Set())).toEqual([
+         {
+            key: 'core.a',
+            user: null,
+            kind: 'changed',
+            value: '1',
+            modifiedTime: 5000,
+            modifiedBy: 'E2E GM 1',
+         },
+         {
+            key: 'core.b',
+            user: U2,
+            kind: 'changed',
+            value: '"y"',
+            modifiedTime: 5000,
+            modifiedBy: 'E2E GM 1',
+         },
+         {
+            key: 'core.gone',
+            user: null,
+            kind: 'removed',
+            value: '2',
+            modifiedTime: null,
+            modifiedBy: null,
+         },
+         {
+            key: 'core.new',
+            user: null,
+            kind: 'added',
+            value: null,
+            modifiedTime: 5000,
+            modifiedBy: 'E2E GM 1',
+         },
+      ]);
+   });
+
+   it('compareSettings sorts a world setting before the user copies of the same key', async () => {
+      addSetting('core.k', '2', U2);
+      addSetting('core.k', '2');
+      addSetting('core.k', '2', U);
+      const differences = await compareSettings(page, [], new Set());
+      expect(differences.map((difference) => difference.user)).toEqual([
+         null,
+         U,
+         U2,
+      ]);
+   });
+
+   it('compareSettings leaves out e2e keys and the skip keys and changes nothing', async () => {
+      const e2e = addSetting(`${E2E_SETTING_KEY_PREFIX}a`, '2');
+      const skipped = addSetting('core.skipped', '2');
+      const snapshot = [
+         snapOf(`${E2E_SETTING_KEY_PREFIX}a`, '1'),
+         snapOf('core.skipped', '1'),
+      ];
+      expect(await compareSettings(page, snapshot, new Set(['core.skipped']))).toEqual([]);
+      for (const setting of [
+         e2e,
+         skipped,
+      ]) {
+         expect(setting.update).not.toHaveBeenCalled();
+         expect(setting.delete).not.toHaveBeenCalled();
+      }
+   });
+
+   it('compareSettings gives the modifier id when that user is gone', async () => {
+      addSetting('core.a', '2', null, { lastModifiedBy: GONE_USER });
+      const [difference] = await compareSettings(page, [snapOf('core.a', '1')], new Set());
+      expect(difference.modifiedBy).toBe(GONE_USER);
+   });
+
+   it('differenceLine writes the user and the modifier when known', () => {
+      expect(differenceLine({
+         key: 'core.b',
+         user: U2,
+         kind: 'changed',
+         value: '1',
+         modifiedTime: 0,
+         modifiedBy: 'A',
+      }, 'differs')).toBe(
+         `Setting core.b differs (changed) for user ${U2}, last modified 1970-01-01T00:00:00.000Z by A`,
+      );
+      expect(differenceLine({
+         key: 'core.g',
+         user: null,
+         kind: 'removed',
+         value: '1',
+         modifiedTime: null,
+         modifiedBy: null,
+      }, 'differs')).toBe('Setting core.g differs (removed)');
+   });
+
+   it('touchRun moves lastActiveAt to the page clock and writes nothing when not pending', async () => {
+      const before = fs.readFileSync(runFile, 'utf8');
+      await touchRun(page, { file: runFile });
+      expect(fs.readFileSync(runFile, 'utf8')).toBe(before);
+      writeRun(pendingRun([snap(1)]));
+      await touchRun(page, { file: runFile });
+      expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
+         ...pendingRun([snap(1)]),
+         lastActiveAt: 1000,
+      });
+   });
+
+   it('endRun writes the cleared record and returns nothing when nothing differs', async () => {
+      addSetting('core.a', '1');
+      writeRun(pendingRun([snapOf('core.a', '1')]));
+      expect(await endRun(page, { file: runFile })).toEqual([]);
+      expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
+         pending: false,
+         world: TEST_WORLD,
+         runStartedAt: null,
+         lastActiveAt: null,
+         settings: [],
+      });
+   });
+
+   it('endRun lists each difference and writes nothing when not pending', async () => {
+      addSetting('core.a', '2');
+      writeRun(pendingRun([snapOf('core.a', '1')]));
+      expect(await endRun(page, { file: runFile })).toEqual([
+         'Setting core.a differs (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
+      ]);
+      const cleared = fs.readFileSync(runFile, 'utf8');
+      expect(await endRun(page, { file: runFile })).toEqual([]);
+      expect(fs.readFileSync(runFile, 'utf8')).toBe(cleared);
    });
 });
