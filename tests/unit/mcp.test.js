@@ -1,7 +1,12 @@
 // @vitest-environment node
 import http from 'node:http';
 import { describe, it, expect } from 'vitest';
-import { makeReadHandleHandler, startMcpServer } from '../../server/mcp.ts';
+import { makeReadHandleHandler, startMcpServer, toolAnnotations } from '../../server/mcp.ts';
+import { createAgentScriptTools } from '../../server/agentScriptTools.ts';
+import { createAgentScriptStore } from '../../server/agentScripts.ts';
+import { createBackupTools } from '../../server/backupTools.ts';
+import { createBackupStore } from '../../server/backups.ts';
+import { createSkillTool } from '../../server/skillTool.ts';
 import { createHandleStore } from '../../server/handles.ts';
 import { getBudget } from '../../shared/budgets.js';
 import { scratchRoot } from './backupTestHelpers.js';
@@ -239,5 +244,84 @@ describe('makeReadHandleHandler', () => {
       const result = await makeReadHandleHandler(store, 'owner-b', () => undefined)({ handle });
       expect(result.isError).toBe(true);
       expect(result.content[0].text.startsWith('HANDLE_NOT_FOUND')).toBe(true);
+   });
+});
+
+describe('built-in tool hints', () => {
+   it('lists read-only, changing and non-destructive changing tools with the matching hints', () => {
+      expect(toolAnnotations({ mutates: false })).toEqual({ readOnlyHint: true });
+      expect(toolAnnotations({ mutates: true })).toEqual({ readOnlyHint: false });
+      expect(toolAnnotations({
+         mutates: true,
+         destructive: false,
+      })).toEqual({
+         readOnlyHint: false,
+         destructiveHint: false,
+      });
+      expect(toolAnnotations({
+         mutates: true,
+         destructive: true,
+      })).toEqual({ readOnlyHint: false });
+   });
+
+   it('gives the sidecar built-ins the hints of the dispatcher design table', () => {
+      const skillTool = createSkillTool({ skills: () => [] })();
+      const backupTools = createBackupTools({
+         bridge: {},
+         store: createBackupStore({ root: scratchRoot('mcp-hints-backups') }),
+         log: () => undefined,
+      })(undefined, 'abcdefghijklmnopqrstuv', () => async () => ({
+         answer: 'deny',
+         cause: 'cancelled',
+      }));
+      const agentTools = createAgentScriptTools({
+         bridge: {},
+         store: createAgentScriptStore({
+            root: scratchRoot('mcp-hints-agent-scripts'),
+            log: () => undefined,
+         }),
+         log: () => undefined,
+      }).fixed();
+      const hints = Object.fromEntries([
+         skillTool,
+         ...backupTools,
+         ...agentTools,
+      ].map((tool) => [
+         tool.name,
+         [
+            tool.mutates,
+            tool.destructive,
+         ],
+      ]));
+      expect(hints).toEqual({
+         read_skill: [
+            false,
+            undefined,
+         ],
+         backup_documents: [
+            true,
+            false,
+         ],
+         list_backups: [
+            false,
+            undefined,
+         ],
+         restore_backup: [
+            true,
+            undefined,
+         ],
+         delete_backup: [
+            true,
+            undefined,
+         ],
+         save_script: [
+            true,
+            undefined,
+         ],
+         disable_script: [
+            true,
+            undefined,
+         ],
+      });
    });
 });
