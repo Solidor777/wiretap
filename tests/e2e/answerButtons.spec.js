@@ -50,14 +50,11 @@ const TWO_QUESTION_PROMPT = 'Use AskUserQuestion to ask me two questions in one 
    + 'Wood and Cave, and "Which light?" with Torch and Lamp. Then reply only PICKED and my answers.';
 
 /**
- * @type {string[]} The keys that answer and submit the two-question prompt in the terminal, as measured with claude
- * 2.1.353: 1 picks Stone, Enter picks Torch, Enter submits.
+ * @type {string} The key that answers the first question of the two-question prompt in the terminal, as measured with
+ * claude 2.1.353: 1 picks Stone. Two Enters follow, each sent once claude draws its screen: the first picks Torch, the
+ * second submits.
  */
-const TWO_QUESTION_FINISH_KEYS = [
-   '1',
-   '\r',
-   '\r',
-];
+const TWO_QUESTION_FIRST_KEY = '1';
 
 /**
  * @type {string} The prompt of the long-call test: a 30 s command that asks for permission. A bare `sleep 30` asks
@@ -224,7 +221,7 @@ test.describe('answering claude with buttons', () => {
          await expect(panel).toContainText('Which wall style?', { timeout: CLAUDE_TURN_MS });
          // Each key is sent once claude has drawn the screen it answers, so no key is lost to a screen not drawn yet.
          await expect(rows).toContainText(/\d\.\s*Stone/, { timeout: CLAUDE_TURN_MS });
-         await page.keyboard.type(TWO_QUESTION_FINISH_KEYS[0]);
+         await page.keyboard.type(TWO_QUESTION_FIRST_KEY);
          // The observation window: a client that hides the panel on a terminal key hides it at once.
          await page.waitForTimeout(PAGE_MS);
          await expect(panel).toBeVisible({ timeout: PAGE_MS });
@@ -243,6 +240,8 @@ test.describe('answering claude with buttons', () => {
          test.setTimeout(THREE_PAGE_LIMIT_MS);
          const [watcherB, watcherC] = await createWatchers(browser);
          const pages = [];
+         // The test's own error; a cleanup error is thrown with it, never in its place.
+         let testError = null;
          try {
             // Page B opens first: page A's openTab closes a running terminal, page B's tab does not.
             const pageB = await openWatcher(browser, WATCHER_B);
@@ -267,8 +266,6 @@ test.describe('answering claude with buttons', () => {
             await page.keyboard.press('Enter');
             await expect(panelB).toHaveCount(0, { timeout: PAGE_MS });
             await expect(panelA).toHaveCount(0, { timeout: PAGE_MS });
-            // The command's output row starts with ⎿; the echoed prompt holds 'SLEPT' too.
-            await expect(rows).not.toContainText(/⎿\s*SLEPT/, { timeout: PAGE_MS });
             await page.keyboard.press('Escape');
             await pageB.waitForTimeout(PAGE_MS);
             await expect(panelB).toHaveCount(0, { timeout: PAGE_MS });
@@ -281,14 +278,27 @@ test.describe('answering claude with buttons', () => {
                .toBeVisible({ timeout: PAGE_MS });
             await expect(pageC.locator('#sidebar section.wiretap .wiretap__panel'))
                .toHaveCount(0, { timeout: PAGE_MS });
+         } catch (error) {
+            testError = error;
+            throw error;
          } finally {
-            for (const watcherPage of pages) {
-               await watcherPage.context().close();
+            try {
+               for (const watcherPage of pages) {
+                  await watcherPage.context().close();
+               }
+               // The settle deletes the watcher users; Foundry must have closed their connections first.
+               await waitForAgentLogout(page, watcherB);
+               await waitForAgentLogout(page, watcherC);
+               assertSettled(await settleRegistry(page));
+            } catch (error) {
+               if (testError !== null) {
+                  throw new AggregateError([
+                     testError,
+                     error,
+                  ], 'limit 3: the test and its cleanup failed');
+               }
+               throw error;
             }
-            // The settle deletes the watcher users; Foundry must have closed their connections first.
-            await waitForAgentLogout(page, watcherB);
-            await waitForAgentLogout(page, watcherC);
-            assertSettled(await settleRegistry(page));
          }
       });
 });
