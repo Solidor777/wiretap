@@ -144,28 +144,17 @@ async function attempt(page, documentName, subtype, data, parentUuid) {
 }
 
 /**
- * Delete Cards documents by uuid, in the page. Foundry's `Cards#_preDelete` recalls every card with its default chat
- * notification, so each deletion posts one message, without awaiting it, that no running list records; the caller
- * removes those messages with `cardNotices`. Runs in the browser: it reads only its argument and the Foundry globals.
+ * Delete Cards documents by uuid, in the page, with `chatNotification: false`. Foundry's `Cards#_preDelete` recalls
+ * every card with the delete options, and the recall posts its return notice to chat only while `chatNotification`
+ * is true, so these deletions post no message that the running list would have to remove. Runs in the browser: it
+ * reads only its argument and the Foundry globals.
  * @param {string[]} uuids - The uuids of the Cards documents to delete.
  * @returns {Promise<void>} Resolves once every Cards document that still exists is deleted.
  */
 async function deleteCards(uuids) {
    for (const uuid of uuids) {
-      await (await fromUuid(uuid))?.delete();
+      await (await fromUuid(uuid))?.delete({ chatNotification: false });
    }
-}
-
-/**
- * List, in the page, the chat notifications that link one of the given Cards documents: their content holds the
- * Cards link `@UUID[<uuid>]`. Runs in the browser: it reads only its argument and the Foundry globals.
- * @param {string[]} uuids - The uuids of the deleted Cards documents.
- * @returns {string[]} The ids of the messages that link one of them.
- */
-function cardNotices(uuids) {
-   return game.messages.contents
-      .filter((message) => uuids.some((uuid) => String(message.content).includes(`@UUID[${uuid}]`)))
-      .map((message) => message.id);
 }
 
 /**
@@ -212,10 +201,6 @@ test.describe('wiretap reads every document class and subtype', () => {
          .map((entry) => entry.uuid);
       if (cardsUuids.length > 0) {
          await page.evaluate(deleteCards, cardsUuids);
-         await expect
-            .poll(() => page.evaluate(cardNotices, cardsUuids), { timeout: POLL_MS })
-            .toHaveLength(cardsUuids.length);
-         await page.evaluate((ids) => ChatMessage.deleteDocuments(ids), await page.evaluate(cardNotices, cardsUuids));
       }
       const settled = await settleRegistry(page);
       await restoreGateSettings(page);
