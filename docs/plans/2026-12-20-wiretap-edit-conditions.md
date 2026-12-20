@@ -34,6 +34,8 @@ proves it by restoring the product files of the commit before Task 3 (`BASE`, fo
 - Task 1 measured `trailingSegmentResolves` false on Foundry 14.370: a uuid with an extra trailing segment does not
   resolve to the actor. The design now refuses it as not found; the unit mock maps no such uuid and the trailing-segment
   case is cut (it would model behaviour Foundry does not have). Canonical-uuid reporting stays.
+- Every document an e2e test creates is named with the `Wiretap E2E ` prefix, because the e2e cleanup deletes only
+  documents so named; the condition actor is `Wiretap E2E Condition Target`.
 
 ## Global Constraints
 
@@ -484,7 +486,7 @@ below 800 B is the aim, a larger size is reported, not refused) and `edit_tokens
 Write the scratch spec `tests/e2e/editConditionsRun.spec.js` on the `beforeAll` / `afterAll` shape of
 `tests/e2e/buildScenes.spec.js` (gate sidecar, settings recorded and restored, an MCP client on `E2E_MCP_PORT`). It
 creates the build scene (`createBuildScene`), places two goblins with `place_tokens`, and creates in the page a second
-world actor named `MOCK Condition Target`, recorded with `recordDocument` (not the goblin: Task 1 reads that an unlinked
+world actor named `Wiretap E2E Condition Target`, recorded with `recordDocument` (not the goblin: Task 1 reads that an unlinked
 token's actor shows its base actor's effects, which would mix the two actors up). With
 `statusId = CONFIG.statusEffects[0].id`: (a) under Always allow, `edit_conditions` on for `Actor.<target id>` and the
 first goblin's token uuid; (b) `worldChanges` and `mapChanges` set to Ask, then off for both: wait for the one window,
@@ -644,7 +646,7 @@ never the goblin: otherwise the token actor's status would come from the world a
 
 **Interfaces:**
 - Produces, in `tests/e2e/buildScenes.js`: `export async function createConditionActor(page): Promise<{ actorId: string,
-  actorUuid: string }>` - creates a world actor named `MOCK Condition Target` of the first Actor subtype
+  actorUuid: string }>` - creates a world actor named `Wiretap E2E Condition Target` of the first Actor subtype
   (`firstSubtype`) and records it with `recordDocument` and the file's `CREATED_BY`, as `createBuildScene` records the
   goblin.
 - Consumes: `callText`, `callJson`, `setPermissions`, `WINDOW`, `APPROVE_ONCE`, `POLL_MS`, `statusId`, `made`,
