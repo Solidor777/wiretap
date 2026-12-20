@@ -202,8 +202,7 @@ test.describe('answering claude with buttons', () => {
       await page.locator('button[data-action="yes"]').click();
       // Only a live claude that ran /clear draws its session header and an input prompt on a screen without the old
       // answer, so a dead or blank terminal cannot pass. One sample must show all three: before the clear the header
-      // can sit above 777777, and the screen claude draws after the clear may or may not echo the typed command (it
-      // does not when the command was typed while the turn was still finishing).
+      // can sit above 777777, and the screen claude draws after the clear may or may not echo the typed command.
       await expect.poll(async () => {
          const screen = await tab.locator('.xterm-rows').textContent();
          return screen.includes('Claude Code') && screen.includes('❯') && !screen.includes('777777');
