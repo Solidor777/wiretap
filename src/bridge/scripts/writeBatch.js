@@ -262,8 +262,8 @@ function acknowledge(operations, states, deleted, watched) {
  * The rows by kind, with `warnings` (each warning once) when a create dropped `_stats` from the data given.
  * The created rows come create entry by create entry, each entry's documents in data order, whatever order Foundry
  * answers in; one updated row per update entry, in the order given; one deleted row per uuid, in the order given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `VALIDATION_FAILED`, `DELETE_REFUSED`,
- * `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `GATE_DENIED`, `VALIDATION_FAILED`,
+ * `DELETE_REFUSED`, `ACT_AS_DENIED` or `WRITE_NOT_APPLIED`.
  */
 export async function batchDocuments({
    creates = [],

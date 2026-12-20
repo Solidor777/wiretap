@@ -15,8 +15,8 @@ import { ackReplaced } from '~/bridge/scripts/writeAck.js';
  * @returns {Promise<Record<string, unknown>>} The row `{ uuid, changed }` (`dryRun: true` on a dry run, `more` when
  * the list of fields was cut, `dropped` when embedded documents were removed, `warnings` when `_stats` was dropped
  * from the data), with `values` and `missing` when `paths` was given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `VALIDATION_FAILED`,
- * `ACT_AS_DENIED`, `WRITE_NOT_APPLIED` or a `PATH_*` code.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`,
+ * `VALIDATION_FAILED`, `ACT_AS_DENIED`, `WRITE_NOT_APPLIED` or a `PATH_*` code.
  */
 export async function replaceDocumentHandler(args, ctx) {
    /** @type {SizeNotes} The best-practice sizes this call passes, written as one line. */

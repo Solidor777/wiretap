@@ -19,7 +19,7 @@ import { copyDataFromUuids } from '~/bridge/scripts/writeCopy.js';
  * uuid on a dry run), with `values` and `missing` when `paths` was given; then one row `{ warnings }` when the
  * create dropped `_stats` from the data given.
  * @throws {ScriptError} `ARGS_INVALID` (also for both or neither of `data` and `fromUuids`), `DOC_NOT_FOUND`,
- * `DOC_EXCLUDED`, `GATE_DENIED`, `VALIDATION_FAILED`, `WRITE_NOT_APPLIED` or a `PATH_*` code.
+ * `PACK_LOCKED`, `DOC_EXCLUDED`, `GATE_DENIED`, `VALIDATION_FAILED`, `WRITE_NOT_APPLIED` or a `PATH_*` code.
  */
 export async function createDocumentsHandler(args, ctx) {
    if ((args.data === undefined) === (args.fromUuids === undefined)) {
