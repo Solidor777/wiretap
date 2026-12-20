@@ -1,5 +1,18 @@
 # Closed bugs
 
+## The e2e gate restore left a stored Setting behind
+
+- **Was:** `restoreGateSettings` in `tests/e2e/gates.js` put a gate back with `game.settings.set`, which creates a
+  stored Setting document where none existed before the spec opened the gate (MEASURED in a full e2e run:
+  `wiretap.allowPackDeletion` logged `added` after `agentTools.spec.js`, `debug/dumps/e2e-settings-measure-1-*.txt`).
+  On a world with no stored document for a gate, the first spec that opened it left one behind.
+- **Cause (read):** the gate record held only values read through `game.settings.get`, which gives the registered
+  default when no document is stored, so the restore could not tell "no stored document" from a stored default.
+- **Fixed:** the record also holds `stored`, whether each recorded setting had a stored world Setting document, and the
+  restore deletes the stored document of a key that had none, else sets the old value as before. Tests:
+  `tests/unit/e2eGateRestore.test.js` (fails without the change), and a full e2e run with the settle restoring and
+  failing on any changed setting reported none (`debug/dumps/e2e-registry-full-20261220T110621Z.txt`).
+
 ## create_documents refused a Folder into a compendium pack
 
 - **Was:** `create_documents` and the core op `ctx.core.batchDocuments` refused a Folder create into a compendium pack
