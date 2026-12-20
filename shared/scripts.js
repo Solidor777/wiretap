@@ -15,7 +15,7 @@
  * 50 characters in all (`PLUGIN_TOOL_NAME_MAX_CHARS`), which also bounds the module id: Claude Code lists each tool as
  * `mcp__wiretap__<name>` and the Anthropic API refuses tool names over 64 characters. Agent-saved scripts:
  * `agent__<name>`, at most 50 characters for the same reason, saved through the `save_script` tool. The names in
- * `RESERVED_SCRIPT_NAMES` and the names of `Object.prototype` members are refused.
+ * `RESERVED_SCRIPT_NAMES` and `DISPATCHER_TOOL_NAMES` and the names of `Object.prototype` members are refused.
  *
  * `version`: a non-empty string. Semver-like (`MAJOR.MINOR.PATCH`, optional `-prerelease` and `+build`) and at most 32
  * characters (`SCRIPT_VERSION_MAX_CHARS`) are best practices: a script past either is accepted with one warning per
@@ -169,6 +169,18 @@ export const RESERVED_SCRIPT_NAMES = Object.freeze([
 ]);
 
 /**
+ * Names of the dispatcher tools a dispatcher session lists (`server/dispatcher.ts`), in the order it registers them;
+ * no script of any source may use them, so a dispatched tool can never shadow one.
+ * @type {readonly string[]}
+ */
+export const DISPATCHER_TOOL_NAMES = Object.freeze([
+   'list_scripts',
+   'describe_script',
+   'run_script',
+   'run_change_script',
+]);
+
+/**
  * The tool-level MCP `_meta` key that asks the client to prompt the human before every call of the tool.
  * @type {string}
  */
@@ -289,7 +301,7 @@ function nameProblem(name, source, moduleId) {
       return `a shipped tool name may not contain "${NAME_SEPARATOR}"; that form is <moduleId>${NAME_SEPARATOR}<tool> `
          + 'for plugin tools';
    }
-   if (RESERVED_SCRIPT_NAMES.includes(name) || name in Object.prototype) {
+   if (RESERVED_SCRIPT_NAMES.includes(name) || DISPATCHER_TOOL_NAMES.includes(name) || name in Object.prototype) {
       return 'name is reserved';
    }
    if (source === 'plugin' && name.length > max) {

@@ -28,6 +28,12 @@ export const SKILL_TOOL_DESCRIPTION: string =
    'List the guides (agent skills) that Wiretap and its add-on modules provide; ' +
    "pass name to read one's SKILL.md, and file for one of its other files.";
 
+// The line a dispatcher session's `read_skill` puts before every file it returns: the guides name tools as
+// `mcp__wiretap__<tool>`, which a dispatcher session lists only for the tools it does not dispatch.
+export const DISPATCH_GUIDE_LINE: string =
+   'Wiretap dispatcher session: a tool named mcp__wiretap__<tool> here is run with run_script or run_change_script ' +
+   'and name: "<tool>", or called directly when it is listed.';
+
 // The most UTF-8 bytes of a caller's name or path an error text echoes.
 const ECHO_MAX_BYTES: number = 64;
 
@@ -80,13 +86,18 @@ function byName(a: [string, string], b: [string, string]): number {
 /**
  * Create the `read_skill` tool. It reads the skills from the bridge at call time and changes nothing: no arguments
  * list `[name, description]` rows sorted by name in code-unit order, `name` reads that skill's SKILL.md, and `name`
- * with `file` reads that file. A long result goes through the session's result enforcer like any other.
+ * with `file` reads that file. A long result goes through the session's result enforcer like any other. In a
+ * dispatcher session every file it returns starts with `DISPATCH_GUIDE_LINE` and an empty line; the listing and the
+ * errors are the same in every session.
  * @param {SkillBridge} bridge - The Foundry bridge whose skill listing the tool reads.
- * @returns {(endpoint?: EndpointKind) => ToolRegistration} Builds the registration for a session that routes to
- *          `endpoint` (undefined for the router's default order).
+ * @returns {(endpoint?: EndpointKind, dispatcher?: boolean) => ToolRegistration} Builds the registration for a
+ *          session that routes to `endpoint` (undefined for the router's default order) and is a dispatcher session
+ *          when `dispatcher` is true.
  */
-export function createSkillTool(bridge: SkillBridge): (endpoint?: EndpointKind) => ToolRegistration {
-   return (endpoint?: EndpointKind): ToolRegistration => {
+export function createSkillTool(
+   bridge: SkillBridge,
+): (endpoint?: EndpointKind, dispatcher?: boolean) => ToolRegistration {
+   return (endpoint?: EndpointKind, dispatcher?: boolean): ToolRegistration => {
       // The routing options of the session's other tools, so the tool reads the skills of the endpoint they reach.
       const routing: InvokeOptions = endpoint === undefined ? {} : { endpoint };
 
@@ -129,7 +140,7 @@ export function createSkillTool(bridge: SkillBridge): (endpoint?: EndpointKind) 
             return errorResult(`SKILL_FILE_NOT_FOUND: skill "${shownName}" has no file `
                + `"${cleanForLog(path, ECHO_MAX_BYTES)}"; its files are ${paths}`);
          }
-         return textResult(found.text);
+         return textResult(dispatcher === true ? `${DISPATCH_GUIDE_LINE}\n\n${found.text}` : found.text);
       }
 
       return {
