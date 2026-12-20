@@ -1,7 +1,8 @@
 /**
- * The content of a tool result that carries images: the images a GM client acks beside a tool's result, checked for
- * shape only, and the MCP content items built from the result text and those images. The result enforcer
- * (`withResultBudget`) judges the image contents (type, size, count).
+ * The content of tool results: the one-item text and error results the sidecar tools answer, the name order of their
+ * listing rows, the images a GM client acks beside a tool's result, checked for shape only, and the MCP content items
+ * built from the result text and those images. The result enforcer (`withResultBudget`) judges the image contents
+ * (type, size, count).
  */
 
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -93,4 +94,52 @@ export function toolContent(result: unknown, images: AckImage[]): ContentItem[] 
          mimeType: image.mimeType,
       })),
    ];
+}
+
+/**
+ * Build a one-item text result.
+ * @param {string} text - The text.
+ * @returns {CallToolResult} The result.
+ */
+export function textResult(text: string): CallToolResult {
+   return {
+      content: [
+         {
+            type: 'text',
+            text,
+         },
+      ],
+   };
+}
+
+/**
+ * Build a one-item error result.
+ * @param {string} text - The error text, `<CODE>: <message>` or the SDK's validation text.
+ * @returns {CallToolResult} The result, marked as an error.
+ */
+export function errorResult(text: string): CallToolResult {
+   return {
+      isError: true,
+      content: [
+         {
+            type: 'text',
+            text,
+         },
+      ],
+   };
+}
+
+/**
+ * Order two listing rows by their first entry, the name, in code-unit order (the default string comparison, not a
+ * locale collation).
+ * @template {[string, ...unknown[]]} Row
+ * @param {Row} a - One row.
+ * @param {Row} b - The other row.
+ * @returns {number} Negative, zero or positive as `a` sorts before, with or after `b`.
+ */
+export function byName<Row extends [string, ...unknown[]]>(a: Row, b: Row): number {
+   if (a[0] < b[0]) {
+      return -1;
+   }
+   return a[0] > b[0] ? 1 : 0;
 }

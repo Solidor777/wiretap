@@ -25,7 +25,7 @@ import {
 } from './endpoints.ts';
 import { cleanForLog } from './logText.ts';
 import type { ToolRegistration } from './mcp.ts';
-import { toolContent, type AckImage } from './resultContent.ts';
+import { textResult, toolContent, type AckImage } from './resultContent.ts';
 import { failureResult, type ToolExtra, type ToolHandler } from './resultBudget.ts';
 import type { RegistryTool } from './toolRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
@@ -110,22 +110,6 @@ interface SaveArgs {
 /** The arguments of `disable_script`. */
 interface DisableArgs {
    name: string;
-}
-
-/**
- * Wrap text as a tool result of one text item.
- * @param {string} text - The text.
- * @returns {CallToolResult} The tool result.
- */
-function textResult(text: string): CallToolResult {
-   return {
-      content: [
-         {
-            type: 'text',
-            text,
-         },
-      ],
-   };
 }
 
 /**
