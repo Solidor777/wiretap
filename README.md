@@ -84,9 +84,13 @@ stays fully usable: every question can be answered there or with a button, which
   is answered by clicking an option. A question with several questions, or one that allows several answers, has radio
   buttons or checkboxes and a Submit button, which stays off until every question has a pick. A request to use a tool
   shows the tool name and its input, with Allow and Deny. Deny tells Claude the GM denied it. Several open requests
-  show one at a time, oldest first. While the panel shows a request, Compact and New session are off. They can
-  still type into a prompt the panel does not show: plan approval, a command with its own `--settings`, or a request
-  hidden by a key pressed in the terminal.
+  show one at a time, oldest first. Enter, Esc or a digit from 1 to 4 typed in the terminal while a permission request
+  is first takes it off the panel in every browser, also in a browser that connects later; the sidecar decides this
+  from the keys it passes to the terminal, and a key never sends Claude an answer. A question leaves the panel only
+  when Claude reports it done. While the panel shows a request, Compact and New session are off. They can still type
+  into a prompt the panel does not show: plan approval, a command with its own `--settings`, or a permission request
+  answered in the terminal that Claude has not resolved yet (the call it allowed is still running, or a denial with
+  feedback is still open).
 - **Stays in the terminal:** free-text answers, "don't ask again" choices and plan approval. Answer these there; the
   panel shows nothing for them.
 
@@ -96,15 +100,35 @@ allowed, Claude seldom asks, so the Allow and Deny panel seldom shows.
 Known limits:
 
 - A command that passes its own `--settings` gets no answer buttons (see [MCP modes](#mcp-modes)).
-- A tool approved in the terminal and then cancelled with Esc sends no finish report, so its request can stay on
-  other or reconnected browsers for up to 600 s (from the Claude Code documentation, not measured).
-- A digit that only toggles one option of a several-answers question in the terminal hides the panel in that browser,
-  and so does answering the first of several questions there with a digit or Enter, although Claude's prompt is still
-  open.
-- With two equal calls open at once, answering one with a button removes the other's panel when the first one finishes;
-  answer the other in the terminal.
 - An unquoted `claude -p ...` launch has no terminal prompt, so a permission request there waits for a button for up to
   600 s and is then denied.
+- The keys follow the permission dialog of Claude Code 2.1.353: 1 yes, 2 yes and don't ask again, 3 yes and switch to
+  auto mode, 4 no, Tab to add feedback. A dialog with fewer than four options still treats the unused digits up to 4 as
+  answers.
+- A key clears a permission request even when the terminal then asks for more; the GM finishes it there.
+- A permission request denied with feedback in the terminal (Tab, text, Enter) stays open in Claude until the session
+  ends. Until then terminal keys clear nothing, so requests answered in the terminal keep their panels until Claude
+  reports them finished or ends them.
+- While a call answered in the terminal is still unresolved (for example a long command it allowed is still running),
+  terminal keys clear nothing, so another request answered in the terminal in that time keeps its panel until its own
+  finish or end.
+- While a background subagent's permission request is open, terminal keys clear nothing, and every panel stays until
+  Claude reports its call finished or ends it.
+- A terminal key clears the oldest panel. The order of Claude's dialogs when several requests are open at once was not
+  observed.
+- Between a terminal answer to a question and Claude's report that it is done, the panel stays up for the short time
+  Claude takes to send it.
+- A call allowed with a button and then cancelled with Esc leaves a marker that no finish report consumes. It can take
+  the finish report of a later equal call (Claude asks for equal calls one after the other) and leave that call's panel
+  up until 16 newer markers push it out, the session ends or the terminal ends. A panel left up takes a late button
+  answer harmlessly: Claude ignores it.
+- A permission request whose input is over 1,048,576 bytes gets no panel; answer it in the terminal.
+- A finish report over 1,048,576 bytes is answered with no decision and not matched, so what it would end stays: a
+  request answered in the terminal keeps terminal keys from clearing anything, and a marker can take a later equal
+  call's report. Either stays until Claude ends the request, the session ends, 16 newer markers push the marker out or
+  the terminal ends.
+- A request Claude abandons with neither a finish report nor an end of its hook stays on the panel until the session
+  ends (`/clear` or quitting `claude`), Claude's 600 s hook timeout or the terminal ends.
 
 ## MCP modes
 
@@ -122,11 +146,11 @@ port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a G
   file is rewritten on every wired launch (a symbolic link at the file path is refused) and is never deleted by the
   sidecar; a failed write is logged and the command is launched unchanged.
 - **Answer buttons:** on the same wired launch the sidecar also writes `.wiretap/claude-settings-<mcpPort>.json` (same
-  modes, same rules) and appends `--settings "<path>"`. The file holds three HTTP hooks that post to
-  `http://127.0.0.1:<mcpPort>/claude-hook`: `PermissionRequest` (600 s), `PostToolUse` and `PostToolUseFailure` (5 s
-  each). They feed the [terminal buttons](#terminal-buttons). A command that passes its own `--settings` is not given
-  the file (one warning line is logged) and gets no answer buttons; its MCP wiring is unchanged. A settings file that
-  cannot be written drops only the buttons.
+  modes, same rules) and appends `--settings "<path>"`. The file holds four HTTP hooks that post to
+  `http://127.0.0.1:<mcpPort>/claude-hook`: `PermissionRequest` (600 s), `PostToolUse`, `PostToolUseFailure` and
+  `SessionEnd` (5 s each). They feed the [terminal buttons](#terminal-buttons); `SessionEnd` clears what the ended
+  session left open. A command that passes its own `--settings` is not given the file (one warning line is logged) and
+  gets no answer buttons; its MCP wiring is unchanged. A settings file that cannot be written drops only the buttons.
 - **Agents outside Wiretap:** any MCP client on this machine can use the same tools, in both modes, while the sidecar
   runs and a GM has the world open (or the [headless agent](#headless-agent) runs). Point it at
   `http://127.0.0.1:31417/mcp` with the Streamable HTTP transport; there is no key. An MCP client other than Claude Code

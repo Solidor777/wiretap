@@ -53,14 +53,6 @@ Wiretap is done.
 - [ ] `ensureCapture` has no time bound: a share request that never answers (possible on an unmeasured browser) holds
       every later automatic picture until the script timeout. Add a bound
 
-## Terminal buttons (known limits to improve)
-
-- [ ] Answer panel limits (README "Terminal buttons", `wiretap-sidecar` references/answer-buttons.md): a key typed in
-      the terminal hides the panel although Claude's prompt is still open (several answers in one question, or the first
-      of several questions); two equal calls open at once, one answered by button, lose the other's panel; a tool
-      approved in the terminal and cancelled with Esc leaves its request in other browsers for up to 600 s; a finished
-      call whose hook body is over 1,048,576 bytes is refused and does not clear its request
-
 ## Add-on skills (optional later work)
 
 - [ ] Optional (owner: not needed now): a sidecar watcher that restores the skill folder when anything but Wiretap
