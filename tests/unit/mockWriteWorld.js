@@ -100,7 +100,8 @@ export class MockValidationError extends Error {
 
 /**
  * Name the type of a value as Foundry's `foundry.utils.getType` does (`common/utils/helpers.mjs`): the `typeof`
- * text of a primitive, `null`, `Object` for a plain object, `Array`, else the constructor's name.
+ * text of a primitive, `null`, `Object` for a plain object, `Array`, else `Unknown`. Foundry also names `Set`,
+ * `Map`, `Promise`, `Error`, `Color` and `HTMLElement` instances; the mock world compares none of them.
  * @param {unknown} value - The value to name.
  * @returns {string} The type name.
  */
@@ -117,7 +118,7 @@ function typeOf(value) {
    if (Array.isArray(value)) {
       return 'Array';
    }
-   return value.constructor?.name ?? 'Unknown';
+   return 'Unknown';
 }
 
 /**
