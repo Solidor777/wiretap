@@ -115,6 +115,18 @@ export async function restoreFixturePlugin(page) {
 }
 
 /**
+ * List the setting key the fixture record still has to put back, so a settle leaves it out of its compare. Reads the
+ * record the way `restorePendingFixtureRecord` does.
+ * @returns {string[]} `['core.moduleConfiguration']` while the record is pending; else empty.
+ */
+export function pendingFixtureSettingKeys() {
+   if (!fs.existsSync(RECORD_FILE) || !JSON.parse(fs.readFileSync(RECORD_FILE, 'utf8')).pending) {
+      return [];
+   }
+   return ['core.moduleConfiguration'];
+}
+
+/**
  * Restore a pending fixture record from a headless browser of its own, for the global setup (a killed run) and the
  * global teardown. Launches nothing when no record is pending.
  * @returns {Promise<void>} Resolves once any pending record is restored or found to belong to another world.

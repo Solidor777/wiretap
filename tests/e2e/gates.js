@@ -103,6 +103,18 @@ export async function recordGateSettings(page) {
 }
 
 /**
+ * List the setting keys the gate record still has to put back, so a settle leaves them out of its compare. Reads the
+ * record the way `restorePendingGateRecord` does.
+ * @returns {string[]} `wiretap.<name>` for every recorded setting while the record is pending; else empty.
+ */
+export function pendingGateSettingKeys() {
+   if (!fs.existsSync(RECORD_FILE) || !JSON.parse(fs.readFileSync(RECORD_FILE, 'utf8')).pending) {
+      return [];
+   }
+   return RECORDED_SETTINGS.map((name) => `wiretap.${name}`);
+}
+
+/**
  * Restore every recorded setting through the settings API and mark the record as restored. A no-op when nothing is
  * pending or when the record belongs to another world, so it is safe to call at the start of a run, after every test
  * and at the end of the run.
