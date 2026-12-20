@@ -61,4 +61,110 @@ test.describe('e2e document registry safety nets', () => {
          await teardownRecorded(page);
       }
    });
+
+   test('tears down a recorded embedded document and leaves its parent', async ({ page }) => {
+      try {
+         const made = await page.evaluate(async (prefix) => {
+            const actor = await Actor.create({
+               name: `${prefix}Embedded Parent ${Date.now()}`,
+               type: game.documentTypes.Actor.find((type) => type !== CONST.BASE_DOCUMENT_TYPE),
+            });
+            const [item] = await actor.createEmbeddedDocuments('Item', [
+               {
+                  name: `${prefix}Embedded Item`,
+                  type: game.documentTypes.Item.find((type) => type !== CONST.BASE_DOCUMENT_TYPE),
+               },
+            ]);
+            return {
+               actorUuid: actor.uuid,
+               itemUuid: item.uuid,
+               itemId: item.id,
+            };
+         }, E2E_PREFIX);
+         await recordDocument(page, {
+            documentName: 'Item',
+            id: made.itemId,
+            uuid: made.itemUuid,
+            createdBy: 'registry.spec',
+         });
+         await teardownRecorded(page);
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((item) => item === null), made.itemUuid)).toBe(true);
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((actor) => actor !== null), made.actorUuid)).toBe(
+            true,
+         );
+      } finally {
+         // The spec made the unrecorded parent itself, so it sweeps it before the settle.
+         await sweepUnrecorded(page);
+      }
+   });
+
+   test('tears down a recorded document in a locked world pack and leaves the pack locked', async ({ page }) => {
+      try {
+         const made = await page.evaluate(async (prefix) => {
+            const pack = await foundry.documents.collections.CompendiumCollection.createCompendium({
+               label: `${prefix}Locked Pack ${Date.now()}`,
+               type: 'Item',
+            });
+            const item = await Item.create({
+               name: `${prefix}Pack Item`,
+               type: game.documentTypes.Item.find((type) => type !== CONST.BASE_DOCUMENT_TYPE),
+            }, { pack: pack.collection });
+            await pack.configure({ locked: true });
+            return {
+               packId: pack.collection,
+               itemUuid: item.uuid,
+               itemId: item.id,
+            };
+         }, E2E_PREFIX);
+         await recordDocument(page, {
+            documentName: 'Item',
+            id: made.itemId,
+            uuid: made.itemUuid,
+            createdBy: 'registry.spec',
+         });
+         await teardownRecorded(page);
+         expect(await page.evaluate(async ({ packId, itemId }) => {
+            const pack = game.packs.get(packId);
+            return {
+               itemGone: (await pack.getDocument(itemId)) === null,
+               packPresent: game.packs.has(pack.collection),
+               packLocked: pack.locked,
+            };
+         }, made)).toEqual({
+            itemGone: true,
+            packPresent: true,
+            packLocked: true,
+         });
+      } finally {
+         // The spec made the unrecorded pack itself, so it sweeps it before the settle.
+         await sweepUnrecorded(page);
+      }
+   });
+
+   test('deleting a recorded scene deletes its combat', async ({ page }) => {
+      const made = await page.evaluate(async (prefix) => {
+         const scene = await Scene.create({ name: `${prefix}Combat Scene ${Date.now()}` });
+         await Combat.create({ scene: scene.id });
+         return {
+            sceneUuid: scene.uuid,
+            sceneId: scene.id,
+         };
+      }, E2E_PREFIX);
+      await recordDocument(page, {
+         documentName: 'Scene',
+         id: made.sceneId,
+         uuid: made.sceneUuid,
+         createdBy: 'registry.spec',
+      });
+      expect(await page.evaluate((id) => game.combats.some((combat) => combat.scene?.id === id), made.sceneId)).toBe(
+         true,
+      );
+      await teardownRecorded(page);
+      await expect
+         .poll(
+            () => page.evaluate((id) => game.combats.some((combat) => combat.scene?.id === id), made.sceneId),
+            { timeout: POLL_MS },
+         )
+         .toBe(false);
+   });
 });
