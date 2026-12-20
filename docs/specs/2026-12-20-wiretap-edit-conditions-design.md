@@ -110,9 +110,9 @@ reason:     string    maxLength REASON_MAX_CHARS; shown with the approval questi
    - Any other class: `ARGS_INVALID` "<uuid> is a <documentName>, not an Actor or a Token."
    Each entry is named from here on by the canonical `uuid` of the resolved entry (`token.uuid` for a Token entry,
    `actor.uuid` for an Actor entry), never by the text given. That text is untrusted and unbounded (`actors` items
-   have no `maxLength`), and it need not be the document's uuid: `_resolveEmbedded` walks embedded pairs only while
-   more than one part is left (`client/utils/helpers.mjs:222-228`), so a trailing odd segment is ignored and the text
-   still resolves. Foundry's own uuid is bounded and the agent still recognizes it.
+   have no `maxLength`), and it need not be the document's uuid (an unlinked token's synthetic actor and its token
+   name one actor). Foundry's own uuid is bounded and the agent still recognizes it. A uuid with an extra trailing
+   segment does not resolve to the actor in Foundry 14.370 (measured live), so it is refused as not found.
    Every entry is resolved and checked before anything is asked or written; one bad entry refuses the call.
 4. Dedupe by actor identity: two uuids can name the same document (an actor's uuid and the uuid of one of its linked
    tokens, or an unlinked token's uuid and its synthetic actor's uuid). The canonical uuid of the first entry that named
@@ -212,7 +212,7 @@ Unit (`tests/unit/editConditions.test.js`, new, over the core op with the existi
 - Repeat-until-gone off; a condition replaced by a later one of the call fails its actor.
 - Token uuid resolves to `token.actor`, also for a token on a scene that is not viewed (the mock models a non-null
   actor); linked token and its actor deduped to one subject, failures keyed by the first entry's canonical uuid.
-- A uuid with an extra trailing segment resolves and is reported in its canonical form, never as given.
+- A uuid with an extra trailing segment is refused as not found.
 - Refusals before any write: not found, non-Actor class, compendium actor, a linked token in a compendium scene and an
   unlinked token in a compendium scene (both get the compendium text), token with no actor, unknown condition, no
   condition at all.

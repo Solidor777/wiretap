@@ -29,6 +29,12 @@ sees it on return. Tasks 4 and 5 then write the tests. Each new unit assertion m
 proves it by restoring the product files of the commit before Task 3 (`BASE`, found with
 `git log --format=%H -1 --grep="^feat: add edit_conditions"` followed by `~1`).
 
+## Controller rulings (2026-12-20)
+
+- Task 1 measured `trailingSegmentResolves` false on Foundry 14.370: a uuid with an extra trailing segment does not
+  resolve to the actor. The design now refuses it as not found; the unit mock maps no such uuid and the trailing-segment
+  case is cut (it would model behaviour Foundry does not have). Canonical-uuid reporting stays.
+
 ## Global Constraints
 
 Every task's requirements include these.
@@ -538,7 +544,7 @@ actor has uuid `<token uuid>.Actor.ACTOR00000000001` and `parent` the token (als
 linked token `...Token.TOKEN00000000003` whose `actor` is the captain; a token `...Token.TOKEN00000000006` with `actor:
 null`; a compendium actor `Compendium.world.monsters.Actor.ACTOR00000000009` (`pack: 'world.monsters'`); in a compendium
 scene (`pack: 'world.maps'`) a linked token whose `actor` is the captain and an unlinked token with its own synthetic
-actor; `JournalEntry.JOURNAL000000001`; and `'Actor.ACTOR00000000002.Extra'` mapped to the captain. No `canvas` global
+actor; `JournalEntry.JOURNAL000000001`;. No `canvas` global
 exists, so the unlinked token's scene is one nobody views. `approval` is `createCallApproval({ connection, service,
 written })` with `service.request` answering `{ answer: 'once', route: 'window' }` and `written` a `Set`.
 
@@ -557,7 +563,6 @@ Tests (name, then what it asserts; texts are exact):
 | resolves a token uuid to its actor on a scene nobody views | on `prone` for the unlinked token uuid: written list `['Scene.SCENE00000000001.Token.TOKEN00000000001.Actor.ACTOR00000000001.ActiveEffect.ONprone']` |
 | dedupes a linked token with its actor and reports the first entry's uuid | captain's own toggle answers `undefined` and adds nothing; actors `[linked token uuid, 'Actor.ACTOR00000000002']`, on `prone`: toggle called once; result `{ changed: 0, failed: 1, failures: [{ actor: 'Scene.SCENE00000000001.Token.TOKEN00000000003', code: 'WRITE_NOT_APPLIED', message: 'Foundry did not add condition prone.' }], [WRITTEN_UUIDS_KEY]: [] }` |
 | dedupes an unlinked token with its synthetic actor's uuid | actors `[unlinked token uuid, its actor uuid]`, off `poisoned` held: one request whose `detail` starts `'edit_conditions: 1 actors'`; toggle called once |
-| reports an entry given with an extra trailing segment by its canonical uuid | actors `['Actor.ACTOR00000000002.Extra']` with the answer-nothing toggle: `failures[0].actor` is `'Actor.ACTOR00000000002'` |
 | refuses before any write (`it.each`) | each row rejects with the code and exact message; `service.request` and every toggle not called. `'Actor.MISSING000000001'`: `DOC_NOT_FOUND` `"No document 'Actor.MISSING000000001'."`; `'JournalEntry.JOURNAL000000001'`: `ARGS_INVALID` `'JournalEntry.JOURNAL000000001 is a JournalEntry, not an Actor or a Token.'`; the compendium actor, the compendium-scene linked token and the compendium-scene unlinked token: `ARGS_INVALID` `'<its uuid> is in a compendium: put its actor in the world first with create_documents fromUuids, or place it with place_tokens.'`; `'Scene.SCENE00000000001.Token.TOKEN00000000006'`: `ARGS_INVALID` `'Token Scene.SCENE00000000001.Token.TOKEN00000000006 has no actor.'`; `conditions: { on: ['nosuch'] }`: `'No condition nosuch.'`; `conditions: {}` and `conditions: { on: [], off: [] }`: `'Give at least one condition in on or off.'` |
 | names at most 3 ids per list in the detail, cleaned, then how many more | captain holds `prone`; on `[ZWID, 'poisoned', 'prone', 'blinded', 'deafened']`, off `['prone']`: `detail` equals `'edit_conditions: 1 actors; on: zero\\u200bwidth, poisoned, prone and 2 more; off: prone'` (the U+200B shown as its escape text); with ten configured 200-character ids in each list (the captain holding the first off id), the detail contains `' and 7 more'` twice and its length is at most `DETAIL_WARN_CHARS` |
 | stops with APPROVAL_DENIED when cancelled between actors | captain's toggle aborts the call's `AbortController` and creates an effect; actors captain then scout: rejects `{ code: APPROVAL_DENIED }`; scout not toggled; `[...written]` is the captain's effect uuid |
