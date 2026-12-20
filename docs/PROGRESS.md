@@ -248,8 +248,8 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
   update), then the pack index, `game.documentIndex`, the open windows of the touched documents and collections, and,
   when a repaired document lies in the viewed scene, one `canvas.draw` of it.
 - **`unverified`:** an operation answered before the failure of a batch whose outcome cannot be told (no checkable keys,
-  a pack gone, a parent the batch deletes) is counted as `unverified` in the `WRITE_NOT_APPLIED` text and is never named
-  as applied. The `unconfirmed` state is gone.
+  a pack gone, a parent the batch deletes, a value the server stores in another form than the one sent) is counted as
+  `unverified` in the `WRITE_NOT_APPLIED` text and is never named as applied. The `unconfirmed` state is gone.
 - **Lock refusal:** `refuseLockedPack` (`writes.js`) refuses a create, update, delete, replace, `batch`,
   `update_matching`, `delete_pack` and backup restore into a locked pack with `PACK_LOCKED` "The pack is locked; unlock
   it in Foundry first.", on a dry run too, before the guard or the GM is asked. Wiretap never changes a pack's lock.

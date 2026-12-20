@@ -1571,6 +1571,9 @@ test.describe('wiretap core write tools', () => {
                idOf(renamed.uuid),
             ),
          ).toBe(renamed.name);
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((live) => live?.name ?? null), renamed.uuid)).toBe(
+            renamed.name,
+         );
       } finally {
          await page.evaluate((id) => {
             if (id !== null) {
