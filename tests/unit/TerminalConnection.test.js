@@ -271,6 +271,16 @@ describe('TerminalConnection requests', () => {
       fire(TERMINAL_REQUESTS, { requests: [REQUEST_A] });
       expect(conn.requests).toEqual([REQUEST_A]);
    });
+
+   it('keeps an answered id hidden until the list drops it, then forgets it', () => {
+      const { conn, fire } = connectedWithRequests();
+      conn.answer({ id: 'a', allow: true });
+      fire(TERMINAL_REQUESTS, { requests: [REQUEST_A, REQUEST_B] });
+      expect(conn.requests).toEqual([REQUEST_B]);
+      fire(TERMINAL_REQUESTS, { requests: [REQUEST_B] });
+      fire(TERMINAL_REQUESTS, { requests: [REQUEST_A, REQUEST_B] });
+      expect(conn.requests).toEqual([REQUEST_A, REQUEST_B]);
+   });
 });
 
 describe('TerminalConnection launch warnings', () => {
