@@ -219,6 +219,21 @@ describe('the sidecar write log', () => {
          ],
       ],
       [
+         'edit_conditions',
+         {
+            changed: 1,
+            failed: 1,
+            failures: [
+               {
+                  actor: 'Actor.MOCKACTOR0000002',
+                  code: 'WRITE_NOT_APPLIED',
+                  message: 'Foundry did not add condition prone.',
+               },
+            ],
+         },
+         ['Actor.MOCKACTOR0000001.ActiveEffect.MOCKEFFECT000001'],
+      ],
+      [
          'place_tiles',
          {
             tiles: [

@@ -331,12 +331,14 @@ describe('context budgets of the real MCP server', () => {
       }
    });
 
-   it('reports the listed size of place_tokens, edit_tokens, place_tiles and update_matching', async () => {
+   it('reports the listed size of place_tokens, edit_tokens, edit_conditions, place_tiles and ' +
+      'update_matching', async () => {
       const report = await reportWith([], {}, NO_SKILLS_ROOT);
-      /** @type {string[]} The four tools whose listed sizes are reported. */
+      /** @type {string[]} The five tools whose listed sizes are reported. */
       const names = [
          'place_tokens',
          'edit_tokens',
+         'edit_conditions',
          'place_tiles',
          'update_matching',
       ];

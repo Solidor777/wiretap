@@ -5,6 +5,10 @@ import {
    placeTilesDefinition,
    placeTokensDefinition,
 } from '../../src/bridge/scripts/buildDefinitions.js';
+import {
+   CONDITION_CHANGES_SCHEMA,
+   editConditionsDefinition,
+} from '../../src/bridge/scripts/conditionDefinitions.js';
 import { updateMatchingDefinition } from '../../src/bridge/scripts/matchDefinitions.js';
 
 /** @type {object[]} The four scene building and bulk edit definitions. */
@@ -147,6 +151,31 @@ describe('the scene building and bulk edit definitions', () => {
          'on',
          'off',
       ]);
+   });
+
+   it('edit_conditions shares the conditions schema with edit_tokens', () => {
+      expect(editConditionsDefinition.inputSchema.properties.conditions).toBe(CONDITION_CHANGES_SCHEMA);
+      expect(editTokensDefinition.inputSchema.properties.conditions).toBe(CONDITION_CHANGES_SCHEMA);
+      expect(editConditionsDefinition).toMatchObject({
+         name: 'edit_conditions',
+         version: '1.0.0',
+         requires: 'api',
+         mutates: true,
+         strictNested: true,
+         result: { budgetBytes: 4000 },
+      });
+      expect(editConditionsDefinition.gate).toBeUndefined();
+      expect(editConditionsDefinition.destructive).toBeUndefined();
+      expect(editConditionsDefinition.inputSchema.required).toEqual([
+         'actors',
+         'conditions',
+      ]);
+      /** @type {Record<string, any>} The top-level argument schemas. */
+      const properties = editConditionsDefinition.inputSchema.properties;
+      expect(properties.actors.minItems).toBe(1);
+      expect(properties.actors.maxItems).toBeUndefined();
+      expect(properties.reason.maxLength).toBe(500);
+      expect(openObjects(editConditionsDefinition.inputSchema, 'args')).toEqual([]);
    });
 
    it('place_tiles offers the anchors, sides, layers and occlusion modes', () => {
