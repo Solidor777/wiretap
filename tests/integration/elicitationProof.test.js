@@ -26,6 +26,7 @@ function askProbeTool() {
       name: 'ask_probe',
       description: 'Test-local elicitation probe.',
       inputSchema: {},
+      mutates: false,
       handler: async (_args, extra) => {
          /** @type {object} The caller's answer. */
          const answer = await extra.sendRequest(

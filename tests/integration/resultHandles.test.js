@@ -119,6 +119,7 @@ describe('large results become handles', () => {
                name: 'test_big_result',
                description: 'Test-only tool returning a synthetic large document.',
                inputSchema: { unused: z.string().optional() },
+               mutates: false,
                handler: async () => {
                   return {
                      content: [
@@ -134,12 +135,14 @@ describe('large results become handles', () => {
                name: 'test_declares_max_bytes',
                description: 'Test-only tool that declares maxBytes and echoes the arguments it received.',
                inputSchema: { maxBytes: z.number().int().min(1).max(16000).optional() },
+               mutates: false,
                handler: echoArguments,
             },
             {
                name: 'test_plain',
                description: 'Test-only tool that declares no maxBytes and echoes the arguments it received.',
                inputSchema: { unused: z.string().optional() },
+               mutates: false,
                handler: echoArguments,
             },
          ],

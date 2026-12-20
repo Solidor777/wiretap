@@ -139,6 +139,7 @@ export function createSkillTool(bridge: SkillBridge): (endpoint?: EndpointKind) 
             name: z.string().min(1).max(SKILL_NAME_MAX_CHARS).optional().describe('Skill name from the list.'),
             file: z.string().min(1).max(SKILL_PATH_MAX_CHARS).optional().describe("A path from the skill's SKILL.md."),
          },
+         mutates: false,
          handler,
       };
    };

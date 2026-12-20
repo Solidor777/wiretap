@@ -240,6 +240,7 @@ describe('MCP HTTP hardening and session robustness', () => {
                name: 'slow_text',
                description: 'Test-only tool that answers after a delay.',
                inputSchema: {},
+               mutates: false,
                handler: async () => {
                   await sleep(600);
                   return { content: [{
@@ -353,6 +354,7 @@ describe('MCP HTTP hardening and session robustness', () => {
                   name: 'clash',
                   description: 'A fixed test tool.',
                   inputSchema: {},
+                  mutates: false,
                   handler: async () => ({
                      content: [
                         {
@@ -387,6 +389,7 @@ describe('MCP HTTP hardening and session robustness', () => {
                   name: 'extra_fields',
                   description: 'A test tool whose result carries a field the enforcer drops.',
                   inputSchema: {},
+                  mutates: false,
                   handler: async () => ({
                      content: [
                         {
@@ -517,6 +520,7 @@ describe('MCP HTTP hardening and session robustness', () => {
                   name: 'clash',
                   description: 'A fixed test tool.',
                   inputSchema: {},
+                  mutates: false,
                   handler: async () => ({
                      content: [
                         {
@@ -666,6 +670,7 @@ describe('MCP HTTP hardening and session robustness', () => {
             name: 'slow_big',
             description: 'Test-only tool that returns a large text after a delay.',
             inputSchema: {},
+            mutates: false,
             handler: async () => {
                await pending;
                return { content: [{

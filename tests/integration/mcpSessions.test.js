@@ -967,6 +967,7 @@ describe('stateful MCP sessions', () => {
             name: 'test_big',
             description: 'Test-only tool returning a large text.',
             inputSchema: { unused: z.string().optional() },
+            mutates: false,
             handler: async () => ({ content: [{
                type: 'text',
                text: 'z'.repeat(20_000),
@@ -1002,6 +1003,7 @@ describe('stateful MCP sessions', () => {
             name: 'test_big',
             description: 'Test-only tool returning a large text.',
             inputSchema: { unused: z.string().optional() },
+            mutates: false,
             handler: async () => ({ content: [{
                type: 'text',
                text: 'z'.repeat(20_000),
@@ -1039,6 +1041,7 @@ describe('stateful MCP sessions', () => {
             name: 'test_big',
             description: 'Test-only tool returning a large text.',
             inputSchema: { unused: z.string().optional() },
+            mutates: false,
             handler: async () => ({ content: [{
                type: 'text',
                text: 'z'.repeat(20_000),
