@@ -118,6 +118,8 @@ Known limits:
   nothing, and every panel stays until Claude reports its call finished or ends it.
 - A terminal key clears the oldest panel. The order of Claude's dialogs when several requests are open at once was not
   observed.
+- A terminal key that reaches the sidecar after a request arrives but before Claude draws its dialog (a window of
+  milliseconds) takes that request off the panel.
 - Between a terminal answer to a question and Claude's report that it is done, the panel stays up for the short time
   Claude takes to send it.
 - A call allowed with a button and then cancelled with Esc leaves a marker that no finish report consumes. It can take
