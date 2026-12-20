@@ -1023,13 +1023,17 @@ export function installWriteWorld(fn, options = {}) {
     * The knobs and the log of `modifyBatch`. `failure` makes the server fail the operation at `index` of the batch:
     * phase 2 applies the operations before it and stops (the sequential write), phase 1 applies nothing and answers
     * every other operation with the dry-run echo the client handles as if it were real (Foundry 14.364).
-    * @type {{ failAt: number, rejectAll: boolean, ops: object[][], failure: { index: number, phase: 1 | 2 } | null }}
+    * `echoUpdates: false` makes the echo of an update leave the client copy as it was, as measured on Foundry 14.370;
+    * a real write still reaches both copies.
+    * @type {{ failAt: number, rejectAll: boolean, ops: object[][], failure: { index: number, phase: 1 | 2 } | null,
+    * echoUpdates: boolean }}
     */
    const batch = {
       failAt: Number.POSITIVE_INFINITY,
       rejectAll: false,
       ops: [],
       failure: null,
+      echoUpdates: true,
    };
 
    /**
@@ -1122,7 +1126,9 @@ export function installWriteWorld(fn, options = {}) {
       if (operation.action === 'update') {
          return operation.updates.map((update) => {
             const document = findTarget(operation, update._id);
-            applySource(document, update);
+            if (real || batch.echoUpdates) {
+               applySource(document, update);
+            }
             if (real) {
                store(document);
             }

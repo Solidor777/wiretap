@@ -23,13 +23,17 @@
  *
  * `decideOutcome` tells the two apart: an answer after the failed operation proves the validation pass; otherwise the
  * first answered operation before it whose write can be told against the server (`checkWritten`) settles all of
- * them, since the server wrote all or none. After a validation pass every echoed operation is repaired
+ * them, since the server wrote all or none. The client copy is never the evidence: the dry-run echo of an update can
+ * leave it as it was (MEASURED on Foundry 14.370), so an update is judged by the server copy against the values from
+ * before the batch. After a validation pass every echoed operation is repaired
  * (`repairEcho`): the repair changes client collections, client document sources and client views only, never the
  * server.
  */
 
 import { cleanForLog } from '$shared/logText.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
+import { isPlainObject } from '~/bridge/scripts/writeFields.js';
+import { storedValue } from '~/bridge/scripts/writePaths.js';
 
 /**
  * @typedef {'applied' | 'unchanged' | 'partial' | 'cancelled' | 'failed' | 'echo' | 'unverified'} OperationState
@@ -53,6 +57,15 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
  * @property {object | null} parent - The parent document of an embedded operation, null for a world or pack operation.
  * Foundry deletes `operation.parent` while it sends the request, so it is kept here.
  * @property {object} operation - The operation object handed to `modifyBatch`, rewritten by Foundry in place.
+ * @property {Map<string, PathWrite[]>} [writes] - For an update, the paths each document writes, by document id,
+ * recorded before the batch was sent.
+ */
+
+/**
+ * @typedef {object} PathWrite
+ * @property {string} path - A dotted path an update writes, relative to its document.
+ * @property {unknown} before - What the document stored at the path before the batch was sent; undefined for nothing.
+ * @property {unknown} sent - The change value sent for the path: a plain value or a Foundry operator object.
  */
 
 /**
@@ -256,25 +269,13 @@ async function serverDocuments(entry, ids) {
 }
 
 /**
- * The root keys an update entry writes and that are judged and reverted through the document itself: the top-level
- * keys of the expanded entry without `_id` and without the child fields of `documentClass.hierarchy`. An embedded
- * child is judged and reverted by its own operation; reverting it through its parent would swap child instances that
- * open sheets hold. Keys outside the update are never touched, so a change another client made meanwhile stays.
- * @param {{ hierarchy: Record<string, unknown> }} documentClass - The configured document class.
- * @param {Record<string, unknown>} update - One update entry, with its `_id`.
- * @returns {string[]} The root keys to judge and revert through the document, in the order the entry writes them.
- */
-function touchedKeys(documentClass, update) {
-   return Object.keys(foundry.utils.expandObject(update)).filter(
-      (key) => key !== '_id' && !(key in documentClass.hierarchy),
-   );
-}
-
-/**
- * The root keys an echoed update entry has reverted: its touched keys, plus each single embedded document field of
- * the hierarchy it wrote, such as a Token's `delta`. A single embedded document keeps its live instance through a
- * source update (`common/data/fields.mjs` `EmbeddedDocumentField#initialize`), so no child instance is swapped; an
- * embedded collection is left to its own operation.
+ * The root keys an echoed update entry has reverted: the top-level keys of the expanded entry without `_id` and
+ * without the embedded collections of `documentClass.hierarchy`, plus each single embedded document field of the
+ * hierarchy it wrote, such as a Token's `delta`. An embedded child of a collection is reverted by its own operation;
+ * reverting it through its parent would swap child instances that open sheets hold. A single embedded document keeps
+ * its live instance through a source update (`common/data/fields.mjs` `EmbeddedDocumentField#initialize`), so no
+ * child instance is swapped. Keys outside the update are never touched, so a change another client made meanwhile
+ * stays.
  * @param {{ hierarchy: Record<string, unknown> }} documentClass - The configured document class.
  * @param {Record<string, unknown>} update - One update entry, with its `_id`.
  * @returns {string[]} The keys to revert, in the order the entry writes them.
@@ -311,13 +312,70 @@ function underDeletedParent(entry, entries) {
 }
 
 /**
+ * Tell whether a path an update writes counts as evidence: a path below a child field of `documentClass.hierarchy`
+ * (an embedded collection, or a single embedded document such as a Token's `delta`) is judged by no read of the
+ * document itself, and `_stats` is written by the server whatever the update holds.
+ * @param {{ hierarchy: Record<string, unknown> }} documentClass - The configured document class.
+ * @param {PathWrite} write - One path the update writes.
+ * @returns {boolean} True when the server copy at the path tells whether the update was written.
+ */
+function isJudged(documentClass, write) {
+   /** @type {string} The root key of the path. */
+   const root = write.path.split('.')[0];
+   return root !== '_stats' && !(root in documentClass.hierarchy);
+}
+
+/**
+ * The value a path holds once its update is written: nothing for a `ForcedDeletion`, the inner value of any other
+ * operator, a plain object merged into the stored plain object as Foundry merges an update, else the sent value.
+ * @param {PathWrite} write - One path the update writes.
+ * @returns {unknown} The value the server copy holds at the path when the update was written.
+ */
+function writtenValue(write) {
+   /** @type {{ ForcedDeletion: Function, DataFieldOperator: Function & { get: Function } }} The update operator classes. */
+   const operators = foundry.data.operators;
+   if (write.sent instanceof operators.ForcedDeletion) {
+      return undefined;
+   }
+   if (write.sent instanceof operators.DataFieldOperator) {
+      return operators.DataFieldOperator.get(write.sent);
+   }
+   return isPlainObject(write.sent) && isPlainObject(write.before)
+      ? foundry.utils.mergeObject(write.before, write.sent, { inplace: false })
+      : write.sent;
+}
+
+/**
+ * Judge one path of an update against the server copy.
+ * @param {object} server - The server copy of the updated document.
+ * @param {PathWrite} write - One path the update writes.
+ * @returns {'idle' | 'unwritten' | 'written' | 'other'} `idle` when the write would store what was already stored
+ * (no evidence), `unwritten` when the server still holds the value from before the batch, `written` when it holds
+ * the written value, `other` for anything else.
+ */
+function judgePath(server, write) {
+   /** @type {unknown} The value the path holds once the update is written. */
+   const written = writtenValue(write);
+   if (foundry.utils.equals(written, write.before)) {
+      return 'idle';
+   }
+   /** @type {unknown} What the server holds at the path. */
+   const stored = storedValue(server, write.path);
+   if (foundry.utils.equals(stored, write.before)) {
+      return 'unwritten';
+   }
+   return foundry.utils.equals(stored, written) ? 'written' : 'other';
+}
+
+/**
  * Tell whether the server wrote one answered operation. Reads the server copy and changes nothing.
  *
- * An update is judged by comparing the live client document, which holds what the client applied from the answer,
- * with the server copy on each touched key (`_stats` never compared). The update entry itself is not compared: it can
- * carry `ForcedReplacement` and `ForcedDeletion` operators, and `diffObject` always reports a `ForcedReplacement` as
- * a difference (`common/utils/helpers.mjs` `_diffObject`), so a written update would read as unwritten. An entry with
- * no touched key is no evidence either way.
+ * An update is judged by the server copy alone, path by path, against the values recorded before the batch was sent
+ * (`recordWrites` in `writeBatch.js`): the server still holding every value from before means not written, holding
+ * every written value means written, anything else no verdict. The live client copy is not compared: the dry-run echo
+ * of a failed batch can leave it as it was (MEASURED on Foundry 14.370), so it would equal the server copy of an
+ * update that was never written. A path below a child field of the hierarchy, a `_stats` path and a path whose write
+ * would store what was already stored are no evidence; an update with no other path gives no verdict.
  *
  * An embedded operation under a parent that a delete before the first failed operation deletes is no evidence either:
  * once the server has deleted the parent, a read through it finds no child whether or not the operation was written.
@@ -325,7 +383,7 @@ function underDeletedParent(entry, entries) {
  * @param {object[]} documents - The documents Foundry reported for it.
  * @param {SettleEntry[]} entries - The operations before the first failed one, in send order.
  * @returns {Promise<boolean | null>} True when the server holds the operation's change, false when it holds none of
- * it, null when this cannot be told (a mixed answer, no touched key, a missing pack or server document, a parent a
+ * it, null when this cannot be told (a mixed answer, no judged path, a missing pack or server document, a parent a
  * delete before the failure deletes, a read that throws).
  */
 async function checkWritten(entry, documents, entries) {
@@ -350,40 +408,35 @@ async function checkWritten(entry, documents, entries) {
       }
       /** @type {Function & { hierarchy: Record<string, unknown> }} The configured document class. */
       const documentClass = CONFIG[entry.operation.documentName].documentClass;
-      /** @type {{ id: string, keys: string[] }[]} Each update entry that touches a key, with its keys. */
+      /** @type {{ id: string, writes: PathWrite[] }[]} Each sent update entry with a judged path, with those paths. */
       const checked = entry.operation.updates
          .map((update) => ({
             id: update._id,
-            keys: touchedKeys(documentClass, update).filter((key) => key !== '_stats'),
+            writes: (entry.writes?.get(update._id) ?? []).filter((write) => isJudged(documentClass, write)),
          }))
-         .filter((item) => item.keys.length > 0);
+         .filter((item) => item.writes.length > 0);
       if (checked.length === 0) {
          return null;
       }
-      /** @type {object} The client collection that holds the live documents. */
-      const collection = clientCollection(entry);
       /** @type {Map<string, object>} The server copies of the updated documents. */
       const held = await serverDocuments(entry, checked.map((item) => item.id));
-      /** @type {boolean[]} Per checked entry, whether the client equals the server on every touched key. */
-      const equal = [];
+      /** @type {string[]} The verdict of every judged path that is evidence. */
+      const verdicts = [];
       for (const item of checked) {
          /** @type {object | undefined} The server copy. */
          const server = held.get(item.id);
-         /** @type {object | undefined} The live client document. */
-         const live = collection.get(item.id);
-         if (server === undefined || live === undefined) {
+         if (server === undefined) {
             return null;
          }
-         /** @type {Record<string, unknown>} The document as the server holds it. */
-         const serverData = server.toObject();
-         /** @type {Record<string, unknown>} The document as the client applied the answer. */
-         const clientData = live.toObject();
-         equal.push(item.keys.every((key) => foundry.utils.equals(clientData[key], serverData[key])));
+         verdicts.push(...item.writes.map((write) => judgePath(server, write)).filter((verdict) => verdict !== 'idle'));
       }
-      if (equal.every(Boolean)) {
+      if (verdicts.length === 0) {
+         return null;
+      }
+      if (verdicts.every((verdict) => verdict === 'written')) {
          return true;
       }
-      return equal.some(Boolean) ? null : false;
+      return verdicts.every((verdict) => verdict === 'unwritten') ? false : null;
    } catch {
       return null;
    }

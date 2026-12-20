@@ -325,6 +325,50 @@ describe('the outcome of a failed batch', () => {
       expect([...written]).toEqual([]);
    });
 
+   it('an echoed update that left the client unchanged is not applied and the earlier delete is put back', async () => {
+      const journal = world.add('JournalEntry', { name: 'MOCK_journal' });
+      world.batch.echoUpdates = false;
+      world.batch.failure = {
+         index: 2,
+         phase: 1,
+      };
+      const error = await failure({
+         updates: [rename(worldA)],
+         deletes: [
+            journal.uuid,
+            worldB.uuid,
+         ],
+      });
+      expect(error.message).toBe('0 of 3 operations applied, 1 failed, 2 not written; the batch is not atomic.');
+      expect(game.collections.get('JournalEntry').get(journal.id)?.name).toBe('MOCK_journal');
+      expect(world.server.get(worldA.uuid).name).toBe('MOCK_world_a');
+      expect([...written]).toEqual([]);
+   });
+
+   it('a written update before the failure is applied while echoes leave the client unchanged', async () => {
+      const journal = world.add('JournalEntry', { name: 'MOCK_journal' });
+      world.batch.echoUpdates = false;
+      world.batch.failure = {
+         index: 2,
+         phase: 2,
+      };
+      const error = await failure({
+         updates: [rename(worldA)],
+         deletes: [
+            journal.uuid,
+            worldB.uuid,
+         ],
+      });
+      expect(error.message).toBe(
+         `2 of 3 operations applied, 1 failed; the batch is not atomic: ${worldA.uuid}, ${journal.uuid}.`,
+      );
+      expect(world.server.get(worldA.uuid).name).toBe('MOCK_renamed');
+      expect([...written]).toEqual([
+         worldA.uuid,
+         journal.uuid,
+      ]);
+   });
+
    it('a written update carrying op replace is judged written', async () => {
       world.batch.failure = {
          index: 1,

@@ -222,13 +222,23 @@ export function foldListPaths(document, changes) {
 }
 
 /**
+ * Read what a document stores at a path: a list entry by position or by `_id`, or an own property, step by step.
+ * @param {{ _source?: object }} document - Holds the stored data that is read.
+ * @param {string} path - Dotted, relative to the document.
+ * @returns {unknown} The stored value (not a copy), undefined for a path that holds nothing.
+ */
+export function storedValue(document, path) {
+   return path.split('.').reduce(childOf, document._source);
+}
+
+/**
  * Turn what a document stores at a path into text.
  * @param {{ _source?: object }} document - Holds the stored data that is read.
  * @param {string} path - Dotted, relative to the document.
  * @returns {string | undefined} The JSON text of the value, undefined for a path that holds nothing.
  */
 function storedText(document, path) {
-   return JSON.stringify(path.split('.').reduce(childOf, document._source));
+   return JSON.stringify(storedValue(document, path));
 }
 
 /**
