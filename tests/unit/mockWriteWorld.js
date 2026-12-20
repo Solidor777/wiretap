@@ -99,22 +99,25 @@ export class MockValidationError extends Error {
 }
 
 /**
- * Copy plain data with the keys of every object sorted, so two values compare equal by their JSON whatever their key
- * order, as Foundry's `foundry.utils.equals` compares plain objects (`common/utils/helpers.mjs`).
- * @param {unknown} value - The data.
- * @returns {unknown} The copy with sorted keys.
+ * Name the type of a value as Foundry's `foundry.utils.getType` does (`common/utils/helpers.mjs`): the `typeof`
+ * text of a primitive, `null`, `Object` for a plain object, `Array`, else the constructor's name.
+ * @param {unknown} value - The value to name.
+ * @returns {string} The type name.
  */
-function sortedKeys(value) {
+function typeOf(value) {
+   if (typeof value !== 'object') {
+      return typeof value;
+   }
+   if (value === null) {
+      return 'null';
+   }
+   if (isPlainObject(value)) {
+      return 'Object';
+   }
    if (Array.isArray(value)) {
-      return value.map((member) => sortedKeys(member));
+      return 'Array';
    }
-   if (typeof value !== 'object' || value === null) {
-      return value;
-   }
-   return Object.fromEntries(Object.keys(value).sort().map((key) => [
-      key,
-      sortedKeys(value[key]),
-   ]));
+   return value.constructor?.name ?? 'Unknown';
 }
 
 /**
@@ -132,27 +135,36 @@ function isPlainObject(value) {
 }
 
 /**
- * Compare two values as Foundry's `objectsEqual` does (`common/utils/helpers.mjs`, an alias of `equals`): equal
- * primitives, or two arrays or two plain objects of the same keys whose values are equal in both directions.
+ * Compare two values as Foundry's `foundry.utils.equals` does (`common/utils/helpers.mjs`): strictly equal values
+ * are equal; values of different types are not; an array equals another array of equal members in order (Foundry's
+ * `Array.prototype.equals`, `common/primitives/array.mjs`, which the mock does not install); another object with an
+ * `equals` method answers through it; any other non-plain object is unequal; two plain objects are equal when they
+ * have as many keys and each value of the first equals the second's value under that key.
  * @param {unknown} a - The first value.
  * @param {unknown} b - The second value.
  * @returns {boolean} True when the two values are equal.
  */
-function objectsEqual(a, b) {
+function equals(a, b) {
    if (a === b) {
       return true;
    }
-   if (Array.isArray(a) && Array.isArray(b)) {
-      return a.length === b.length && a.every((member, index) => objectsEqual(member, b[index]));
-   }
-   if (!isPlainObject(a) || !isPlainObject(b)) {
+   /** @type {string} The type name of the first value. */
+   const type = typeOf(a);
+   if (type !== typeOf(b)) {
       return false;
    }
-   /** @type {string[]} The keys of the first object. */
-   const keys = Object.keys(a);
+   if (type === 'Array') {
+      return a.length === b.length && a.every((member, index) => equals(member, b[index]));
+   }
+   if (typeof a?.equals === 'function') {
+      return a.equals(b);
+   }
+   if (type !== 'Object') {
+      return false;
+   }
    return (
-      keys.length === Object.keys(b).length &&
-      keys.every((key) => Object.hasOwn(b, key) && objectsEqual(a[key], b[key]) && objectsEqual(b[key], a[key]))
+      Object.keys(a).length === Object.keys(b).length &&
+      Object.entries(a).every(([key, value]) => equals(value, b[key]))
    );
 }
 
@@ -407,6 +419,26 @@ export function installWriteWorld(fn, options = {}) {
    }
 
    /**
+    * Apply changes to a document's client source and refresh the fields that mirror it (`name`, `flags`,
+    * `_stats`), as Foundry's client does with an update it receives. What the server holds is not touched.
+    * @param {object} document - The client document.
+    * @param {Record<string, unknown>} changes - The changes, dotted keys and operators allowed.
+    * @param {boolean} [recursive] - Whether a plain object merges into the stored one; false assigns each named
+    * top-level field as a whole.
+    * @returns {Record<string, unknown>} The cleaned changes that were applied.
+    */
+   function applySource(document, changes, recursive = true) {
+      /** @type {Record<string, unknown>} The changes as the backend cleans them. */
+      const cleaned = cleanFor(document.documentName, changes);
+      applyChanges(document._source, cleaned, recursive);
+      document._source._id = document.id;
+      document.name = document._source.name;
+      document.flags = cloneData(document._source.flags ?? {});
+      document._stats = document._source._stats;
+      return cleaned;
+   }
+
+   /**
     * Remove a document and its embedded documents from what the server holds, as a delete cascades.
     * @param {string} uuid - The uuid of the deleted document.
     * @returns {void}
@@ -417,6 +449,36 @@ export function installWriteWorld(fn, options = {}) {
       for (const key of removed) {
          server.delete(key);
       }
+   }
+
+   /**
+    * Build a fresh document from what the server holds, with every embedded document the server holds under it, as
+    * Foundry's server read answers the whole document (`dist/database/backend/server-backend.mjs` `_getDocuments`).
+    * The snapshots stay free of children: each child is rebuilt from its own snapshot under `<uuid>.<Name>.`.
+    * @param {string} documentName - The class of the document.
+    * @param {Record<string, unknown>} source - The server's snapshot of the document.
+    * @param {{ parent: object | null, pack: string | null }} context - The parent and pack of the read.
+    * @returns {object} The fresh document, in no client collection.
+    */
+   function readServer(documentName, source, context) {
+      /** @type {object} The fresh document. */
+      const document = new classes[documentName](cloneData(source), {
+         ...context,
+         restoring: true,
+      });
+      for (const [childName, collection] of Object.entries(classes[documentName].metadata.embedded)) {
+         /** @type {string} The uuid prefix of the document's children of this class. */
+         const prefix = `${document.uuid}.${childName}.`;
+         for (const [uuid, childSource] of server) {
+            if (uuid.startsWith(prefix) && !uuid.slice(prefix.length).includes('.')) {
+               document[collection].set(childSource._id, readServer(childName, childSource, {
+                  parent: document,
+                  pack: null,
+               }));
+            }
+         }
+      }
+      return document;
    }
 
    /**
@@ -541,7 +603,8 @@ export function installWriteWorld(fn, options = {}) {
                   : operation.pack
                      ? `Compendium.${operation.pack}.${documentName}.`
                      : `${documentName}.`;
-               // The server matches `_id` by equality only; an operator finds nothing (MEASURED on Foundry 14.364).
+               // A world or pack read matches `_id` by equality only; an operator finds nothing (MEASURED on Foundry
+               // 14.364).
                // Its own list query `_id__in` finds world and pack documents (MEASURED on Foundry 14.370).
                /** @type {unknown[]} The ids asked for. */
                const ids = typeof query._id === 'string'
@@ -555,10 +618,9 @@ export function installWriteWorld(fn, options = {}) {
                // `_getDocuments` does (`dist/database/backend/server-backend.mjs`).
                return held
                   .filter((source) => operation.parent || ids.includes(source._id))
-                  .map((source) => new MockDoc(cloneData(source), {
+                  .map((source) => readServer(documentName, source, {
                      parent: operation.parent ?? null,
                      pack: operation.pack ?? null,
-                     restoring: true,
                   }));
             }),
          };
@@ -599,6 +661,10 @@ export function installWriteWorld(fn, options = {}) {
                   : `${documentName}.${id}`))
                .filter((document) => document !== undefined);
             for (const document of documents) {
+               // A pack the world was not given has no cache, as in `add`; only the server copy goes.
+               if (packs[operation.pack] !== undefined) {
+                  packCollection(operation.pack, documentName).delete(document.id);
+               }
                unstore(document.uuid);
             }
             return documents;
@@ -636,7 +702,7 @@ export function installWriteWorld(fn, options = {}) {
                   return undefined;
                }
                // A merge by default; `recursive: false` replaces every top-level field it names as a whole.
-               applyChanges(this._source, cleanFor(documentName, changes), options.recursive !== false);
+               applySource(this, changes, options.recursive !== false);
                store(this);
                return this;
             });
@@ -765,13 +831,7 @@ export function installWriteWorld(fn, options = {}) {
           * @returns {Record<string, unknown>} The cleaned changes that were applied.
           */
          updateSource(changes, { recursive = true } = {}) {
-            /** @type {Record<string, unknown>} The changes as the backend cleans them. */
-            const cleaned = cleanFor(documentName, changes);
-            applyChanges(this._source, cleaned, recursive);
-            this.name = this._source.name;
-            this.flags = structuredClone(this._source.flags ?? {});
-            this._stats = this._source._stats;
-            return cleaned;
+            return applySource(this, changes, recursive);
          }
 
          toObject() {
@@ -948,8 +1008,7 @@ export function installWriteWorld(fn, options = {}) {
             applyChanges(merged, expandKeys(other));
             return merged;
          },
-         equals: (a, b) => JSON.stringify(sortedKeys(a)) === JSON.stringify(sortedKeys(b)),
-         objectsEqual: (a, b) => objectsEqual(a, b),
+         equals: (a, b) => equals(a, b),
          diffObject: (original, other) =>
             Object.fromEntries(
                Object.entries(other).filter(([key, value]) => JSON.stringify(original[key]) !== JSON.stringify(value)),
@@ -1062,9 +1121,7 @@ export function installWriteWorld(fn, options = {}) {
       if (operation.action === 'update') {
          return operation.updates.map((update) => {
             const document = findTarget(operation, update._id);
-            applyChanges(document._source, cleanFor(operation.documentName, update));
-            document._source._id = document.id;
-            document.name = document._source.name;
+            applySource(document, update);
             if (real) {
                store(document);
             }
