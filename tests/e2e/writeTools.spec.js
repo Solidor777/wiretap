@@ -1676,7 +1676,6 @@ test.describe('wiretap core write tools', () => {
          ].sort((a, b) => a[0].localeCompare(b[0]));
          expect(items.client).toEqual(expected);
          expect(items.server).toEqual(expected);
-         expect(items.client.some(([, name]) => name === newItemName)).toBe(false);
       } finally {
          await page.evaluate((id) => {
             window.__wiretapE2eBefore?.worldActor.sheet.close();
@@ -1686,7 +1685,7 @@ test.describe('wiretap core write tools', () => {
       }
    });
 
-   test('redraws the viewed scene after a rejected batch moved and deleted its tokens', async ({ page }) => {
+   test('keeps the viewed canvas matching the server after a rejected token batch', async ({ page }) => {
       const itemType = await firstSubtype(page, 'Item');
       const stamp = Date.now();
       const viewedBefore = await page.evaluate(() => canvas.scene?.id ?? null);
@@ -1740,10 +1739,9 @@ test.describe('wiretap core write tools', () => {
          expect(refused.text).toContain('0 of 3 operations applied');
          expect(refused.bytes).toBeLessThanOrEqual(ERROR_MAX);
 
-         // Foundry sends no echo of a rejected token batch, so the canvas is checked against what the server holds:
-         // the moved token at its old place and the deleted token still drawn.
-         // A wait on Foundry drawing the scene's canvas, exempt from the 1,000 ms rule.
-         await page.waitForFunction(() => canvas.ready, undefined, { timeout: 30_000 });
+         // Foundry 14.370 sends no echo of this rejected token batch (measured: no client hook, no redraw), so the
+         // canvas is checked against what the server holds: the moved token at its old place and the deleted token
+         // still drawn.
          expect(
             await page.evaluate(
                ({ movedId, deletedId }) => ({
@@ -1817,6 +1815,7 @@ test.describe('wiretap core write tools', () => {
             indexName: packA.name,
          });
       } finally {
+         await page.evaluate((id) => game.packs.get(id).configure({ locked: false }), packId);
          await page.evaluate(() => {
             if (window.__wiretapE2eError !== undefined) {
                ui.notifications.error = window.__wiretapE2eError;
@@ -1824,7 +1823,6 @@ test.describe('wiretap core write tools', () => {
             delete window.__wiretapE2eError;
             delete window.__wiretapE2eErrors;
          });
-         await page.evaluate((id) => game.packs.get(id).configure({ locked: false }), packId);
       }
    });
 
