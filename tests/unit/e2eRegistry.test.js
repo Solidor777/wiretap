@@ -113,6 +113,9 @@ let packConfiguration;
 /** @type {import('vitest').Mock} The mock `game.settings.set`. */
 let settingsSet;
 
+/** @type {Array<Record<string, any>>} The mock users of `game.users` other than the signed-in one. */
+let users;
+
 /** @type {number} Counter that makes each test's file distinct. */
 let serial = 0;
 
@@ -361,6 +364,38 @@ function pendingOf(entries) {
 }
 
 /**
+ * Build a mock user whose `assignHotbarMacro` is a `vi.fn`.
+ * @param {string} id - The 16-character document id of the mock user.
+ * @param {string} name - The name the hotbar lines print and the e2e prefix check reads.
+ * @param {Record<string, string>} hotbar - The macro id in each hotbar slot.
+ * @returns {Record<string, any>} The mock user.
+ */
+function userOf(id, name, hotbar) {
+   return {
+      id,
+      name,
+      hotbar,
+      assignHotbarMacro: vi.fn(async () => {}),
+   };
+}
+
+/**
+ * Add a mock chat message with no flavor, written by a user named `MOCK Author`.
+ * @param {string} id - The id the sweep passes to `ChatMessage.deleteDocuments`.
+ * @param {number} timestamp - The page-clock stamp, in ms since the epoch.
+ * @returns {Record<string, any>} The mock message.
+ */
+function addMessage(id, timestamp) {
+   return addDocument('ChatMessage', 0, {
+      id,
+      uuid: `ChatMessage.${id}`,
+      name: undefined,
+      timestamp,
+      author: { name: 'MOCK Author' },
+   });
+}
+
+/**
  * Name a run file no test writes, for a settle that must find no run.
  * @returns {string} A path under the scratch root, distinct for each test.
  */
@@ -390,6 +425,7 @@ beforeEach(() => {
    };
    packs = new MockPacks();
    packConfiguration = { [UNRELATED_PACK_KEY]: { folder: null } };
+   users = [];
    settingsSet = vi.fn(async (namespace, key, value) => {
       if (namespace === 'core' && key === 'compendiumConfiguration') {
          packConfiguration = value;
@@ -409,11 +445,27 @@ beforeEach(() => {
          return world.scenes;
       },
       actors: { has: (id) => documents.has(`Actor.${id}`) },
+      macros: { has: (id) => documents.has(`Macro.${id}`) },
+      get messages() {
+         return game.collections.get('ChatMessage');
+      },
+      user: userOf(idOf(900), 'MOCK GM', {}),
+      users: {
+         get: (id) => users.find((user) => user.id === id),
+         [Symbol.iterator]: () => users[Symbol.iterator](),
+      },
       collections: {
          get: (documentName) => [...documents.values()].filter((document) => document.documentName === documentName),
       },
    };
    globalThis.fromUuid = async (uuid) => documents.get(uuid) ?? null;
+   globalThis.ChatMessage = {
+      deleteDocuments: vi.fn(async (ids) => {
+         for (const id of ids) {
+            documents.delete(`ChatMessage.${id}`);
+         }
+      }),
+   };
    globalThis.CONST = {
       USER_ROLES: {
          ASSISTANT: 3,
@@ -425,6 +477,7 @@ beforeEach(() => {
 afterEach(() => {
    delete globalThis.game;
    delete globalThis.fromUuid;
+   delete globalThis.ChatMessage;
    delete globalThis.CONST;
 });
 
@@ -959,7 +1012,7 @@ describe('identity rules and deletion order', () => {
          name: undefined,
          key: `${E2E_SETTING_KEY_PREFIX}left`,
       });
-      expect((await censusPrefixed(page)).sort()).toEqual([
+      expect((await censusPrefixed(page, { runFile: absentRunFile() })).sort()).toEqual([
          `ChatMessage ${E2E_PREFIX}left`,
          `Setting ${E2E_SETTING_KEY_PREFIX}left`,
       ]);
@@ -1254,7 +1307,7 @@ describe('censusPrefixed', () => {
             ],
          },
       ];
-      expect(await censusPrefixed(page)).toEqual([
+      expect(await censusPrefixed(page, { runFile: absentRunFile() })).toEqual([
          `Actor ${E2E_PREFIX}doc 1`,
          'Combat combat1',
          'Token scene1.tokenB (orphan)',
@@ -1262,7 +1315,7 @@ describe('censusPrefixed', () => {
    });
 
    it('is empty for a clean world', async () => {
-      expect(await censusPrefixed(page)).toEqual([]);
+      expect(await censusPrefixed(page, { runFile: absentRunFile() })).toEqual([]);
    });
 });
 
@@ -1466,7 +1519,7 @@ describe('compendium packs', () => {
       addPack('left');
       addPack('human', { title: 'MOCK_monsters' });
       addPack('system', { metadata: { packageType: 'system' } });
-      expect(await censusPrefixed(page)).toEqual([`Compendium ${E2E_PREFIX}pack left`]);
+      expect(await censusPrefixed(page, { runFile: absentRunFile() })).toEqual([`Compendium ${E2E_PREFIX}pack left`]);
    });
 
    it('settleRegistry tears down, sweeps and counts packs together with documents', async () => {
@@ -1560,7 +1613,9 @@ describe('compendiumConfiguration keys of e2e packs', () => {
          locked: false,
       };
       packConfiguration['world.e2e-other-project'] = { locked: false };
-      expect(await censusPrefixed(page)).toEqual(['compendiumConfiguration world.wiretap-e2e-pack-1']);
+      expect(await censusPrefixed(page, { runFile: absentRunFile() })).toEqual([
+         'compendiumConfiguration world.wiretap-e2e-pack-1',
+      ]);
    });
 });
 
@@ -1705,7 +1760,10 @@ describe('run file and settings snapshot', () => {
             worldSettings,
          ],
       ]);
-      game.users = { get: (id) => (id === U ? { name: 'E2E GM 1' } : (id === U2 ? { name: 'E2E GM 2' } : undefined)) };
+      users.push(
+         userOf(U, 'E2E GM 1', {}),
+         userOf(U2, 'E2E GM 2', {}),
+      );
       vi.spyOn(Date, 'now').mockReturnValue(1000);
    });
 
@@ -1990,6 +2048,132 @@ describe('run file and settings snapshot', () => {
          runFile: absent,
       });
       expect(fs.existsSync(absent)).toBe(false);
+   });
+   it('sweeps and reports unflavored messages stamped at or after the run start and leaves earlier ones', async () => {
+      writeRun({
+         ...pendingRun(),
+         runStartedAt: 1000,
+         lastActiveAt: 2000,
+      });
+      addMessage('m1', 1000);
+      addMessage('m2', 1500);
+      addMessage('m0', 999);
+      const census = await censusPrefixed(page, { runFile });
+      expect(census).toContain('ChatMessage m1 (since run start)');
+      expect(census).toContain('ChatMessage m2 (since run start)');
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(vi.mocked(ChatMessage.deleteDocuments).mock.calls).toEqual([
+         [
+            [
+               'm1',
+               'm2',
+            ],
+         ],
+      ]);
+      expect(result.swept).toContain('ChatMessage m1 (since run start)');
+      expect(result.swept).toContain('ChatMessage m2 (since run start)');
+      expect(documents.has('ChatMessage.m0')).toBe(true);
+      expect(result.census).toEqual([]);
+   });
+
+   it('touches no chat message when the run file is not pending', async () => {
+      addMessage('m1', 1500);
+      const census = await censusPrefixed(page, { runFile });
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(vi.mocked(ChatMessage.deleteDocuments)).not.toHaveBeenCalled();
+      for (const line of [
+         ...census,
+         ...result.swept,
+         ...result.census,
+      ]) {
+         expect(line).not.toMatch(/since run start/);
+      }
+      expect(documents.has('ChatMessage.m1')).toBe(true);
+      // Control: the same message falls in the window once the run file is pending.
+      writeRun({
+         ...pendingRun(),
+         runStartedAt: 1000,
+         lastActiveAt: 2000,
+      });
+      expect(await censusPrefixed(page, { runFile })).toContain('ChatMessage m1 (since run start)');
+   });
+
+   it('a crashed-run settle sweeps messages between the two stamps and leaves and warns about later ones', async () => {
+      writeRun({
+         ...pendingRun(),
+         runStartedAt: 1000,
+         lastActiveAt: 2000,
+      });
+      addMessage('m1', 1000);
+      addMessage('m2', 2000);
+      addMessage('m3', 2001);
+      vi.mocked(e2eLog).mockClear();
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+         crashedRun: true,
+      });
+      expect(vi.mocked(ChatMessage.deleteDocuments).mock.calls).toEqual([
+         [
+            [
+               'm1',
+               'm2',
+            ],
+         ],
+      ]);
+      expect(documents.has('ChatMessage.m3')).toBe(true);
+      expect(result.swept).not.toContain('ChatMessage m3 (since run start)');
+      expect(vi.mocked(e2eLog)).toHaveBeenCalledWith(expect.stringMatching(
+         /left 1 chat messages created after the crashed run's last settle: ChatMessage m3 at 1970-01-01T00:00:02.001Z/,
+      ));
+   });
+
+   it('counts and clears a broken hotbar slot of a prefixed user and of the signed-in user', async () => {
+      const player = userOf(idOf(901), 'Wiretap E2E Player', { 3: 'MOCKMACROGONE001' });
+      users.push(player);
+      game.user = userOf(idOf(902), 'E2E GM 1', { 7: 'MOCKMACROGONE002' });
+      const census = await censusPrefixed(page, { runFile });
+      expect(census).toContain('Hotbar Wiretap E2E Player slot 3');
+      expect(census).toContain('Hotbar E2E GM 1 slot 7');
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(player.assignHotbarMacro).toHaveBeenCalledWith(null, 3);
+      expect(game.user.assignHotbarMacro).toHaveBeenCalledWith(null, 7);
+      expect(result.swept).toContain('Hotbar Wiretap E2E Player slot 3');
+      expect(result.swept).toContain('Hotbar E2E GM 1 slot 7');
+   });
+
+   it('leaves a slot whose macro exists and every user outside the set', async () => {
+      addDocument('Macro', 5, { name: 'MOCK macro' });
+      const outsider = userOf(idOf(903), 'Someone Else', { 2: 'MOCKMACROGONE003' });
+      users.push(outsider);
+      game.user = userOf(idOf(902), 'E2E GM 1', {
+         4: idOf(5),
+         6: 'MOCKMACROGONE004',
+      });
+      const census = await censusPrefixed(page, { runFile });
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(outsider.assignHotbarMacro).not.toHaveBeenCalled();
+      // Control: the broken slot of the same user is the only one cleared and reported.
+      expect(vi.mocked(game.user.assignHotbarMacro).mock.calls).toEqual([
+         [
+            null,
+            6,
+         ],
+      ]);
+      expect(census.filter((line) => line.startsWith('Hotbar '))).toEqual(['Hotbar E2E GM 1 slot 6']);
+      expect(result.swept.filter((line) => line.startsWith('Hotbar '))).toEqual(['Hotbar E2E GM 1 slot 6']);
    });
 });
 

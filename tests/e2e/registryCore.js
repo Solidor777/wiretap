@@ -867,6 +867,119 @@ export async function sweepUnrecorded(page, { world = TEST_WORLD } = {}) {
 }
 
 /**
+ * @typedef {{ from: number, to: number | null }} ChatWindow
+ * The run window of the chat sweep, in page-clock ms since the epoch: messages stamped at or after `from` and, when
+ * `to` is a number, at or before `to`.
+ */
+
+/**
+ * Find the chat window of a settle from the run file: none when the file is missing or not pending, the run start
+ * onward during a run, and the run start to the last settle in a crashed-run recovery. Deleting messages by time is
+ * the one exception to the e2e prefix rule, so it is bounded to the run: between runs other suites and people use the
+ * world.
+ * @param {SettleOptions} options - The world, run file and crashed-run flag.
+ * @returns {ChatWindow | null} The window, or null when the settle touches no message by time.
+ * @throws {Error} When the run file is corrupt or belongs to another world.
+ */
+function chatWindow({ world = TEST_WORLD, runFile = DEFAULT_RUN_FILE, crashedRun = false }) {
+   /** @type {import('./runRecord.js').RunRecord | null} The run file, validated. */
+   const record = readValidRunRecord(runFile, world);
+   if (record === null || !record.pending) {
+      return null;
+   }
+   return {
+      from: record.runStartedAt,
+      to: crashedRun ? record.lastActiveAt : null,
+   };
+}
+
+/**
+ * List, and with `clear` remove, in the page, the chat messages in the run window and the hotbar slots of the e2e
+ * users whose Macro is gone. The e2e users are every User whose name starts with the e2e prefix, plus the signed-in
+ * user. Messages go in one `ChatMessage.deleteDocuments` call; a slot is emptied with `assignHotbarMacro(null, slot)`,
+ * because deleting a Macro leaves its slot. Messages stamped after a bounded window's end are only listed in `late`.
+ * Runs in the browser.
+ * @param {{ prefix: string, window: ChatWindow | null, clear: boolean }} input - The e2e name prefix, the chat window
+ * (null: no message is touched) and whether to remove what is found.
+ * @returns {Promise<{ lines: string[], late: string[] }>} `ChatMessage <id> (since run start)` per message in the
+ * window and `Hotbar <user name> slot <n>` per broken slot; `ChatMessage <id> at <ISO time> by <author name>` per
+ * message after the window's end.
+ */
+async function windowAndHotbar({ prefix, window, clear }) {
+   /** @type {string[]} The messages and slots found. */
+   const lines = [];
+   /** @type {string[]} The messages stamped after the window's end. */
+   const late = [];
+   if (window !== null) {
+      /** @type {string[]} The ids of the messages in the window. */
+      const ids = [];
+      for (const message of game.messages) {
+         if (message.timestamp < window.from) {
+            continue;
+         }
+         if (window.to !== null && message.timestamp > window.to) {
+            // The author of a message can be a deleted user; the stored id then names it.
+            late.push(`ChatMessage ${message.id} at ${new Date(message.timestamp).toISOString()} by ${
+               message.author?.name ?? message._source.author
+            }`);
+            continue;
+         }
+         ids.push(message.id);
+      }
+      if (clear && ids.length > 0) {
+         await ChatMessage.deleteDocuments(ids);
+      }
+      lines.push(...ids.map((id) => `ChatMessage ${id} (since run start)`));
+   }
+   /** @type {Set<any>} The e2e users, the signed-in user included once. */
+   const users = new Set([...game.users].filter(
+      (user) => typeof user.name === 'string' && user.name.startsWith(prefix),
+   ));
+   users.add(game.user);
+   for (const user of users) {
+      for (const [slot, macroId] of Object.entries(user.hotbar)) {
+         if (game.macros.has(macroId)) {
+            continue;
+         }
+         if (clear) {
+            await user.assignHotbarMacro(null, Number(slot));
+         }
+         lines.push(`Hotbar ${user.name} slot ${slot}`);
+      }
+   }
+   return {
+      lines,
+      late,
+   };
+}
+
+/**
+ * Delete the chat messages of the run window and empty the e2e users' hotbar slots whose Macro is gone. Call it after
+ * `sweepUnrecorded`: recorded and prefixed messages are gone by then, so the window finds only messages nothing else
+ * accounted for. In a crashed-run recovery, the messages after the run's last settle are left and logged.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {SettleOptions} options - The world, run file and crashed-run flag.
+ * @returns {Promise<string[]>} `ChatMessage <id> (since run start)` per message deleted and
+ * `Hotbar <user name> slot <n>` per slot emptied.
+ * @throws {Error} When the page is not in the test world or the run file is corrupt.
+ */
+async function sweepWindowAndHotbar(page, options) {
+   await assertTestWorld(page, options.world ?? TEST_WORLD);
+   /** @type {{ lines: string[], late: string[] }} What the sweep removed and the later messages it left. */
+   const outcome = await page.evaluate(windowAndHotbar, {
+      prefix: E2E_PREFIX,
+      window: chatWindow(options),
+      clear: true,
+   });
+   if (outcome.late.length > 0) {
+      e2eLog(`left ${outcome.late.length} chat messages created after the crashed run's last settle: ${
+         listed(outcome.late)
+      }`);
+   }
+   return outcome.lines;
+}
+
+/**
  * List, in the page, what the census counts. Runs in the browser.
  * @param {{ prefix: string, order: string[], rules: IdentityRules, packType: string, configSetting: string,
  * packIdPrefix: string }} input - The e2e name prefix, the world document types to scan, the identity rules of the
@@ -921,17 +1034,25 @@ function countLeftovers({ prefix, order, rules, packType, configSetting, packIdP
 
 /**
  * Count what a finished run must not leave in the test world: world documents named with the e2e prefix, world packs
- * titled with it, `compendiumConfiguration` keys of e2e pack ids whose pack no longer exists, every combat, and every
- * token whose actor no longer resolves. A non-empty result means a flow created something it did not record, a
- * teardown failed, or another run left combats behind.
+ * titled with it, `compendiumConfiguration` keys of e2e pack ids whose pack no longer exists, every combat, every
+ * token whose actor no longer resolves, every chat message in the run window (see `chatWindow`) and every hotbar slot
+ * of an e2e user whose Macro is gone. A non-empty result means a flow created something it did not record, a teardown
+ * failed, or another run left combats behind.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {RegistryOptions} [options] - The world.
+ * @param {SettleOptions} [options] - The world, run file and crashed-run flag.
  * @returns {Promise<string[]>} One line per leftover: `<DocumentName> <name>`, `Compendium <title>`,
- * `compendiumConfiguration <pack id>`, `Combat <id>`, `Token <scene>.<id>`.
+ * `compendiumConfiguration <pack id>`, `Combat <id>`, `Token <scene>.<id>`, `ChatMessage <id> (since run start)`,
+ * `Hotbar <user name> slot <n>`.
+ * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
-export async function censusPrefixed(page, { world = TEST_WORLD } = {}) {
+export async function censusPrefixed(page, {
+   world = TEST_WORLD,
+   runFile = DEFAULT_RUN_FILE,
+   crashedRun = false,
+} = {}) {
    await assertTestWorld(page, world);
-   return page.evaluate(countLeftovers, {
+   /** @type {string[]} The leftover documents, packs, keys, combats and tokens. */
+   const found = await page.evaluate(countLeftovers, {
       prefix: E2E_PREFIX,
       order: [...ALLOWED_DOCUMENT_NAMES],
       rules: IDENTITY_RULES,
@@ -939,6 +1060,20 @@ export async function censusPrefixed(page, { world = TEST_WORLD } = {}) {
       configSetting: PACK_CONFIG_SETTING,
       packIdPrefix: E2E_PACK_ID_PREFIX,
    });
+   /** @type {{ lines: string[], late: string[] }} The messages in the run window and the broken hotbar slots. */
+   const extra = await page.evaluate(windowAndHotbar, {
+      prefix: E2E_PREFIX,
+      window: chatWindow({
+         world,
+         runFile,
+         crashedRun,
+      }),
+      clear: false,
+   });
+   return [
+      ...found,
+      ...extra.lines,
+   ];
 }
 
 /**
@@ -1001,18 +1136,21 @@ async function measureSettings(page, {
 }
 
 /**
- * Tear down the recorded documents, sweep the unrecorded e2e documents, census the world and, while the run file is
- * pending, log the settings changed since the run started and move its `lastActiveAt`, as the end of a spec or a run
- * does.
+ * Tear down the recorded documents, sweep the unrecorded e2e documents, the chat messages of the run window and the
+ * e2e users' broken hotbar slots, census the world and, while the run file is pending, log the settings changed since
+ * the run started and move its `lastActiveAt`, as the end of a spec or a run does.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
- * @returns {Promise<{ swept: string[], census: string[] }>} The unrecorded documents deleted and the remaining
- * leftovers.
+ * @returns {Promise<{ swept: string[], census: string[] }>} The unrecorded documents, messages and slots removed and
+ * the remaining leftovers.
  */
 export async function settleRegistry(page, options = {}) {
    await teardownRecorded(page, options);
-   /** @type {string[]} The unrecorded documents deleted. */
-   const swept = await sweepUnrecorded(page, options);
+   /** @type {string[]} The unrecorded documents, messages and slots removed. */
+   const swept = [
+      ...(await sweepUnrecorded(page, options)),
+      ...(await sweepWindowAndHotbar(page, options)),
+   ];
    /** @type {string[]} The leftovers the census found. */
    const census = await censusPrefixed(page, options);
    await measureSettings(page, options);
