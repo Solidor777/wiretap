@@ -167,6 +167,7 @@ test.describe('e2e document registry safety nets', () => {
          )
          .toBe(false);
    });
+
    test('sweeps and reports a chat message without the e2e flavor', async ({ page }) => {
       const id = await page.evaluate(async () => (await ChatMessage.create({ content: 'MOCK chat line' })).id);
       try {
