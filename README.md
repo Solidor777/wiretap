@@ -108,7 +108,9 @@ Known limits:
 - A key clears a permission request even when the terminal then asks for more; the GM finishes it there.
 - A permission request denied with feedback in the terminal (Tab, text, Enter) stays open in Claude until the session
   ends. Until then terminal keys clear nothing, so requests answered in the terminal keep their panels until Claude
-  reports them finished or ends them.
+  reports them finished or ends them. If Claude's 600 s hook timeout closes that request's connection first, it counts
+  as a timeout and leaves a marker for a call that never runs, which can leave a later equal call's panel stale until
+  its own finish or hang-up.
 - While a call answered in the terminal is still unresolved (for example a long command it allowed is still running),
   terminal keys clear nothing, so another request answered in the terminal in that time keeps its panel until its own
   finish or end.
