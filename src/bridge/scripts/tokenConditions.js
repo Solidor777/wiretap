@@ -92,8 +92,8 @@ export async function addCondition(subject, id) {
  * @typedef {object} ConditionRecord
  * @property {(subject: ConditionSubject, id: string, written: { created: string[], deleted: string[] }) => void} note -
  * Notes what `addCondition` wrote for a subject, right after it ran.
- * @property {() => Array<{ token: string, id: string }>} replaced - Lists each subject and condition id whose every
- * effect and item a later condition of the call deleted, and whose status no other effect gives the actor; `token`
+ * @property {() => Array<{ subject: string, id: string }>} replaced - Lists each subject and condition id whose every
+ * effect and item a later condition of the call deleted, and whose status no other effect gives the actor; `subject`
  * holds the subject's `id`.
  */
 
@@ -133,7 +133,7 @@ export function createConditionRecord() {
             && uuids.every((uuid) => gone.has(uuid))
             && !subject.actor.statuses.has(id))
          .map(({ subject, id }) => ({
-            token: subject.id,
+            subject: subject.id,
             id,
          })),
    };
@@ -239,8 +239,8 @@ export function planConditionNeeds(needs, subjects, conditions, addNeed) {
 /**
  * Turn a call's conditions on, then off, for every subject, after its approval. Every `on` id is turned on for every
  * subject, then a subject whose condition a later one of the call deleted fails, then every `off` id is turned off. The
- * cancel is checked before each toggle and between the repeats of a toggle off. A toggle that throws is recorded as the
- * subject's failure and the rest go on.
+ * cancel is checked before each toggle and between the repeats of a toggle off, and a cancel always ends the call. A
+ * toggle that throws is recorded as the subject's failure and the rest go on.
  * @param {object} params - The conditions and where their writes are recorded.
  * @param {ConditionSubject[]} params.subjects - The tokens or actor entries, in the order their toggles run.
  * @param {{ on?: string[], off?: string[] } | undefined} params.conditions - The status effect ids turned on and off.
@@ -275,17 +275,36 @@ export async function applyConditions({ subjects, conditions, approval, note, fa
          }
       }
    }
-   for (const { token, id } of turnedOn.replaced()) {
-      failures.notApplied(token, `Condition ${id} was replaced by another condition of this call.`);
+   for (const { subject, id } of turnedOn.replaced()) {
+      failures.notApplied(subject, `Condition ${id} was replaced by another condition of this call.`);
    }
+   /** @type {unknown} What the cancel check threw between the repeats of a toggle off, not a toggle's own error. */
+   let cancel;
+   /**
+    * Check the cancel between the repeats of a toggle off, keeping what it throws so that the catch below ends the call
+    * with it instead of recording it as the subject's failure.
+    * @returns {void}
+    * @throws {Error} What `approval.stopIfCancelled` throws once the call is cancelled.
+    */
+   const stopBetweenRepeats = () => {
+      try {
+         approval?.stopIfCancelled();
+      } catch (error) {
+         cancel = error;
+         throw error;
+      }
+   };
    for (const id of conditions?.off ?? []) {
       for (const subject of subjects) {
          approval?.stopIfCancelled();
          try {
-            if (!await removeCondition(subject, id, note, () => approval?.stopIfCancelled())) {
+            if (!await removeCondition(subject, id, note, stopBetweenRepeats)) {
                failures.notApplied(subject.id, `Foundry did not delete the effect of condition ${id}.`);
             }
          } catch (error) {
+            if (error === cancel) {
+               throw error;
+            }
             failures.record(subject.id, error);
          }
       }

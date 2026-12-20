@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
+import { APPROVAL_DENIED } from '$shared/writePermissions.js';
+import { createCallApproval } from '~/bridge/approvals/callApproval.js';
+import { createSubjectFailures } from '~/bridge/scripts/tokenFailures.js';
 import {
    addCondition,
+   applyConditions,
    createConditionRecord,
    isCondition,
    mayRemoveCondition,
@@ -145,11 +149,11 @@ describe('createConditionRecord', () => {
       turnOn('three', 'THREE', ['HALF']);
       expect(record.replaced()).toEqual([
          {
-            token: 'T1',
+            subject: 'T1',
             id: 'half',
          },
          {
-            token: 'T2',
+            subject: 'T2',
             id: 'half',
          },
       ]);
@@ -182,7 +186,7 @@ describe('createConditionRecord', () => {
       turnOn('three', 'THREE', ['HALF']);
       expect(record.replaced()).toEqual([
          {
-            token: 'T1',
+            subject: 'T1',
             id: 'half',
          },
       ]);
@@ -200,7 +204,7 @@ describe('createConditionRecord', () => {
          turnOn('half', again, ['THREE']);
          expect(record.replaced()).toEqual([
             {
-               token: 'T1',
+               subject: 'T1',
                id: 'three',
             },
          ]);
@@ -381,5 +385,37 @@ describe('turning a condition off', () => {
       const note = vi.fn();
       expect(await removeCondition({ actor: makeActor(false, coreToggle) }, 'prone', note, vi.fn())).toBe(true);
       expect(note.mock.calls.flat(2)).toEqual([]);
+   });
+
+   it('ends the call when it is cancelled between two repeats of the last subject\'s turn-off', async () => {
+      const controller = new AbortController();
+      const actor = makeActor(false, async () => {
+         actor.items = actor.items.slice(1);
+         controller.abort();
+         return false;
+      });
+      actor.items = [
+         { uuid: 'Actor.MOCK.Item.A' },
+         { uuid: 'Actor.MOCK.Item.B' },
+      ];
+      const failures = createSubjectFailures('actor');
+      await expect(applyConditions({
+         subjects: [
+            {
+               id: 'Actor.MOCKACTOR0000001',
+               actor,
+            },
+         ],
+         conditions: { off: ['prone'] },
+         approval: createCallApproval({
+            connection: undefined,
+            signal: controller.signal,
+            service: {},
+         }),
+         note: vi.fn(),
+         failures,
+      })).rejects.toMatchObject({ code: APPROVAL_DENIED });
+      expect(actor.items).toEqual([{ uuid: 'Actor.MOCK.Item.B' }]);
+      expect(failures.count()).toBe(0);
    });
 });
