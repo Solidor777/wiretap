@@ -2,8 +2,8 @@ import { chromium } from '@playwright/test';
 import config from '../../playwright.config.mjs';
 import { login } from './fixtures.js';
 import { e2eLog } from './log.js';
-import { TEST_WORLD, assertSettled, settleRegistry } from './registryCore.js';
-import { DEFAULT_RUN_FILE, endRun, readValidRunRecord, startRun } from './runRecord.js';
+import { TEST_WORLD, assertSettled, listed, settleRegistry } from './registryCore.js';
+import { DEFAULT_RUN_FILE, endRun, readValidRunRecord, restoreCrashedRun, startRun } from './runRecord.js';
 
 export {
    ALLOWED_DOCUMENT_NAMES,
@@ -52,13 +52,15 @@ export async function restorePendingRegistry() {
       assertSettled({
          swept: [],
          census,
+         settings: [],
       });
    }
 }
 
 /**
- * Global setup step: end a run a crash left pending, logging each setting that differs from its snapshot. Launches
- * nothing when no run is pending.
+ * Global setup step: end a run a crash left pending. Restores the settings it changed up to its last settle and logs
+ * them, and logs the settings changed after that, which are left as they are. A crashed run's settings are a warning,
+ * not a failure of this run. Launches nothing when no run is pending.
  * @returns {Promise<void>} Resolves once no run is pending.
  * @throws {Error} When the run file is corrupt or belongs to another world.
  */
@@ -68,10 +70,13 @@ export async function restorePendingRun() {
    if (record === null || !record.pending) {
       return;
    }
-   /** @type {string[]} One line per setting that differs from the crashed run's snapshot. */
-   const lines = await inOwnBrowser((page) => endRun(page));
-   for (const line of lines) {
-      e2eLog(`settings measurement (crashed run): ${line}`);
+   /** @type {{ restored: string[], left: string[] }} The settings put back and those left as they are. */
+   const { restored, left } = await inOwnBrowser((page) => restoreCrashedRun(page));
+   if (restored.length > 0) {
+      e2eLog(`restored ${restored.length} settings a crashed run changed: ${listed(restored)}`);
+   }
+   if (left.length > 0) {
+      e2eLog(`left ${left.length} settings changed after the crashed run's last settle: ${listed(left)}`);
    }
 }
 
@@ -86,15 +91,16 @@ export async function beginRun() {
 }
 
 /**
- * Global teardown step: end the run, logging each setting that differs from its snapshot.
- * @returns {Promise<void>} Resolves once the run file is cleared.
- * @throws {Error} When the run file is corrupt or belongs to another world.
+ * Global teardown step: end the run, putting back every setting that differs from its snapshot. The run fails when any
+ * did.
+ * @returns {Promise<void>} Resolves once the run file is cleared and no setting needed restoring.
+ * @throws {Error} When the run file is corrupt or belongs to another world, or listing the settings restored.
  */
 export async function finishRun() {
-   /** @type {string[]} One line per setting that differs from the run's snapshot. */
+   /** @type {string[]} One line per setting restored. */
    const lines = await inOwnBrowser((page) => endRun(page));
-   for (const line of lines) {
-      e2eLog(`settings measurement (run end): ${line}`);
+   if (lines.length > 0) {
+      throw new Error(`e2e settings: ${lines.length} settings changed by the run were restored: ${listed(lines)}.`);
    }
 }
 

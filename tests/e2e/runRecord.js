@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { E2E_SETTING_KEY_PREFIX, TEST_WORLD, assertTestWorld } from './registryCore.js';
+import { e2eLog } from './log.js';
+import { E2E_SETTING_KEY_PREFIX, TEST_WORLD, assertTestWorld, listed } from './registryCore.js';
 
 // Import rule: the names imported from `registryCore.js` are read only inside functions and default parameter values,
 // never while the module evaluates, so `registryCore.js` may import this module without a module-cycle failure.
@@ -344,6 +345,86 @@ export function differenceLine(difference, verb) {
 }
 
 /**
+ * Put settings back to their snapshot values, in the page. A user-scope setting of a user who no longer exists is left
+ * alone and named in the returned list, since a Setting cannot belong to a missing user and no user is recreated. Runs
+ * in the browser: it reads only its argument and the Foundry globals.
+ * @param {SettingDifference[]} differences - The differences to undo.
+ * @returns {Promise<number[]>} The indexes of the differences left because their user no longer exists.
+ */
+async function applySettingRestore(differences) {
+   /** @type {number[]} The indexes of the differences of missing users. */
+   const left = [];
+   for (const [index, difference] of differences.entries()) {
+      if (difference.user !== null && !game.users.get(difference.user)) {
+         left.push(index);
+         continue;
+      }
+      if (difference.kind === 'removed') {
+         await Setting.create({
+            key: difference.key,
+            user: difference.user,
+            value: difference.value,
+         });
+         continue;
+      }
+      /** @type {{ update: Function, delete: Function }} The live Setting document of the key and user. */
+      const setting = game.settings.storage.get('world').getSetting(difference.key, difference.user);
+      // The snapshot holds the stored JSON string, which the Setting's value field takes as it is.
+      if (difference.kind === 'changed') {
+         await setting.update({ value: difference.value });
+      } else {
+         await setting.delete();
+      }
+   }
+   return left;
+}
+
+/**
+ * Undo setting differences through the page: `changed` updates the live Setting to the snapshot string, `removed`
+ * creates it again and `added` deletes it, so a registered setting reads its default. The settings of a user who no
+ * longer exists are left and written with `e2eLog`, one line per such user.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {SettingDifference[]} differences - The differences to undo, from `compareSettings`.
+ * @returns {Promise<string[]>} One `restored` line per difference undone.
+ */
+export async function restoreSettings(page, differences) {
+   /** @type {Set<number>} The indexes of the differences left because their user no longer exists. */
+   const left = new Set(await page.evaluate(applySettingRestore, differences));
+   /** @type {Map<string, string[]>} The left differences' lines by user id. */
+   const leftByUser = new Map();
+   for (const index of left) {
+      /** @type {SettingDifference} A difference of a missing user. */
+      const difference = differences[index];
+      leftByUser.set(difference.user, [
+         ...(leftByUser.get(difference.user) ?? []),
+         differenceLine(difference, 'not restored'),
+      ]);
+   }
+   for (const [user, lines] of leftByUser) {
+      e2eLog(`left ${lines.length} settings of user ${user}, who no longer exists: ${listed(lines)}`);
+   }
+   return differences
+      .filter((_, index) => !left.has(index))
+      .map((difference) => differenceLine(difference, 'restored'));
+}
+
+/**
+ * Write the cleared run record: not pending, no stamps, no snapshot.
+ * @param {string} file - The path of the JSON file that holds the run record.
+ * @param {string} world - The id of the test world.
+ * @returns {void}
+ */
+function clearRunRecord(file, world) {
+   writeRunRecord(file, {
+      pending: false,
+      world,
+      runStartedAt: null,
+      lastActiveAt: null,
+      settings: [],
+   });
+}
+
+/**
  * Move a pending run's `lastActiveAt` to the page clock; a run file that is not pending is left unwritten.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
@@ -364,11 +445,11 @@ export async function touchRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
 }
 
 /**
- * End a pending run: compare the settings with its snapshot and write the cleared record. A run file that is missing
- * or not pending is left unwritten.
+ * End a pending run: put every setting that differs from its snapshot back and write the cleared record. A run file
+ * that is missing or not pending is left unwritten.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
- * @returns {Promise<string[]>} One line per setting that differs from the snapshot; empty when none does.
+ * @returns {Promise<string[]>} One line per setting restored; empty when none differed.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
 export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
@@ -380,12 +461,45 @@ export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD
    }
    /** @type {SettingDifference[]} How the live settings differ from the snapshot. */
    const differences = await compareSettings(page, record.settings, new Set());
-   writeRunRecord(file, {
-      pending: false,
-      world,
-      runStartedAt: null,
-      lastActiveAt: null,
-      settings: [],
-   });
-   return differences.map((difference) => differenceLine(difference, 'differs'));
+   /** @type {string[]} The lines of the settings put back. */
+   const lines = await restoreSettings(page, differences);
+   clearRunRecord(file, world);
+   return lines;
+}
+
+/**
+ * End a run a crash left pending, restoring only what it can have changed: every removed setting, and every changed or
+ * added one last modified at or before its `lastActiveAt`. A setting modified later, by another suite or a person, is
+ * left as it is and listed. Then writes the cleared record. A run file that is missing or not pending is left
+ * unwritten.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {RunOptions} [options] - The run file and world.
+ * @returns {Promise<{ restored: string[], left: string[] }>} The lines of the settings put back and of those left.
+ * @throws {Error} When the page is not in the test world or the run file is corrupt.
+ */
+export async function restoreCrashedRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   await assertTestWorld(page, world);
+   /** @type {RunRecord | null} The record, validated. */
+   const record = readValidRunRecord(file, world);
+   if (record === null || !record.pending) {
+      return {
+         restored: [],
+         left: [],
+      };
+   }
+   /** @type {SettingDifference[]} How the live settings differ from the snapshot. */
+   const differences = await compareSettings(page, record.settings, new Set());
+   /** @type {SettingDifference[]} The differences the crashed run can have made. */
+   const inWindow = differences.filter(
+      (difference) => difference.kind === 'removed' || difference.modifiedTime <= record.lastActiveAt,
+   );
+   /** @type {string[]} The lines of the settings put back. */
+   const restored = await restoreSettings(page, inWindow);
+   clearRunRecord(file, world);
+   return {
+      restored,
+      left: differences
+         .filter((difference) => !inWindow.includes(difference))
+         .map((difference) => differenceLine(difference, 'left as it is')),
+   };
 }
