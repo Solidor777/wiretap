@@ -63,7 +63,8 @@
 - edit_conditions: a new tool that turns conditions on or off for actors named by actor or token uuid, with no scene or
   token selection needed. It uses the same condition toggle, write permissions and single GM approval as edit_tokens,
   refuses an actor or token in a compendium, and reports failures keyed actor. edit_tokens and edit_conditions share one
-  condition implementation, and edit_tokens answers as before.
+  condition implementation. edit_tokens answers as before, except that a cancel between the repeats of a condition
+  turn-off ends the call with APPROVAL_DENIED instead of being recorded as that token's failure.
 
 ## 0.0.1
 
