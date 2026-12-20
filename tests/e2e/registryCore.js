@@ -1,6 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pendingGateSettingKeys } from './gates.js';
+import { e2eLog } from './log.js';
+import { pendingFixtureSettingKeys } from './pluginFixture.js';
+import { DEFAULT_RUN_FILE, compareSettings, differenceLine, readValidRunRecord, touchRun } from './runRecord.js';
+
+// `runRecord.js` imports this module back: the names imported from it are read only inside functions and default
+// parameter values, never while this module evaluates.
 
 /** @type {string} The repo root, derived from this file's location. */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -127,6 +134,12 @@ const REPORT_MAX = 10;
  * @typedef {object} RegistryOptions
  * @property {string} [file] - The running-list file; defaults to `test/state/registry.json`.
  * @property {string} [world] - The only world that may be touched; defaults to `TEST_WORLD`.
+ */
+
+/**
+ * @typedef {RegistryOptions & { runFile?: string, crashedRun?: boolean }} SettleOptions
+ * The options of a settle: the running list and world, the run file (`test/state/run.json` by default) and whether
+ * the settle cleans up after a crashed run, which leaves the settings and the run file alone.
  */
 
 /**
@@ -358,7 +371,7 @@ export async function assertTestWorld(page, world = TEST_WORLD) {
  * @param {string[]} lines - The items.
  * @returns {string} The first items and the count of the rest.
  */
-function listed(lines) {
+export function listed(lines) {
    /** @type {string} The shown items. */
    const shown = lines.slice(0, REPORT_MAX).join('; ');
    return lines.length > REPORT_MAX ? `${shown}; and ${lines.length - REPORT_MAX} more` : shown;
@@ -929,9 +942,70 @@ export async function censusPrefixed(page, { world = TEST_WORLD } = {}) {
 }
 
 /**
- * Tear down the recorded documents, sweep the unrecorded e2e documents and census the world, as the end of a run does.
+ * List the setting keys a settle leaves out of its compare because their own record is still pending and its owner
+ * puts them back later: the gate record's keys, the fixture record's key, and `core.compendiumConfiguration` while the
+ * running list is pending with a world pack entry, whose teardown removes the pack's key.
+ * @param {RegistryOptions} [options] - The running-list file and world.
+ * @returns {Set<string>} The skipped keys, `<namespace>.<name>`.
+ * @throws {Error} When the running list is corrupt or belongs to another world.
+ */
+export function settingsSkip({ file = DEFAULT_RECORD_FILE, world = TEST_WORLD } = {}) {
+   /** @type {Set<string>} The keys of the gate and fixture records that are still pending. */
+   const skip = new Set([
+      ...pendingGateSettingKeys(),
+      ...pendingFixtureSettingKeys(),
+   ]);
+   /** @type {RegistryRecord | null} The running list, validated. */
+   const record = readValidRecord(file, world);
+   if (record !== null && record.pending && record.entries.some((entry) => entry.documentName === PACK_DOCUMENT_NAME)) {
+      skip.add(`core.${PACK_CONFIG_SETTING}`);
+   }
+   return skip;
+}
+
+/**
+ * Log how the live settings differ from a pending run's snapshot, then move the run's `lastActiveAt` to the page
+ * clock. Restores nothing and fails nothing: the lines name the settings changed during the run so far. A crashed-run
+ * settle, a missing run file and one that is not pending do nothing.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {RegistryOptions} [options] - The file and world.
+ * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
+ * @returns {Promise<void>} Resolves once the differences are logged and the run file is written, or nothing was due.
+ * @throws {Error} When the page is not in the test world or the run file or running list is corrupt.
+ */
+async function measureSettings(page, {
+   file = DEFAULT_RECORD_FILE,
+   world = TEST_WORLD,
+   runFile = DEFAULT_RUN_FILE,
+   crashedRun = false,
+} = {}) {
+   if (crashedRun) {
+      return;
+   }
+   /** @type {import('./runRecord.js').RunRecord | null} The run file, validated. */
+   const record = readValidRunRecord(runFile, world);
+   if (record === null || !record.pending) {
+      return;
+   }
+   /** @type {import('./runRecord.js').SettingDifference[]} How the live settings differ from the snapshot. */
+   const differences = await compareSettings(page, record.settings, settingsSkip({
+      file,
+      world,
+   }));
+   for (const difference of differences) {
+      e2eLog(`settings measurement: ${differenceLine(difference, 'differs')}`);
+   }
+   await touchRun(page, {
+      file: runFile,
+      world,
+   });
+}
+
+/**
+ * Tear down the recorded documents, sweep the unrecorded e2e documents, census the world and, while the run file is
+ * pending, log the settings changed since the run started and move its `lastActiveAt`, as the end of a spec or a run
+ * does.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
  * @returns {Promise<{ swept: string[], census: string[] }>} The unrecorded documents deleted and the remaining
  * leftovers.
  */
@@ -939,9 +1013,12 @@ export async function settleRegistry(page, options = {}) {
    await teardownRecorded(page, options);
    /** @type {string[]} The unrecorded documents deleted. */
    const swept = await sweepUnrecorded(page, options);
+   /** @type {string[]} The leftovers the census found. */
+   const census = await censusPrefixed(page, options);
+   await measureSettings(page, options);
    return {
       swept,
-      census: await censusPrefixed(page, options),
+      census,
    };
 }
 

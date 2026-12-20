@@ -2,6 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import globalSetup from '../e2e/global-setup.js';
+import globalTeardown from '../e2e/global-teardown.js';
+import { e2eLog } from '../e2e/log.js';
+import { finalizeRegistry, finishRun } from '../e2e/registry.js';
 import {
    ALLOWED_DOCUMENT_NAMES,
    E2E_PREFIX,
@@ -13,6 +17,7 @@ import {
    entryProblem,
    recordDocument,
    recordProblem,
+   settingsSkip,
    settleRegistry,
    sweepUnrecorded,
    teardownRecorded,
@@ -27,6 +32,44 @@ import {
    startRun,
    touchRun,
 } from '../e2e/runRecord.js';
+
+/**
+ * @type {{ calls: string[], gateKeys: string[], fixtureKeys: string[] }} The names of the mocked e2e steps in call
+ * order, and the keys the mocked gate and fixture readers return.
+ */
+const mocked = vi.hoisted(() => ({
+   calls: [],
+   gateKeys: [],
+   fixtureKeys: [],
+}));
+
+/**
+ * Build a mock that records its name in `mocked.calls` and returns what `result` gives.
+ * @type {(name: string, result?: (...args: unknown[]) => unknown) => import('vitest').Mock}
+ */
+const named = vi.hoisted(() => (name, result = () => undefined) => vi.fn((...args) => {
+   mocked.calls.push(name);
+   return result(...args);
+}));
+
+vi.mock('node:child_process', () => ({ execSync: named('execSync') }));
+vi.mock('../e2e/gates.js', () => ({
+   pendingGateSettingKeys: named('pendingGateSettingKeys', () => mocked.gateKeys),
+   restorePendingGateRecord: named('restorePendingGateRecord', async () => {}),
+}));
+vi.mock('../e2e/pluginFixture.js', () => ({
+   pendingFixtureSettingKeys: named('pendingFixtureSettingKeys', () => mocked.fixtureKeys),
+   restorePendingFixtureRecord: named('restorePendingFixtureRecord', async () => {}),
+}));
+vi.mock('../e2e/pluginFixtureInstall.js', () => ({ installFixturePlugin: named('installFixturePlugin') }));
+vi.mock('../e2e/log.js', () => ({ e2eLog: named('e2eLog') }));
+vi.mock('../e2e/registry.js', () => ({
+   restorePendingRegistry: named('restorePendingRegistry', async () => {}),
+   restorePendingRun: named('restorePendingRun', async () => {}),
+   beginRun: named('beginRun', async () => {}),
+   finalizeRegistry: named('finalizeRegistry', async () => {}),
+   finishRun: named('finishRun', async () => {}),
+}));
 
 /** @type {string} The scratch directory of these tests; its files are overwritten, never deleted. */
 const SCRATCH = path.resolve('test', 'tmp', 'e2e-registry-unit');
@@ -317,11 +360,22 @@ function pendingOf(entries) {
    };
 }
 
+/**
+ * Name a run file no test writes, for a settle that must find no run.
+ * @returns {string} A path under the scratch root, distinct for each test.
+ */
+function absentRunFile() {
+   return path.join(SCRATCH, `run-absent-${serial}.json`);
+}
+
 /** @type {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} A page whose evaluate runs in place. */
 const page = { evaluate: async (fn, arg) => fn(arg) };
 
 beforeEach(() => {
    serial += 1;
+   mocked.calls.length = 0;
+   mocked.gateKeys = [];
+   mocked.fixtureKeys = [];
    file = path.join(SCRATCH, `case-${serial}.json`);
    writeRaw({
       pending: false,
@@ -1216,7 +1270,10 @@ describe('settleRegistry and assertSettled', () => {
    it('tears down, sweeps and counts, and reports a clean world', async () => {
       addDocument('Actor', 1);
       writeRaw(pendingOf([entryOf('Actor', 1)]));
-      const result = await settleRegistry(page, { file });
+      const result = await settleRegistry(page, {
+         file,
+         runFile: absentRunFile(),
+      });
       expect(result).toEqual({
          swept: [],
          census: [],
@@ -1226,14 +1283,20 @@ describe('settleRegistry and assertSettled', () => {
 
    it('fails the run when the sweep found an unrecorded document', async () => {
       addDocument('Actor', 1);
-      const result = await settleRegistry(page, { file });
+      const result = await settleRegistry(page, {
+         file,
+         runFile: absentRunFile(),
+      });
       expect(result.swept).toEqual([`Actor ${E2E_PREFIX}doc 1`]);
       expect(() => assertSettled(result)).toThrow(/sweep deleted 1 unrecorded e2e documents: Actor/);
    });
 
    it('fails the run when the census is not empty', async () => {
       world.combats = [{ id: 'combat1' }];
-      const result = await settleRegistry(page, { file });
+      const result = await settleRegistry(page, {
+         file,
+         runFile: absentRunFile(),
+      });
       expect(() => assertSettled(result)).toThrow(/census found 1 leftovers: Combat combat1/);
    });
 
@@ -1415,7 +1478,10 @@ describe('compendium packs', () => {
          entryOf('Actor', 1),
       ]));
       /** @type {{ swept: string[], census: string[] }} The settle outcome. */
-      const result = await settleRegistry(page, { file });
+      const result = await settleRegistry(page, {
+         file,
+         runFile: absentRunFile(),
+      });
       expect(result).toEqual({
          swept: [`Compendium ${E2E_PREFIX}pack unrecorded`],
          census: [],
@@ -1872,5 +1938,107 @@ describe('run file and settings snapshot', () => {
       const cleared = fs.readFileSync(runFile, 'utf8');
       expect(await endRun(page, { file: runFile })).toEqual([]);
       expect(fs.readFileSync(runFile, 'utf8')).toBe(cleared);
+   });
+   it('a settle moves lastActiveAt to the server time when the run file is pending', async () => {
+      mocked.gateKeys = ['wiretap.backupFolder'];
+      addSetting('core.a', '2');
+      addSetting('wiretap.backupFolder', '"MOCK-later"');
+      writeRun({
+         ...pendingRun([
+            snapOf('core.a', '1'),
+            snapOf('wiretap.backupFolder', '"MOCK-first"'),
+         ]),
+         lastActiveAt: 1000,
+      });
+      vi.spyOn(Date, 'now').mockReturnValue(2000);
+      vi.mocked(e2eLog).mockClear();
+      await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(JSON.parse(fs.readFileSync(runFile, 'utf8')).lastActiveAt).toBe(2000);
+      expect(vi.mocked(e2eLog).mock.calls).toEqual([
+         ['settings measurement: Setting core.a differs (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1'],
+      ]);
+   });
+
+   it('a crashed-run settle neither compares settings nor moves lastActiveAt', async () => {
+      addSetting('core.a', '2');
+      writeRun({
+         ...pendingRun([snapOf('core.a', '1')]),
+         lastActiveAt: 1000,
+      });
+      vi.spyOn(Date, 'now').mockReturnValue(2000);
+      vi.mocked(e2eLog).mockClear();
+      await settleRegistry(page, {
+         file,
+         runFile,
+         crashedRun: true,
+      });
+      expect(JSON.parse(fs.readFileSync(runFile, 'utf8')).lastActiveAt).toBe(1000);
+      for (const [line] of vi.mocked(e2eLog).mock.calls) {
+         expect(line).not.toMatch(/settings measurement/);
+      }
+   });
+
+   it('a settle given a run file that does not exist writes none', async () => {
+      const absent = absentRunFile();
+      expect(fs.existsSync(absent)).toBe(false);
+      await settleRegistry(page, {
+         file,
+         runFile: absent,
+      });
+      expect(fs.existsSync(absent)).toBe(false);
+   });
+});
+
+describe('settings skip and run order', () => {
+   it('settingsSkip holds the keys whose own record is still pending', () => {
+      mocked.gateKeys = ['wiretap.backupFolder'];
+      mocked.fixtureKeys = ['core.moduleConfiguration'];
+      writeRaw(pendingOf([packEntryOf('wiretap-e2e-1')]));
+      expect(settingsSkip({ file })).toEqual(new Set([
+         'wiretap.backupFolder',
+         'core.moduleConfiguration',
+         'core.compendiumConfiguration',
+      ]));
+      mocked.gateKeys = [];
+      mocked.fixtureKeys = [];
+      writeRaw(pendingOf([entryOf('Actor', 1)]));
+      expect(settingsSkip({ file })).toEqual(new Set());
+      expect(settingsSkip({ file: path.join(SCRATCH, `list-absent-${serial}.json`) })).toEqual(new Set());
+   });
+
+   it(
+      'global setup restores the fixture, the gates, the documents and a crashed run before it starts the run',
+      async () => {
+         await globalSetup();
+         expect(mocked.calls).toEqual([
+            'execSync',
+            'execSync',
+            'installFixturePlugin',
+            'restorePendingFixtureRecord',
+            'restorePendingGateRecord',
+            'restorePendingRegistry',
+            'restorePendingRun',
+            'beginRun',
+         ]);
+      },
+   );
+
+   it('global teardown runs finishRun when finalizeRegistry throws and reports both failures', async () => {
+      vi.mocked(finalizeRegistry).mockImplementationOnce(async () => {
+         throw new Error('MOCK registry');
+      });
+      await expect(globalTeardown()).rejects.toThrow('MOCK registry');
+      expect(vi.mocked(finishRun)).toHaveBeenCalledTimes(1);
+      vi.mocked(finalizeRegistry).mockImplementationOnce(async () => {
+         throw new Error('MOCK registry');
+      });
+      vi.mocked(finishRun).mockImplementationOnce(async () => {
+         throw new Error('MOCK settings');
+      });
+      const failure = await globalTeardown().catch((error) => error);
+      expect(failure.message).toBe('MOCK registry\nMOCK settings');
    });
 });
