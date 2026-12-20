@@ -115,6 +115,7 @@ describe('the core read tools over the bridge', () => {
          'delete_documents',
          'delete_pack',
          'draw_table',
+         'edit_conditions',
          'edit_tokens',
          'execute_macro',
          'place_tiles',
