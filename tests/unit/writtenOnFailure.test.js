@@ -60,6 +60,7 @@ afterEach(() => {
       'CONFIG',
       'fromUuid',
       'game',
+      'canvas',
    ]) {
       delete globalThis[name];
    }
