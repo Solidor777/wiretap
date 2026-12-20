@@ -487,18 +487,21 @@ describe('claude requests store', () => {
          ]);
       });
 
-      it('leaves the next request while one is held, and moves it after the held one finishes', () => {
-         const a = vi.fn();
-         store.receive(bash('node a.js'), a);
-         store.receive(bash('node b.js'), vi.fn());
-         store.terminalKey('\r');
-         store.terminalKey('\r');
-         expect(commands()).toEqual(['node b.js']);
-         store.receive(finished(bash('node a.js')), vi.fn());
-         expect(a).toHaveBeenCalledWith({});
-         store.terminalKey('\r');
-         expect(lastList()).toEqual([]);
-      });
+      it.each(['PostToolUse', 'PostToolUseFailure'])(
+         'leaves the next request while one is held, and moves it after the held one finishes (%s)',
+         (event) => {
+            const a = vi.fn();
+            store.receive(bash('node a.js'), a);
+            store.receive(bash('node b.js'), vi.fn());
+            store.terminalKey('\r');
+            store.terminalKey('\r');
+            expect(commands()).toEqual(['node b.js']);
+            store.receive(finished(bash('node a.js'), event), vi.fn());
+            expect(a).toHaveBeenCalledWith({});
+            store.terminalKey('\r');
+            expect(lastList()).toEqual([]);
+         },
+      );
 
       it('leaves the next request while one is held, and moves it after the held one hangs up', () => {
          const a = vi.fn();
