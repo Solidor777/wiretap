@@ -28,6 +28,8 @@ import {
    endRun,
    isComparedSetting,
    readValidRunRecord,
+   restoreCrashedRun,
+   restoreSettings,
    runRecordProblem,
    startRun,
    touchRun,
@@ -1330,6 +1332,7 @@ describe('settleRegistry and assertSettled', () => {
       expect(result).toEqual({
          swept: [],
          census: [],
+         settings: [],
       });
       expect(() => assertSettled(result)).not.toThrow();
    });
@@ -1358,6 +1361,7 @@ describe('settleRegistry and assertSettled', () => {
       expect(() => assertSettled({
          swept,
          census: [],
+         settings: [],
       })).toThrow(/and 40 more/);
    });
 });
@@ -1530,7 +1534,7 @@ describe('compendium packs', () => {
          packEntryOf('recorded'),
          entryOf('Actor', 1),
       ]));
-      /** @type {{ swept: string[], census: string[] }} The settle outcome. */
+      /** @type {{ swept: string[], census: string[], settings: string[] }} The settle outcome. */
       const result = await settleRegistry(page, {
          file,
          runFile: absentRunFile(),
@@ -1538,6 +1542,7 @@ describe('compendium packs', () => {
       expect(result).toEqual({
          swept: [`Compendium ${E2E_PREFIX}pack unrecorded`],
          census: [],
+         settings: [],
       });
       expect(deleted).toEqual([
          `Actor.${idOf(1)}`,
@@ -1765,10 +1770,12 @@ describe('run file and settings snapshot', () => {
          userOf(U2, 'E2E GM 2', {}),
       );
       vi.spyOn(Date, 'now').mockReturnValue(1000);
+      globalThis.Setting = { create: vi.fn() };
    });
 
    afterEach(() => {
       vi.restoreAllMocks();
+      delete globalThis.Setting;
    });
 
    it('runRecordProblem refuses a bad pending record and accepts a good one', () => {
@@ -1987,12 +1994,67 @@ describe('run file and settings snapshot', () => {
       });
    });
 
-   it('endRun lists each difference and writes nothing when not pending', async () => {
-      addSetting('core.a', '2');
+   it('restoreSettings updates a changed setting, creates a removed one and deletes an added one', async () => {
+      const unchanged = addSetting('core.b', '"x"', U);
+      const changed = addSetting('core.b', '"z"', U2);
+      const added = addSetting('core.new', '4');
+      const differences = await compareSettings(page, [
+         snapOf('core.b', '"x"', U),
+         snapOf('core.b', '"y"', U2),
+         snapOf('core.gone', '2'),
+      ], new Set());
+      const lines = await restoreSettings(page, differences);
+      expect(changed.update).toHaveBeenCalledWith({ value: '"y"' });
+      expect(unchanged.update).not.toHaveBeenCalled();
+      expect(Setting.create).toHaveBeenCalledWith({
+         key: 'core.gone',
+         user: null,
+         value: '2',
+      });
+      expect(added.delete).toHaveBeenCalledTimes(1);
+      expect(lines).toEqual([
+         `Setting core.b restored (changed) for user ${U2}, last modified 1970-01-01T00:00:05.000Z by E2E GM 1`,
+         'Setting core.gone restored (removed)',
+         'Setting core.new restored (added), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
+      ]);
+   });
+
+   it('restoreSettings skips the settings of a user who no longer exists and logs the user id once', async () => {
+      const kept = addSetting('core.c', '"z"', U);
+      const differences = await compareSettings(page, [
+         snapOf('core.c', '"y"', U),
+         snapOf('core.d', '"y"', GONE_USER),
+         snapOf('core.e', '"y"', GONE_USER),
+      ], new Set());
+      vi.mocked(e2eLog).mockClear();
+      const lines = await restoreSettings(page, differences);
+      expect(Setting.create).not.toHaveBeenCalled();
+      expect(kept.update).toHaveBeenCalledWith({ value: '"y"' });
+      expect(lines).toEqual([
+         `Setting core.c restored (changed) for user ${U}, last modified 1970-01-01T00:00:05.000Z by E2E GM 1`,
+      ]);
+      expect(vi.mocked(e2eLog).mock.calls).toEqual([
+         [
+            `left 2 settings of user ${GONE_USER}, who no longer exists: Setting core.d not restored (removed) for `
+               + `user ${GONE_USER}; Setting core.e not restored (removed) for user ${GONE_USER}`,
+         ],
+      ]);
+   });
+
+   it('endRun restores what differs, clears the record and returns the lines', async () => {
+      const setting = addSetting('core.a', '2');
       writeRun(pendingRun([snapOf('core.a', '1')]));
       expect(await endRun(page, { file: runFile })).toEqual([
-         'Setting core.a differs (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
+         'Setting core.a restored (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
       ]);
+      expect(setting.update).toHaveBeenCalledWith({ value: '1' });
+      expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
+         pending: false,
+         world: TEST_WORLD,
+         runStartedAt: null,
+         lastActiveAt: null,
+         settings: [],
+      });
       const cleared = fs.readFileSync(runFile, 'utf8');
       expect(await endRun(page, { file: runFile })).toEqual([]);
       expect(fs.readFileSync(runFile, 'utf8')).toBe(cleared);
@@ -2010,15 +2072,93 @@ describe('run file and settings snapshot', () => {
          lastActiveAt: 1000,
       });
       vi.spyOn(Date, 'now').mockReturnValue(2000);
-      vi.mocked(e2eLog).mockClear();
       await settleRegistry(page, {
          file,
          runFile,
       });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8')).lastActiveAt).toBe(2000);
-      expect(vi.mocked(e2eLog).mock.calls).toEqual([
-         ['settings measurement: Setting core.a differs (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1'],
+   });
+
+   it('a settle restores a changed setting, lists it and assertSettled throws', async () => {
+      const setting = addSetting('core.a', '2');
+      writeRun(pendingRun([snapOf('core.a', '1')]));
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(setting.update).toHaveBeenCalledWith({ value: '1' });
+      expect(result.settings).toEqual([
+         'Setting core.a restored (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
       ]);
+      expect(() => assertSettled(result)).toThrow(
+         /the settle restored 1 settings the spec changed: Setting core\.a restored/,
+      );
+   });
+
+   it('a settle skips a gate key while the gate record is pending and restores it once it is not', async () => {
+      mocked.gateKeys = ['wiretap.allowMacroExecution'];
+      const setting = addSetting('wiretap.allowMacroExecution', 'true');
+      writeRun(pendingRun([snapOf('wiretap.allowMacroExecution', 'false')]));
+      const pendingResult = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(pendingResult.settings).toEqual([]);
+      expect(setting.update).not.toHaveBeenCalled();
+      mocked.gateKeys = [];
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(setting.update).toHaveBeenCalledWith({ value: 'false' });
+      expect(result.settings).toEqual([
+         'Setting wiretap.allowMacroExecution restored (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
+      ]);
+   });
+
+   it('restoreCrashedRun restores up to the last settle and leaves later changes', async () => {
+      const early = addSetting('core.a', '2', null, { modifiedTime: 2000 });
+      const late = addSetting('core.late', '2', null, {
+         modifiedTime: 2001,
+         lastModifiedBy: idOf(950),
+      });
+      users.push(userOf(idOf(950), 'MOCK Person', {}));
+      const notPending = fs.readFileSync(runFile, 'utf8');
+      expect(await restoreCrashedRun(page, { file: runFile })).toEqual({
+         restored: [],
+         left: [],
+      });
+      expect(fs.readFileSync(runFile, 'utf8')).toBe(notPending);
+      writeRun({
+         ...pendingRun([
+            snapOf('core.a', '1'),
+            snapOf('core.gone', '3'),
+            snapOf('core.late', '1'),
+         ]),
+         lastActiveAt: 2000,
+      });
+      const { restored, left } = await restoreCrashedRun(page, { file: runFile });
+      expect(early.update).toHaveBeenCalledWith({ value: '1' });
+      expect(Setting.create).toHaveBeenCalledWith({
+         key: 'core.gone',
+         user: null,
+         value: '3',
+      });
+      expect(late.update).not.toHaveBeenCalled();
+      expect(restored).toEqual([
+         'Setting core.a restored (changed), last modified 1970-01-01T00:00:02.000Z by E2E GM 1',
+         'Setting core.gone restored (removed)',
+      ]);
+      expect(left).toEqual([
+         'Setting core.late left as it is (changed), last modified 1970-01-01T00:00:02.001Z by MOCK Person',
+      ]);
+      expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
+         pending: false,
+         world: TEST_WORLD,
+         runStartedAt: null,
+         lastActiveAt: null,
+         settings: [],
+      });
    });
 
    it('a crashed-run settle neither compares settings nor moves lastActiveAt', async () => {
@@ -2028,16 +2168,15 @@ describe('run file and settings snapshot', () => {
          lastActiveAt: 1000,
       });
       vi.spyOn(Date, 'now').mockReturnValue(2000);
-      vi.mocked(e2eLog).mockClear();
-      await settleRegistry(page, {
+      const setting = worldSettings.getSetting('core.a');
+      const result = await settleRegistry(page, {
          file,
          runFile,
          crashedRun: true,
       });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8')).lastActiveAt).toBe(1000);
-      for (const [line] of vi.mocked(e2eLog).mock.calls) {
-         expect(line).not.toMatch(/settings measurement/);
-      }
+      expect(result.settings).toEqual([]);
+      expect(setting.update).not.toHaveBeenCalled();
    });
 
    it('a settle given a run file that does not exist writes none', async () => {

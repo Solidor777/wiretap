@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { pendingGateSettingKeys } from './gates.js';
 import { e2eLog } from './log.js';
 import { pendingFixtureSettingKeys } from './pluginFixture.js';
-import { DEFAULT_RUN_FILE, compareSettings, differenceLine, readValidRunRecord, touchRun } from './runRecord.js';
+import { DEFAULT_RUN_FILE, compareSettings, readValidRunRecord, restoreSettings, touchRun } from './runRecord.js';
 
 // `runRecord.js` imports this module back: the names imported from it are read only inside functions and default
 // parameter values, never while this module evaluates.
@@ -1099,50 +1099,48 @@ export function settingsSkip({ file = DEFAULT_RECORD_FILE, world = TEST_WORLD } 
 }
 
 /**
- * Log how the live settings differ from a pending run's snapshot, then move the run's `lastActiveAt` to the page
- * clock. Restores nothing and fails nothing: the lines name the settings changed during the run so far. A crashed-run
- * settle, a missing run file and one that is not pending do nothing.
+ * Put back every setting that differs from a pending run's snapshot, then move the run's `lastActiveAt` to the page
+ * clock. The restore runs against the run's own snapshot and leaves out the keys of `settingsSkip`, whose owners put
+ * them back later. A crashed-run settle, a missing run file and one that is not pending restore nothing.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
- * @returns {Promise<void>} Resolves once the differences are logged and the run file is written, or nothing was due.
+ * @returns {Promise<string[]>} One line per setting restored; empty when nothing was due.
  * @throws {Error} When the page is not in the test world or the run file or running list is corrupt.
  */
-async function measureSettings(page, {
+async function restoreRunSettings(page, {
    file = DEFAULT_RECORD_FILE,
    world = TEST_WORLD,
    runFile = DEFAULT_RUN_FILE,
    crashedRun = false,
 } = {}) {
    if (crashedRun) {
-      return;
+      return [];
    }
    /** @type {import('./runRecord.js').RunRecord | null} The run file, validated. */
    const record = readValidRunRecord(runFile, world);
    if (record === null || !record.pending) {
-      return;
+      return [];
    }
-   /** @type {import('./runRecord.js').SettingDifference[]} How the live settings differ from the snapshot. */
-   const differences = await compareSettings(page, record.settings, settingsSkip({
+   /** @type {string[]} The lines of the settings put back. */
+   const lines = await restoreSettings(page, await compareSettings(page, record.settings, settingsSkip({
       file,
       world,
-   }));
-   for (const difference of differences) {
-      e2eLog(`settings measurement: ${differenceLine(difference, 'differs')}`);
-   }
+   })));
    await touchRun(page, {
       file: runFile,
       world,
    });
+   return lines;
 }
 
 /**
  * Tear down the recorded documents, sweep the unrecorded e2e documents, the chat messages of the run window and the
- * e2e users' broken hotbar slots, census the world and, while the run file is pending, log the settings changed since
- * the run started and move its `lastActiveAt`, as the end of a spec or a run does.
+ * e2e users' broken hotbar slots, census the world and, while the run file is pending, put back the settings changed
+ * since the run started and move its `lastActiveAt`, as the end of a spec or a run does.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
- * @returns {Promise<{ swept: string[], census: string[] }>} The unrecorded documents, messages and slots removed and
- * the remaining leftovers.
+ * @returns {Promise<{ swept: string[], census: string[], settings: string[] }>} The unrecorded documents, messages and
+ * slots removed, the remaining leftovers and the settings restored.
  */
 export async function settleRegistry(page, options = {}) {
    await teardownRecorded(page, options);
@@ -1153,20 +1151,22 @@ export async function settleRegistry(page, options = {}) {
    ];
    /** @type {string[]} The leftovers the census found. */
    const census = await censusPrefixed(page, options);
-   await measureSettings(page, options);
+   /** @type {string[]} The settings put back. */
+   const settings = await restoreRunSettings(page, options);
    return {
       swept,
       census,
+      settings,
    };
 }
 
 /**
- * Throw when a settle found anything the running list did not record or left anything behind.
- * @param {{ swept: string[], census: string[] }} result - The outcome of `settleRegistry`.
+ * Throw when a settle found anything the running list did not record, left anything behind or restored a setting.
+ * @param {{ swept: string[], census: string[], settings: string[] }} result - The outcome of `settleRegistry`.
  * @returns {void}
- * @throws {Error} Listing the unrecorded documents that were deleted and the leftovers.
+ * @throws {Error} Listing the unrecorded documents that were deleted, the leftovers and the settings restored.
  */
-export function assertSettled({ swept, census }) {
+export function assertSettled({ swept, census, settings }) {
    /** @type {string[]} The problems found. */
    const problems = [];
    if (swept.length > 0) {
@@ -1174,6 +1174,9 @@ export function assertSettled({ swept, census }) {
    }
    if (census.length > 0) {
       problems.push(`the census found ${census.length} leftovers: ${listed(census)}`);
+   }
+   if (settings.length > 0) {
+      problems.push(`the settle restored ${settings.length} settings the spec changed: ${listed(settings)}`);
    }
    if (problems.length > 0) {
       throw new Error(`e2e registry: ${problems.join('. ')}.`);

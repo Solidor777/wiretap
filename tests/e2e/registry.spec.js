@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { login } from './fixtures.js';
 import {
@@ -9,6 +10,7 @@ import {
    sweepUnrecorded,
    teardownRecorded,
 } from './registry.js';
+import { compareSettings, endRun, readValidRunRecord, restoreSettings, startRun } from './runRecord.js';
 
 /** @type {number} The longest wait inside an already-loaded page, in milliseconds. */
 const POLL_MS = 1000;
@@ -178,6 +180,31 @@ test.describe('e2e document registry safety nets', () => {
       } finally {
          // The spec made this message itself, so it removes it itself when the settle did not.
          await page.evaluate((messageId) => game.messages.get(messageId)?.delete(), id);
+      }
+   });
+
+   test('restores a world setting changed against its own snapshot', async ({ page }) => {
+      // A run file of this test's own, so the suite's real run file is neither read nor written.
+      const file = path.resolve('test', 'tmp', `e2e-run-spec-${Date.now()}.json`);
+      const old = await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'));
+      try {
+         await startRun(page, { file });
+         await page.evaluate((value) => game.settings.set('wiretap', 'terminalScrollback', value), old + 1);
+         const record = readValidRunRecord(file, (await page.evaluate(() => game.world.id)));
+         const differences = (await compareSettings(page, record.settings, new Set()))
+            .filter((difference) => difference.key === 'wiretap.terminalScrollback');
+         expect(differences).toHaveLength(1);
+         expect(differences[0].kind).toBe('changed');
+         await restoreSettings(page, differences);
+         expect(await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'))).toBe(old);
+         await endRun(page, { file });
+      } finally {
+         // The test changed this setting itself, so it puts it back itself when the restore did not.
+         await page.evaluate(async (value) => {
+            if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
+               await game.settings.set('wiretap', 'terminalScrollback', value);
+            }
+         }, old);
       }
    });
 
