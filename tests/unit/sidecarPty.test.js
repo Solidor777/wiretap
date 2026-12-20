@@ -905,18 +905,23 @@ describe('terminal manager onInput', () => {
 
    it('does not call onInput for an invalid payload or when no PTY runs', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-      const { child, handlers, onInput, manager } = inputManager();
-      handlers[TERMINAL_INPUT]({ data: '\r' });
-      handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
-      handlers[TERMINAL_INPUT](null);
-      handlers[TERMINAL_INPUT]({ data: 5 });
-      handlers[TERMINAL_INPUT]('\r');
-      expect(onInput).not.toHaveBeenCalled();
-      child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
-      handlers[TERMINAL_INPUT]({ data: '\r' });
-      expect(onInput).not.toHaveBeenCalled();
-      manager.dispose();
-      warn.mockRestore();
+      try {
+         const { child, handlers, onInput, manager } = inputManager();
+         handlers[TERMINAL_INPUT]({ data: '\r' });
+         handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
+         handlers[TERMINAL_INPUT](null);
+         handlers[TERMINAL_INPUT]({ data: 5 });
+         handlers[TERMINAL_INPUT]('\r');
+         expect(onInput).not.toHaveBeenCalled();
+         handlers[TERMINAL_INPUT]({ data: '\r' });
+         expect(onInput.mock.calls).toEqual([['\r']]);
+         child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
+         handlers[TERMINAL_INPUT]({ data: '\r' });
+         expect(onInput).toHaveBeenCalledTimes(1);
+         manager.dispose();
+      } finally {
+         warn.mockRestore();
+      }
    });
 });
 
