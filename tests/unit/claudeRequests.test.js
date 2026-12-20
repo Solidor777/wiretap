@@ -323,6 +323,71 @@ describe('claude requests store', () => {
       });
    });
 
+   describe('a terminal key', () => {
+      it.each([
+         ['Enter', '\r'],
+         ['Esc', '\x1b'],
+         ['a digit', '1'],
+      ])('%s does nothing while a background request is open', (_name, key) => {
+         for (const order of [
+            [{ ...BASH, agent_id: 'MOCK_AGENT_A' }, BASH],
+            [BASH, { ...BASH, agent_id: 'MOCK_AGENT_A' }],
+         ]) {
+            const local = createClaudeRequests(io);
+            const answers = [vi.fn(), vi.fn()];
+            local.receive(order[0], answers[0]);
+            local.receive(order[1], answers[1]);
+            const ids = lastList().map((request) => request.id);
+            io.emit.mockClear();
+            local.terminalKey(key);
+            expect(io.emit).not.toHaveBeenCalled();
+            expect(answers[0]).not.toHaveBeenCalled();
+            expect(answers[1]).not.toHaveBeenCalled();
+            const fresh = { emit: vi.fn(), on: vi.fn() };
+            local.handleConnection(fresh);
+            expect(fresh.emit.mock.calls[0][1].requests.map((request) => request.id)).toEqual(ids);
+         }
+      });
+
+      it.each([
+         ['Enter', '\r'],
+         ['Esc', '\x1b'],
+         ['a digit', '1'],
+      ])('%s holds the oldest main-thread permission request and sends the shorter list', (_name, key) => {
+         const second = vi.fn();
+         store.receive(BASH, respond);
+         store.receive({ ...BASH, agent_id: '' }, second);
+         const ids = lastList().map((request) => request.id);
+         io.emit.mockClear();
+         store.terminalKey(key);
+         expect(io.emit.mock.calls).toEqual([
+            [
+               TERMINAL_REQUESTS,
+               { requests: [expect.objectContaining({ id: ids[1] })] },
+            ],
+         ]);
+         expect(respond).not.toHaveBeenCalled();
+         io.emit.mockClear();
+         store.terminalKey(key);
+         expect(io.emit).not.toHaveBeenCalled();
+         expect(second).not.toHaveBeenCalled();
+      });
+
+      it.each(['1', '2', '3', '4'])('digit %s acts', (key) => {
+         store.receive(BASH, respond);
+         io.emit.mockClear();
+         store.terminalKey(key);
+         expect(lastList()).toEqual([]);
+      });
+
+      it.each(['0', '5', '6', '7', '8', '9'])('digit %s does nothing', (key) => {
+         store.receive(BASH, respond);
+         io.emit.mockClear();
+         store.terminalKey(key);
+         expect(io.emit).not.toHaveBeenCalled();
+      });
+   });
+
    it('clear answers every open request with no decision', () => {
       const second = vi.fn();
       store.receive(BASH, respond);
