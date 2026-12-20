@@ -107,8 +107,10 @@ view numbers.
 timeout gets the first ack; the same key with other data is `IDEMPOTENCY_CONFLICT`. A copy made with `fromUuids` gets
 a new `_id` (unless `keepId`), no `folder`, `sort` or `flags.wiretap`, and not its source's ownership: Foundry makes
 the creating user OWNER. A `User` cannot be copied; rename or adjust a copy with `update_documents`.
-- **`mcp__wiretap__batch`.** Each `creates` entry has `documentName`, `data` and `parentUuid`; an unlisted key
-(`parent` for `parentUuid`) is refused. Foundry checks every operation first; the rows follow the entries.
+- **`mcp__wiretap__batch`.** Each `creates` entry has `documentName`, `data` and `parentUuid`; an unlisted key (`parent`
+for `parentUuid`) is refused. Foundry checks every operation first; the rows follow the entries. A write into a locked
+pack (create, update, delete, replace or batch) is refused `PACK_LOCKED` before anything is sent, on a dry run too; the
+GM unlocks it.
 - **`mcp__wiretap__read_handle`.** To write a stored full read, give `"handle:<handle>"` as a `data` text of
 `create_documents` or `replace_document`; the gates still judge it (`HANDLE_TOO_LARGE` past 64,000,000 bytes in all;
 `HANDLE_NOT_DOCUMENT` if it is not one document).

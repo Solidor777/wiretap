@@ -1,5 +1,24 @@
 # Closed bugs
 
+## batch counted compendium pack operations as applied after a failed batch
+
+- **Was:** after a failed `batch`, an operation on a compendium pack document (or on a document embedded under one) was
+  counted as applied even when the server wrote nothing (`tests/unit/writtenOnFailure.test.js` pinned "1 of 2" for a
+  true 0), and the GM client kept the dry-run echoes of the failed batch: a pack document the batch deleted stayed gone
+  from the pack collection and its index until reload (MEASURED live on Foundry 14.370 with the earlier settle file:
+  `debug/dumps/batch-pack-echo-2026-12-20T05-22-56Z.json`, `withoutRepair`, `deletedPackActor` `inCollection: false`,
+  `inIndex: false`).
+- **Cause (read):** `confirm` in `src/bridge/scripts/writeBatchSettle.js` returned early for any operation with
+  `operation.pack`, so pack operations were never checked against the server, and only world ghost creates and phantom
+  deletes were repaired.
+- **Fixed:** `decideOutcome` tells the server's two outcomes of a failed batch apart (an answer after the failed
+  operation proves the validation pass that wrote nothing; otherwise the first answered operation whose write
+  `checkWritten` can tell against the server decides all of them), and after a validation pass `repairEcho` puts every
+  echoed operation back to the server's state, packs, world updates and embedded documents included, with the pack
+  index, the search index, open windows and the viewed scene; an operation whose outcome cannot be told is `unverified`,
+  never applied. Tests: `tests/unit/writeBatchPack.test.js`, `tests/unit/writtenOnFailure.test.js`,
+  `tests/unit/writeBatchStrict.test.js`, `tests/integration/writeToolsB.test.js`, `tests/e2e/writeTools.spec.js`.
+
 ## The measure script did not run under tsx
 
 - **Was:** `npx tsx tests/measure/measureContext.mjs` exited 1 before measuring anything:

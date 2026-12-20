@@ -448,20 +448,24 @@ method `405`.
   operation first and writes nothing when one fails; it then applies them one by one and stops at the first failure, so
   a batch is NOT atomic and the earlier operations stay applied. Operations Foundry drops (an update that changes
   nothing, or one a hook cancels) report `changed: []`; a shortfall is `WRITE_NOT_APPLIED` with how many operations were
-  applied, unchanged, cancelled, failed or not written. The rows follow the entries: created row i is create entry i, an
-  updated row per uuid comes in the order of its first patch, and deleted rows come in the order given. Every operation
-  passes the same write guard as the single tools, `_id` is never a writable path, and the ack of a 50-document batch is
-  at most 4,000 bytes. `create_documents` accepts `idempotencyKey` (1 to 64 of `A-Z a-z 0-9 . _ : -`): the key is stored
-  as the module flag `flags.wiretap.idem` on each created document, a repeat of the same request within one day returns
-  the first call's rows and creates nothing, and the same key with other data (or after one of its documents was
-  deleted) is `IDEMPOTENCY_CONFLICT`. For a copy the request hash covers `fromUuids` as given, not the source content,
-  so a retry after a source was edited returns the first call's rows; a keyed retry replays only while every source
-  still resolves and passes the checks that run before the replay lookup (resolution, the read refusals and the write
-  guard), else it returns that refusal and writes nothing. With `keepId`, the taken-id check runs after the lookup, so a
-  keyed retry whose ids its first call took replays. In a collection of more than 20,000 documents the lookup still runs
-  and the call writes one warning line. The whole `flags.wiretap` scope, and any write that would erase `flags`, is
-  refused (`GATE_DENIED`). `actAs` (a user id) on every write tool is best-effort and advisory: after the gates have
-  been judged, Foundry is asked whether that user could make the same change (`Document#canUserModify` with the action
+  applied, unchanged, cancelled, unverified, failed or not written. After a failure Wiretap asks the server which
+  outcome happened and puts the GM client back to the server's state for every operation that was only echoed (world and
+  compendium documents, embedded documents, the search index, open windows and the viewed scene); an operation whose
+  outcome cannot be told is counted as unverified, never as applied. A write into a locked pack is refused `PACK_LOCKED`
+  before anything is sent. The rows follow the entries: created row i is create entry i, an updated row per uuid comes
+  in the order of its first patch, and deleted rows come in the order given. Every operation passes the same write guard
+  as the single tools, `_id` is never a writable path, and the ack of a 50-document batch is at most 4,000 bytes.
+  `create_documents` accepts `idempotencyKey` (1 to 64 of `A-Z a-z 0-9 . _ : -`): the key is stored as the module flag
+  `flags.wiretap.idem` on each created document, a repeat of the same request within one day returns the first call's
+  rows and creates nothing, and the same key with other data (or after one of its documents was deleted) is
+  `IDEMPOTENCY_CONFLICT`. For a copy the request hash covers `fromUuids` as given, not the source content, so a retry
+  after a source was edited returns the first call's rows; a keyed retry replays only while every source still resolves
+  and passes the checks that run before the replay lookup (resolution, the read refusals and the write guard), else it
+  returns that refusal and writes nothing. With `keepId`, the taken-id check runs after the lookup, so a keyed retry
+  whose ids its first call took replays. In a collection of more than 20,000 documents the lookup still runs and the
+  call writes one warning line. The whole `flags.wiretap` scope, and any write that would erase `flags`, is refused
+  (`GATE_DENIED`). `actAs` (a user id) on every write tool is best-effort and advisory: after the gates have been
+  judged, Foundry is asked whether that user could make the same change (`Document#canUserModify` with the action
   `create`, `update` or `delete`); if not, the call is refused with `ACT_AS_DENIED` and nothing is written. The write
   still runs as the game master's client, so `actAs` can only add a refusal. A `data` text of `create_documents` or
   `replace_document` may be `handle:<id>` of a stored result (the JSON text of one document, for example a
