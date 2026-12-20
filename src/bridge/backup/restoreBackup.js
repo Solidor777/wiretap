@@ -30,7 +30,7 @@ import { carrySecrets } from '~/bridge/backup/secretCarry.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { isPlainObject } from '~/bridge/scripts/writeFields.js';
 import { prepareReplace, runReplace, stripWiretapFlags } from '~/bridge/scripts/writeReplace.js';
-import { prepareCreate, runCreate } from '~/bridge/scripts/writes.js';
+import { prepareCreate, refuseLockedPack, runCreate } from '~/bridge/scripts/writes.js';
 
 /**
  * @typedef {object} RestoreParams
@@ -200,14 +200,10 @@ function folderExists(id, line, state) {
  */
 function checkTarget(line) {
    if (line.pack !== undefined) {
-      /** @type {{ locked: boolean } | undefined} The compendium pack the document came from. */
-      const pack = game.packs.get(line.pack);
-      if (pack === undefined) {
+      if (game.packs.get(line.pack) === undefined) {
          throw new ScriptError('PACK_GONE', 'the pack no longer exists.');
       }
-      if (pack.locked) {
-         throw new ScriptError('PACK_LOCKED', 'unlock the pack to restore into it.');
-      }
+      refuseLockedPack(line.pack);
    }
    if (CONFIG[line.documentName]?.documentClass === undefined) {
       throw new ScriptError('TYPE_GONE', 'the document type no longer exists.');

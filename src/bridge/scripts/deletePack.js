@@ -7,6 +7,7 @@
 import { cleanForLog } from '$shared/logText.js';
 import { fitPackAck, requireOpenGate } from '~/bridge/scripts/packCommon.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
+import { refuseLockedPack } from '~/bridge/scripts/writes.js';
 
 /**
  * Most bytes of a caller's pack id echoed in a refusal.
@@ -46,10 +47,9 @@ export async function deletePackHandler(args, ctx) {
    if (pack.metadata.packageType !== 'world') {
       throw new ScriptError('ARGS_INVALID', 'Only world packs can be deleted.');
    }
-   // For a world pack the `locked` getter is true only when the GM locked it (`compendium-collection.mjs:225-227`).
-   if (pack.locked) {
-      throw new ScriptError('PACK_LOCKED', 'The pack is locked; unlock it in Foundry first.');
-   }
+   // For a world pack the `locked` getter that `refuseLockedPack` reads is true only when the GM locked it
+   // (`compendium-collection.mjs` `get locked`).
+   refuseLockedPack(args.id);
    if (args.dryRun === true) {
       return /** @type {DeletePackPreview} */ (fitPackAck({
          dryRun: true,

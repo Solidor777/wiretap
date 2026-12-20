@@ -57,6 +57,7 @@ import { guardWrite } from '~/bridge/scripts/writeGuard.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import {
    failuresOf,
+   refuseLockedPack,
    refuseUnsafeData,
    resolveWritable,
    settingKeyOf,
@@ -374,8 +375,8 @@ function restoreKeptFields(replacement, given, documentClass) {
  * update. See the file header for the semantics and for restore mode.
  * @param {PrepareReplaceParams} params - What to replace.
  * @returns {Promise<ReplacePlan>} The plan to run.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `GATE_DENIED`, `VALIDATION_FAILED` or
- * `ACT_AS_DENIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PATH_UNSAFE_VALUE`, `PACK_LOCKED`, `GATE_DENIED`,
+ * `VALIDATION_FAILED` or `ACT_AS_DENIED`.
  */
 export async function prepareReplace({ uuid, data, dryRun = false, actAs, restore = false, needs }) {
    if (!isPlainObject(data)) {
@@ -384,6 +385,7 @@ export async function prepareReplace({ uuid, data, dryRun = false, actAs, restor
    refuseUnsafeData(data);
    /** @type {Awaited<ReturnType<typeof resolveWritable>>} The live document to replace. */
    const target = await resolveWritable(uuid);
+   refuseLockedPack(target.pack);
    /** @type {string} The class of the document. */
    const documentName = target.documentName;
    if (!CONST.PRIMARY_DOCUMENT_TYPES.includes(documentName)) {

@@ -18,7 +18,7 @@ import { ScriptError } from '~/bridge/scripts/registry.js';
 import { searchDocuments } from '~/bridge/scripts/search.js';
 import { compareSortEntries } from '~/bridge/scripts/searchFilters.js';
 import { parseJson } from '~/bridge/scripts/writeArgs.js';
-import { prepareUpdates, runUpdates } from '~/bridge/scripts/writes.js';
+import { prepareUpdates, refuseLockedPack, runUpdates } from '~/bridge/scripts/writes.js';
 
 /**
  * The most documents one call changes; more matches refuse the call, in a dry run too.
@@ -219,11 +219,7 @@ async function findMatches(search, signal) {
       );
    }
    for (const match of matches) {
-      /** @type {string | undefined} The id of the pack that holds the match, if any. */
-      const packId = PACK_DOCUMENT_UUID.exec(match.uuid)?.[1];
-      if (packId !== undefined && game.packs.get(packId)?.locked === true) {
-         throw new ScriptError('PACK_LOCKED', 'The pack is locked; unlock it in Foundry first.');
-      }
+      refuseLockedPack(PACK_DOCUMENT_UUID.exec(match.uuid)?.[1] ?? null);
    }
    return matches;
 }

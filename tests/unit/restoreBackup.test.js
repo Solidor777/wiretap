@@ -563,7 +563,7 @@ describe('restoreBackup: applying lines', () => {
          [
             'Compendium.mock.locked.Actor.MOCKPACKLOCKED01',
             'failed',
-            'PACK_LOCKED: unlock the pack to restore into it.',
+            'PACK_LOCKED: The pack is locked; unlock it in Foundry first.',
          ],
          [
             'Actor.MOCKTYPEGONE0001',
