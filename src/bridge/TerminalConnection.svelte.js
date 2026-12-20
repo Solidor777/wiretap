@@ -99,7 +99,8 @@ export class TerminalConnection {
    #openRequests = [];
 
    /**
-    * The ids of the requests this client hides: answered here, or answered in the terminal.
+    * The ids of the requests answered by a button in this browser, hidden at once so a second click cannot answer
+    * again; an id leaves the set when the sidecar's list no longer holds it.
     * @type {Set<string>}
     */
    #hiddenIds = new Set();
@@ -158,6 +159,7 @@ export class TerminalConnection {
          this.status = 'connected';
          this.#output = '';
          this.#openRequests = [];
+         // An answer sent just before a disconnect may be lost, so the sidecar's next list decides what shows.
          this.#hiddenIds.clear();
          this.#showRequests();
       });
@@ -176,6 +178,13 @@ export class TerminalConnection {
          this.#showWarnings(state.warnings ?? []);
       });
       socket.on(TERMINAL_REQUESTS, ({ requests }) => {
+         /** @type {Set<string>} The ids of the requests the sidecar still holds open. */
+         const openIds = new Set(requests.map((request) => request.id));
+         for (const id of this.#hiddenIds) {
+            if (!openIds.has(id)) {
+               this.#hiddenIds.delete(id);
+            }
+         }
          this.#openRequests = requests;
          this.#showRequests();
       });
@@ -291,16 +300,13 @@ export class TerminalConnection {
    }
 
    /**
-    * Send input to the PTY. Enter, Esc or a digit answers Claude's open request in the terminal, and Claude reports
-    * the finished call only after the tool has run, so the oldest shown request is hidden at once.
+    * Send input to the PTY. The sidecar decides whether a key answered an open request and sends every browser the
+    * same list, so this client hides nothing on a key.
     * @param {string} data - Raw input bytes.
     * @returns {void}
     */
    sendInput(data) {
       this.#socket?.emit(TERMINAL_INPUT, { data });
-      if (data === '\r' || data === '\x1b' || /^\d$/.test(data)) {
-         this.#hideOldest();
-      }
    }
 
    /**
@@ -313,19 +319,6 @@ export class TerminalConnection {
       this.#socket?.emit(TERMINAL_ANSWER, answer);
       this.#hiddenIds.add(answer.id);
       this.#showRequests();
-   }
-
-   /**
-    * Hide the oldest request that is shown, when there is one.
-    * @returns {void}
-    */
-   #hideOldest() {
-      /** @type {import('$shared/protocol.js').ClaudeRequest | undefined} The oldest shown request. */
-      const oldest = this.requests[0];
-      if (oldest) {
-         this.#hiddenIds.add(oldest.id);
-         this.#showRequests();
-      }
    }
 
    /**
