@@ -2029,7 +2029,7 @@ describe('editTokens approval and writes', () => {
             {
                token: tokenId(2),
                code: 'OP_FAILED',
-               message: expect.any(String),
+               message: expect.stringMatching(/Cannot read properties of null \(reading 'effects'\)/),
             },
          ],
          [WRITTEN_UUIDS_KEY]: [effect.uuid],
