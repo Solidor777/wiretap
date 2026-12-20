@@ -1,7 +1,7 @@
 /**
- * What became of the operations of a `foundry.documents.modifyBatch` call. Foundry reports the outcome in a way that
- * cannot be read by position, so this module reads it from the documents (Foundry 14.364,
- * `client/data/client-backend.mjs` `modifyDocumentBatch` and `#handleModifyDocumentBatch`):
+ * What became of the operations of a `foundry.documents.modifyBatch` call, and the repair of the client after a failed
+ * one. Foundry reports the outcome in a way that cannot be read by position, so this module reads it from the
+ * documents (Foundry 14.364, `client/data/client-backend.mjs` `modifyDocumentBatch` and `#handleModifyDocumentBatch`):
  *
  * - The client runs each operation through its own pre-write workflow first and rewrites the operation in place: the
  * entries a hook cancelled and the updates that change nothing are removed. An operation with nothing left is not
@@ -11,33 +11,39 @@
  * failed has no list and the client only shows a notification, so a missing request cannot be told from a skipped one
  * by position. Each list is matched to the next sent operation it fits (same class, the ids of the surviving entries or
  * the count of created documents).
- * - The server validates every request first (a dry run of each) and writes nothing when one fails, but it answers the
- * dry-run results of the requests that passed, and the client handles them as if they were real: it adds the created
- * documents to its collection and removes the deleted ones, though the server wrote nothing. After any failure the
- * results of creates and deletes are therefore checked against the server (`documentClass.database.get`), and the
- * client is repaired: a created document the server does not hold is removed from the client collection, a deleted
- * document the server still holds is put back. An update is confirmed by comparing its changes with the server copy.
- * The server then applies the requests one by one and stops at the first failure, so the earlier requests stay applied
- * (the batch is not atomic).
+ *
+ * The server answers a failed batch with one of two outcomes, never a mix (`dist/database/backend/server-backend.mjs`,
+ * the backend's private batch method, read from the minified text):
+ *
+ * - Validation pass: every request is run as a dry run first. When any of them fails, the server answers every result,
+ * those after the failing request included, and writes nothing (`if(o)return void a({results:r})`). The client
+ * applies the dry-run answers as if they were real, so each answered operation is only an echo.
+ * - Sequential pass: otherwise the requests are written one by one up to the first error (`if(o)break`); every request
+ * before it is written and nothing after it is answered (the batch is not atomic).
+ *
+ * `decideOutcome` tells the two apart: an answer after the failed operation proves the validation pass; otherwise the
+ * first answered operation before it whose write can be told against the server (`checkWritten`) settles all of
+ * them, since the server wrote all or none. After a validation pass every echoed operation is repaired
+ * (`repairEcho`): the repair changes client collections, client document sources and client views only, never the
+ * server.
  */
 
 import { cleanForLog } from '$shared/logText.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 
 /**
- * @typedef {'applied' | 'unchanged' | 'partial' | 'cancelled' | 'failed' | 'echo'} OperationState
+ * @typedef {'applied' | 'unchanged' | 'partial' | 'cancelled' | 'failed' | 'echo' | 'unverified'} OperationState
  * `applied`: written in full. `unchanged`: an update with nothing to change or cancelled by a hook. `partial`: a create
  * or delete a hook cancelled in part, the rest written. `cancelled`: a create or delete a hook cancelled in whole.
  * `failed`: sent, and the server answered with an error. `echo`: answered, but only by the dry-run pass of a failed
- * batch, so the server wrote nothing.
+ * batch, so the server wrote nothing. `unverified`: answered before the first failed operation of a batch whose outcome
+ * could not be told, so whether the server wrote it is unknown; its documents are never named as applied.
  */
 
 /**
  * @typedef {object} OperationResult
  * @property {OperationState} state - What became of the operation.
  * @property {object[]} documents - The documents Foundry reported for it; empty when it reported none.
- * @property {true} [unconfirmed] - Set when another operation failed and the server could not be asked whether it holds
- * this one's change, so the answer may be the echo of a write that never happened.
  */
 
 /**
@@ -142,127 +148,423 @@ export function settle(entries, results) {
 }
 
 /**
- * Ask the server which of the given documents it holds.
- * @param {object} operation - The operation whose documents are asked for.
- * @param {object | null} parent - The parent of an embedded operation, or null.
- * @param {string[]} ids - The ids to look for.
- * @returns {Promise<Map<string, object>>} The server's documents by id.
+ * Tell whether the server answered an operation: `settle` found its result list.
+ * @param {OperationResult} result - What became of the operation.
+ * @returns {boolean} True for an `applied` or `partial` operation.
  */
-async function serverDocuments(operation, parent, ids) {
+function isAnswered(result) {
+   return result.state === 'applied' || result.state === 'partial';
+}
+
+/**
+ * The compendium pack an operation writes into. A top-level pack operation carries `pack` (`buildOperations`); an
+ * embedded document takes its pack from its parent (`common/abstract/document.mjs`), so the parent is read too.
+ * @param {SettleEntry} entry - The operation.
+ * @returns {string | null} The pack id, or null for a world operation.
+ */
+function packOf(entry) {
+   return entry.operation.pack ?? entry.parent?.pack ?? null;
+}
+
+/**
+ * Tell whether the pack of an operation has left `game.packs`, for example because it was deleted while the batch ran.
+ * Nothing about such an operation can be read or repaired.
+ * @param {SettleEntry} entry - The operation.
+ * @returns {boolean} True when the operation belongs to a pack the client no longer has.
+ */
+function packGone(entry) {
+   /** @type {string | null} The pack of the operation. */
+   const pack = packOf(entry);
+   return pack !== null && game.packs.get(pack) === undefined;
+}
+
+/**
+ * The top-level ancestor of a document: the document itself when it has no parent.
+ * @param {object} document - A client document.
+ * @returns {object} The document at the top of its parent chain.
+ */
+function rootOf(document) {
+   /** @type {object} The ancestor reached so far. */
+   let root = document;
+   while (root.parent) {
+      root = root.parent;
+   }
+   return root;
+}
+
+/**
+ * The client collection that holds an operation's documents, found as Foundry's `#getCollection` finds it
+ * (`client/data/client-backend.mjs`): a Folder inside a pack lives in the pack's `folders`, not in its document map.
+ * @param {SettleEntry} entry - The operation whose documents the collection holds.
+ * @returns {object | null} The embedded collection of the parent, the pack (or its `folders`), or the world
+ * collection of the class; null when the operation's pack is gone.
+ */
+function clientCollection(entry) {
+   /** @type {string} The class of the operation's documents. */
+   const documentName = entry.operation.documentName;
+   if (entry.parent) {
+      return entry.parent.getEmbeddedCollection(documentName);
+   }
+   /** @type {string | null} The pack of the operation. */
+   const packId = packOf(entry);
+   if (packId !== null) {
+      /** @type {object | undefined} The pack, absent once it is deleted. */
+      const pack = game.packs.get(packId);
+      if (pack === undefined) {
+         return null;
+      }
+      return documentName === 'Folder' ? pack.folders : pack;
+   }
+   return game.collections.get(documentName);
+}
+
+/**
+ * Ask the server which of the given documents it holds, without touching any client collection. A pack is read with
+ * the call `CompendiumCollection#getDocuments` makes, but without its `set` into the pack cache; a `get` is allowed on
+ * a locked pack (`common/abstract/backend.mjs`).
+ * @param {SettleEntry} entry - The operation whose documents are asked for.
+ * @param {string[]} ids - The ids to look for.
+ * @returns {Promise<Map<string, object>>} The server's documents among the asked ids, by id.
+ */
+async function serverDocuments(entry, ids) {
    /** @type {{ database: { get: Function } }} The configured document class. */
-   const documentClass = CONFIG[operation.documentName].documentClass;
-   // The server matches `_id` by equality only (MEASURED on Foundry 14.364: `{ $in: [...] }` finds nothing), so a
-   // world document is asked for one by one; the children of a parent come back whole whatever the query.
-   /** @type {object[][]} The answers: one list per id, or one list for the parent. */
-   const answers = await Promise.all(
-      (parent ? [ids[0]] : ids).map((id) =>
-         documentClass.database.get(documentClass, {
-            query: { _id: id },
-            ...(parent ? { parent } : {}),
-         }),
-      ),
-   );
+   const documentClass = CONFIG[entry.operation.documentName].documentClass;
+   /** @type {string | null} The pack of a top-level pack operation. */
+   const pack = packOf(entry);
+   // The list query `_id__in` finds world and pack documents in one read (MEASURED on Foundry 14.370: two of two
+   // asked documents for each). A read under a parent answers through `parent` alone, also for a parent in a pack
+   // (MEASURED on 14.370: one of one), and returns the parent's whole child list whatever the query.
+   /** @type {Record<string, unknown>} The query of the read. */
+   const query = { _id__in: ids };
+   /** @type {object[]} The documents the server answered. */
+   const answer = entry.parent
+      ? await documentClass.database.get(documentClass, {
+         query,
+         parent: entry.parent,
+      })
+      : pack !== null
+         ? await documentClass.database.get(documentClass, {
+            query,
+            pack,
+         }, game.user)
+         : await documentClass.database.get(documentClass, { query });
    return new Map(
-      answers
-         .flat()
+      answer
          .filter((document) => ids.includes(document.id))
          .map((document) => [document.id, document]),
    );
 }
 
 /**
- * The collection of the client that holds an operation's documents.
- * @param {SettleEntry} entry - The operation whose documents the collection holds.
- * @returns {{ get: Function, set: Function, delete: Function }} The embedded collection of the parent, or the world
- * collection of the class.
+ * The root keys an update entry writes and that are judged and reverted through the document itself: the top-level
+ * keys of the expanded entry without `_id` and without the child fields of `documentClass.hierarchy`. An embedded
+ * child is judged and reverted by its own operation; reverting it through its parent would swap child instances that
+ * open sheets hold. Keys outside the update are never touched, so a change another client made meanwhile stays.
+ * @param {{ hierarchy: Record<string, unknown> }} documentClass - The configured document class.
+ * @param {Record<string, unknown>} update - One update entry, with its `_id`.
+ * @returns {string[]} The root keys to judge and revert through the document, in the order the entry writes them.
  */
-function clientCollection(entry) {
-   return entry.parent
-      ? entry.parent.getEmbeddedCollection(entry.operation.documentName)
-      : game.collections.get(entry.operation.documentName);
+function touchedKeys(documentClass, update) {
+   return Object.keys(foundry.utils.expandObject(update)).filter(
+      (key) => key !== '_id' && !(key in documentClass.hierarchy),
+   );
 }
 
 /**
- * Check one answered operation against the server and repair the client where the answer was only the dry-run echo.
+ * The root keys an echoed update entry has reverted: its touched keys, plus each single embedded document field of
+ * the hierarchy it wrote, such as a Token's `delta`. A single embedded document keeps its live instance through a
+ * source update (`common/data/fields.mjs` `EmbeddedDocumentField#initialize`), so no child instance is swapped; an
+ * embedded collection is left to its own operation.
+ * @param {{ hierarchy: Record<string, unknown> }} documentClass - The configured document class.
+ * @param {Record<string, unknown>} update - One update entry, with its `_id`.
+ * @returns {string[]} The keys to revert.
+ */
+function revertedKeys(documentClass, update) {
+   /** @type {string[]} The top-level keys the entry writes. */
+   const written = Object.keys(foundry.utils.expandObject(update));
+   /** @type {string[]} The single embedded document fields the entry writes. */
+   const single = Object.entries(documentClass.hierarchy)
+      .filter(([key, field]) => written.includes(key) && field instanceof foundry.data.fields.EmbeddedDocumentField)
+      .map(([key]) => key);
+   return [
+      ...touchedKeys(documentClass, update),
+      ...single,
+   ];
+}
+
+/**
+ * Tell whether the server wrote one answered operation. Reads the server copy and changes nothing.
+ *
+ * An update is judged by comparing the live client document, which holds what the client applied from the answer,
+ * with the server copy on each touched key (`_stats` never compared). The update entry itself is not compared: it can
+ * carry `ForcedReplacement` and `ForcedDeletion` operators, and `diffObject` always reports a `ForcedReplacement` as
+ * a difference (`common/utils/helpers.mjs` `_diffObject`), so a written update would read as unwritten. An entry with
+ * no touched key is no evidence either way.
  * @param {SettleEntry} entry - The answered operation.
  * @param {object[]} documents - The documents Foundry reported for it.
- * @returns {Promise<boolean | null>} True when the server holds the change, false when it does not (the client is
- * repaired), null when this cannot be told (a compendium pack, an unreadable answer).
+ * @returns {Promise<boolean | null>} True when the server holds the operation's change, false when it holds none of
+ * it, null when this cannot be told (a mixed answer, no touched key, a missing pack or server document, a read that
+ * throws).
  */
-async function confirm(entry, documents) {
-   /** @type {object} The operation object that was handed to Foundry. */
-   const operation = entry.operation;
-   if (operation.pack) {
+async function checkWritten(entry, documents) {
+   if (packGone(entry)) {
       return null;
    }
    try {
-      /** @type {string[]} The ids the answer names. */
-      const ids = documents.map((document) => document.id);
-      /** @type {Map<string, object>} The documents the server holds among them. */
-      const held = await serverDocuments(operation, entry.parent, ids);
-      if (entry.kind === 'create') {
-         for (const document of documents.filter((candidate) => !held.has(candidate.id))) {
-            clientCollection(entry).delete(document.id);
+      if (entry.kind === 'create' || entry.kind === 'delete') {
+         /** @type {string[]} The ids of the created or deleted documents. */
+         const ids = entry.kind === 'create' ? documents.map((document) => document.id) : entry.operation.ids;
+         /** @type {Map<string, object>} The documents the server holds among them. */
+         const held = await serverDocuments(entry, ids);
+         /** @type {boolean} Whether the server holds every one of them. */
+         const all = ids.every((id) => held.has(id));
+         if (held.size === 0) {
+            return entry.kind === 'delete';
          }
-         entry.parent?.reset?.();
-         return documents.every((document) => held.has(document.id));
-      }
-      if (entry.kind === 'delete') {
-         /** @type {{ get: Function, set: Function }} The client collection. */
-         const collection = clientCollection(entry);
-         /** @type {Function} The configured document class. */
-         const documentClass = CONFIG[operation.documentName].documentClass;
-         for (const [id, document] of held) {
-            if (collection.get(id) === undefined) {
-               collection.set(
-                  id,
-                  documentClass.fromSource(document.toObject(), {
-                     parent: entry.parent,
-                     pack: null,
-                  }),
-               );
-            }
+         if (all) {
+            return entry.kind === 'create';
          }
-         entry.parent?.reset?.();
-         return held.size === 0;
+         return null;
       }
-      return operation.updates.every((update) => {
+      /** @type {Function & { hierarchy: Record<string, unknown> }} The configured document class. */
+      const documentClass = CONFIG[entry.operation.documentName].documentClass;
+      /** @type {{ id: string, keys: string[] }[]} Each update entry that touches a key, with its keys. */
+      const checked = entry.operation.updates
+         .map((update) => ({
+            id: update._id,
+            keys: touchedKeys(documentClass, update).filter((key) => key !== '_stats'),
+         }))
+         .filter((item) => item.keys.length > 0);
+      if (checked.length === 0) {
+         return null;
+      }
+      /** @type {object} The client collection that holds the live documents. */
+      const collection = clientCollection(entry);
+      /** @type {Map<string, object>} The server copies of the updated documents. */
+      const held = await serverDocuments(entry, checked.map((item) => item.id));
+      /** @type {boolean[]} Per checked entry, whether the client equals the server on every touched key. */
+      const equal = [];
+      for (const item of checked) {
          /** @type {object | undefined} The server copy. */
-         const document = held.get(update._id);
-         /** @type {Record<string, unknown>} The changes of the update, without the id. */
-         const changes = foundry.utils.expandObject(
-            Object.fromEntries(Object.entries(update).filter(([key]) => key !== '_id')),
-         );
-         return document !== undefined && foundry.utils.isEmpty(foundry.utils.diffObject(document.toObject(), changes));
-      });
+         const server = held.get(item.id);
+         /** @type {object | undefined} The live client document. */
+         const live = collection.get(item.id);
+         if (server === undefined || live === undefined) {
+            return null;
+         }
+         /** @type {Record<string, unknown>} The document as the server holds it. */
+         const serverData = server.toObject();
+         /** @type {Record<string, unknown>} The document as the client applied the answer. */
+         const clientData = live.toObject();
+         equal.push(item.keys.every((key) => foundry.utils.equals(clientData[key], serverData[key])));
+      }
+      if (equal.every(Boolean)) {
+         return true;
+      }
+      return equal.some(Boolean) ? null : false;
    } catch {
       return null;
    }
 }
 
 /**
- * After a failure, decide which answered operations the server really wrote, and repair the client for the others.
- * @param {SettleEntry[]} entries - The operations.
- * @param {OperationResult[]} states - What `settle` made of them; changed in place.
- * @returns {Promise<void>} Resolves once every answered operation is confirmed, marked `echo` or marked
- * `unconfirmed`.
+ * Tell which of the server's two outcomes a failed batch had. An answered operation after the first failed one can
+ * only come from the validation pass, so no read is needed. Otherwise the answered operations before the failure are
+ * checked in order until one gives a verdict: the server wrote all of them or none.
+ * @param {SettleEntry[]} entries - The operations, in send order.
+ * @param {OperationResult[]} states - What `settle` made of them; at least one is `failed`.
+ * @returns {Promise<'validation' | 'sequential' | null>} The outcome, or null when no check could tell it.
  */
-export async function confirmAfterFailure(entries, states) {
+async function decideOutcome(entries, states) {
    /** @type {number} The position of the first failed operation. */
    const firstFailed = states.findIndex((result) => result.state === 'failed');
-   for (const [index, result] of states.entries()) {
-      if (result.state !== 'applied' && result.state !== 'partial') {
+   if (states.slice(firstFailed + 1).some((result) => isAnswered(result))) {
+      return 'validation';
+   }
+   for (const [index, result] of states.slice(0, firstFailed).entries()) {
+      if (!isAnswered(result)) {
          continue;
       }
-      /** @type {boolean | null} Whether the server holds the change. */
-      const confirmed = await confirm(entries[index], result.documents);
-      // An answer that cannot be checked counts as written only when it came before the first failure, which is the
-      // order of the server's sequential pass; after a failed operation it can only be a dry-run echo.
-      if (confirmed === false || (confirmed === null && index > firstFailed)) {
-         result.state = 'echo';
-      } else if (confirmed === null) {
-         result.unconfirmed = true;
+      /** @type {boolean | null} Whether the server wrote this operation. */
+      const written = await checkWritten(entries[index], result.documents);
+      if (written !== null) {
+         return written ? 'sequential' : 'validation';
       }
+   }
+   return null;
+}
+
+/**
+ * Put the server's values back into a live document's source on the given root keys and `_stats`, without a server
+ * write and without hooks, then do the client follow-through Foundry ran for the echo's update
+ * (`client/data/client-backend.mjs`, `client-document.mjs` `_onUpdate`) step by step. `equals` compares both ways,
+ * so a key the echo added inside an object (a new flag) counts as a difference, and `recursive: false` replaces each
+ * reverted root key as a whole (`common/abstract/data.mjs` `updateSource`), so that key is removed. `_stats` is
+ * reverted because the echo changed its `modifiedTime`. In-place revert of a world Actor, a pack Actor and a Token
+ * leaves `toObject()` equal to the server copy on the reverted keys (MEASURED on Foundry 14.370).
+ *
+ * `document._onUpdate` is not called: it forwards to the system data model's and the placeable's handlers, and game
+ * systems commonly start new writes there, which the repair must never do. The canvas is redrawn once for the whole
+ * batch instead (`confirmAfterFailure`).
+ * @param {object} document - The live client document.
+ * @param {object} serverDocument - The server copy of the document.
+ * @param {string[]} keys - The root keys the echoed update wrote.
+ * @returns {Record<string, unknown> | null} The reverted values by key, or null when nothing differed.
+ */
+function revertToServer(document, serverDocument, keys) {
+   /** @type {Record<string, unknown>} The server's data. */
+   const server = serverDocument.toObject();
+   /** @type {Record<string, unknown>} The client's data. */
+   const client = document.toObject();
+   /** @type {string[]} The keys on which the client differs from the server. */
+   const changed = [
+      ...keys,
+      '_stats',
+   ].filter((key) => !foundry.utils.equals(client[key], server[key]));
+   if (changed.length === 0) {
+      return null;
+   }
+   /** @type {Record<string, unknown>} The server's values of the differing keys. */
+   const reverted = Object.fromEntries(changed.map((key) => [
+      key,
+      server[key],
+   ]));
+   document.updateSource(reverted, { recursive: false });
+   document.render(false, {
+      renderContext: `update${document.documentName}`,
+      renderData: reverted,
+   });
+   if (!document.parent && document.pack && document.documentName !== 'Folder') {
+      game.packs.get(document.pack).indexDocument(document);
+   }
+   if ('name' in reverted) {
+      game.documentIndex.replaceDocument(document);
+   }
+   return reverted;
+}
+
+/**
+ * Repair the client for one operation that is known to be an echo: remove a ghost create, put back a phantom delete,
+ * revert a phantom update, then re-render the touched views once, as the echo's `_onModifyContents` did. A pack
+ * collection's own `set` and `delete` keep `pack.index` right (`compendium-collection.mjs`). A read that throws, or
+ * a pack that is gone, skips the operation, whose client copy then stays as the echo made it.
+ * @param {SettleEntry} entry - The echoed operation.
+ * @param {object[]} documents - The documents Foundry reported for it.
+ * @returns {Promise<void>} Resolves once the operation is repaired or skipped.
+ */
+async function repairEcho(entry, documents) {
+   /** @type {object | null} The client collection of the operation's documents. */
+   const collection = clientCollection(entry);
+   if (collection === null || packGone(entry)) {
+      return;
+   }
+   /** @type {Function & { hierarchy: Record<string, unknown>, fromSource: Function }} The configured document class. */
+   const documentClass = CONFIG[entry.operation.documentName].documentClass;
+   /** @type {string | null} The pack of the operation. */
+   const pack = packOf(entry);
+   if (entry.kind === 'create') {
+      for (const document of documents) {
+         collection.delete(document.id);
+         game.documentIndex.removeDocument(document);
+      }
+   } else {
+      /** @type {string[]} The ids the operation asked for. */
+      const ids = entry.kind === 'delete'
+         ? entry.operation.ids
+         : entry.operation.updates.map((update) => update._id);
+      /** @type {Map<string, object> | null} The server copies, or null when the read threw. */
+      const held = await serverDocuments(entry, ids).catch(() => null);
+      if (held === null) {
+         return;
+      }
+      if (entry.kind === 'delete') {
+         for (const [id, document] of held) {
+            if (collection.get(id) !== undefined) {
+               continue;
+            }
+            // A top-level pack document comes back already bound to its pack (`client-backend.mjs`, `fromSource` with
+            // `pack`); a world or embedded document is rebuilt with its parent and the parent's pack.
+            /** @type {object} The document put back. */
+            const restored = !entry.parent && pack !== null
+               ? document
+               : documentClass.fromSource(document.toObject(), {
+                  parent: entry.parent,
+                  pack,
+               });
+            collection.set(id, restored);
+            game.documentIndex.addDocument(restored);
+         }
+      } else {
+         for (const update of entry.operation.updates) {
+            /** @type {object | undefined} The server copy. */
+            const server = held.get(update._id);
+            /** @type {object | undefined} The live client document. */
+            const live = collection.get(update._id);
+            if (server !== undefined && live !== undefined) {
+               revertToServer(live, server, revertedKeys(documentClass, update));
+            }
+         }
+      }
+   }
+   if (entry.parent) {
+      entry.parent.reset();
+      /** @type {object} The top-level ancestor of the parent. */
+      const root = rootOf(entry.parent);
+      // Index fields can be drawn from embedded data, so the root's pack index entry is rewritten.
+      if (root.pack && root.documentName !== 'Folder') {
+         game.packs.get(root.pack).indexDocument(root);
+      }
+      entry.parent.render(false);
+   } else if (pack !== null) {
+      game.packs.get(pack).render(false);
+   } else {
+      collection.render(false);
+   }
+}
+
+/**
+ * After a failure, tell the outcome of the batch and act on it. Validation pass: every answered operation becomes
+ * `echo` and is repaired, then the canvas is redrawn once when a repaired document is the viewed scene or lies under
+ * it, since `collection.set`, `collection.delete` and `updateSource` draw, move or destroy no placeable object.
+ * Sequential pass: nothing changes, the client already holds what the server wrote. Unknown: every answered operation
+ * before the failure becomes `unverified` and nothing is repaired, because the right repair is unknown.
+ * @param {SettleEntry[]} entries - The operations.
+ * @param {OperationResult[]} states - What `settle` made of them, at least one `failed`; changed in place.
+ * @returns {Promise<void>} Resolves once every answered operation is settled and the client repaired.
+ */
+export async function confirmAfterFailure(entries, states) {
+   /** @type {'validation' | 'sequential' | null} The outcome of the batch. */
+   const outcome = await decideOutcome(entries, states);
+   if (outcome === 'sequential') {
+      return;
+   }
+   if (outcome === null) {
+      /** @type {number} The position of the first failed operation. */
+      const firstFailed = states.findIndex((result) => result.state === 'failed');
+      for (const result of states.slice(0, firstFailed).filter((candidate) => isAnswered(candidate))) {
+         result.state = 'unverified';
+      }
+      return;
+   }
+   /** @type {number[]} The positions of the echoed operations. */
+   const echoed = states.flatMap((result, index) => (isAnswered(result) ? [index] : []));
+   for (const index of echoed) {
+      states[index].state = 'echo';
+      await repairEcho(entries[index], states[index].documents);
+   }
+   /** @type {object | null | undefined} The viewed scene; absent in a client with the canvas off. */
+   const scene = globalThis.canvas?.scene;
+   if (!scene) {
+      return;
+   }
+   /** @type {object[]} The top-level documents of the repaired operations. */
+   const roots = echoed.flatMap((index) => (entries[index].parent
+      ? [rootOf(entries[index].parent)]
+      : states[index].documents));
+   if (roots.some((root) => root.uuid === scene.uuid)) {
+      // The scene is passed because a bare `draw()` draws the active scene, and the level keeps the viewer where they
+      // were (`client/canvas/board.mjs` `draw`).
+      await globalThis.canvas.draw(scene, { level: globalThis.canvas.level?.id });
    }
 }
 
@@ -277,7 +579,7 @@ export function isComplete(states) {
 
 /**
  * Build the error for a batch that was not written in full: how many operations were applied and why the others were
- * not, then the first applied documents.
+ * not, then the first applied documents. An `unverified` operation is counted apart and its documents are not named.
  * @param {OperationResult[]} states - What became of the operations.
  * @returns {ScriptError} A `WRITE_NOT_APPLIED` error, at most 256 bytes.
  */
@@ -297,6 +599,10 @@ export function incomplete(states) {
       [
          'partial',
          'partly cancelled by a hook',
+      ],
+      [
+         'unverified',
+         'unverified',
       ],
       [
          'cancelled',

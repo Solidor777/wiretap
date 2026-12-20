@@ -349,12 +349,12 @@ export async function batchDocuments({
    if (states.some((result) => result.state === 'failed')) {
       await confirmAfterFailure(operations, states);
    }
-   // After a failure an answer can be the echo of a write that never happened, so an unconfirmed operation is left out.
-   // An update is recorded as its row names it: by the document the caller addressed.
+   // Only an applied or partial operation is recorded: an unverified or echoed one is left out because the server may
+   // not hold it. An update is recorded as its row names it: by the document the caller addressed.
    approval?.recordWritten(operations.flatMap((entry, index) => {
       /** @type {import('~/bridge/scripts/writeBatchSettle.js').OperationResult} What became of the operation. */
       const result = states[index];
-      if ((result.state !== 'applied' && result.state !== 'partial') || result.unconfirmed === true) {
+      if (result.state !== 'applied' && result.state !== 'partial') {
          return [];
       }
       return entry.kind === 'update'
