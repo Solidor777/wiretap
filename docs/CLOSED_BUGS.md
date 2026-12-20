@@ -1,5 +1,22 @@
 # Closed bugs
 
+## The New session check of the answer buttons e2e waited for an echo claude does not always draw
+
+- **Was:** `tests/e2e/answerButtons.spec.js` "a permission request is answered with Allow, and New session clears the
+  chat" failed once in a full e2e run: the terminal never matched `/❯\s*\/clear/` within 60,000 ms, while its last
+  frames showed the cleared session (fresh header, empty prompt, `777777` gone)
+  (`debug/dumps/e2e-registry-full-20261220T110621Z.txt`).
+- **Cause (read, part inferred):** New session sends `/clear` and Enter in one write (`ClaudeToolbar.svelte`
+  `newSession`). In the failing run the frame sampled just before the clear still showed claude's turn running
+  (`Pouncing… (5s)` under `777777`), and the frames after it showed a fresh header and an empty prompt with no echo of
+  the command. Inferred: a `/clear` typed while the turn is still finishing runs once the turn ends, and the screen
+  claude draws then carries no `❯ /clear` line; typed at an idle prompt, the echo shows. The check waited for the echo,
+  which is not part of every cleared screen.
+- **Fixed:** the check polls the screen until one sample shows claude's session header (`Claude Code`) and its input
+  prompt (`❯`) without `777777`; only a live claude that ran the clear draws that, and before the clear the header can
+  sit above `777777` only together with it. One run of the spec passed this test (24.4 s); the flake was seen once in
+  full runs, so one run does not prove it gone.
+
 ## The e2e gate restore left a stored Setting behind
 
 - **Was:** `restoreGateSettings` in `tests/e2e/gates.js` put a gate back with `game.settings.set`, which creates a
