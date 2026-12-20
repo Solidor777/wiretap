@@ -4,6 +4,7 @@ import { SKILL_FILE_NAME, SKILL_NAME_MAX_CHARS, SKILL_PATH_MAX_CHARS, type Skill
 import type { EndpointKind, InvokeOptions } from './endpoints.ts';
 import { cleanForLog } from './logText.ts';
 import type { ToolRegistration } from './mcp.ts';
+import { byName, errorResult, textResult } from './resultContent.ts';
 import type { RegistrySkill } from './skillRegistry.ts';
 
 /** The slice of the Foundry bridge `read_skill` reads. */
@@ -36,52 +37,6 @@ export const DISPATCH_GUIDE_LINE: string =
 
 // The most UTF-8 bytes of a caller's name or path an error text echoes.
 const ECHO_MAX_BYTES: number = 64;
-
-/**
- * Build a one-item text result.
- * @param {string} text - The text.
- * @returns {CallToolResult} The result.
- */
-function textResult(text: string): CallToolResult {
-   return {
-      content: [
-         {
-            type: 'text',
-            text,
-         },
-      ],
-   };
-}
-
-/**
- * Build a one-item error result.
- * @param {string} text - The error text, `<CODE>: <message>`.
- * @returns {CallToolResult} The result, marked as an error.
- */
-function errorResult(text: string): CallToolResult {
-   return {
-      isError: true,
-      content: [
-         {
-            type: 'text',
-            text,
-         },
-      ],
-   };
-}
-
-/**
- * Order two listing rows by name in code-unit order (the default string comparison, not a locale collation).
- * @param {[string, string]} a - One row.
- * @param {[string, string]} b - The other row.
- * @returns {number} Negative, zero or positive as `a` sorts before, with or after `b`.
- */
-function byName(a: [string, string], b: [string, string]): number {
-   if (a[0] < b[0]) {
-      return -1;
-   }
-   return a[0] > b[0] ? 1 : 0;
-}
 
 /**
  * Create the `read_skill` tool. It reads the skills from the bridge at call time and changes nothing: no arguments

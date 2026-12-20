@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { readAckImages, toolContent } from '../../server/resultContent.ts';
+import { byName, errorResult, readAckImages, textResult, toolContent } from '../../server/resultContent.ts';
 
 /** @type {string} The message of every malformed images ack. */
 const MALFORMED = 'The client acked malformed images.';
@@ -102,5 +102,61 @@ describe('toolContent', () => {
             text: 'null',
          },
       ]);
+   });
+});
+
+describe('textResult and errorResult', () => {
+   it('build one text item, marking only the error result', () => {
+      expect(textResult('done')).toEqual({
+         content: [
+            {
+               type: 'text',
+               text: 'done',
+            },
+         ],
+      });
+      expect(errorResult('CODE: message')).toEqual({
+         isError: true,
+         content: [
+            {
+               type: 'text',
+               text: 'CODE: message',
+            },
+         ],
+      });
+   });
+});
+
+describe('byName', () => {
+   it('orders rows by their first entry in code-unit order', () => {
+      const rows = [
+         [
+            'b',
+            'x',
+            true,
+         ],
+         [
+            'B',
+            'y',
+            false,
+         ],
+         [
+            'a',
+            'z',
+            true,
+         ],
+      ];
+      expect(rows.sort(byName).map((row) => row[0])).toEqual([
+         'B',
+         'a',
+         'b',
+      ]);
+      expect(byName([
+         'a',
+         'one',
+      ], [
+         'a',
+         'two',
+      ])).toBe(0);
    });
 });

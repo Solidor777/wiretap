@@ -22,6 +22,7 @@ import { CLIENT_TOOL_PREFIX, DISPATCHER_TOOL_NAMES } from '../shared/scripts.js'
 import { cleanForLog } from './logText.ts';
 import type { ToolRegistration } from './mcp.ts';
 import type { ToolExtra, ToolHandler } from './resultBudget.ts';
+import { byName, errorResult, textResult } from './resultContent.ts';
 import { argumentSchema, type RegistryTool } from './toolRegistry.ts';
 
 export { DISPATCHER_TOOL_NAMES };
@@ -108,39 +109,6 @@ interface RunArgs {
 }
 
 /**
- * Build a one-item text result.
- * @param {string} text - The text.
- * @returns {CallToolResult} The result.
- */
-function textResult(text: string): CallToolResult {
-   return {
-      content: [
-         {
-            type: 'text',
-            text,
-         },
-      ],
-   };
-}
-
-/**
- * Build a one-item error result.
- * @param {string} text - The error text, `<CODE>: <message>` or the SDK's validation text.
- * @returns {CallToolResult} The result, marked as an error.
- */
-function errorResult(text: string): CallToolResult {
-   return {
-      isError: true,
-      content: [
-         {
-            type: 'text',
-            text,
-         },
-      ],
-   };
-}
-
-/**
  * Tell whether a dispatcher session lists a tool directly instead of putting it behind the dispatcher: `read_handle`
  * and `read_skill` (a client needs the first to read any large result and the second to find the guide), and every
  * tool that asks for a user prompt before each call. The rule is by property apart from those two names, so a new
@@ -203,19 +171,6 @@ export function dispatchedFromRegistry(
  */
 export function resolveDispatchName(name: string): string {
    return name.startsWith(TOOL_NAME_PREFIX) ? name.slice(TOOL_NAME_PREFIX.length) : name;
-}
-
-/**
- * Order two `list_scripts` rows by name in code-unit order (the default string comparison, not a locale collation).
- * @param {[string, string, boolean]} a - One row.
- * @param {[string, string, boolean]} b - The other row.
- * @returns {number} Negative, zero or positive as `a` sorts before, with or after `b`.
- */
-function byName(a: [string, string, boolean], b: [string, string, boolean]): number {
-   if (a[0] < b[0]) {
-      return -1;
-   }
-   return a[0] > b[0] ? 1 : 0;
 }
 
 /**
