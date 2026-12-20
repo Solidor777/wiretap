@@ -238,7 +238,10 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
   writes nothing and answers every request with a dry-run echo, or a sequential pass that writes the requests up to the
   first error. `decideOutcome` (`writeBatchSettle.js`) tells them apart: an answer after the failed operation proves the
   validation pass; otherwise the first answered operation before it whose write `checkWritten` can tell against the
-  server (a world, pack or embedded read, compared with `foundry.utils.equals`) decides all of them.
+  server decides all of them: a create or delete by which of its ids the server holds, an update by the server copy
+  against the values recorded before the batch was sent (`recordWrites` in `writeBatch.js`), compared with
+  `foundry.utils.equals`. The live client copy is never compared: the dry-run echo of an update left it unchanged on
+  Foundry 14.370.
 - **Repair:** after a validation pass `repairEcho` puts every echoed operation back to the server's state in the client
   only (it never writes to the server): ghost creates removed, phantom deletes restored (a pack document restored is
   bound to its pack and its index entry is back), echoed updates reverted key by key (a Token's `delta` keys with its
@@ -251,8 +254,8 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
   `update_matching`, `delete_pack` and backup restore into a locked pack with `PACK_LOCKED` "The pack is locked; unlock
   it in Foundry first.", on a dry run too, before the guard or the GM is asked. Wiretap never changes a pack's lock.
 - **Readings before the build** (MEASURED, Foundry 14.370,
-  `debug/dumps/batch-pack-measure-2026-12-20T04-13-05.443Z.json`): `_id` `$in` read found 2 of 2 in the world and 2 of 2
-  in a pack; the read of an embedded document through its pack parent returned 1 with no error; an in-place revert of
+  `debug/dumps/batch-pack-measure-2026-12-20T04-13-05.443Z.json`): an `_id__in` read found 2 of 2 in the world and 2 of
+  2 in a pack; the read of an embedded document through its pack parent returned 1 with no error; an in-place revert of
   the source worked for a world actor, a pack actor and a token (`revert` `worldActor`, `packActor`, `token` all `true`;
   changed keys `name` and `flags`, and `x` and `flags` for the token). Both readings passed, so no bug was logged for a
   pack-parent read or a world update left changed.
@@ -262,16 +265,20 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
   names in the client, the pack index, `game.documentIndex` and the open sheet title, and the items under the pack actor
   matched the server. A 4-operation token batch answered "0 of 4 operations applied, 4 failed" with the token `x` and
   its delta name equal to the server. A batch, an update and a delete dry run into a locked pack each answered
-  `PACK_LOCKED` with the exact text and no Foundry notification.
+  `PACK_LOCKED` with the exact text and no Foundry notification. The renamed actors and the items matched the server
+  without any repair: the echo changed none of them (the echo reading below), so of this run only the pack delete
+  restore and the count show the repair working.
 - **Echo reading** (MEASURED, `debug/dumps/batch-pack-echo-2026-12-20T05-22-56Z.json`): the pack and world batch fired 3
   client echo hooks (`updateActor` on the pack actor and the world actor, `deleteActor` on the pack actor). With the
   settle file from before the repair the deleted pack actor stayed gone from the pack collection and index
   (`inCollection: false`, `inIndex: false`); with the repair it was back. The rejected token batch fired 0 echo hooks
   and 0 canvas draws.
-- **Canvas redraw is unit-tested only:** Foundry 14.370 sent no echo for the rejected token batch (0 client hooks, 0
-  redraws), so no live token batch reached the redraw. The redraw stays as the safety net for an echo that does change a
-  viewed-scene document; the e2e case checks that the viewed canvas matches the server after a rejected token batch, and
-  it passes without the repair too.
+- **Unit-tested only:** the canvas redraw, the update reverts and the item repairs under a pack actor. Foundry 14.370
+  sent no echo for the rejected token batch (0 client hooks, 0 redraws), so no live token batch reached the redraw, and
+  the echo of the pack and world batch changed neither the renamed actors nor the items, so no revert or item repair ran
+  live. The redraw and the reverts stay as the safety net for an echo that does change a document; the e2e cases that
+  check the viewed canvas after a rejected token batch, and the renamed actors and the pack actor's items after a
+  rejected pack batch (`writeTools.spec.js`), pass without the repair too.
 - **Tests** (MEASURED, 2026-12-19, `npx vitest run tests/unit/writeBatchPack.test.js tests/unit/packLocked.test.js
   tests/unit/writeBatchStrict.test.js tests/unit/writtenOnFailure.test.js tests/unit/restoreBackup.test.js
   tests/integration/writeToolsB.test.js`): 6 files, 110 passed: `writeBatchPack` 27, `packLocked` 15, `writeBatchStrict`
@@ -280,6 +287,20 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
 - **e2e** (MEASURED, `npx playwright test tests/e2e/writeTools.spec.js -g "repairs pack, world and embedded echoes|keeps
   the viewed canvas matching|refuses a batch into a locked pack"`): 3 passed. At the base before the change the pack
   repair and the lock cases failed and the canvas case passed.
+- **Update verdict by the server** (final review fix, 2026-12-19): an update before the failed operation was judged
+  written when the client copy equalled the server copy, but the echo leaves the client copy unchanged, so a batch whose
+  last operation failed with an update answered before it was reported and logged as applied and an earlier phantom
+  delete stayed missing. The verdict now reads the server copy only, against the values recorded before the batch.
+  MEASURED (`npx playwright test tests/e2e/writeTools.spec.js -g "judges a rename by the server"`): a world rename, a
+  world delete and a ghost Item delete sent last answered "WRITE_NOT_APPLIED: 2 of 3 operations applied, 1 failed; the
+  batch is not atomic: Actor..., Actor..." before the change and "0 of 3 operations applied, 1 failed, 2 not written"
+  after it, with the deleted actor back in the client. The failing operation is a ghost delete because `batch` sends
+  updates before deletes, so a failing update cannot follow a delete.
+- **Embedded writes under a pack actor** (MEASURED, `debug/dumps/batch-pack-embedded-2026-12-20T06-43-58-261Z.json`,
+  Foundry 14.370): a successful batch with an embedded Item create, update and delete under an actor of an unlocked
+  world pack answered all three rows; a fresh server read and the client both held the created item and the renamed item
+  and lacked the deleted one, and `createItem`, `updateItem` and `deleteItem` fired once each. The server does not
+  reject embedded writes under a pack document in a successful batch.
 - **Bug found and logged:** `create_documents` and the core op `ctx.core.batchDocuments` refuse a Folder create into a
   compendium pack ("holds another class"), although Foundry packs hold folders; logged in `OPEN_BUGS.md`. The `batch`
   tool takes no `pack` on a create; the repair's Folder-create branch is reached through the core op once that create
@@ -289,6 +310,10 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
     forwards to it.
   - An update with no checkable keys gives no verdict and reports `unverified`.
   - The `batch` tool schema and every tool description are unchanged.
+  - An update is judged by the server copy against the values from before the batch; the client copy is never the
+    evidence.
+  - A mock pack given no lock is locked unless its package is the world, as Foundry's `CompendiumCollection#locked`
+    falls back.
 
 ## M12 status
 
@@ -731,19 +756,20 @@ follow):**
   updates, deletes; an operation cannot refer to a document an earlier one creates. READ in the Foundry 14.364 tree
   (`server-backend.mjs`, where the batch handler is the private method `#r`; the 14.369 main tree names it `#a`, so the
   behaviour is cited, not the minified name): the client preprocesses each operation and drops cancelled entries and
-  no-op updates (an operation with nothing left stays unsent); the server validates all requests first and writes nothing
-  if one fails, but it still answers with dry-run echoes of the requests that passed, which the client handles as real (a
-  ghost create, a phantom delete); it then applies the requests one by one and stops at the first failure with no
-  rollback: NOT atomic. The client backend shows errors only as notifications and resolves with the answered requests
-  only. `batch` therefore matches results to operations by document id (not position), reports an unchanged or
-  hook-cancelled update as `changed: []`, asks the server (`database.get`, `_id` equality per id; MEASURED: `$in` finds
-  nothing) which documents exist after a failure, removes ghost creates from the client collection, restores
-  phantom-deleted documents (a result is matched to an operation only when its parent is the operation's parent and, for
-  a create, none of its ids is touched by another operation: a failed create used to take the echo of an update or of a
-  create under another parent; Foundry deletes `operation.parent` while it sends the request, so the settle entry keeps
-  the parent itself), and throws `WRITE_NOT_APPLIED` ("N of M operations applied, X unchanged, Y partly cancelled
-  by a hook, Z cancelled by a hook, W failed, V not written; the batch is not atomic", at most 256 B, with the applied
-  uuids). Compendium pack operations are checked and repaired the same way ("Batch pack repair status").
+  no-op updates (an operation with nothing left stays unsent); the server validates all requests first and writes
+  nothing if one fails, but it still answers with dry-run echoes of the requests that passed, which the client handles
+  as real (a ghost create, a phantom delete); it then applies the requests one by one and stops at the first failure
+  with no rollback: NOT atomic. The client backend shows errors only as notifications and resolves with the answered
+  requests only. `batch` therefore matches results to operations by document id (not position), reports an unchanged or
+  hook-cancelled update as `changed: []`, asks the server (`database.get`, one `_id__in` list read per operation;
+  MEASURED: `$in` finds nothing) which documents exist after a failure, removes ghost creates from the client
+  collection, restores phantom-deleted documents (a result is matched to an operation only when its parent is the
+  operation's parent and, for a create, none of its ids is touched by another operation: a failed create used to take
+  the echo of an update or of a create under another parent; Foundry deletes `operation.parent` while it sends the
+  request, so the settle entry keeps the parent itself), and throws `WRITE_NOT_APPLIED` ("N of M operations applied, X
+  unchanged, Y partly cancelled by a hook, Z cancelled by a hook, W failed, V not written; the batch is not atomic", at
+  most 256 B, with the applied uuids). Compendium pack operations are checked and repaired the same way ("Batch pack
+  repair status").
 - `actAs` (`writeActAs.js`) is best-effort and advisory (decision D7; section 2.9 does not define it): the write always
   runs as the executing GM client and its gates stay the upper bound. After `guardWrite`, Foundry is asked `canUserModify`
   with `create`, `update` or `delete` for the named user, with dotted keys expanded first, and a refusal is
