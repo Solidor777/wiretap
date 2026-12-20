@@ -130,7 +130,7 @@ entry says which files its skill covers.
   - Owns: MCP/bridge files
   - Scope: MCP tools, result enforcer, endpoint router, bridge handshake, ops
 - `wiretap:wiretap-mcp-sessions`
-  - Owns: `server/mcpSessions.ts`, `server/toolRegistry.ts`, session tests
+  - Owns: `server/mcpSessions.ts`, `server/toolRegistry.ts`, `server/dispatcher.ts`, session tests
   - Scope: Stateful MCP sessions, idle expiry and the session warning count (no cap), `list_changed`, HTTP limits, the
     endpoint tool registry
 - `wiretap:wiretap-scripts`
