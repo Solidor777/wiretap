@@ -9,6 +9,7 @@ import {
    TEST_WORLD,
    assertSettled,
    censusPrefixed,
+   entryKind,
    entryProblem,
    recordDocument,
    recordProblem,
@@ -75,14 +76,14 @@ function idOf(number) {
  * Add a mock world document.
  * @param {string} documentName - The document class.
  * @param {number} number - The counter placed in the id digits.
- * @param {object} [overrides] - Fields replacing the defaults (`name`, `pack`, `parent`, `documentName`).
+ * @param {object} [overrides] - Fields replacing the defaults (`name`, `pack`, `parent`, `documentName`, `uuid`).
  * @returns {object} The mock document.
  */
 function addDocument(documentName, number, overrides = {}) {
    /** @type {string} The document id. */
    const id = idOf(number);
-   /** @type {string} The document uuid. */
-   const uuid = `${documentName}.${id}`;
+   /** @type {string} The document uuid; an embedded or pack document passes its own. */
+   const uuid = overrides.uuid ?? `${documentName}.${id}`;
    /** @type {Record<string, any>} The mock document. */
    const document = {
       id,
@@ -99,6 +100,122 @@ function addDocument(documentName, number, overrides = {}) {
    };
    documents.set(uuid, document);
    return document;
+}
+
+/**
+ * Add a mock embedded document under a parent, linked to it through `parent` as Foundry links one.
+ * @param {Record<string, any>} parent - The mock parent document.
+ * @param {string} documentName - The embedded document class.
+ * @param {number} number - The counter placed in the id digits.
+ * @param {object} [overrides] - Fields replacing the defaults (`name`).
+ * @returns {Record<string, any>} The mock embedded document, `<parent uuid>.<documentName>.<id>`.
+ */
+function addEmbedded(parent, documentName, number, overrides = {}) {
+   return addDocument(documentName, number, {
+      uuid: `${parent.uuid}.${documentName}.${idOf(number)}`,
+      parent,
+      ...overrides,
+   });
+}
+
+/**
+ * Add a mock document inside a mock pack. Its `delete` throws while the pack is locked, as Foundry refuses a change to
+ * a locked pack.
+ * @param {Record<string, any>} pack - The mock pack from `addPack`.
+ * @param {string} documentName - The document class.
+ * @param {number} number - The counter placed in the id digits.
+ * @param {object} [overrides] - Fields replacing the defaults (`name`).
+ * @returns {Record<string, any>} The mock pack document, `Compendium.<pack id>.<documentName>.<id>`.
+ */
+function addPackDocument(pack, documentName, number, overrides = {}) {
+   /** @type {Record<string, any>} The mock document. */
+   const document = addDocument(documentName, number, {
+      uuid: `Compendium.${pack.collection}.${documentName}.${idOf(number)}`,
+      pack: pack.collection,
+      ...overrides,
+   });
+   /** @type {() => Promise<void>} The plain mock delete. */
+   const remove = document.delete;
+   document.delete = async () => {
+      if (pack.locked) {
+         throw new Error(`MOCK pack ${pack.collection} is locked`);
+      }
+      await remove();
+   };
+   return document;
+}
+
+/**
+ * Build the running-list entry that names a mock document by its uuid and leaf.
+ * @param {Record<string, any>} document - The mock document.
+ * @returns {object} An entry with the document's class, id and uuid, created by `unit`.
+ */
+function entryFor(document) {
+   return {
+      documentName: document.documentName,
+      id: document.id,
+      uuid: document.uuid,
+      createdBy: 'unit',
+   };
+}
+
+/**
+ * Build an embedded entry under a mock Scene.
+ * @param {string} documentName - The leaf class.
+ * @returns {object} The entry `Scene.<id 1>.<documentName>.<id 2>`.
+ */
+function embedded(documentName) {
+   return {
+      documentName,
+      id: idOf(2),
+      uuid: `Scene.${idOf(1)}.${documentName}.${idOf(2)}`,
+      createdBy: 'unit',
+   };
+}
+
+/**
+ * Build an embedded Item entry under a root of the given class.
+ * @param {string} root - The root class.
+ * @returns {object} The entry `<root>.<id 1>.Item.<id 2>`.
+ */
+function embeddedUnder(root) {
+   return {
+      ...embedded('Item'),
+      uuid: `${root}.${idOf(1)}.Item.${idOf(2)}`,
+   };
+}
+
+/**
+ * Build a pack-document Item entry in the given pack.
+ * @param {string} packPrefix - `Compendium.<package>.<pack>`.
+ * @returns {object} The entry `<packPrefix>.Item.<id 1>`.
+ */
+function packDocIn(packPrefix) {
+   return {
+      documentName: 'Item',
+      id: idOf(1),
+      uuid: `${packPrefix}.Item.${idOf(1)}`,
+      createdBy: 'unit',
+   };
+}
+
+/**
+ * Build an embedded entry with a long chain of Items under an Actor.
+ * @param {number} depth - The number of `.Item.<id>` parts after `Actor.<id>`.
+ * @returns {object} The entry, its leaf the last Item.
+ */
+function longChain(depth) {
+   /** @type {string[]} The `Item.<id>` parts. */
+   const items = Array.from({ length: depth }, (_, index) => `Item.${idOf(index + 2)}`);
+   return {
+      documentName: 'Item',
+      id: idOf(depth + 1),
+      uuid: [
+         `Actor.${idOf(1)}`,
+         ...items,
+      ].join('.'),
+      createdBy: 'unit',
+   };
 }
 
 /**
@@ -269,7 +386,6 @@ describe('entryProblem and recordProblem', () => {
          'world.',
          'world.a b',
          `world.${'a'.repeat(65)}`,
-         idOf(1),
       ]) {
          expect(entryProblem({
             ...packEntryOf('x'),
@@ -277,6 +393,11 @@ describe('entryProblem and recordProblem', () => {
             uuid: `Compendium.${id}`,
          }), id).toMatch(/pack id/);
       }
+      expect(entryProblem({
+         ...packEntryOf('x'),
+         id: idOf(1),
+         uuid: `Compendium.${idOf(1)}`,
+      })).toMatch(/is not a world, embedded or pack document uuid/);
       expect(entryProblem(packEntryOf('a'.repeat(64)))).toBeNull();
       for (const uuid of [
          'world.x',
@@ -294,17 +415,17 @@ describe('entryProblem and recordProblem', () => {
          id: 'world.x',
          uuid: 'Actor.world.x',
          createdBy: 'unit',
-      })).toMatch(/16-character/);
+      })).toMatch(/is not a world, embedded or pack document uuid/);
    });
 
    it.each([
       [
-         'a compendium uuid',
+         'a uuid in a module pack',
          {
             ...entryOf('Actor', 1),
-            uuid: `Compendium.world.pack.Actor.${idOf(1)}`,
+            uuid: `Compendium.mockmodule.pack.Actor.${idOf(1)}`,
          },
-         /uuid/,
+         /not in a world pack/,
       ],
       [
          'a type that is not allowed',
@@ -407,8 +528,133 @@ describe('entryProblem and recordProblem', () => {
             TEST_WORLD,
          ),
       ).toMatch(/pending/);
-      expect(recordProblem(pendingOf([{}]), TEST_WORLD)).toMatch(/allowed/);
+      expect(recordProblem(pendingOf([{}]), TEST_WORLD)).toMatch(/is not a world, embedded or pack document uuid/);
       expect(recordProblem(pendingOf([entryOf('Actor', 1)]), TEST_WORLD)).toBeNull();
+   });
+});
+
+describe('embedded and pack-document entries', () => {
+   it('tells the three entry kinds apart by the uuid alone', () => {
+      expect(entryKind(`Actor.${idOf(1)}`)).toBe('world');
+      expect(entryKind('Compendium.world.pk')).toBe('world');
+      expect(entryKind(`Scene.${idOf(1)}.Token.${idOf(2)}`)).toBe('embedded');
+      expect(entryKind(`Compendium.world.pk.Item.${idOf(1)}`)).toBe('packDocument');
+      expect(entryKind(`Actor.${idOf(1)}.Item`)).toBeNull();
+   });
+
+   it('accepts embedded and pack-document entries whose leaf is the entry', () => {
+      expect(entryProblem(embedded('Token'))).toBeNull();
+      expect(entryProblem({
+         documentName: 'ActiveEffect',
+         id: idOf(3),
+         uuid: `Actor.${idOf(1)}.Item.${idOf(2)}.ActiveEffect.${idOf(3)}`,
+         createdBy: 'unit',
+      })).toBeNull();
+      expect(entryProblem(packDocIn('Compendium.world.pk'))).toBeNull();
+   });
+
+   it('refuses a leaf that disagrees, a bad root, a foreign pack, a bad pack name and an over-long uuid', () => {
+      expect(entryProblem({
+         ...embedded('Token'),
+         documentName: 'Item',
+      })).toMatch(/last document/);
+      expect(entryProblem({
+         ...embedded('Token'),
+         id: idOf(9),
+      })).toMatch(/last document/);
+      expect(entryProblem(embeddedUnder('Folder'))).toMatch(/root 'Folder'/);
+      expect(entryProblem(embeddedUnder('Adventure'))).toMatch(/root 'Adventure'/);
+      expect(entryProblem(packDocIn('Compendium.system.x'))).toBe('a pack document entry is not in a world pack');
+      expect(entryProblem(packDocIn('Compendium.world.bad name!'))).toMatch(/is not a world pack id/);
+      expect(entryProblem(longChain(15))).toMatch(/longer than 300 characters/);
+      expect(entryProblem({
+         ...embedded('Item'),
+         uuid: `Compendium.${idOf(1)}.Item.${idOf(2)}`,
+      })).not.toBeNull();
+   });
+
+   it('deletes a recorded embedded document and leaves its unrecorded parent', async () => {
+      const actor = addDocument('Actor', 1);
+      const item = addEmbedded(actor, 'Item', 2);
+      writeRaw(pendingOf([entryFor(item)]));
+      await teardownRecorded(page, { file });
+      expect(deleted).toEqual([`Actor.${idOf(1)}.Item.${idOf(2)}`]);
+      expect(documents.has(`Actor.${idOf(1)}`)).toBe(true);
+   });
+
+   it('refuses an unprefixed embedded document and one whose root is in a pack, deleting nothing', async () => {
+      const unprefixed = addEmbedded(addDocument('Actor', 1), 'Item', 2, { name: 'MOCK unprefixed item' });
+      writeRaw(pendingOf([entryFor(unprefixed)]));
+      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not named with the e2e prefix/);
+      const inPack = addEmbedded(addDocument('Actor', 3, { pack: 'world.pk' }), 'Item', 4);
+      writeRaw(pendingOf([entryFor(inPack)]));
+      await expect(teardownRecorded(page, { file })).rejects.toThrow(/in a compendium/);
+      expect(deleted).toEqual([]);
+   });
+
+   it('deletes a document in a locked world pack and leaves the pack locked', async () => {
+      const pack = addPack('pk', { locked: true });
+      const leaf = addPackDocument(pack, 'Item', 1);
+      writeRaw(pendingOf([entryFor(leaf)]));
+      await teardownRecorded(page, { file });
+      expect(pack.configure.mock.calls).toEqual([
+         [{ locked: false }],
+         [{ locked: true }],
+      ]);
+      expect(pack.locked).toBe(true);
+      expect(deleted).toContain(leaf.uuid);
+   });
+
+   it('refuses a document in a module pack, deleting nothing', async () => {
+      const pack = addPack('pk', { metadata: { packageType: 'module' } });
+      const leaf = addPackDocument(pack, 'Item', 1);
+      writeRaw(pendingOf([entryFor(leaf)]));
+      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not in a world pack/);
+      expect(deleted).toEqual([]);
+   });
+
+   it('re-locks a world pack when the delete inside it throws', async () => {
+      const pack = addPack('pk', { locked: true });
+      const leaf = addPackDocument(pack, 'Item', 1);
+      leaf.delete = vi.fn(async () => {
+         throw new Error('MOCK refusal');
+      });
+      writeRaw(pendingOf([entryFor(leaf)]));
+      await expect(teardownRecorded(page, { file })).rejects.toThrow(/MOCK refusal/);
+      expect(pack.configure.mock.calls.at(-1)).toEqual([{ locked: true }]);
+      expect(pack.locked).toBe(true);
+   });
+
+   it('skips an entry whose recorded parent went first', async () => {
+      addDocument('Actor', 1);
+      writeRaw(pendingOf([
+         entryOf('Actor', 1),
+         {
+            documentName: 'Item',
+            id: idOf(2),
+            uuid: `Actor.${idOf(1)}.Item.${idOf(2)}`,
+            createdBy: 'unit',
+         },
+      ]));
+      await teardownRecorded(page, { file });
+      expect(deleted).toEqual([`Actor.${idOf(1)}`]);
+   });
+
+   it('deletes embedded and pack-document entries before world entries, the later-recorded first', async () => {
+      const worldActor = addDocument('Actor', 1);
+      const embeddedItem = addEmbedded(addDocument('Actor', 2), 'Item', 3);
+      const packItem = addPackDocument(addPack('pk'), 'Item', 4);
+      writeRaw(pendingOf([
+         entryFor(worldActor),
+         entryFor(embeddedItem),
+         entryFor(packItem),
+      ]));
+      await teardownRecorded(page, { file });
+      expect(deleted).toEqual([
+         packItem.uuid,
+         embeddedItem.uuid,
+         worldActor.uuid,
+      ]);
    });
 });
 
@@ -427,7 +673,7 @@ describe('recordDocument', () => {
    it('refuses an entry the teardown would refuse, and records nothing', async () => {
       const entry = {
          ...entryOf('Actor', 1),
-         uuid: `Compendium.world.pack.Actor.${idOf(1)}`,
+         uuid: `Compendium.mockmodule.pack.Actor.${idOf(1)}`,
       };
       await expect(recordDocument(page, entry, { file })).rejects.toThrow(/refuses to record/);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).pending).toBe(false);
@@ -493,10 +739,10 @@ describe('teardownRecorded', () => {
          entryOf('Actor', 1),
          {
             ...entryOf('Actor', 2),
-            uuid: `Compendium.world.pack.Actor.${idOf(2)}`,
+            uuid: `Compendium.mockmodule.pack.Actor.${idOf(2)}`,
          },
       ]));
-      await expect(teardownRecorded(page, { file })).rejects.toThrow(/uuid/);
+      await expect(teardownRecorded(page, { file })).rejects.toThrow(/not in a world pack/);
       expect(deleted).toEqual([]);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).pending).toBe(true);
    });
