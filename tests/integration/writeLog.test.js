@@ -59,9 +59,10 @@ describe('the sidecar write log', () => {
 
    /**
     * Connect an SDK client to the sidecar's own MCP server, the one the write log option reaches.
+    * @param {string} [query] - Query string appended to the MCP URL.
     * @returns {Promise<Client>} The connected client.
     */
-   async function connectSidecarClient() {
+   async function connectSidecarClient(query = '') {
       /** @type {Client} The SDK client. */
       const client = new Client({
          name: 'test',
@@ -69,7 +70,7 @@ describe('the sidecar write log', () => {
       });
       clients.push(client);
       await client.connect(new StreamableHTTPClientTransport(
-         new URL(`http://127.0.0.1:${harness.sidecarMcpPort()}/mcp`),
+         new URL(`http://127.0.0.1:${harness.sidecarMcpPort()}/mcp${query}`),
       ));
       return client;
    }
@@ -152,6 +153,35 @@ describe('the sidecar write log', () => {
       });
       expect(typeof line.session).toBe('string');
       expect(JSON.stringify(readLines())).not.toContain('MOCK_NAME_A');
+   });
+
+   it('logs a change run through run_change_script like a direct call', async () => {
+      /** @type {Awaited<ReturnType<typeof harness.connectGm>>} The GM endpoint. */
+      const gm = await harness.connectGm({
+         answer: () => ({
+            ok: true,
+            result: { uuid: 'Actor.MOCKACTOR0000001' },
+         }),
+      });
+      await gm.register([entry('mock_write', { mutates: true })]);
+      /** @type {Client} The dispatcher session. */
+      const client = await connectSidecarClient('?tools=dispatcher');
+      await expect.poll(async () => (await call(client, 'list_scripts', {})).content[0].text, { timeout: 1000 })
+         .toContain('"mock_write"');
+      /** @type {{ isError?: boolean, content: { text: string }[] }} The run tool's result. */
+      const result = await call(client, 'run_change_script', {
+         name: 'mock_write',
+         args: { text: 'x' },
+      });
+      expect(result.isError, result.content[0].text).toBeFalsy();
+      /** @type {LogLine[]} The lines of the log. */
+      const lines = await waitForLines(1);
+      expect(lines[0]).toMatchObject({
+         tool: 'mock_write',
+         code: 'OK',
+         endpoint: 'human',
+      });
+      expect(lines[0].session).toMatch(/^[A-Za-z0-9_-]{22}$/);
    });
 
    it.each([

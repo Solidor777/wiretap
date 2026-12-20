@@ -12,7 +12,7 @@ import {
    isListedInDispatcher,
    resolveDispatchName,
 } from '../../server/dispatcher.ts';
-import { sanitizeRegistry } from '../../server/toolRegistry.ts';
+import { argumentSchema, sanitizeRegistry } from '../../server/toolRegistry.ts';
 import { registryPayload, script } from './scriptFixtures.js';
 
 /** @typedef {import('../../server/dispatcher.ts').DispatchTable} DispatchTable */
@@ -31,6 +31,28 @@ const EXTRA = {
    signal: new AbortController().signal,
    requestId: 1,
 };
+
+/**
+ * The table entries of `setup` that take no arguments, as `[name, description, mutates]` rows.
+ * @type {[string, string, boolean][]}
+ */
+const PLAIN_ROWS = [
+   [
+      'mock_b',
+      'MOCK_B',
+      true,
+   ],
+   [
+      'Mod__a',
+      'MOCK_A',
+      false,
+   ],
+   [
+      'mock_a',
+      'MOCK_A',
+      false,
+   ],
+];
 
 /**
  * Build a tool handler that answers every call with the text `MOCK_RESULT`.
@@ -91,23 +113,7 @@ function setup() {
    const strict = strictRegistryTool();
    /** @type {DispatchTable} The dispatch table under test. */
    const table = new Map();
-   for (const [name, description, mutates] of [
-      [
-         'mock_b',
-         'MOCK_B',
-         true,
-      ],
-      [
-         'Mod__a',
-         'MOCK_A',
-         false,
-      ],
-      [
-         'mock_a',
-         'MOCK_A',
-         false,
-      ],
-   ]) {
+   for (const [name, description, mutates] of PLAIN_ROWS) {
       table.set(name, dispatchedFromRegistration({
          name,
          description,
@@ -221,8 +227,11 @@ describe('dispatcher tools', () => {
       });
       expect(described).not.toHaveProperty('version');
       const describedRegistry = JSON.parse(text(await tools.describe_script.handler({ name: 'mock_strict' }, EXTRA)));
+      expect(describedRegistry.inputSchema).toEqual(toJsonSchemaCompat(argumentSchema(strict), {
+         strictUnions: true,
+         pipeStrategy: 'input',
+      }));
       expect(describedRegistry.inputSchema.additionalProperties).toBe(false);
-      expect(describedRegistry.inputSchema.properties).toEqual({ text: { type: 'string' } });
       expect(describedRegistry).toMatchObject({
          name: 'mock_strict',
          mutates: false,

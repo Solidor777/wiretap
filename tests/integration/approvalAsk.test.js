@@ -181,6 +181,40 @@ describe('the approval question of a call in an agent GM client', () => {
       expect(other).toHaveLength(0);
    });
 
+   it('asks the dispatcher session that made a change run through run_change_script', async () => {
+      harness = createHarness();
+      await harness.start();
+      await askingGm();
+      /** @type {string[]} The messages of the questions the dispatcher session received. */
+      const asked = [];
+      /** @type {string[]} The messages of the questions a normal session received. */
+      const other = [];
+      await harness.connectClient('', {
+         onElicit: (request) => {
+            other.push(request.params.message);
+            return APPROVE_ONCE;
+         },
+      });
+      const { client } = await harness.connectClient('?tools=dispatcher', {
+         onElicit: (request) => {
+            asked.push(request.params.message);
+            return APPROVE_ONCE;
+         },
+      });
+      /** @type {{ content: { text: string }[] }} The run tool's result. */
+      const result = await client.callTool({
+         name: 'run_change_script',
+         arguments: {
+            name: 'mock_write',
+            args: { text: 'MOCK_TEXT' },
+         },
+      });
+      expect(JSON.parse(result.content[0].text)).toEqual({ answer: 'once' });
+      expect(asked).toHaveLength(1);
+      expect(asked[0]).toContain('MOCK_REASON');
+      expect(other).toHaveLength(0);
+   });
+
    it('the detail reaches the question the MCP client is asked', async () => {
       harness = createHarness();
       await harness.start();
