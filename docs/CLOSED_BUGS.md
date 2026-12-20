@@ -1,5 +1,19 @@
 # Closed bugs
 
+## The answer buttons e2e waited 30 s for a claude start that can take 43 s
+
+- **Was:** `tests/e2e/answerButtons.spec.js` "limit 3: a terminal Enter on a long call clears the panel in a
+  second page…" (line 242) failed once in a run of the file alone (2026-12-20): `awaitClaudeConnected` saw no MCP
+  request from the fourth claude launched in the file within 30,000 ms, while the terminal showed that claude running
+  at an empty prompt; the observer listed only the 12 requests of the three earlier launches. The other three tests of
+  the file passed.
+- **Cause (measured):** a normal claude start can take longer than `CONNECT_MS` (30,000 ms). 44 launches through the
+  tab with no prompt typed (claude 2.1.353, `debug/dumps/answer-limit3-readings-20261220T130603Z.json`): click to
+  `tools/list` min 4,916 ms, median 8,827 ms, 90th percentile 14,855 ms, max 42,919 ms; every launch connected.
+  claude draws its prompt before it starts its MCP connections. Excluded: a previous claude still running (0 of 44),
+  the config file rewritten while read (written before the spawn, a second launch refused while a PTY runs).
+- **Fixed:** `CONNECT_MS` in `tests/e2e/launchedClaude.js` is 60,000 ms, about 1.4 times the slowest start measured.
+
 ## The New session check of the answer buttons e2e waited for an echo claude does not always draw
 
 - **Was:** `tests/e2e/answerButtons.spec.js` "a permission request is answered with Allow, and New session clears the
@@ -24,11 +38,11 @@
 - **Cause (read and measured; the stalled step in that run inferred):** `stopSidecar` reads the process table with
   `Get-CimInstance Win32_Process` in a new PowerShell before the kill and on every step of the wait
   (`tests/e2e/sidecar.js`). That read had no bound: `waitForProcessesGone` checked its 30 s deadline only after a read
-  returned, and a read stalled before the kill held the kill itself. Every other step is bounded (the kill, 10 s per
-  port). MEASURED with a scratch script over the gate sidecar: a read takes 0.78 to 0.82 s idle and 4.1 to 4.8 s with
-  all 24 logical processors busy, the tree (`cmd.exe`, `node.exe` ×3, `cmd.exe`) ends by the first read after the
-  kill, the ports are free 0 to 1 ms later, and a whole stop takes 1.8 s idle and 9.6 to 10.6 s under that load. CPU
-  load alone does not reach 60 s; an unbounded read is the one step that can.
+  returned, and a read stalled before the kill held the kill itself. Every other step is bounded (the kill by `KILL_MS`,
+  5 s; the port waits, 10 s per port). MEASURED with a scratch script over the gate sidecar: a read takes 0.78 to 0.82 s
+  idle and 4.1 to 4.8 s with all 24 logical processors busy, the tree (`cmd.exe`, `node.exe` ×3, `cmd.exe`) ends by the
+  first read after the kill, the ports are free 0 to 1 ms later, and a whole stop takes 1.8 s idle and 9.6 to 10.6 s
+  under that load. CPU load alone does not reach 60 s; an unbounded read is the one step that can.
 - **Fixed:** each table read is bounded by `PROCESS_READ_MS` (10 s): `readWithin` fails a read still running then, and
   `execFile` ends its PowerShell. An overlong read before the kill is handled as a failed read (the kill runs, then the
   stop throws with the read error as its `cause`); one during the wait fails the wait naming the limit. A failed stop

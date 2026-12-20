@@ -257,10 +257,11 @@ export async function startWiringSidecar() {
 /**
  * @type {number} The longest wait for a stopped sidecar's processes to end, in milliseconds: a process ending.
  * MEASURED: the agent sidecar's Chrome processes ended 1.3 to 8.1 s after `taskkill` in the agent specs, and up to
- * 26.3 s in an earlier probe; 30 s covers both. With a process table read before the kill and one after the limit,
- * each bounded by `PROCESS_READ_MS`, a failed wait reports its error at most about 51 s after the stop starts, inside
- * the 60 s hook limit of the specs whose `afterAll` only stops the sidecar (`playwright.config.mjs` `timeout`) and the
- * agent specs' 180 s. The port waits that follow an ended tree return at once (MEASURED: 0 to 1 ms per port).
+ * 26.3 s in an earlier probe; 30 s covers both. With a process table read before the kill and one after the limit, each
+ * bounded by `PROCESS_READ_MS`, and the kill bounded by `KILL_MS`, a failed wait reports its error at most about 56 s
+ * after the stop starts, inside the 60 s hook limit of the specs whose `afterAll` only stops the sidecar
+ * (`playwright.config.mjs` `timeout`) and the agent specs' 180 s. The port waits that follow an ended tree return at
+ * once (MEASURED: 0 to 1 ms per port).
  */
 const PROCESS_END_MS = 30_000;
 
@@ -271,6 +272,12 @@ const PROCESS_END_MS = 30_000;
  * past the hook limit, and a read stalled before the kill leaves the sidecar running.
  */
 const PROCESS_READ_MS = 10_000;
+
+/**
+ * @type {number} The longest one `taskkill` may run, in milliseconds; it is ended then and the wait that follows
+ * reports what still runs. Unverified: how long taskkill takes under load; it has not been measured.
+ */
+const KILL_MS = 5_000;
 
 /** @type {number} The time between two reads of the process table while a stopped sidecar ends, in milliseconds. */
 const PROCESS_END_STEP_MS = 250;
@@ -449,9 +456,12 @@ export async function killAndAwaitTree(
  */
 function killTree(pid) {
    try {
-      execSync(`taskkill /PID ${pid} /T /F`, { stdio: 'ignore' });
+      execSync(`taskkill /PID ${pid} /T /F`, {
+         stdio: 'ignore',
+         timeout: KILL_MS,
+      });
    } catch {
-      // Already gone.
+      // Already gone, or taskkill ran past KILL_MS and was ended; the wait that follows names any process left.
    }
 }
 
