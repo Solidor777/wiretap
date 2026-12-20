@@ -236,11 +236,14 @@ the line lists `writtenUuids` and not the failed actors. The builder greps `test
 other list of shipped or mutating tools.
 
 e2e: additions to `tests/e2e/buildScenes.spec.js`, no new spec. `edit_conditions` joins the tool-list check in
-`beforeAll`. Cases, reusing its scene, goblin actor and `statusId`:
+`beforeAll`. Cases, reusing its scene, its placed goblins and `statusId`, plus a separate world actor, the condition
+target ("Wiretap E2E Condition Target", which no token is made from):
 
-1. Under Always allow: `statusId` on for the goblin world actor and, in the same call, for one placed token by token
-   uuid; both actors hold the status; then off for both, and the status is gone. A second call names the token's actor
-   by its own uuid (`Scene.<s>.Token.<t>.Actor.<actorId>`), confirming the inferred uuid path live.
+1. Under Always allow: `statusId` on for the condition target and, in the same call, for one placed goblin token by
+   token uuid. The goblin world actor cannot be the world actor here: an unlinked token's actor shows every effect of
+   its base actor, so a status on the goblin actor would show on the token's actor too. Both actors hold the status;
+   then off for both, and the status is gone. A second call names the token's actor by its own uuid
+   (`Scene.<s>.Token.<t>.Actor.<actorId>`), confirming the inferred uuid path live.
 2. Setup under Always allow: `statusId` on for the world actor and a token's actor, and the test asserts both hold it.
    Then under Ask: an off for both opens one window whose rows show the world and map areas and whose detail line is
    `edit_conditions: 2 actors; off: <statusId>`; approve once, no second window. Without the setup nothing would be
@@ -248,7 +251,7 @@ e2e: additions to `tests/e2e/buildScenes.spec.js`, no new spec. `edit_conditions
 3. The same setup and assertion, then under Always deny of the world change setting: the same off is `GATE_DENIED`,
    and both actors still hold the status.
 
-The placed goblins are unlinked (`tests/e2e/buildScenes.js:43`, `prototypeToken: { actorLink: false }`), so a
+The placed goblins are unlinked (`tests/e2e/buildScenes.js:42`, `prototypeToken: { actorLink: false }`), so a
 token's actor is a map-area actor. The builder restores the actors' statuses and the permission settings as the
 spec's other cases do. Game-system overrides stay unit-tested only: test-titan runs no system that replaces the toggle
 (inferred from the system-agnostic test world).

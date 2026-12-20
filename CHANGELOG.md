@@ -60,6 +60,10 @@
   also names the condition items Pathfinder 2e creates.
 - The allowFileUpload setting describes only data URIs in written values; it no longer names a file upload tool, which
   does not exist.
+- edit_conditions: a new tool that turns conditions on or off for actors named by actor or token uuid, with no scene or
+  token selection needed. It uses the same condition toggle, write permissions and single GM approval as edit_tokens,
+  refuses an actor or token in a compendium, and reports failures keyed actor. edit_tokens and edit_conditions share one
+  condition implementation, and edit_tokens answers as before.
 
 ## 0.0.1
 
