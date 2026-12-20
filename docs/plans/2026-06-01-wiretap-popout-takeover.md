@@ -92,7 +92,7 @@ export const popoutState = $state({ open: false });
 - [ ] **Step 6: Commit:**
 ```bash
 git add src/bridge/popoutState.svelte.js src/bridge/TerminalConnection.svelte.js tests/unit/TerminalConnection.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'refactor: add popoutState store; connection tracks size for launch\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'refactor: add popoutState store; connection tracks size for launch\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -375,7 +375,7 @@ describe('Wiretap.svelte', () => {
 - [ ] **Step 7: Commit:**
 ```bash
 git add src/components/TerminalView.svelte src/components/Wiretap.svelte src/apps/WiretapSidebarTab.js lang/en.json tests/unit/Wiretap.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: pop-out takes over the live terminal; 4:3 default pop-out size\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: pop-out takes over the live terminal; 4:3 default pop-out size\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -394,7 +394,7 @@ git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m
 - [ ] **Step 3: Commit:**
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: note popout-takeover + 4:3 default in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: note popout-takeover + 4:3 default in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 - [ ] **Step 4: Manual verification (report; not automated).** With the sidecar running + live Foundry:

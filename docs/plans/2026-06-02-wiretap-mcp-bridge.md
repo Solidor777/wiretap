@@ -27,7 +27,7 @@
 Use the project identity and trailer:
 
 ```bash
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "<subject>" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "<subject>" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 (Subject shown per task. Do **not** push — the user pushes manually.)
@@ -116,7 +116,7 @@ Expected: PASS (the existing suite imports `$shared/protocol.js`; this confirms 
 
 ```bash
 git add package.json package-lock.json shared/protocol.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "feat(mcp): add MCP SDK + zod deps and bridge protocol constants" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "feat(mcp): add MCP SDK + zod deps and bridge protocol constants" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
@@ -300,7 +300,7 @@ Expected: PASS (6 tests).
 
 ```bash
 git add server/foundryBridge.ts tests/unit/foundryBridge.server.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "feat(mcp): Foundry bridge — GM-socket registry + invokeOnGM" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "feat(mcp): Foundry bridge — GM-socket registry + invokeOnGM" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
@@ -492,7 +492,7 @@ Expected: no errors. If `@modelcontextprotocol/sdk` types complain about the zod
 
 ```bash
 git add server/mcp.ts tests/unit/mcp.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "feat(mcp): MCP server with create_actor tool (stateless Streamable HTTP)" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "feat(mcp): MCP server with create_actor tool (stateless Streamable HTTP)" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
@@ -614,7 +614,7 @@ Expected: logs include `Wiretap MCP | ready on http://127.0.0.1:31417/mcp` and t
 
 ```bash
 git add server/server.ts server/index.ts tests/integration/terminal.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "feat(mcp): start MCP server + bridge in the sidecar; onboarding log" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "feat(mcp): start MCP server + bridge in the sidecar; onboarding log" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
@@ -767,7 +767,7 @@ Expected: PASS (4 tests).
 
 ```bash
 git add src/bridge/foundryBridge.js tests/unit/foundryBridge.client.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "feat(mcp): client executor — createActor op + initFoundryBridge" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "feat(mcp): client executor — createActor op + initFoundryBridge" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
@@ -883,7 +883,7 @@ Expected: both PASS (the existing TerminalConnection suite is unaffected).
 
 ```bash
 git add src/bridge/TerminalConnection.svelte.js tests/unit/TerminalConnection.onSocket.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "feat(mcp): TerminalConnection.onSocket hook for socket sharing" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "feat(mcp): TerminalConnection.onSocket hook for socket sharing" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
@@ -928,7 +928,7 @@ Expected: all green. (`build` rewrites root `index.js`/`style.css` for productio
 
 ```bash
 git add src/hooks/OnceReady.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "feat(mcp): initialize the Foundry bridge for GM clients on ready" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "feat(mcp): initialize the Foundry bridge for GM clients on ready" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 ---
@@ -962,7 +962,7 @@ with:
 
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "docs: tick MCP create_actor slice in TODO; record follow-ups" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "docs: tick MCP create_actor slice in TODO; record follow-ups" -m "Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 ```
 
 - [ ] **Step 3: Manual end-to-end verification (requires the user driving live Foundry)**

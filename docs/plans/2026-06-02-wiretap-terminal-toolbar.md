@@ -194,7 +194,7 @@ Then, immediately after the existing line `terminalTheme.id = game.settings.get(
 - [ ] **Step 9: Commit:**
 ```bash
 git add src/components/terminalFontSize.svelte.js tests/unit/terminalFontSize.test.js src/hooks/OnceInit.js src/components/TerminalView.svelte lang/en.json
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: persisted, live-applied terminal font size setting\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: persisted, live-applied terminal font size setting\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -398,7 +398,7 @@ export const terminalController = new TerminalController();
 - [ ] **Step 9: Commit:**
 ```bash
 git add src/components/terminalController.js tests/unit/terminalController.test.js tests/setup.js src/components/TerminalView.svelte lang/en.json
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: terminalController singleton for Clear/Copy of the active terminal\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: terminalController singleton for Clear/Copy of the active terminal\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -488,7 +488,7 @@ git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m
 - [ ] **Step 6: Commit:**
 ```bash
 git add src/bridge/TerminalConnection.svelte.js tests/unit/TerminalConnection.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: connection.restart (close-then-relaunch) for one-click terminal restart\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: connection.restart (close-then-relaunch) for one-click terminal restart\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -741,7 +741,7 @@ describe('TerminalToolbar.svelte', () => {
 - [ ] **Step 9: Commit:**
 ```bash
 git add src/components/TerminalToolbar.svelte tests/unit/TerminalToolbar.test.js src/components/Wiretap.svelte tests/unit/Wiretap.test.js lang/en.json
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: terminal toolbar (clear, copy, font +/-, restart)\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: terminal toolbar (clear, copy, font +/-, restart)\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -762,7 +762,7 @@ git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m
 - [ ] **Step 3: Commit:**
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: note terminal toolbar + persisted font size in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: note terminal toolbar + persisted font size in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 - [ ] **Step 4: Manual verification (report; not automated). PAUSE here — needs the human driving live Foundry.** With the sidecar running, Foundry open as GM, terminal launched:

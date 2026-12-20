@@ -250,7 +250,7 @@ test.afterAll(async () => {
 - [ ] **Step 8: Commit:**
 ```bash
 git add tests/e2e/sidecar.js tests/e2e/global-setup.js tests/e2e/smoke.spec.js tests/e2e/spawn.spec.js tests/e2e/terminal.spec.js tests/e2e/toolbar.spec.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'test(e2e): per-spec-file sidecar isolation (bounds ConPTY churn)\n\nLift sidecar start/stop into tests/e2e/sidecar.js; global-setup only builds\nthe bundle; each spec gets a fresh sidecar via beforeAll/afterAll.\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'test(e2e): per-spec-file sidecar isolation (bounds ConPTY churn)\n\nLift sidecar start/stop into tests/e2e/sidecar.js; global-setup only builds\nthe bundle; each spec gets a fresh sidecar via beforeAll/afterAll.\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -286,7 +286,7 @@ git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m
 - [ ] **Step 4: Commit:**
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: record full-suite e2e green via per-spec sidecar isolation\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: record full-suite e2e green via per-spec sidecar isolation\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 - [ ] **Step 5: Report** the 3-run full-suite result (pass counts), the single-spec self-management check, and

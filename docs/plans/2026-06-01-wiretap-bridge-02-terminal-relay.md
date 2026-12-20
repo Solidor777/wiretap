@@ -12,7 +12,7 @@
 
 **Spec:** `docs/specs/2026-06-01-wiretap-bridge-02-terminal-relay-design.md`
 
-**Carried facts:** socket.io reused from #1 (Foundry's global `io`); `serverUrl` client setting exists; `server/` is TS + eslint-ignored + typechecked; commits authored `Solidor <justintarquin2019@gmail.com>` (user-confirmed) with the Claude co-author trailer.
+**Carried facts:** socket.io reused from #1 (Foundry's global `io`); `serverUrl` client setting exists; `server/` is TS + eslint-ignored + typechecked; commits authored `Solidor <14845045+Solidor777@users.noreply.github.com>` (user-confirmed) with the Claude co-author trailer.
 
 ---
 
@@ -116,7 +116,7 @@ export const TERMINAL_EXIT = 'terminal:exit';
 - [ ] **Step 5: Commit:**
 ```bash
 git add package.json package-lock.json shared/protocol.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'chore: add node-pty + xterm deps and terminal protocol events\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'chore: add node-pty + xterm deps and terminal protocol events\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -375,7 +375,7 @@ git rm server/echo.ts tests/integration/echo.test.js
 - [ ] **Step 8: Commit:**
 ```bash
 git add server/terminal.ts server/server.ts tests/integration/terminal.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: replace echo with node-pty terminal manager + integration test\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: replace echo with node-pty terminal manager + integration test\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -630,7 +630,7 @@ export const connection = new TerminalConnection();
 - [ ] **Step 6: Commit:**
 ```bash
 git add src/bridge/TerminalConnection.svelte.js tests/unit/TerminalConnection.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: add reactive TerminalConnection (status, running, output buffer)\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: add reactive TerminalConnection (status, running, output buffer)\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -871,7 +871,7 @@ Then edit `shared/protocol.js` to delete `WIRETAP_MESSAGE` and the `WiretapMessa
 - [ ] **Step 10: Commit:**
 ```bash
 git add src/components/Wiretap.svelte tests/unit/Wiretap.test.js src/hooks/OnceInit.js src/hooks/OnceReady.js lang/en.json shared/protocol.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: replace chat UI with xterm.js terminal + Launch/Close toggle\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: replace chat UI with xterm.js terminal + Launch/Close toggle\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -920,7 +920,7 @@ Expected: `OK`.
 - [ ] **Step 6: Commit:**
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: mark bridge #2 complete; refresh roadmap for terminal-relay pivot\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: mark bridge #2 complete; refresh roadmap for terminal-relay pivot\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 - [ ] **Step 7: Manual verification (report results; not automated).** With the sidecar running in an EXTERNAL terminal (`npm run server`) and the live Foundry world:

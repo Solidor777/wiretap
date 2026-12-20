@@ -92,7 +92,7 @@ once the sidecar is up; until then it shows a "Sidecar not running" panel.
 
 ```bash
 git add start-wiretap.cmd start-wiretap.sh README.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: add double-click sidecar launchers + README note\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: add double-click sidecar launchers + README note\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 (The `git add` re-stages with the executable bit already set on `start-wiretap.sh` from Step 3.)
@@ -349,7 +349,7 @@ Expected: PASS (6 tests).
 
 ```bash
 git add tests/setup.js lang/en.json src/components/SidecarOffline.svelte src/components/Wiretap.svelte tests/unit/Wiretap.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: show a clear offline panel when the sidecar is not connected\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: show a clear offline panel when the sidecar is not connected\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -374,7 +374,7 @@ Match the surrounding TODO.md formatting; preserve the existing structure and th
 
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: note sidecar launcher + offline panel in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: note sidecar launcher + offline panel in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 - [ ] **Step 4: Manual verification (report; not automated). PAUSE here — this needs the human driving live Foundry.** With the sidecar **not** running and Foundry open as GM:

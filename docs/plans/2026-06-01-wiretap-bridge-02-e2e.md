@@ -154,7 +154,7 @@ Expected: `probe present in e2e build`. Then `npm run build` (restore prod) and 
 - [ ] **Step 5: Commit:**
 ```bash
 git add tests/e2e/global-setup.js src/test-probe/registerProbe.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'test: spawn sidecar in e2e global-setup; add probe terminal controls\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'test: spawn sidecar in e2e global-setup; add probe terminal controls\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -276,7 +276,7 @@ test.describe('wiretap terminal relay', () => {
 - [ ] **Step 4: Commit (only if the suite passes):**
 ```bash
 git add tests/e2e/smoke.spec.js tests/e2e/terminal.spec.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'test: add terminal-relay e2e (round-trip, fan-out, relaunch); refresh smoke\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'test: add terminal-relay e2e (round-trip, fan-out, relaunch); refresh smoke\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 If the suite cannot run to completion due to the environmental world/GM prerequisite, do NOT fake a pass — commit the specs with a note and hand the run to the user.
 

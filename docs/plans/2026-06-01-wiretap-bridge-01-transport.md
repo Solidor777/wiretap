@@ -131,7 +131,7 @@ export const WIRETAP_MESSAGE = 'wiretap:message';
 - [ ] **Step 10: Commit:**
 ```bash
 git add package.json package-lock.json vite.config.mjs vitest.config.mjs eslint.config.js shared/protocol.js server/tsconfig.json
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'chore: add sidecar deps, $shared alias, and wire protocol\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'chore: add sidecar deps, $shared alias, and wire protocol\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -260,7 +260,7 @@ console.log(`Wiretap sidecar | listening on http://localhost:${port}`);
 - [ ] **Step 8: Commit:**
 ```bash
 git add server/echo.ts server/server.ts server/index.ts tests/integration/echo.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: add Wiretap sidecar echo server with integration test\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: add Wiretap sidecar echo server with integration test\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -423,7 +423,7 @@ export const connection = new WiretapConnection();
 - [ ] **Step 6: Commit:**
 ```bash
 git add src/bridge/WiretapConnection.svelte.js tests/unit/WiretapConnection.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: add reactive WiretapConnection socket singleton\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: add reactive WiretapConnection socket singleton\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -481,7 +481,7 @@ export default function onceReady() {
 - [ ] **Step 5: Commit:**
 ```bash
 git add src/hooks/OnceInit.js src/hooks/OnceReady.js lang/en.json
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: register serverUrl setting and connect sidecar on ready\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: register serverUrl setting and connect sidecar on ready\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -647,7 +647,7 @@ describe('Wiretap.svelte', () => {
 - [ ] **Step 6: Commit:**
 ```bash
 git add src/components/Wiretap.svelte tests/unit/Wiretap.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: replace counter with connection status and echo chat UI\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: replace counter with connection status and echo chat UI\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -697,7 +697,7 @@ Expected: `OK` (the browser bundle uses Foundry's global `io`, not a bundled soc
 - [ ] **Step 6: Commit:**
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: mark bridge #1 complete and record bridge roadmap in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: mark bridge #1 complete and record bridge roadmap in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---

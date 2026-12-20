@@ -119,7 +119,7 @@ export function resolvePtyOptions(platform: NodeJS.Platform, env: NodeJS.Process
 - [ ] **Step 6: Commit:**
 ```bash
 git add server/ptyOptions.ts tests/unit/sidecarPty.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat(sidecar): add resolvePtyOptions backend selector (pure, env-overridable)\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat(sidecar): add resolvePtyOptions backend selector (pure, env-overridable)\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -163,7 +163,7 @@ to:
 - [ ] **Step 5: Commit:**
 ```bash
 git add server/terminal.ts
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat(sidecar): select PTY backend via resolvePtyOptions in spawn\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat(sidecar): select PTY backend via resolvePtyOptions in spawn\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -228,7 +228,7 @@ setTimeout(() => {
   still green) and `npm run typecheck`. Then:
 ```bash
 git add server/ptyOptions.ts
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat(sidecar): default PTY backend to <WINNER> (measured most stable)\n\n<paste measurement numbers: per-backend e2e pass counts + longevity>\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat(sidecar): default PTY backend to <WINNER> (measured most stable)\n\n<paste measurement numbers: per-backend e2e pass counts + longevity>\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 (If `conpty` wins and nothing changes, skip the commit and note it in the Task 5 report.)
 
@@ -373,7 +373,7 @@ export function createWiretapServer(port: number): { io: Server; dispose: () => 
 - [ ] **Step 7: Commit:**
 ```bash
 git add server/terminal.ts server/server.ts tests/unit/sidecarPty.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat(sidecar): dispose() + SIGINT/SIGTERM teardown so the PTY does not orphan\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat(sidecar): dispose() + SIGINT/SIGTERM teardown so the PTY does not orphan\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -406,7 +406,7 @@ git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m
 - [ ] **Step 4: Commit:**
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: record PTY-shutdown fix + measured e2e-stable backend in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: record PTY-shutdown fix + measured e2e-stable backend in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 - [ ] **Step 5: Report** the measurement table (per-backend e2e pass counts + longevity), the chosen default,

@@ -162,7 +162,7 @@ export const terminalTheme = $state({ id: 'tokyo-night' });
 - [ ] **Step 6: Commit:**
 ```bash
 git add src/components/terminalThemes.svelte.js tests/unit/terminalThemes.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: add terminal theme palettes, choices, and reactive store\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: add terminal theme palettes, choices, and reactive store\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -269,7 +269,7 @@ all pass (unit suite includes the new themes test + the component test with the 
 - [ ] **Step 6: Commit:**
 ```bash
 git add src/hooks/OnceInit.js lang/en.json src/components/Wiretap.svelte tests/unit/Wiretap.test.js
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'feat: terminal theme dropdown setting with live re-theming\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'feat: terminal theme dropdown setting with live re-theming\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 ---
@@ -296,7 +296,7 @@ e.g. replace it with:
 - [ ] **Step 5: Commit:**
 ```bash
 git add TODO.md
-git -c user.name="Solidor" -c user.email="justintarquin2019@gmail.com" commit -m "$(printf 'docs: note terminal theme dropdown done in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
+git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.github.com" commit -m "$(printf 'docs: note terminal theme dropdown done in TODO\n\nCo-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>')"
 ```
 
 - [ ] **Step 6: Manual verification (report; not automated).** With the sidecar running and the live Foundry
