@@ -1,0 +1,371 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { E2E_SETTING_KEY_PREFIX, TEST_WORLD, assertTestWorld } from './registryCore.js';
+
+// Module cycle: `registryCore.js` imports this module too, so neither uses the other's bindings while the modules
+// evaluate; the imported names are read only inside functions and default parameter values.
+
+/** @type {string} The repo root, derived from this file's location. */
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+/** @type {string} The run file of the e2e suite: its stamps and settings snapshot; overwritten, never deleted. */
+export const DEFAULT_RUN_FILE = path.join(repoRoot, 'test', 'state', 'run.json');
+
+/** @type {number} The most setting snapshots a run file may hold; a longer one is corrupt. */
+export const SETTINGS_MAX = 5000;
+
+/**
+ * World-collection settings the snapshot and compare leave out, each with the reason it changes on its own during a
+ * run.
+ * @type {readonly { key: string, reason: string }[]}
+ */
+export const SETTINGS_IGNORED = Object.freeze([]);
+
+/** @type {RegExp} A Foundry document id: 16 alphanumeric characters. */
+const ID_PATTERN = /^[A-Za-z0-9]{16}$/;
+
+/**
+ * @typedef {object} RunRecord
+ * @property {boolean} pending - True from the run start until its settings were compared and restored.
+ * @property {string} world - The id of the test world.
+ * @property {number | null} runStartedAt - The page clock (`Date.now()`, ms since the epoch) when the run started; null
+ * when not pending. The e2e suite runs on one machine, so the page clock is the clock that stamps documents.
+ * @property {number | null} lastActiveAt - The page clock, in ms, of the run start or the last settle, whichever is
+ * later; null when not pending.
+ * @property {SettingSnapshot[]} settings - The settings at the run start; empty when not pending.
+ */
+
+/** @typedef {{ key: string, user: string | null, value: string | null }} SettingSnapshot */
+
+/**
+ * @typedef {object} SettingDifference
+ * @property {string} key - The setting key, `<namespace>.<name>`.
+ * @property {string | null} user - The user id of a user-scope setting; null for a world one.
+ * @property {'changed' | 'removed' | 'added'} kind - How the live setting differs from the snapshot.
+ * @property {string | null} value - The snapshot value; null for `added`.
+ * @property {number | null} modifiedTime - The live `_stats.modifiedTime`; null for `removed`.
+ * @property {string | null} modifiedBy - The name of the user `_stats.lastModifiedBy` names, its id when that user
+ * is gone; null for `removed`.
+ */
+
+/**
+ * @typedef {SettingSnapshot & { modifiedTime: number | null, modifiedBy: string | null }} LiveSetting
+ * A setting as the page reads it: its snapshot fields and who last changed it when.
+ */
+
+/** @typedef {{ file?: string, world?: string }} RunOptions */
+
+/**
+ * @typedef {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} EvaluatePage
+ * The part of a Playwright page this module uses; unit tests pass a stand-in that runs the function in place.
+ */
+
+/**
+ * Tell why a run record must not be used.
+ * @param {unknown} record - The parsed run file.
+ * @param {string} world - The only world that may be touched.
+ * @returns {string | null} The first problem found, or null when the record is valid.
+ */
+export function runRecordProblem(record, world) {
+   if (typeof record !== 'object' || record === null || Array.isArray(record)) {
+      return 'the run record is not an object';
+   }
+   /** @type {Record<string, unknown>} The record as a plain object. */
+   const fields = record;
+   if (typeof fields.pending !== 'boolean') {
+      return 'pending is not a boolean';
+   }
+   if (fields.world !== world) {
+      return `the run record belongs to world '${String(fields.world).slice(0, 40)}', not '${world}'`;
+   }
+   if (fields.pending) {
+      if (!Number.isFinite(fields.runStartedAt)) {
+         return 'runStartedAt is not a number';
+      }
+      if (!Number.isFinite(fields.lastActiveAt)) {
+         return 'lastActiveAt is not a number';
+      }
+      if (fields.runStartedAt > fields.lastActiveAt) {
+         return 'lastActiveAt is before runStartedAt';
+      }
+   }
+   if (!Array.isArray(fields.settings) || fields.settings.length > SETTINGS_MAX) {
+      return `settings is not a list of at most ${SETTINGS_MAX}`;
+   }
+   for (const snapshot of fields.settings) {
+      if (typeof snapshot !== 'object' || snapshot === null || Array.isArray(snapshot)) {
+         return 'a setting snapshot is not an object';
+      }
+      if (typeof snapshot.key !== 'string' || !snapshot.key.includes('.')) {
+         return 'a setting snapshot has a bad key';
+      }
+      if (snapshot.user !== null && !(typeof snapshot.user === 'string' && ID_PATTERN.test(snapshot.user))) {
+         return 'a setting snapshot has a bad user id';
+      }
+      if (snapshot.value !== null && typeof snapshot.value !== 'string') {
+         return 'a setting snapshot has a bad value';
+      }
+   }
+   return null;
+}
+
+/**
+ * Read the run file and refuse a corrupt one. Never writes.
+ * @param {string} file - The path of the JSON file that holds the run record.
+ * @param {string} world - The only world that may be touched.
+ * @returns {RunRecord | null} The validated record, or null when no file exists.
+ * @throws {Error} When the file is not valid JSON or the record is invalid or belongs to another world.
+ */
+export function readValidRunRecord(file, world) {
+   if (!fs.existsSync(file)) {
+      return null;
+   }
+   /** @type {unknown} The parsed file. */
+   let record;
+   try {
+      record = JSON.parse(fs.readFileSync(file, 'utf8'));
+   } catch {
+      throw new Error(`e2e run record refuses a file that is not valid JSON: ${file}`);
+   }
+   /** @type {string | null} Why the record is refused. */
+   const problem = runRecordProblem(record, world);
+   if (problem !== null) {
+      throw new Error(`e2e run record refuses its file (${file}): ${problem}.`);
+   }
+   return record;
+}
+
+/**
+ * Overwrite the run file.
+ * @param {string} file - The path of the JSON file that holds the run record.
+ * @param {RunRecord} record - The record to write.
+ * @returns {void}
+ */
+function writeRunRecord(file, record) {
+   fs.mkdirSync(path.dirname(file), { recursive: true });
+   fs.writeFileSync(file, JSON.stringify(record, null, 3));
+}
+
+/**
+ * Read, in the page, every Setting document of the world setting collection (world and user scope) but the e2e ones
+ * and the ignored keys. Runs in the browser: it reads only its argument and the Foundry globals.
+ * @param {{ prefix: string, ignored: string[] }} input - The e2e setting key prefix and the ignored keys.
+ * @returns {LiveSetting[]} One entry per setting, its value the stored JSON string from `_source`.
+ */
+function readLiveSettings({ prefix, ignored }) {
+   /** @type {LiveSetting[]} The settings read. */
+   const live = [];
+   for (const setting of game.settings.storage.get('world')) {
+      /** @type {{ key: string, user: string | null, value: string | null }} The stored fields of the setting. */
+      const source = setting._source;
+      if (source.key.startsWith(prefix) || ignored.includes(source.key)) {
+         continue;
+      }
+      /** @type {string | null} The id of the user who last changed the setting. */
+      const modifierId = setting._stats?.lastModifiedBy ?? null;
+      live.push({
+         key: source.key,
+         user: source.user ?? null,
+         value: source.value ?? null,
+         modifiedTime: setting._stats?.modifiedTime ?? null,
+         modifiedBy: modifierId === null ? null : (game.users.get(modifierId)?.name ?? modifierId),
+      });
+   }
+   return live;
+}
+
+/**
+ * Read the live setting list through the page.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @returns {Promise<LiveSetting[]>} Every world-collection setting but the e2e and ignored ones, as stored now.
+ */
+async function liveSettings(page) {
+   return page.evaluate(readLiveSettings, {
+      prefix: E2E_SETTING_KEY_PREFIX,
+      ignored: SETTINGS_IGNORED.map((entry) => entry.key),
+   });
+}
+
+/**
+ * Build the match key of a setting: its key and user together, since a user-scope key exists once per user.
+ * @param {{ key: string, user: string | null }} setting - The setting or snapshot.
+ * @returns {string} The match key.
+ */
+function settingId(setting) {
+   return JSON.stringify([
+      setting.key,
+      setting.user,
+   ]);
+}
+
+/**
+ * Start a run: stamp its start with the page clock and snapshot every world-collection setting but the e2e ones.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {RunOptions} [options] - The run file and world.
+ * @returns {Promise<RunRecord>} The record written.
+ * @throws {Error} When the page is not in the test world, the run file is corrupt, or a run is still pending.
+ */
+export async function startRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   await assertTestWorld(page, world);
+   /** @type {RunRecord | null} The earlier record, validated. */
+   const previous = readValidRunRecord(file, world);
+   if (previous !== null && previous.pending) {
+      throw new Error(`e2e run record refuses to start a run while ${file} is pending: restore it first.`);
+   }
+   /** @type {number} The run start, by the page clock. */
+   const runStartedAt = await page.evaluate(() => Date.now());
+   /** @type {SettingSnapshot[]} The settings at the run start. */
+   const settings = (await liveSettings(page)).map(({ key, user, value }) => ({
+      key,
+      user,
+      value,
+   }));
+   /** @type {RunRecord} The pending record. */
+   const record = {
+      pending: true,
+      world,
+      runStartedAt,
+      lastActiveAt: runStartedAt,
+      settings,
+   };
+   writeRunRecord(file, record);
+   return record;
+}
+
+/**
+ * Compare the live settings with a snapshot, by key and user. Values are compared as strings. Changes nothing.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {SettingSnapshot[]} snapshot - The settings at the run start.
+ * @param {Set<string>} skip - Keys left out of the compare.
+ * @returns {Promise<SettingDifference[]>} The differences, sorted by key, then user (a world setting first).
+ */
+export async function compareSettings(page, snapshot, skip) {
+   /** @type {Map<string, LiveSetting>} The live settings by match key. */
+   const live = new Map((await liveSettings(page)).map((setting) => [
+      settingId(setting),
+      setting,
+   ]));
+   /** @type {SettingDifference[]} The differences found. */
+   const differences = [];
+   /** @type {Set<string>} The match keys the snapshot holds. */
+   const seen = new Set();
+   for (const before of snapshot) {
+      seen.add(settingId(before));
+      /** @type {LiveSetting | undefined} The live copy of the snapshot setting. */
+      const now = live.get(settingId(before));
+      if (skip.has(before.key) || before.key.startsWith(E2E_SETTING_KEY_PREFIX)) {
+         continue;
+      }
+      if (now === undefined) {
+         differences.push({
+            key: before.key,
+            user: before.user,
+            kind: 'removed',
+            value: before.value,
+            modifiedTime: null,
+            modifiedBy: null,
+         });
+      } else if (now.value !== before.value) {
+         differences.push({
+            key: before.key,
+            user: before.user,
+            kind: 'changed',
+            value: before.value,
+            modifiedTime: now.modifiedTime,
+            modifiedBy: now.modifiedBy,
+         });
+      }
+   }
+   for (const [id, now] of live) {
+      if (seen.has(id) || skip.has(now.key)) {
+         continue;
+      }
+      differences.push({
+         key: now.key,
+         user: now.user,
+         kind: 'added',
+         value: null,
+         modifiedTime: now.modifiedTime,
+         modifiedBy: now.modifiedBy,
+      });
+   }
+   return differences.sort((left, right) => {
+      if (left.key !== right.key) {
+         return left.key < right.key ? -1 : 1;
+      }
+      if (left.user === right.user) {
+         return 0;
+      }
+      if (left.user === null) {
+         return -1;
+      }
+      if (right.user === null) {
+         return 1;
+      }
+      return left.user < right.user ? -1 : 1;
+   });
+}
+
+/**
+ * Write one line for a setting difference, so a later surprise can be sorted from the failure text alone.
+ * @param {SettingDifference} difference - How one live setting differs from the snapshot.
+ * @param {string} verb - What happened to it, such as `differs` or `restored`.
+ * @returns {string} `Setting <key> <verb> (<kind>)`, the user of a user-scope setting and the last change when known.
+ */
+export function differenceLine(difference, verb) {
+   /** @type {string} The line built so far. */
+   let line = `Setting ${difference.key} ${verb} (${difference.kind})`;
+   if (difference.user !== null) {
+      line += ` for user ${difference.user}`;
+   }
+   if (difference.modifiedTime !== null) {
+      line += `, last modified ${new Date(difference.modifiedTime).toISOString()} by ${difference.modifiedBy}`;
+   }
+   return line;
+}
+
+/**
+ * Move a pending run's `lastActiveAt` to the page clock; a run file that is not pending is left unwritten.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {RunOptions} [options] - The run file and world.
+ * @returns {Promise<void>} Resolves once the file is written or left.
+ * @throws {Error} When the run file is corrupt.
+ */
+export async function touchRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   /** @type {RunRecord | null} The record, validated. */
+   const record = readValidRunRecord(file, world);
+   if (record === null || !record.pending) {
+      return;
+   }
+   writeRunRecord(file, {
+      ...record,
+      lastActiveAt: await page.evaluate(() => Date.now()),
+   });
+}
+
+/**
+ * End a pending run: compare the settings with its snapshot and write the cleared record. A run file that is missing
+ * or not pending is left unwritten.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {RunOptions} [options] - The run file and world.
+ * @returns {Promise<string[]>} One line per setting that differs from the snapshot; empty when none does.
+ * @throws {Error} When the run file is corrupt.
+ */
+export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   /** @type {RunRecord | null} The record, validated. */
+   const record = readValidRunRecord(file, world);
+   if (record === null || !record.pending) {
+      return [];
+   }
+   /** @type {SettingDifference[]} How the live settings differ from the snapshot. */
+   const differences = await compareSettings(page, record.settings, new Set());
+   writeRunRecord(file, {
+      pending: false,
+      world,
+      runStartedAt: null,
+      lastActiveAt: null,
+      settings: [],
+   });
+   return differences.map((difference) => differenceLine(difference, 'differs'));
+}
