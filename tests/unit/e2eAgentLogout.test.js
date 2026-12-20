@@ -59,7 +59,7 @@ describe('waitForAgentLogout', () => {
       /** @type {FakeGmPage} A page that always sees the agent active. */
       const page = fakePage(() => new Map([[AGENT_ID, { active: true }]]));
       await expect(waitForAgentLogout(page, AGENT_ID)).rejects.toThrow(
-         `e2e agent user ${AGENT_ID} was still active in Foundry after 1000 ms`,
+         `e2e user ${AGENT_ID} was still active in Foundry after 1000 ms`,
       );
    });
 

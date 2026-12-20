@@ -72,16 +72,17 @@ export async function createAgentUser(page, name = AGENT_USER, createdBy = 'agen
 }
 
 /**
- * Wait until the GM page's Foundry no longer counts the agent user active, so the teardown deletes a user with no open
- * connection. Call it after `stopSidecar` has stopped the agent sidecar.
+ * Wait until the GM page's Foundry no longer counts an e2e user active (an agent user or a watcher user), so the
+ * teardown deletes a user with no open connection. Call it after the user's browser has closed: after `stopSidecar`
+ * has stopped the agent sidecar, or after the watcher page's context has closed.
  * Foundry keeps a user's activity until that user's last socket closes and sends the ids it holds to every join page
  * (`activeUsers` of `getJoinData`); a join page given the id of a deleted user throws in `Users#_initialize`
  * ("Cannot set properties of undefined (setting 'active')") and never draws its user list, so every login stalls until
  * the socket closes (READ: Foundry 14 `dist/server/views/join.mjs`, `dist/components/activity.mjs`,
  * `public/scripts/foundry.mjs` `Users#_initialize`).
  * @param {import('@playwright/test').Page} page - A logged-in GM page; its Foundry client tracks each user's `active`.
- * @param {string | undefined} userId - The agent user's id; undefined when the setup never created it.
- * @returns {Promise<void>} Resolves once the GM page sees the agent user inactive or absent.
+ * @param {string | undefined} userId - The user's id; undefined when the setup never created it.
+ * @returns {Promise<void>} Resolves once the GM page sees the user inactive or absent.
  * @throws {Error} Naming the user when it is still active after `AGENT_LOGOUT_MS`.
  */
 export async function waitForAgentLogout(page, userId) {
@@ -91,7 +92,7 @@ export async function waitForAgentLogout(page, userId) {
          polling: AGENT_LOGOUT_STEP_MS,
       });
    } catch (error) {
-      throw new Error(`e2e agent user ${userId} was still active in Foundry after ${AGENT_LOGOUT_MS} ms`, {
+      throw new Error(`e2e user ${userId} was still active in Foundry after ${AGENT_LOGOUT_MS} ms`, {
          cause: error,
       });
    }
