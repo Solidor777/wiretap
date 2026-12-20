@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
 import { login } from './fixtures.js';
 import {
@@ -9,6 +10,7 @@ import {
    sweepUnrecorded,
    teardownRecorded,
 } from './registry.js';
+import { compareSettings, endRun, readValidRunRecord, restoreSettings, startRun } from './runRecord.js';
 
 /** @type {number} The longest wait inside an already-loaded page, in milliseconds. */
 const POLL_MS = 1000;
@@ -59,6 +61,218 @@ test.describe('e2e document registry safety nets', () => {
          // The spec made this document itself, so it removes it itself, then lets the teardown clear the record.
          await page.evaluate(async (target) => (await fromUuid(target))?.delete(), uuid);
          await teardownRecorded(page);
+      }
+   });
+
+   test('tears down a recorded embedded document and leaves its parent', async ({ page }) => {
+      const parentName = `${E2E_PREFIX}Embedded Parent ${Date.now()}`;
+      let swept = [];
+      try {
+         const made = await page.evaluate(async ({ prefix, actorName }) => {
+            const actor = await Actor.create({
+               name: actorName,
+               type: game.documentTypes.Actor.find((type) => type !== CONST.BASE_DOCUMENT_TYPE),
+            });
+            const [item] = await actor.createEmbeddedDocuments('Item', [
+               {
+                  name: `${prefix}Embedded Item`,
+                  type: game.documentTypes.Item.find((type) => type !== CONST.BASE_DOCUMENT_TYPE),
+               },
+            ]);
+            return {
+               actorUuid: actor.uuid,
+               itemUuid: item.uuid,
+               itemId: item.id,
+            };
+         }, {
+            prefix: E2E_PREFIX,
+            actorName: parentName,
+         });
+         await recordDocument(page, {
+            documentName: 'Item',
+            id: made.itemId,
+            uuid: made.itemUuid,
+            createdBy: 'registry.spec',
+         });
+         await teardownRecorded(page);
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((item) => item === null), made.itemUuid)).toBe(true);
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((actor) => actor !== null), made.actorUuid)).toBe(
+            true,
+         );
+      } finally {
+         // The spec made the unrecorded parent itself, so it sweeps it before the settle.
+         swept = await sweepUnrecorded(page);
+      }
+      // Anything else the sweep found was left by an earlier spec, so it is reported here, not removed in silence.
+      expect(swept).toEqual([`Actor ${parentName}`]);
+   });
+
+   test('tears down a recorded document in a locked world pack and leaves the pack locked', async ({ page }) => {
+      const packLabel = `${E2E_PREFIX}Locked Pack ${Date.now()}`;
+      let swept = [];
+      try {
+         const made = await page.evaluate(async ({ prefix, label }) => {
+            const pack = await foundry.documents.collections.CompendiumCollection.createCompendium({
+               label,
+               type: 'Item',
+            });
+            const item = await Item.create({
+               name: `${prefix}Pack Item`,
+               type: game.documentTypes.Item.find((type) => type !== CONST.BASE_DOCUMENT_TYPE),
+            }, { pack: pack.collection });
+            await pack.configure({ locked: true });
+            return {
+               packId: pack.collection,
+               itemUuid: item.uuid,
+               itemId: item.id,
+            };
+         }, {
+            prefix: E2E_PREFIX,
+            label: packLabel,
+         });
+         await recordDocument(page, {
+            documentName: 'Item',
+            id: made.itemId,
+            uuid: made.itemUuid,
+            createdBy: 'registry.spec',
+         });
+         await teardownRecorded(page);
+         expect(await page.evaluate(async ({ packId, itemId }) => {
+            const pack = game.packs.get(packId);
+            return {
+               itemGone: (await pack.getDocument(itemId)) === null,
+               packPresent: game.packs.has(pack.collection),
+               packLocked: pack.locked,
+            };
+         }, made)).toEqual({
+            itemGone: true,
+            packPresent: true,
+            packLocked: true,
+         });
+      } finally {
+         // The spec made the unrecorded pack itself, so it sweeps it before the settle.
+         swept = await sweepUnrecorded(page);
+      }
+      // Anything else the sweep found was left by an earlier spec, so it is reported here, not removed in silence.
+      expect(swept).toEqual([`Compendium ${packLabel}`]);
+   });
+
+   test('deleting a recorded scene deletes its combat', async ({ page }) => {
+      const made = await page.evaluate(async (prefix) => {
+         const scene = await Scene.create({ name: `${prefix}Combat Scene ${Date.now()}` });
+         await Combat.create({ scene: scene.id });
+         return {
+            sceneUuid: scene.uuid,
+            sceneId: scene.id,
+         };
+      }, E2E_PREFIX);
+      await recordDocument(page, {
+         documentName: 'Scene',
+         id: made.sceneId,
+         uuid: made.sceneUuid,
+         createdBy: 'registry.spec',
+      });
+      expect(await page.evaluate((id) => game.combats.some((combat) => combat.scene?.id === id), made.sceneId)).toBe(
+         true,
+      );
+      await teardownRecorded(page);
+      await expect
+         .poll(
+            () => page.evaluate((id) => game.combats.some((combat) => combat.scene?.id === id), made.sceneId),
+            { timeout: POLL_MS },
+         )
+         .toBe(false);
+   });
+
+   test('sweeps and reports a chat message without the e2e flavor', async ({ page }) => {
+      const id = await page.evaluate(async () => (await ChatMessage.create({ content: 'MOCK chat line' })).id);
+      try {
+         const line = `ChatMessage ${id} (since run start)`;
+         expect(await censusPrefixed(page)).toContain(line);
+         // The settle runs against the run's real snapshot, so it must find this message and nothing else.
+         expect(await settleRegistry(page)).toEqual({
+            swept: [line],
+            census: [],
+            settings: [],
+         });
+         expect(await page.evaluate((messageId) => game.messages.has(messageId), id)).toBe(false);
+      } finally {
+         // The spec made this message itself, so it removes it itself when the settle did not.
+         await page.evaluate((messageId) => game.messages.get(messageId)?.delete(), id);
+      }
+   });
+
+   test('restores a world setting changed against its own snapshot', async ({ page }) => {
+      // A run file of this test's own, so the suite's real run file is neither read nor written.
+      const file = path.resolve('test', 'tmp', `e2e-run-spec-${Date.now()}.json`);
+      const old = await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'));
+      // A world with no stored Setting for the key gets one at the current value first, so the change below is a
+      // changed setting on every world and not an added one.
+      const created = await page.evaluate(async (value) => {
+         if (game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined) {
+            return false;
+         }
+         await game.settings.set('wiretap', 'terminalScrollback', value);
+         return true;
+      }, old);
+      try {
+         expect(await page.evaluate(
+            () => game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined,
+         )).toBe(true);
+         await startRun(page, { file });
+         await page.evaluate((value) => game.settings.set('wiretap', 'terminalScrollback', value), old + 1);
+         const record = readValidRunRecord(file, (await page.evaluate(() => game.world.id)));
+         const differences = (await compareSettings(page, record.settings, new Set()))
+            .filter((difference) => difference.key === 'wiretap.terminalScrollback');
+         expect(differences).toHaveLength(1);
+         expect(differences[0].kind).toBe('changed');
+         await restoreSettings(page, differences);
+         expect(await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'))).toBe(old);
+         expect(await endRun(page, { file })).toEqual([]);
+      } finally {
+         // The test changed this setting itself, so it puts it back itself: it deletes the stored Setting it created,
+         // or sets the value it found when the restore did not.
+         await page.evaluate(async ({ value, made }) => {
+            if (made) {
+               await game.settings.storage.get('world').getSetting('wiretap.terminalScrollback')?.delete();
+            } else if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
+               await game.settings.set('wiretap', 'terminalScrollback', value);
+            }
+         }, {
+            value: old,
+            made: created,
+         });
+      }
+   });
+
+   test('clears a hotbar slot whose macro was deleted', async ({ page }) => {
+      try {
+         const userName = await page.evaluate(async (prefix) => {
+            const macro = await Macro.create({
+               name: `${prefix}Hotbar Macro ${Date.now()}`,
+               type: 'script',
+               command: '',
+            });
+            await game.user.assignHotbarMacro(macro, 10);
+            await macro.delete();
+            return game.user.name;
+         }, E2E_PREFIX);
+         const line = `Hotbar ${userName} slot 10`;
+         expect(await censusPrefixed(page)).toContain(line);
+         // The settle runs against the run's real snapshot, so it must find this slot and nothing else.
+         expect(await settleRegistry(page)).toEqual({
+            swept: [line],
+            census: [],
+            settings: [],
+         });
+         expect(await page.evaluate(() => game.user.hotbar[10])).toBeUndefined();
+      } finally {
+         // The spec filled slot 10 itself, so it empties it itself when the settle did not.
+         await page.evaluate(async () => {
+            if (10 in game.user.hotbar) {
+               await game.user.assignHotbarMacro(null, 10);
+            }
+         });
       }
    });
 });

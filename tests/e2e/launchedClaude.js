@@ -5,8 +5,12 @@ import { GATE_OBSERVER_PORT } from './ports.js';
 /** @type {string} The real Claude Code executable, looked up on the PATH. */
 export const CLAUDE_COMMAND = 'claude';
 
-/** @type {number} The longest wait for the launched claude to connect, in milliseconds: a process starting. */
-export const CONNECT_MS = 30_000;
+/**
+ * @type {number} The longest wait for the launched claude to connect, in milliseconds: a process starting. MEASURED
+ * (claude 2.1.353, 44 launches through the tab): click to `tools/list` took 4.9 s at least, 8.8 s at the median and
+ * 42.9 s at most; claude draws its prompt before it starts its MCP connections. 60 s is about 1.4 times the slowest.
+ */
+export const CONNECT_MS = 60_000;
 
 /**
  * Tell whether the `claude` command is on the PATH.

@@ -42,6 +42,7 @@ document, so none are stated here; the count at the time this file was written i
 | Edit conditions (`edit_conditions`) | Done 2026-12-19 | 2026-12-19 | `e28608c`, `f3c9ed4`, `cf07cb9` (design and plan); `b179a82` (design matched to the live reading); `b02a480` (shared condition writes); `9d9dbb7` (the tool); `a769ade`, `c44f2b5`, `2198ce1`, `8433767` (review fixes); `0123b5b`, `b490dea` (unit and integration tests); `6815ee4`, `80aecb7` (e2e cases); `docs: document edit_conditions` | [`specs/2026-12-20-wiretap-edit-conditions-design.md`](specs/2026-12-20-wiretap-edit-conditions-design.md), [`plans/2026-12-20-wiretap-edit-conditions.md`](plans/2026-12-20-wiretap-edit-conditions.md); "Edit conditions status" below |
 | Batch pack repair | Done 2026-12-19 | 2026-12-19 | `cd306f3`, `b313a4d` (the shared lock refusal); `35d82e2`, `77e7e5d`, `9085ac7`, `1361774` (mock world packs, server copy and echo); `0a85f7e`, `7ae8a40`, `08fe882` (the outcome check and the repair); `af61ba1`, `8fed504` (unit tests); `9f50d3e`, `25ae58a` (lock refusal tests); `02da0b9`, `93e1f87` (e2e); `docs: record the batch pack repair and the shared lock refusal` | [`specs/2026-12-20-wiretap-batch-pack-repair-design.md`](specs/2026-12-20-wiretap-batch-pack-repair-design.md), [`plans/2026-12-20-wiretap-batch-pack-repair.md`](plans/2026-12-20-wiretap-batch-pack-repair.md); "Batch pack repair status" below |
 | Answer panel (terminal answers decided by the sidecar) | Done 2026-12-20 | 2026-12-20 | `e28608c`, `3d3671e`, `cf07cb9` (design and plan); `018913b`, `0462d31`, `504a17b` (the sidecar decides terminal answers and holds their hook connections, the buddy-check fixes); `39df362` (the client leaves the panel to the sidecar's list); `563aa89`, `dceb34d` (store unit tests); `55585cf`, `ebbcc8d` (settings file, terminal input, client and hook route tests); `c891bac`, `689a355` (e2e with the real `claude`); `docs: the sidecar decides terminal answers of the answer panel` | [`specs/2026-12-20-wiretap-answer-panel-design.md`](specs/2026-12-20-wiretap-answer-panel-design.md), [`plans/2026-12-20-wiretap-answer-panel.md`](plans/2026-12-20-wiretap-answer-panel.md); "Answer panel status" below; D44 |
+| E2E registry (embedded and pack entries, run file, chat, hotbar and settings nets) | Done 2026-12-20 | 2026-12-20 | `ea93194` (embedded and pack entries by uuid, combats left to their scene); `730ec38`, `2edbc0e` (run file); `fbf536c`, `646abda` (run start and settle compare); `912b2c1`, `0e5183f` (chat window and hotbar sweep); `556592b` (measurement runs, two spec leaks fixed); `a3b5d3b`, `d1c807d` (flaky test and gate restore bug logged); `bcd5dfd` (Cards notices); `12b79ce`, `65a9d05`, `d281a3d` (restore and failure, gate restore fix); `docs: record the e2e registry run file, chat, hotbar and settings nets`; `349f1fb` (New session checked by the cleared screen); `4ddef56`, `ef00fcd` (bounded process table reads and `taskkill`, 60 s claude start); `eadb59a`, `88c6bda`, `3c302e4` (bug log, limit 3 cause); `696bc0e`, `b1a4be0`, `6bae781`, `730938d` (final review fixes: one leaf judge, strict in-test settles, `core.compendiumConfiguration` left as the run found it, closed bug text); `docs: record the e2e registry final review fixes` | [`specs/2026-12-20-wiretap-e2e-registry-design.md`](specs/2026-12-20-wiretap-e2e-registry-design.md), [`plans/2026-12-20-wiretap-e2e-registry.md`](plans/2026-12-20-wiretap-e2e-registry.md); "E2E registry status" below; PLAN.md section 4.8 |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -369,6 +370,59 @@ The reference is the `wiretap:wiretap-sidecar` skill, `references/answer-buttons
   `debug/dumps/answer-panel-live-2026-12-20T07-58-51.062Z.json` and `-output.txt`,
   `debug/dumps/answer-panel-task7-e2e-run2.txt`, `debug/dumps/answer-panel-task7-e2e-limit1-at-base.txt`.
 - **Known limits:** the README "Terminal buttons" list.
+
+## E2E registry status
+
+Done 2026-12-20, on branch `e2e-registry`. It closed the e2e registry backlog item: the running list records embedded
+documents and documents inside world packs by uuid, the run file `test/state/run.json` holds the run stamps and a
+settings snapshot, every settle sweeps the run's chat messages and the E2E users' broken hotbar slots and puts back
+every setting a spec changed (failing that spec), the global teardown does the same for the whole run, and the global
+setup recovers a crashed run up to its last settle. No shipping code changed. The design is PLAN.md section 4.8; the
+reference is the `wiretap:wiretap-build-test` skill, `references/e2e-registry.md`.
+
+- **Addition beyond the backlog item:** `tests/e2e/buildScenes.spec.js` no longer deletes the combats it makes; the
+  recorded test scene's teardown removes them, because Foundry deletes a scene's combats with the scene.
+- **Readings before the build** (live `test-titan`, MEASURED,
+  `debug/dumps/e2e-registry-readings-2026-12-20T09-28-22.538Z.json`): a world pack document's uuid is
+  `Compendium.world.<pack>.Item.<id>`; a scene's combat left `game.combats` 14.4 ms after the scene delete (the
+  `deleteCombat` hook at 13.9 ms); the world held 81 Setting documents, none of them user scope; `game.time.serverTime`
+  read 9397 (milliseconds since the world launched, not epoch time), so the run stamps read the page's `Date.now()`
+  (the message timestamp and the Setting's modified time were 25 ms apart, the two page reads 24 ms).
+- **Settings sort** (two full e2e runs with the settle only logging setting differences, MEASURED,
+  `debug/dumps/e2e-settings-measure-1-20261220T102056Z.txt` (cold Foundry start: 198 passed, 2 failed, 1 skipped) and
+  `-measure-2-20261220T104145Z.txt` (200 passed, 1 skipped); sort table
+  `debug/dumps/e2e-settings-sort-20261220T105157Z.md`):
+  - Setting keys logged: 1 (`wiretap.allowPackDeletion`, `added`, run 1, first after `agentTools.spec.js`), a spec
+    leak: `gates.spec.js` test 3 deleted the stored gate Setting and did not put it back, and the gate restore could not
+    restore "no stored Setting". Fixed in that test and in the gate restore (`CLOSED_BUGS.md`, "The e2e gate restore
+    left a stored Setting behind").
+  - Keys Foundry, the system or a module wrote on their own: 0, so `SETTINGS_IGNORED` is empty.
+  - Chat messages swept: 3 (run 1, `everyType.spec.js`): the recall notices Foundry posts when the teardown deletes a
+    Cards deck, hand and pile; the spec now deletes its Cards with `chatNotification: false`.
+  - Hotbar slots: 0. Run 2 logged no setting and swept nothing.
+- **Full run with restore and failure on** (MEASURED, `debug/dumps/e2e-registry-full-20261220T110621Z.txt`): 200
+  passed, 1 failed, 1 skipped (18.0 min); no settle and no run end restored a setting, and the run file ended not
+  pending. The failure was `answerButtons.spec.js` line 178 (the `/clear` echo), unrelated to the registry.
+- **Bugs this work closed** (`CLOSED_BUGS.md`): the gate restore that left a stored Setting behind; the
+  `inspectElement.spec.js` `afterAll` sidecar stop past its hook limit (each process table read bounded by
+  `PROCESS_READ_MS`, `taskkill` by `KILL_MS`); the `answerButtons.spec.js` New session check that waited for a
+  `/clear` echo claude does not always draw; and the `answerButtons.spec.js` connect wait of 30 s for a claude start
+  that can take 43 s (now 60 s).
+- **Open bugs left by this work** (`OPEN_BUGS.md`, both flaky tests held by name, not caused by the registry): the
+  `answerButtons.spec.js` `afterAll` process table read past `PROCESS_READ_MS`, and the `observedRequests`
+  `fetch failed` (`read ECONNRESET`) seen once in a scratch measurement over the wiring sidecar's observer.
+- **Final review fixes** (MEASURED: `npx playwright test tests/e2e/registry.spec.js tests/e2e/gates.spec.js`, 12
+  passed): the in-test settles and sweeps of `registry.spec.js` assert their whole result, so an earlier spec's leak
+  is reported; the inspection and the delete of recorded documents share one leaf judge; and when the teardown or the
+  sweep removes the last e2e pack key from `core.compendiumConfiguration` on a run whose snapshot stored no such
+  Setting, it deletes the stored Setting instead of writing `{}` (unit-tested; `test-titan` stores the setting, so
+  the e2e run did not reach that case).
+- **Decisions:**
+  - The run stamps read the page clock (`Date.now()`), not `game.time.serverTime`; a server on another machine with a
+    skewed clock would shift the run window (a known limit).
+  - The setting restore skips the settings of a user who no longer exists, with one log line per user; no user is
+    recreated.
+  - The gate restore records whether each gate had a stored Setting and deletes the stored Setting when none existed.
 
 ## M12 status
 

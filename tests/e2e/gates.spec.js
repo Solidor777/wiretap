@@ -97,15 +97,33 @@ test.describe('wiretap risk gates', () => {
    test('resetting a gate to its default deletes the Setting document and closes the sidecar snapshot', async ({
       page,
    }) => {
-      await page.evaluate(() => game.settings.set('wiretap', 'allowPackDeletion', true));
-      await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowPackDeletion: true });
+      // The gate record restores values, not documents: the stored document this test deletes is put back here, so the
+      // world's setting collection is as the test found it.
+      /** @type {string | null} The stored JSON of the gate's Setting document before the test; null when none. */
+      const prior = await page.evaluate(
+         () => game.settings.storage.get('world').getSetting('wiretap.allowPackDeletion')?._source.value ?? null,
+      );
+      try {
+         await page.evaluate(() => game.settings.set('wiretap', 'allowPackDeletion', true));
+         await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowPackDeletion: true });
 
-      // Deleting the world Setting document is how Foundry resets a setting to its registered default.
-      await page.evaluate(async () => {
-         await game.settings.storage.get('world').getSetting('wiretap.allowPackDeletion').delete();
-      });
-      expect(await page.evaluate(() => game.settings.get('wiretap', 'allowPackDeletion'))).toBe(false);
-      await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowPackDeletion: false });
+         // Deleting the world Setting document is how Foundry resets a setting to its registered default.
+         await page.evaluate(async () => {
+            await game.settings.storage.get('world').getSetting('wiretap.allowPackDeletion').delete();
+         });
+         expect(await page.evaluate(() => game.settings.get('wiretap', 'allowPackDeletion'))).toBe(false);
+         await expect.poll(readSidecarGateState, { timeout: POLL_MS }).toMatchObject({ allowPackDeletion: false });
+      } finally {
+         await page.evaluate(async (stored) => {
+            /** @type {Setting | undefined} The gate's Setting document now. */
+            const setting = game.settings.storage.get('world').getSetting('wiretap.allowPackDeletion');
+            if (stored === null) {
+               await setting?.delete();
+            } else if (setting?._source.value !== stored) {
+               await game.settings.set('wiretap', 'allowPackDeletion', JSON.parse(stored));
+            }
+         }, prior);
+      }
    });
 
    test('the identify after a reload carries the stored gate state', async ({ page }) => {

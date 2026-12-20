@@ -40,6 +40,8 @@ const RECORDED_SETTINGS = [
  * @property {boolean} pending - True while the recorded values still have to be restored.
  * @property {string} world - The id of the world the values belong to.
  * @property {Record<string, unknown>} values - The prior values of the recorded settings keyed by setting name.
+ * @property {Record<string, boolean>} stored - Whether a Setting document was stored for each recorded setting; one
+ * with none read its registered default.
  */
 
 /**
@@ -86,8 +88,26 @@ export async function readGateSettings(page) {
 }
 
 /**
- * Record the current values of the recorded settings and the world id so they can be restored after a spec, even
- * after a crash.
+ * Tell, in the page, which recorded settings have a stored world Setting document.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @returns {Promise<Record<string, boolean>>} True for each setting name with a stored document, keyed by name.
+ */
+async function readStoredGateSettings(page) {
+   return page.evaluate(
+      (names) =>
+         Object.fromEntries(
+            names.map((name) => [
+               name,
+               game.settings.storage.get('world').getSetting(`wiretap.${name}`) !== undefined,
+            ]),
+         ),
+      RECORDED_SETTINGS,
+   );
+}
+
+/**
+ * Record the current values of the recorded settings, whether each had a stored Setting document, and the world id so
+ * they can be restored after a spec, even after a crash.
  * @param {import('@playwright/test').Page} page - The logged-in GM page.
  * @returns {Promise<void>} Resolves once the record is written.
  */
@@ -97,15 +117,29 @@ export async function recordGateSettings(page) {
       pending: true,
       world: await page.evaluate(() => game.world.id),
       values: await readGateSettings(page),
+      stored: await readStoredGateSettings(page),
    };
    fs.mkdirSync(path.dirname(RECORD_FILE), { recursive: true });
    fs.writeFileSync(RECORD_FILE, JSON.stringify(record, null, 3));
 }
 
 /**
- * Restore every recorded setting through the settings API and mark the record as restored. A no-op when nothing is
- * pending or when the record belongs to another world, so it is safe to call at the start of a run, after every test
- * and at the end of the run.
+ * List the setting keys the gate record still has to put back, so a settle leaves them out of its compare. Reads the
+ * record the way `restorePendingGateRecord` does.
+ * @returns {string[]} `wiretap.<name>` for every recorded setting while the record is pending; else empty.
+ */
+export function pendingGateSettingKeys() {
+   if (!fs.existsSync(RECORD_FILE) || !JSON.parse(fs.readFileSync(RECORD_FILE, 'utf8')).pending) {
+      return [];
+   }
+   return RECORDED_SETTINGS.map((name) => `wiretap.${name}`);
+}
+
+/**
+ * Restore every recorded setting and mark the record as restored. A setting that had no stored Setting document when
+ * recorded gets its stored document deleted, so it reads its default again with no document left behind; the others
+ * are set back through the settings API. A no-op when nothing is pending or when the record belongs to another world,
+ * so it is safe to call at the start of a run, after every test and at the end of the run.
  * @param {import('@playwright/test').Page} page - The logged-in GM page.
  * @returns {Promise<void>} Resolves once the settings hold their recorded values.
  */
@@ -119,13 +153,18 @@ export async function restoreGateSettings(page) {
       return;
    }
    // The values are compared as JSON, so an unchanged list such as the skill decisions is not written again.
-   await page.evaluate(async (values) => {
+   await page.evaluate(async ({ values, stored }) => {
       for (const [name, value] of Object.entries(values)) {
-         if (JSON.stringify(game.settings.get('wiretap', name)) !== JSON.stringify(value)) {
+         if (!stored[name]) {
+            await game.settings.storage.get('world').getSetting(`wiretap.${name}`)?.delete();
+         } else if (JSON.stringify(game.settings.get('wiretap', name)) !== JSON.stringify(value)) {
             await game.settings.set('wiretap', name, value);
          }
       }
-   }, record.values);
+   }, {
+      values: record.values,
+      stored: record.stored,
+   });
    fs.writeFileSync(RECORD_FILE, JSON.stringify({ ...record, pending: false }, null, 3));
 }
 

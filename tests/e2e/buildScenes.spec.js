@@ -13,7 +13,6 @@ import { startGateSidecar, stopSidecar } from './sidecar.js';
 import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { assertSettled, settleRegistry, teardownRecorded } from './registry.js';
-import { readValidRecord, DEFAULT_RECORD_FILE, TEST_WORLD } from './registryCore.js';
 import { createBuildScene, createConditionActor, CONDITION_TARGET_NAME, GOBLIN_NAME } from './buildScenes.js';
 import { installFileFixture } from './fileFixture.js';
 
@@ -230,25 +229,6 @@ async function readCombats() {
 }
 
 /**
- * Delete, in the page, every combat linked to a scene the e2e running list records. A Combat has no name, so it cannot
- * be recorded itself, and the census counts every combat; the combats go before the recorded scenes are deleted.
- * @returns {Promise<void>} Resolves once those combats are deleted.
- */
-async function deleteRecordedSceneCombats() {
-   /** @type {{ entries: Array<{ documentName: string, id: string }> } | null} The running list, or null. */
-   const record = readValidRecord(DEFAULT_RECORD_FILE, TEST_WORLD);
-   /** @type {string[]} The ids of the recorded scenes. */
-   const sceneIds = (record?.entries ?? [])
-      .filter((entry) => entry.documentName === 'Scene')
-      .map((entry) => entry.id);
-   await page.evaluate(async (ids) => {
-      for (const combat of game.combats.filter((entry) => ids.includes(entry.scene?.id))) {
-         await combat.delete();
-      }
-   }, sceneIds);
-}
-
-/**
  * The uuid of the first Ground goblin token; its actor is the token's own unlinked actor.
  * @returns {string} The `Scene.<id>.Token.<id>` uuid of the goblin, whose unlinked actor the cases change.
  */
@@ -383,7 +363,6 @@ test.afterAll(async () => {
       await closeApprovalWindows();
       await client?.close();
       client = undefined;
-      await deleteRecordedSceneCombats();
       settled = await settleRegistry(page);
    } finally {
       try {

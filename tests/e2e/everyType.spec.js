@@ -144,6 +144,20 @@ async function attempt(page, documentName, subtype, data, parentUuid) {
 }
 
 /**
+ * Delete Cards documents by uuid, in the page, with `chatNotification: false`. Foundry's `Cards#_preDelete` recalls
+ * every card with the delete options, and the recall posts its return notice to chat only while `chatNotification`
+ * is true, so these deletions post no message that the running list would have to remove. Runs in the browser: it
+ * reads only its argument and the Foundry globals.
+ * @param {string[]} uuids - The uuids of the Cards documents to delete.
+ * @returns {Promise<void>} Resolves once every Cards document that still exists is deleted.
+ */
+async function deleteCards(uuids) {
+   for (const uuid of uuids) {
+      await (await fromUuid(uuid))?.delete({ chatNotification: false });
+   }
+}
+
+/**
  * The subtypes of a class in the world, without the base type; a class without subtypes has one undefined entry.
  * @param {Record<string, string[]>} types - The `game.documentTypes` of the page.
  * @param {string} documentName - The document class.
@@ -181,6 +195,13 @@ test.describe('wiretap reads every document class and subtype', () => {
    test.afterEach(async ({ page }) => {
       await client?.close();
       client = undefined;
+      /** @type {string[]} The uuids of the Cards documents this test created. */
+      const cardsUuids = attempts
+         .filter((entry) => entry.documentName === 'Cards' && entry.uuid !== undefined)
+         .map((entry) => entry.uuid);
+      if (cardsUuids.length > 0) {
+         await page.evaluate(deleteCards, cardsUuids);
+      }
       const settled = await settleRegistry(page);
       await restoreGateSettings(page);
       assertSettled(settled);
