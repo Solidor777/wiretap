@@ -24,7 +24,7 @@ import { resolveActAs } from '~/bridge/scripts/writeActAs.js';
 import { createId } from '~/bridge/scripts/writeArgs.js';
 import { approveWrite, checkReason } from '~/bridge/approvals/callApproval.js';
 import { confirmAfterFailure, incomplete, isComplete, settle } from '~/bridge/scripts/writeBatchSettle.js';
-import { watchPaths } from '~/bridge/scripts/writePaths.js';
+import { storedValue, watchPaths } from '~/bridge/scripts/writePaths.js';
 import {
    deletionRows,
    groupDeletions,
@@ -56,6 +56,8 @@ import {
  * @property {string[]} [ids] - The id each document of a create operation is sent with, in data order.
  * @property {import('~/bridge/scripts/writes.js').UpdatePlan} [plan] - The update plan, for an update operation.
  * @property {string} [collection] - The embedded collection name of an embedded update, if it is one.
+ * @property {Map<string, import('~/bridge/scripts/writeBatchSettle.js').PathWrite[]>} [writes] - For an update, the
+ * paths each document of the operation writes, by document id (`recordWrites`).
  */
 
 /**
@@ -203,6 +205,41 @@ function watchUpdates(plans) {
 }
 
 /**
+ * Record on each update operation, before the batch is sent, every path each of its documents writes with the value
+ * the document stores there and the value sent. After a failed batch the settle step judges an update by the server
+ * copy against these values: the dry-run echo of a failed batch can leave the client copy as it was (MEASURED on
+ * Foundry 14.370), so the client copy tells nothing.
+ * @param {BatchOperation[]} operations - The operations to send; each update gets its `writes`.
+ * @returns {void}
+ */
+function recordWrites(operations) {
+   for (const entry of operations.filter((candidate) => candidate.kind === 'update')) {
+      /** @type {Array<{ document: object, changes: Record<string, unknown> }>} The documents and their changes. */
+      const targets = entry.collection === undefined
+         ? [
+            {
+               document: entry.plan.document,
+               changes: entry.plan.changes,
+            },
+         ]
+         : entry.plan.embedded
+            .filter((group) => group.collection === entry.collection)
+            .flatMap((group) => group.entries.map((item) => ({
+               document: item.document,
+               changes: item.changes,
+            })));
+      entry.writes = new Map(targets.map(({ document, changes }) => [
+         document.id,
+         Object.entries(changes).map(([path, sent]) => ({
+            path,
+            before: foundry.utils.deepClone(storedValue(document, path)),
+            sent: foundry.utils.deepClone(sent),
+         })),
+      ]));
+   }
+}
+
+/**
  * Build the acknowledgement of an applied batch from what Foundry reported.
  * @param {BatchOperation[]} operations - The operations that were sent.
  * @param {import('~/bridge/scripts/writeBatchSettle.js').OperationResult[]} states - What became of each operation.
@@ -342,6 +379,7 @@ export async function batchDocuments({
    approval?.stopIfCancelled();
    /** @type {ReturnType<typeof watchUpdates>} Tells the changed paths of each updated document. */
    const watched = watchUpdates(updatePlans);
+   recordWrites(operations);
    /** @type {object[][]} The documents Foundry reported per answered request. */
    const results = await foundry.documents.modifyBatch(operations.map((entry) => entry.operation));
    /** @type {ReturnType<typeof settle>} What became of each operation. */

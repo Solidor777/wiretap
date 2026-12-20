@@ -113,17 +113,18 @@ async function openGate(page, gate) {
 }
 
 /**
- * Make a ghost world actor: the first request of a modifyBatch whose second request reuses a taken embedded id is
- * only echoed, so the client lists an actor the server does not hold, and any update of it fails the server's
- * validation pass.
+ * Make a ghost world document: the first request of a modifyBatch whose second request reuses a taken embedded id is
+ * only echoed, so the client lists a document the server does not hold, and any update or delete of it fails the
+ * server's validation pass.
  * @param {import('@playwright/test').Page} page - The Foundry page.
- * @param {{ parentUuid: string, itemUuid: string, name: string }} params - A recorded actor, its item, the ghost name.
- * @returns {Promise<string>} The ghost actor's id.
+ * @param {{ parentUuid: string, itemUuid: string, name: string, documentName?: 'Actor' | 'Item' }} params - A
+ * recorded actor, its item, the ghost name and the ghost's class (an Actor when not given).
+ * @returns {Promise<string>} The ghost document's id.
  */
-async function makeGhostActor(page, params) {
-   /** @type {string | null} The id of the actor the client lists after the rejected batch, if any. */
+async function makeGhost(page, params) {
+   /** @type {string | null} The id of the document the client lists after the rejected batch, if any. */
    const ghostId = await page.evaluate(
-      async ({ parentUuid, itemUuid, name }) => {
+      async ({ parentUuid, itemUuid, name, documentName = 'Actor' }) => {
          /** @type {Actor} The recorded actor whose item id the second request reuses. */
          const parent = await fromUuid(parentUuid);
          /** @type {Item} The item whose id is taken. */
@@ -131,11 +132,11 @@ async function makeGhostActor(page, params) {
          await foundry.documents.modifyBatch([
             {
                action: 'create',
-               documentName: 'Actor',
+               documentName,
                data: [
                   {
                      name,
-                     type: parent.type,
+                     type: documentName === 'Item' ? item.type : parent.type,
                   },
                ],
             },
@@ -153,7 +154,7 @@ async function makeGhostActor(page, params) {
                ],
             },
          ]);
-         return game.actors.find((actor) => actor.name === name)?.id ?? null;
+         return game.collections.get(documentName).find((document) => document.name === name)?.id ?? null;
       },
       params,
    );
@@ -1429,7 +1430,7 @@ test.describe('wiretap core write tools', () => {
       );
       // A client-only actor: a batch whose second request the server rejects (a duplicate embedded id) leaves the
       // dry-run echo of its first request in the client collection, which Foundry 14.364 handles as if it were real.
-      const ghostId = await makeGhostActor(page, {
+      const ghostId = await makeGhost(page, {
          parentUuid: parent.uuid,
          itemUuid: item.uuid,
          name: `${E2E_PREFIX}Ghost ${stamp}`,
@@ -1500,6 +1501,93 @@ test.describe('wiretap core write tools', () => {
       await callJson('delete_documents', { uuids: [keeper.uuid, parent.uuid] });
    });
 
+   test('judges a rename by the server when a ghost delete fails last, and puts back the deleted actor', async ({
+      page,
+   }) => {
+      const actorType = await firstSubtype(page, 'Actor');
+      const itemType = await firstSubtype(page, 'Item');
+      const stamp = Date.now();
+      const [renamed, doomed, parent] = await callJson(
+         'create_documents',
+         createArguments('Actor', [
+            {
+               name: `${E2E_PREFIX}Renamed ${stamp}`,
+               type: actorType,
+            },
+            {
+               name: `${E2E_PREFIX}Doomed ${stamp}`,
+               type: actorType,
+            },
+            {
+               name: `${E2E_PREFIX}Parent ${stamp}`,
+               type: actorType,
+            },
+         ]),
+      );
+      await record(page, 'Actor', renamed.uuid);
+      await record(page, 'Actor', doomed.uuid);
+      await record(page, 'Actor', parent.uuid);
+      let ghostId = null;
+      try {
+         const [item] = await callJson(
+            'create_documents',
+            createArguments('Item', [
+               {
+                  name: `${E2E_PREFIX}Item ${stamp}`,
+                  type: itemType,
+               },
+            ], { parentUuid: parent.uuid }),
+         );
+         ghostId = await makeGhost(page, {
+            parentUuid: parent.uuid,
+            itemUuid: item.uuid,
+            name: `${E2E_PREFIX}Ghost item ${stamp}`,
+            documentName: 'Item',
+         });
+         // The delete of the ghost item fails the server's validation pass and is the last operation, so no answer
+         // after it tells the outcome: the rename before it decides, and the server never wrote the rename. The echo
+         // leaves the renamed actor's client name as it was, so only the server copy against the name from before the
+         // batch tells that.
+         const refused = await callText('batch', {
+            updates: [patch(renamed.uuid, 'name', `${E2E_PREFIX}Renamed twice ${stamp}`)],
+            deletes: [
+               doomed.uuid,
+               `Item.${ghostId}`,
+            ],
+         });
+         expect(refused.isError).toBe(true);
+         expect(refused.text).toContain('WRITE_NOT_APPLIED');
+         expect(refused.text).toContain('0 of 3 operations applied, 1 failed, 2 not written');
+         expect(refused.bytes).toBeLessThanOrEqual(ERROR_MAX);
+         expect(await page.evaluate((uuid) => fromUuid(uuid).then((live) => live?.name ?? null), doomed.uuid)).toBe(
+            doomed.name,
+         );
+         expect(
+            await page.evaluate(
+               (id) =>
+                  Actor.database
+                     .get(Actor, { query: { _id__in: [id] } })
+                     .then((found) => found[0]?.name ?? null),
+               idOf(renamed.uuid),
+            ),
+         ).toBe(renamed.name);
+      } finally {
+         await page.evaluate((id) => {
+            if (id !== null) {
+               game.items.delete(id);
+            }
+         }, ghostId);
+      }
+      // A failed run leaves the recorded actors to the registry teardown.
+      await callJson('delete_documents', {
+         uuids: [
+            renamed.uuid,
+            doomed.uuid,
+            parent.uuid,
+         ],
+      });
+   });
+
    test('repairs pack, world and embedded echoes of a batch the server rejected', async ({ page }) => {
       const actorType = await firstSubtype(page, 'Actor');
       const itemType = await firstSubtype(page, 'Item');
@@ -1534,7 +1622,7 @@ test.describe('wiretap core write tools', () => {
             },
          ], { parentUuid: world.uuid }),
       );
-      const ghostId = await makeGhostActor(page, {
+      const ghostId = await makeGhost(page, {
          parentUuid: world.uuid,
          itemUuid: worldItem.uuid,
          name: `${E2E_PREFIX}Ghost ${stamp}`,
@@ -1716,7 +1804,7 @@ test.describe('wiretap core write tools', () => {
             },
          ], { parentUuid: `Scene.${scene.sceneId}` }),
       );
-      const ghostId = await makeGhostActor(page, {
+      const ghostId = await makeGhost(page, {
          parentUuid: scene.actorUuid,
          itemUuid: actorItem.uuid,
          name: `${E2E_PREFIX}Ghost ${stamp}`,
