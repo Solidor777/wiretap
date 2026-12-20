@@ -5,7 +5,9 @@
  * new scratch root in the gitignored `test/tmp/`, and nothing goes to the real recycle bin. To keep a run, redirect
  * the output into the `debug/dumps/` sink.
  *
- * Run it with `npx tsx tests/measure/measureContext.mjs`.
+ * Run it with `npx tsx tests/measure/measureContext.mjs`. The harness reaches client code that imports through the
+ * Vite aliases (`~/`, `$shared/`), which Node and tsx do not read, so the script first registers a resolve hook
+ * built from the aliases of `vite.config.mjs` (no second copy of them) and only then imports the harness.
  *
  * Comparing with token counts: budgets are bytes and tokens are estimated as bytes / 2. To check the estimate, start a
  * Claude Code session with the Wiretap MCP server connected (`claude mcp add --transport http wiretap
@@ -13,7 +15,34 @@
  * divide the byte size printed here by the token difference. Use at most `LIVE_RECALIBRATION_MAX_RUNS` live runs;
  * tokenizers and Claude Code behaviour change between versions.
  */
-import { FIXTURES, HELPER_TOOL_NAME, collectReport, startHarness } from '../unit/contextBudgetHarness.js';
+import { registerHooks } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import viteConfig from '../../vite.config.mjs';
+
+/** @type {[string, string][]} Vite's alias prefixes and the file URLs they stand for, both ending in a slash. */
+const aliases = Object.entries(viteConfig({ mode: 'production' }).resolve.alias).map(([prefix, folder]) => [
+   prefix,
+   pathToFileURL(folder).href,
+]);
+registerHooks({
+   /**
+    * Replace a Vite alias prefix with its file URL, then hand the specifier on to the next resolver.
+    * @param {string} specifier - The module path an `import` names, as written.
+    * @param {import('node:module').ResolveHookContext} context - The import conditions and the importing module's URL.
+    * @param {(specifier: string, context: object) => unknown} nextResolve - The next resolver in the chain.
+    * @returns {unknown} The next resolver's result.
+    */
+   resolve(specifier, context, nextResolve) {
+      for (const [prefix, target] of aliases) {
+         if (specifier.startsWith(prefix)) {
+            return nextResolve(target + specifier.slice(prefix.length), context);
+         }
+      }
+      return nextResolve(specifier, context);
+   },
+});
+// A static import would resolve before the hooks are registered, so the harness is imported after them.
+const { FIXTURES, HELPER_TOOL_NAME, collectReport, startHarness } = await import('../unit/contextBudgetHarness.js');
 
 /**
  * Pad a value to a column width.

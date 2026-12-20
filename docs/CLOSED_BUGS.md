@@ -1,5 +1,14 @@
 # Closed bugs
 
+## The measure script did not run under tsx
+
+- **Was:** `npx tsx tests/measure/measureContext.mjs` exited 1 before measuring anything:
+  `ERR_MODULE_NOT_FOUND: Cannot find package '~' imported from src/bridge/inspect/cascade.js`. MEASURED.
+- **Cause (measured, read):** the harness the script imports reaches client code that imports through the Vite aliases
+  `~/` and `$shared/`; vitest and Vite resolve them from `resolve.alias`, Node and tsx do not.
+- **Fixed:** the script registers a Node resolve hook (`registerHooks`) built from the aliases of `vite.config.mjs`,
+  then imports the harness. `npx tsx tests/measure/measureContext.mjs` exits 0 with 0 hard failures (MEASURED).
+
 ## inspect_element named a display: contents ancestor as the clipping box
 
 - **Was:** an element under a `display: contents` ancestor that sets `overflow` was reported `hidden: 'outside parent'`
