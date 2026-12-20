@@ -17,6 +17,25 @@
   sit above `777777` only together with it. One run of the spec passed this test (24.4 s); the flake was seen once in
   full runs, so one run does not prove it gone.
 
+## The inspect element e2e afterAll ran past its hook limit while stopping the sidecar
+
+- **Was:** `tests/e2e/inspectElement.spec.js` failed once in a full e2e run on its `afterAll`: `stopSidecar` ran past
+  the 60,000 ms hook limit (`debug/dumps/e2e-settings-measure-1-20261220T102056Z.txt`; the log holds no step timings).
+- **Cause (read and measured; the stalled step in that run inferred):** `stopSidecar` reads the process table with
+  `Get-CimInstance Win32_Process` in a new PowerShell before the kill and on every step of the wait
+  (`tests/e2e/sidecar.js`). That read had no bound: `waitForProcessesGone` checked its 30 s deadline only after a read
+  returned, and a read stalled before the kill held the kill itself. Every other step is bounded (the kill, 10 s per
+  port). MEASURED with a scratch script over the gate sidecar: a read takes 0.78 to 0.82 s idle and 4.1 to 4.8 s with
+  all 24 logical processors busy, the tree (`cmd.exe`, `node.exe` ×3, `cmd.exe`) ends by the first read after the
+  kill, the ports are free 0 to 1 ms later, and a whole stop takes 1.8 s idle and 9.6 to 10.6 s under that load. CPU
+  load alone does not reach 60 s; an unbounded read is the one step that can.
+- **Fixed:** each table read is bounded by `PROCESS_READ_MS` (10 s): `readWithin` fails a read still running then, and
+  `execFile` ends its PowerShell. An overlong read before the kill is handled as a failed read (the kill runs, then the
+  stop throws with the read error as its `cause`); one during the wait fails the wait naming the limit. A failed stop
+  now reports within about 51 s. Tests: `tests/unit/e2eSidecarStop.test.js` "rejects when a table read does not finish
+  within its limit" and "kills when the table read before the kill stalls, then reports the overlong read" (both time
+  out without the change); one run of the spec passed.
+
 ## The e2e gate restore left a stored Setting behind
 
 - **Was:** `restoreGateSettings` in `tests/e2e/gates.js` put a gate back with `game.settings.set`, which creates a
