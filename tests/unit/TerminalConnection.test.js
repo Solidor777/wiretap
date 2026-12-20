@@ -256,16 +256,10 @@ describe('TerminalConnection requests', () => {
       expect(conn.requests).toEqual([REQUEST_B]);
    });
 
-   it.each(['\r', '\x1b', '0', '1', '9'])('hides the oldest request on %j', (key) => {
+   it.each(['\r', '\x1b', '0', '1', '9', 'a', '\x1b[A', '/compact\r', '12'])('keys hide nothing: %j', (key) => {
       const { conn, sent } = connectedWithRequests();
       conn.sendInput(key);
       expect(sent.at(-1)).toEqual({ event: TERMINAL_INPUT, payload: { data: key } });
-      expect(conn.requests).toEqual([REQUEST_B]);
-   });
-
-   it.each(['a', '\x1b[A', '/compact\r', '12'])('keeps the requests on %j', (key) => {
-      const { conn } = connectedWithRequests();
-      conn.sendInput(key);
       expect(conn.requests).toEqual([REQUEST_A, REQUEST_B]);
    });
 
