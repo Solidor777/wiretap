@@ -382,6 +382,9 @@ describe('dispatcher sessions over HTTP', () => {
       await expect.poll(normalCount, { timeout: 1000 }).toBe(1);
       expect((await listScripts(client)).map((row) => row[0])).toContain('mock_late');
       expect(dispatcherCount()).toBe(0);
+      // A second round trip on the dispatcher session gives a notification sent late on its event stream time to land.
+      await listScripts(client);
+      expect(dispatcherCount()).toBe(0);
    });
 
    it('sends tools/list_changed when a tool that prompts the human appears', async () => {
