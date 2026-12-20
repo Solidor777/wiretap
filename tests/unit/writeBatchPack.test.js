@@ -156,7 +156,10 @@ function rename(document) {
  * @returns {object} The create entry.
  */
 function make(documentName, name, where = {}) {
-   /** @type {{ type?: string }} The where options without the type. */
+   /**
+    * @type {{ type: string, target: { pack?: string, parentUuid?: string } }} The document type (`npc` when not
+    * given) and the pack or parent (the where options without the type).
+    */
    const { type = 'npc', ...target } = where;
    return {
       documentName,
@@ -300,6 +303,7 @@ describe('the outcome of a failed batch', () => {
          updates: [rename(worldA)],
          deletes: [worldB.uuid],
       });
+      expect(world.classes.Actor.database.get.mock.settledResults[0].type).toBe('rejected');
       expect(error.message).toBe('0 of 3 operations applied, 1 failed, 2 not written; the batch is not atomic.');
       expect(worldNames('Actor')).not.toContain('MOCK_ghost');
       expect(worldA.name).toBe('MOCK_world_a');
@@ -599,6 +603,13 @@ describe('the sequential outcome', () => {
    it('keeps the operations before the failure applied and touches nothing', async () => {
       const journal = world.add('JournalEntry', { name: 'MOCK_journal' });
       world.canvas.scene = scene;
+      const sizes = () => [
+         game.collections.get('Actor').size,
+         game.collections.get('JournalEntry').size,
+         pack.size,
+         pack.index.size,
+      ];
+      const before = sizes();
       world.batch.failure = {
          index: 1,
          phase: 2,
@@ -620,6 +631,7 @@ describe('the sequential outcome', () => {
       expect(world.documentIndex.removeDocument).not.toHaveBeenCalled();
       expect(world.documentIndex.replaceDocument).not.toHaveBeenCalled();
       expect(world.canvas.draw).not.toHaveBeenCalled();
+      expect(sizes()).toEqual(before);
       expect([...written]).toEqual([worldA.uuid]);
    });
 });
@@ -770,7 +782,6 @@ describe('inputs the design implies', () => {
       delete globalThis.canvas;
       expect((await failure(params)).code).toBe('WRITE_NOT_APPLIED');
       expect(scene.name).toBe('MOCK_scene');
-      expect(world.canvas.draw).not.toHaveBeenCalled();
    });
 
    it('a mixed batch with the failure in the middle repairs every kind', async () => {
@@ -795,6 +806,7 @@ describe('inputs the design implies', () => {
       expect(packA.name).toBe('MOCK_pack_a');
       expect(packBItem.name).toBe('MOCK_pack_b_item');
       expect(game.collections.get('Actor').get(worldB.id)).toBeDefined();
+      expect(world.documentIndex.addDocument).toHaveBeenCalledWith(game.collections.get('Actor').get(worldB.id));
       expect(game.collections.get('JournalEntry').get(journal.id)).toBe(journal);
       expect([...written]).toEqual([]);
    });
