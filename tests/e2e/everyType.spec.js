@@ -144,6 +144,31 @@ async function attempt(page, documentName, subtype, data, parentUuid) {
 }
 
 /**
+ * Delete Cards documents by uuid, in the page. Foundry's `Cards#_preDelete` recalls every card with its default chat
+ * notification, so each deletion posts one message, without awaiting it, that no running list records; the caller
+ * removes those messages with `cardNotices`. Runs in the browser: it reads only its argument and the Foundry globals.
+ * @param {string[]} uuids - The uuids of the Cards documents to delete.
+ * @returns {Promise<void>} Resolves once every Cards document that still exists is deleted.
+ */
+async function deleteCards(uuids) {
+   for (const uuid of uuids) {
+      await (await fromUuid(uuid))?.delete();
+   }
+}
+
+/**
+ * List, in the page, the chat notifications that link one of the given Cards documents: their content holds the
+ * Cards link `@UUID[<uuid>]`. Runs in the browser: it reads only its argument and the Foundry globals.
+ * @param {string[]} uuids - The uuids of the deleted Cards documents.
+ * @returns {string[]} The ids of the messages that link one of them.
+ */
+function cardNotices(uuids) {
+   return game.messages.contents
+      .filter((message) => uuids.some((uuid) => String(message.content).includes(`@UUID[${uuid}]`)))
+      .map((message) => message.id);
+}
+
+/**
  * The subtypes of a class in the world, without the base type; a class without subtypes has one undefined entry.
  * @param {Record<string, string[]>} types - The `game.documentTypes` of the page.
  * @param {string} documentName - The document class.
@@ -181,6 +206,17 @@ test.describe('wiretap reads every document class and subtype', () => {
    test.afterEach(async ({ page }) => {
       await client?.close();
       client = undefined;
+      /** @type {string[]} The uuids of the Cards documents this test created. */
+      const cardsUuids = attempts
+         .filter((entry) => entry.documentName === 'Cards' && entry.uuid !== undefined)
+         .map((entry) => entry.uuid);
+      if (cardsUuids.length > 0) {
+         await page.evaluate(deleteCards, cardsUuids);
+         await expect
+            .poll(() => page.evaluate(cardNotices, cardsUuids), { timeout: POLL_MS })
+            .toHaveLength(cardsUuids.length);
+         await page.evaluate((ids) => ChatMessage.deleteDocuments(ids), await page.evaluate(cardNotices, cardsUuids));
+      }
       const settled = await settleRegistry(page);
       await restoreGateSettings(page);
       assertSettled(settled);
