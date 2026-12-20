@@ -18,7 +18,8 @@ export const SETTINGS_MAX = 5000;
 
 /**
  * World-collection settings the snapshot and compare leave out, each with the reason it changes on its own during a
- * run.
+ * run. Implicit coupling: the pack teardown and sweep in `registryCore.js` (`packConfigStored`) read the snapshot to
+ * learn whether `core.compendiumConfiguration` was stored before the run, so that key must not be listed here.
  * @type {readonly { key: string, reason: string }[]}
  */
 export const SETTINGS_IGNORED = Object.freeze([]);
