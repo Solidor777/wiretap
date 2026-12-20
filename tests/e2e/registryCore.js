@@ -218,7 +218,7 @@ function leafEntryProblem(fields, kind) {
    }
    if (
       kind === 'embedded' &&
-      (!ALLOWED_DOCUMENT_NAMES.includes(parts[0]) || parts[0] === 'Folder' || parts[0] === PACK_DOCUMENT_NAME)
+      (!ALLOWED_DOCUMENT_NAMES.includes(parts[0]) || parts[0] === 'Folder')
    ) {
       return `an embedded entry's root '${parts[0]}' is not an allowed world document type`;
    }
@@ -413,144 +413,30 @@ export async function recordDocument(page, entry, { file = DEFAULT_RECORD_FILE, 
 }
 
 /**
- * Check, in the page, that every recorded document is still one the teardown may delete, without deleting anything.
- * Runs in the browser: it reads only its argument and the Foundry globals.
- * A pack is safe only when it is a world pack whose title starts with the e2e prefix. A User is safe only when it is
+ * Inspect the recorded documents in the page or, with `remove`, delete them. Runs in the browser: it reads only its
+ * argument and the Foundry globals. Both modes judge an embedded or pack-document entry with the same `judgeLeaf`, so
+ * the inspection and the check repeated right before each delete cannot drift apart.
+ * Without `remove` it checks that every recorded document is still one the teardown may delete and deletes nothing. A
+ * pack is safe only when it is a world pack whose title starts with the e2e prefix. A User is safe only when it is
  * neither the signed-in user nor a Gamemaster (role 4), so a prefixed Assistant test user can be deleted. An embedded
- * or pack-document entry is judged by `judgeLeaf`; one whose leaf or pack is gone is skipped.
- * @param {{ entries: KindedEntry[], prefix: string, rules: IdentityRules, packType: string }} input
- * - The recorded entries, the e2e name prefix, the identity rules of the types that do not carry it in `name` and the
- * document name of a recorded pack.
- * @returns {Promise<string[]>} One line per document that must not be deleted; empty when all are safe.
- */
-async function inspectRecorded({ entries, prefix, rules, packType }) {
-   /**
-    * Resolve an embedded or pack-document entry in the page and judge it by the identity test. A pack document needs a
-    * world pack (the pack itself need not carry the prefix); an embedded document needs a root that is in no pack; both
-    * need the recorded class and the e2e prefix on the leaf by its identity rule. The parent's prefix is not checked.
-    * @param {KindedEntry} entry - The embedded or pack-document entry.
-    * @returns {Promise<{ problem: string | null, leaf: any, pack: any }>} Why the leaf must not be deleted (null when
-    * it is safe or gone), the leaf (null when it or its pack is gone) and, for a pack document, its pack (else null).
-    */
-   async function judgeLeaf(entry) {
-      /** @type {any} The pack of a pack-document entry; null for an embedded entry or a pack that is gone. */
-      let pack = null;
-      if (entry.kind === 'packDocument') {
-         pack = game.packs.get(entry.uuid.split('.').slice(1, 3).join('.')) ?? null;
-         if (!pack) {
-            return {
-               problem: null,
-               leaf: null,
-               pack,
-            };
-         }
-         if (pack.metadata.packageType !== 'world') {
-            return {
-               problem: `${entry.uuid} is not in a world pack`,
-               leaf: null,
-               pack,
-            };
-         }
-      }
-      /** @type {any} The resolved leaf, or null when it no longer exists. */
-      const leaf = await fromUuid(entry.uuid);
-      /** @type {string | null} Why the leaf must not be deleted. */
-      let problem = null;
-      if (leaf) {
-         /** @type {any} The top document of the leaf's parent chain. */
-         let root = leaf;
-         while (root.parent) {
-            root = root.parent;
-         }
-         /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
-         const rule = rules[entry.documentName] ?? {
-            field: 'name',
-            prefix,
-         };
-         if (leaf.documentName !== entry.documentName) {
-            problem = `${entry.uuid} resolves to a ${leaf.documentName}, not a ${entry.documentName}`;
-         } else if (entry.kind === 'embedded' && root.pack) {
-            problem = `${entry.uuid} is in a compendium`;
-         } else if (typeof leaf[rule.field] !== 'string' || !leaf[rule.field].startsWith(rule.prefix)) {
-            problem = `${entry.uuid} is not named with the e2e prefix`;
-         }
-      }
-      return {
-         problem,
-         leaf,
-         pack,
-      };
-   }
-
-   /** @type {string[]} The violations found. */
-   const violations = [];
-   for (const entry of entries) {
-      if (entry.kind !== 'world') {
-         /** @type {{ problem: string | null }} The judged leaf. */
-         const { problem } = await judgeLeaf(entry);
-         if (problem !== null) {
-            violations.push(problem);
-         }
-         continue;
-      }
-      if (entry.documentName === packType) {
-         /** @type {any} The recorded pack, or undefined when it no longer exists. */
-         const pack = game.packs.get(entry.id);
-         if (
-            pack &&
-            (pack.metadata.packageType !== 'world' || typeof pack.title !== 'string' || !pack.title.startsWith(prefix))
-         ) {
-            violations.push(`${entry.id} is not a world pack titled with the e2e prefix`);
-         }
-         continue;
-      }
-      /** @type {any} The resolved document, or null when it no longer exists. */
-      const document = await fromUuid(entry.uuid);
-      if (!document) {
-         continue;
-      }
-      if (document.documentName !== entry.documentName) {
-         violations.push(`${entry.uuid} resolves to a ${document.documentName}, not a ${entry.documentName}`);
-      } else if (document.pack) {
-         violations.push(`${entry.uuid} is in a compendium`);
-      } else if (document.parent) {
-         violations.push(`${entry.uuid} is not a world document`);
-      } else if (
-         document.documentName === 'User' &&
-         (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER)
-      ) {
-         violations.push(`${entry.uuid} is the signed-in user or a game master`);
-      } else {
-         /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
-         const rule = rules[entry.documentName] ?? {
-            field: 'name',
-            prefix,
-         };
-         if (typeof document[rule.field] !== 'string' || !document[rule.field].startsWith(rule.prefix)) {
-            violations.push(`${entry.uuid} is not named with the e2e prefix`);
-         }
-      }
-   }
-   return violations;
-}
-
-/**
- * Delete the recorded documents, in the page, through `document.delete()`, and the recorded packs through
+ * or pack-document entry whose leaf or pack is gone is skipped.
+ * With `remove` it deletes the recorded documents through `document.delete()` and the recorded packs through
  * `pack.deleteCompendium()`, unlocking a locked pack first because `deleteCompendium` throws for a locked one
- * (`client/documents/collections/compendium-collection.mjs`). Then remove from the core setting `configSetting` the key
- * of each recorded pack that was deleted or was already gone, and no other key; the setting is written only when one
- * of those keys is present. Runs in the browser; every entry was inspected first.
- * Embedded and pack-document entries go first, in reverse record order, so a leaf recorded after its own recorded
- * parent is deleted before it; a leaf whose parent or pack is already gone resolves to nothing and is skipped. A
- * document in a locked world pack is deleted with the pack unlocked, and the pack is locked again even when the delete
- * throws.
+ * (`client/documents/collections/compendium-collection.mjs`). Embedded and pack-document entries go first, in reverse
+ * record order, so a leaf recorded after its own recorded parent is deleted before it; a leaf whose parent or pack is
+ * already gone resolves to nothing and is skipped. A document in a locked world pack is deleted with the pack unlocked,
+ * and the pack is locked again even when the delete throws. Then the key of each recorded pack that was deleted or was
+ * already gone, and no other key, is removed from the core setting `configSetting`; the setting is written only when
+ * one of those keys is present.
  * @param {{ entries: KindedEntry[], order: string[], prefix: string, rules: IdentityRules, packType: string,
- * configSetting: string }} input - The recorded entries, the type deletion order, the e2e name prefix, the identity
- * rules, the document name of a recorded pack and the core setting that holds the pack configurations.
- * @returns {Promise<void>} Resolves once the documents and packs are gone and their pack keys removed.
- * @throws {Error} When a document or pack no longer passes the identity test just before its deletion.
+ * configSetting: string, remove: boolean }} input - The recorded entries, the type deletion order, the e2e name prefix,
+ * the identity rules of the types that do not carry it in `name`, the document name of a recorded pack, the core
+ * setting that holds the pack configurations and whether to delete.
+ * @returns {Promise<string[]>} Without `remove`, one line per document that must not be deleted (empty when all are
+ * safe); with `remove`, empty once the documents and packs are gone and their pack keys removed.
+ * @throws {Error} With `remove`, when a document or pack no longer passes the identity test just before its deletion.
  */
-async function deleteRecorded({ entries, order, prefix, rules, packType, configSetting }) {
+async function inspectOrDeleteRecorded({ entries, order, prefix, rules, packType, configSetting, remove }) {
    /**
     * Resolve an embedded or pack-document entry in the page and judge it by the identity test. A pack document needs a
     * world pack (the pack itself need not carry the prefix); an embedded document needs a root that is in no pack; both
@@ -609,6 +495,62 @@ async function deleteRecorded({ entries, order, prefix, rules, packType, configS
       };
    }
 
+   if (!remove) {
+      /** @type {string[]} The violations found. */
+      const violations = [];
+      for (const entry of entries) {
+         if (entry.kind !== 'world') {
+            /** @type {{ problem: string | null }} The judged leaf. */
+            const { problem } = await judgeLeaf(entry);
+            if (problem !== null) {
+               violations.push(problem);
+            }
+            continue;
+         }
+         if (entry.documentName === packType) {
+            /** @type {any} The recorded pack, or undefined when it no longer exists. */
+            const pack = game.packs.get(entry.id);
+            if (
+               pack &&
+               (
+                  pack.metadata.packageType !== 'world' ||
+                  typeof pack.title !== 'string' ||
+                  !pack.title.startsWith(prefix)
+               )
+            ) {
+               violations.push(`${entry.id} is not a world pack titled with the e2e prefix`);
+            }
+            continue;
+         }
+         /** @type {any} The resolved document, or null when it no longer exists. */
+         const document = await fromUuid(entry.uuid);
+         if (!document) {
+            continue;
+         }
+         if (document.documentName !== entry.documentName) {
+            violations.push(`${entry.uuid} resolves to a ${document.documentName}, not a ${entry.documentName}`);
+         } else if (document.pack) {
+            violations.push(`${entry.uuid} is in a compendium`);
+         } else if (document.parent) {
+            violations.push(`${entry.uuid} is not a world document`);
+         } else if (
+            document.documentName === 'User' &&
+            (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER)
+         ) {
+            violations.push(`${entry.uuid} is the signed-in user or a game master`);
+         } else {
+            /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
+            const rule = rules[entry.documentName] ?? {
+               field: 'name',
+               prefix,
+            };
+            if (typeof document[rule.field] !== 'string' || !document[rule.field].startsWith(rule.prefix)) {
+               violations.push(`${entry.uuid} is not named with the e2e prefix`);
+            }
+         }
+      }
+      return violations;
+   }
    /** @type {KindedEntry[]} The embedded and pack-document entries, the last recorded first. */
    const leaves = entries.filter((entry) => entry.kind !== 'world').reverse();
    for (const entry of leaves) {
@@ -692,6 +634,7 @@ async function deleteRecorded({ entries, order, prefix, rules, packType, configS
          Object.fromEntries(Object.entries(configuration).filter(([id]) => !gonePackIds.includes(id))),
       );
    }
+   return [];
 }
 
 /**
@@ -716,23 +659,26 @@ export async function teardownRecorded(page, { file = DEFAULT_RECORD_FILE, world
       ...entry,
       kind: entryKind(entry.uuid),
    }));
-   /** @type {string[]} The documents the teardown must not delete. */
-   const violations = await page.evaluate(inspectRecorded, {
-      entries,
-      prefix: E2E_PREFIX,
-      rules: IDENTITY_RULES,
-      packType: PACK_DOCUMENT_NAME,
-   });
-   if (violations.length > 0) {
-      throw new Error(`e2e registry refuses to delete: ${listed(violations)}. Nothing was deleted.`);
-   }
-   await page.evaluate(deleteRecorded, {
+   /** @type {Omit<Parameters<typeof inspectOrDeleteRecorded>[0], 'remove'>} The page input of both modes. */
+   const input = {
       entries,
       order: [...ALLOWED_DOCUMENT_NAMES],
       prefix: E2E_PREFIX,
       rules: IDENTITY_RULES,
       packType: PACK_DOCUMENT_NAME,
       configSetting: PACK_CONFIG_SETTING,
+   };
+   /** @type {string[]} The documents the teardown must not delete. */
+   const violations = await page.evaluate(inspectOrDeleteRecorded, {
+      ...input,
+      remove: false,
+   });
+   if (violations.length > 0) {
+      throw new Error(`e2e registry refuses to delete: ${listed(violations)}. Nothing was deleted.`);
+   }
+   await page.evaluate(inspectOrDeleteRecorded, {
+      ...input,
+      remove: true,
    });
    writeRecord(file, {
       ...record,
