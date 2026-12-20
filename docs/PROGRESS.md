@@ -40,6 +40,7 @@ document, so none are stated here; the count at the time this file was written i
 | Element capture (`inspect_element`) | Done 2026-12-19 | 2026-12-18 to 2026-12-19 | `5f24f0c`, `c748651` (design and plan); `36e7793` (`html-to-image` and the readings); `0022613`, `a1bf213` (element rows); `9527e1c`, `a094e4e` (rule finder); `5ed158d`, `621cb6e` (Allow capture button and tab capture); `a0956d1`, `78a558f` (pictures); `fa055d0`, `36051f7` (the tool); `afea97d`, `58fd96b` (agent browser switch and e2e); `docs: record the inspect_element milestone` | [`specs/2026-12-18-wiretap-element-capture-design.md`](specs/2026-12-18-wiretap-element-capture-design.md), [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md); "Element capture status" below; D37 |
 | Dispatcher mode | Done 2026-12-19 | 2026-12-19 | `3f72d50` (skill table); `bb5d1d0` (built-in hints); `c49df25`, `9f9c949` (dispatcher mode and its buddy-check fix); `36c466e` (spec: the absent `args` exception); `aa15e4e`, `a648339`, `43aa835`, `9de134b` (tests); `dd567bd`, `562e498`, `088c5df` (measure script bug and fix, budget report); `docs: record dispatcher mode` | [`specs/2026-12-19-wiretap-dispatcher-mode-design.md`](specs/2026-12-19-wiretap-dispatcher-mode-design.md), [`plans/2026-12-19-wiretap-dispatcher-mode.md`](plans/2026-12-19-wiretap-dispatcher-mode.md); "Dispatcher mode status" below; D19 DECIDED |
 | Edit conditions (`edit_conditions`) | Done 2026-12-19 | 2026-12-19 | `e28608c`, `f3c9ed4`, `cf07cb9` (design and plan); `b179a82` (design matched to the live reading); `b02a480` (shared condition writes); `9d9dbb7` (the tool); `a769ade`, `c44f2b5`, `2198ce1`, `8433767` (review fixes); `0123b5b`, `b490dea` (unit and integration tests); `6815ee4`, `80aecb7` (e2e cases); `docs: document edit_conditions` | [`specs/2026-12-20-wiretap-edit-conditions-design.md`](specs/2026-12-20-wiretap-edit-conditions-design.md), [`plans/2026-12-20-wiretap-edit-conditions.md`](plans/2026-12-20-wiretap-edit-conditions.md); "Edit conditions status" below |
+| Batch pack repair | Done 2026-12-19 | 2026-12-19 | `cd306f3`, `b313a4d` (the shared lock refusal); `35d82e2`, `77e7e5d`, `9085ac7`, `1361774` (mock world packs, server copy and echo); `0a85f7e`, `7ae8a40`, `08fe882` (the outcome check and the repair); `af61ba1`, `8fed504` (unit tests); `9f50d3e`, `25ae58a` (lock refusal tests); `02da0b9`, `93e1f87` (e2e); `docs: record the batch pack repair and the shared lock refusal` | [`specs/2026-12-20-wiretap-batch-pack-repair-design.md`](specs/2026-12-20-wiretap-batch-pack-repair-design.md), [`plans/2026-12-20-wiretap-batch-pack-repair.md`](plans/2026-12-20-wiretap-batch-pack-repair.md); "Batch pack repair status" below |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -225,6 +226,68 @@ token uuid, with no scene, through `Actor#toggleStatusEffect` and the write perm
 - **Measure script** (MEASURED, `npx tsx tests/measure/measureContext.mjs`): `edit_conditions` listed definition 569 B
   (under the 800 B guideline); its fixture result with 10 failures 1,999 B of its 4,000 B budget; 34 tools, 21,399 B of
   definitions.
+
+## Batch pack repair status
+
+Done 2026-12-19, on branch `batch-pack-repair`. A failed `batch` is now judged and repaired for compendium pack
+operations as for world ones, and every write into a locked pack is refused before anything is sent. It closes the
+`batch` pack re-check entry of the deferred-work list and the open bug "[Wrong count] `batch` reports compendium pack
+operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap-writes` skill.
+
+- **Outcome check:** the server answers a failed batch with one of two outcomes, never a mix: a validation pass that
+  writes nothing and answers every request with a dry-run echo, or a sequential pass that writes the requests up to the
+  first error. `decideOutcome` (`writeBatchSettle.js`) tells them apart: an answer after the failed operation proves the
+  validation pass; otherwise the first answered operation before it whose write `checkWritten` can tell against the
+  server (a world, pack or embedded read, compared with `foundry.utils.equals`) decides all of them.
+- **Repair:** after a validation pass `repairEcho` puts every echoed operation back to the server's state in the client
+  only (it never writes to the server): ghost creates removed, phantom deletes restored (a pack document restored is
+  bound to its pack and its index entry is back), echoed updates reverted key by key (a Token's `delta` keys with its
+  update), then the pack index, `game.documentIndex`, the open windows of the touched documents and collections, and,
+  when a repaired document lies in the viewed scene, one `canvas.draw` of it.
+- **`unverified`:** an operation answered before the failure of a batch whose outcome cannot be told (no checkable keys,
+  a pack gone, a parent the batch deletes) is counted as `unverified` in the `WRITE_NOT_APPLIED` text and is never named
+  as applied. The `unconfirmed` state is gone.
+- **Lock refusal:** `refuseLockedPack` (`writes.js`) refuses a create, update, delete, replace, `batch`,
+  `update_matching`, `delete_pack` and backup restore into a locked pack with `PACK_LOCKED` "The pack is locked; unlock
+  it in Foundry first.", on a dry run too, before the guard or the GM is asked. Wiretap never changes a pack's lock.
+- **Readings before the build** (MEASURED, Foundry 14.370,
+  `debug/dumps/batch-pack-measure-2026-12-20T04-13-05.443Z.json`): `_id` `$in` read found 2 of 2 in the world and 2 of 2
+  in a pack; the read of an embedded document through its pack parent returned 1 with no error; an in-place revert of
+  the source worked for a world actor, a pack actor and a token (`revert` `worldActor`, `packActor`, `token` all `true`;
+  changed keys `name` and `flags`, and `x` and `flags` for the token). Both readings passed, so no bug was logged for a
+  pack-parent read or a world update left changed.
+- **Live run** (MEASURED, `debug/dumps/batch-pack-live-2026-12-20T05-18-29.723Z.json`): a 7-operation batch over a pack
+  and the world answered "WRITE_NOT_APPLIED: 0 of 7 operations applied, 4 failed, 3 not written; the batch is not
+  atomic."; afterwards the deleted pack actor was in its collection and index, both renamed actors kept their server
+  names in the client, the pack index, `game.documentIndex` and the open sheet title, and the items under the pack actor
+  matched the server. A 4-operation token batch answered "0 of 4 operations applied, 4 failed" with the token `x` and
+  its delta name equal to the server. A batch, an update and a delete dry run into a locked pack each answered
+  `PACK_LOCKED` with the exact text and no Foundry notification.
+- **Echo reading** (MEASURED, `debug/dumps/batch-pack-echo-2026-12-20T05-22-56Z.json`): the pack and world batch fired 3
+  client echo hooks (`updateActor` on the pack actor and the world actor, `deleteActor` on the pack actor). With the
+  settle file from before the repair the deleted pack actor stayed gone from the pack collection and index
+  (`inCollection: false`, `inIndex: false`); with the repair it was back. The rejected token batch fired 0 echo hooks
+  and 0 canvas draws.
+- **Canvas redraw is unit-tested only:** Foundry 14.370 sent no echo for the rejected token batch (0 client hooks, 0
+  redraws), so no live token batch reached the redraw. The redraw stays as the safety net for an echo that does change a
+  viewed-scene document; the e2e case checks that the viewed canvas matches the server after a rejected token batch, and
+  it passes without the repair too.
+- **Tests** (MEASURED, 2026-12-19, `npx vitest run tests/unit/writeBatchPack.test.js tests/unit/packLocked.test.js
+  tests/unit/writeBatchStrict.test.js tests/unit/writtenOnFailure.test.js tests/unit/restoreBackup.test.js
+  tests/integration/writeToolsB.test.js`): 6 files, 110 passed: `writeBatchPack` 27, `packLocked` 15, `writeBatchStrict`
+  20, `writtenOnFailure` 14, `restoreBackup` 21, `writeToolsB` 13. Before the change 26 of the 27 `writeBatchPack` cases
+  and 12 of the 15 `packLocked` cases failed.
+- **e2e** (MEASURED, `npx playwright test tests/e2e/writeTools.spec.js -g "repairs pack, world and embedded echoes|keeps
+  the viewed canvas matching|refuses a batch into a locked pack"`): 3 passed. At the base before the change the pack
+  repair and the lock cases failed and the canvas case passed.
+- **Bug found and logged:** `create_documents` and `batch` refuse a Folder create into a compendium pack ("holds another
+  class"), although Foundry packs hold folders; logged in `OPEN_BUGS.md`. The repair's Folder-create branch applies once
+  that create is allowed.
+- **Decisions:**
+  - The repair compares with `foundry.utils.equals`; `objectsEqual` is deprecated in Foundry 14.365 and later and only
+    forwards to it.
+  - An update with no checkable keys gives no verdict and reports `unverified`.
+  - The `batch` tool schema and every tool description are unchanged.
 
 ## M12 status
 
@@ -679,7 +742,7 @@ follow):**
   create under another parent; Foundry deletes `operation.parent` while it sends the request, so the settle entry keeps
   the parent itself), and throws `WRITE_NOT_APPLIED` ("N of M operations applied, X unchanged, Y partly cancelled
   by a hook, Z cancelled by a hook, W failed, V not written; the batch is not atomic", at most 256 B, with the applied
-  uuids). Limit: operations on compendium packs cannot be re-checked after a failure.
+  uuids). Compendium pack operations are checked and repaired the same way ("Batch pack repair status").
 - `actAs` (`writeActAs.js`) is best-effort and advisory (decision D7; section 2.9 does not define it): the write always
   runs as the executing GM client and its gates stay the upper bound. After `guardWrite`, Foundry is asked `canUserModify`
   with `create`, `update` or `delete` for the named user, with dotted keys expanded first, and a refusal is

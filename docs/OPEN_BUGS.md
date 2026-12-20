@@ -2,9 +2,9 @@
 
 Every bug here is fixed before the next milestone starts, or raised with the owner (project rule).
 
-- [Wrong count] `batch` reports compendium pack operations as applied after a failed batch even when the server wrote
-  nothing: `confirm` in `src/bridge/scripts/writeBatchSettle.js` returns early for any operation with
-  `operation.pack` (around line 195), so pack operations (and embedded operations under a pack document, since Foundry
-  sets `operation.pack` in place) are never re-checked. `tests/unit/writtenOnFailure.test.js` (around line 211) pins
-  "1 of 2" for a case whose true count is 0 (read, not run). The pack cache and index can also keep ghost entries.
-  Fixed together with the batch pack repair backlog entry.
+- [Refused create] `create_documents` and `batch` refuse a Folder create into a compendium pack with `ARGS_INVALID`
+  "Pack '<id>' holds another class.": the pack check of `prepareCreate` in `src/bridge/scripts/writes.js` (around lines
+  358-360) compares the pack's `documentName` with the created class, although a Foundry pack holds folders of its own
+  (`CompendiumCollection#folders`, read in `client/documents/collections/compendium-collection.mjs`, not run). The
+  `batch` repair in `src/bridge/scripts/writeBatchSettle.js` has a branch for an echoed Folder create in a pack; it
+  applies once that create is allowed.
