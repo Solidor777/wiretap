@@ -216,10 +216,10 @@ const NAME_SEPARATOR = '__';
 
 /**
  * The prefix Claude Code puts before each Wiretap tool name when it lists the tool to the model; it counts toward the
- * API's tool-name limit.
+ * API's tool-name limit, and the dispatcher tools accept a name that carries it.
  * @type {string}
  */
-const CLIENT_TOOL_PREFIX = 'mcp__wiretap__';
+export const CLIENT_TOOL_PREFIX = 'mcp__wiretap__';
 
 /**
  * The name prefix of an agent-saved script, reserved for them: a plugin tool name that starts with it is refused.

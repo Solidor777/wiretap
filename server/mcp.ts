@@ -1214,17 +1214,18 @@ export function startMcpServer(
          }
       }
       // The tools the session registers: all of them in a normal session, the directly listed ones in a dispatcher
-      // session, whose other tools go to its dispatch table.
-      const direct: Map<string, SyncedTool> = listed;
-      if (session.dispatched !== undefined) {
-         // The tools that go behind the dispatcher, by name.
-         const behind: Map<string, SyncedTool> = new Map();
-         for (const [name, synced] of listed) {
-            if (!isListedInDispatcher(synced.tool)) {
-               behind.set(name, synced);
-               direct.delete(name);
-            }
+      // session.
+      const direct: Map<string, SyncedTool> = new Map();
+      // The tools that go behind the dispatcher in a dispatcher session, by name; empty in a normal session.
+      const behind: Map<string, SyncedTool> = new Map();
+      for (const [name, synced] of listed) {
+         if (session.dispatched !== undefined && !isListedInDispatcher(synced.tool)) {
+            behind.set(name, synced);
+         } else {
+            direct.set(name, synced);
          }
+      }
+      if (session.dispatched !== undefined) {
          syncDispatchTable(session, session.dispatched, behind);
       }
       // Whether anything was added, replaced or removed.
