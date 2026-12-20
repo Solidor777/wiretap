@@ -187,7 +187,19 @@ test.describe('e2e document registry safety nets', () => {
       // A run file of this test's own, so the suite's real run file is neither read nor written.
       const file = path.resolve('test', 'tmp', `e2e-run-spec-${Date.now()}.json`);
       const old = await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'));
+      // A world with no stored Setting for the key gets one at the current value first, so the change below is a
+      // changed setting on every world and not an added one.
+      const created = await page.evaluate(async (value) => {
+         if (game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined) {
+            return false;
+         }
+         await game.settings.set('wiretap', 'terminalScrollback', value);
+         return true;
+      }, old);
       try {
+         expect(await page.evaluate(
+            () => game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined,
+         )).toBe(true);
          await startRun(page, { file });
          await page.evaluate((value) => game.settings.set('wiretap', 'terminalScrollback', value), old + 1);
          const record = readValidRunRecord(file, (await page.evaluate(() => game.world.id)));
@@ -197,14 +209,20 @@ test.describe('e2e document registry safety nets', () => {
          expect(differences[0].kind).toBe('changed');
          await restoreSettings(page, differences);
          expect(await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'))).toBe(old);
-         await endRun(page, { file });
+         expect(await endRun(page, { file })).toEqual([]);
       } finally {
-         // The test changed this setting itself, so it puts it back itself when the restore did not.
-         await page.evaluate(async (value) => {
-            if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
+         // The test changed this setting itself, so it puts it back itself: it deletes the stored Setting it created,
+         // or sets the value it found when the restore did not.
+         await page.evaluate(async ({ value, made }) => {
+            if (made) {
+               await game.settings.storage.get('world').getSetting('wiretap.terminalScrollback')?.delete();
+            } else if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
                await game.settings.set('wiretap', 'terminalScrollback', value);
             }
-         }, old);
+         }, {
+            value: old,
+            made: created,
+         });
       }
    });
 
