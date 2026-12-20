@@ -332,7 +332,10 @@ function isJudged(documentClass, write) {
  * @returns {unknown} The value the server copy holds at the path when the update was written.
  */
 function writtenValue(write) {
-   /** @type {{ ForcedDeletion: Function, DataFieldOperator: Function & { get: Function } }} The update operator classes. */
+   /**
+    * The update operator classes.
+    * @type {{ ForcedDeletion: Function, DataFieldOperator: Function & { get: Function } }}
+    */
    const operators = foundry.data.operators;
    if (write.sent instanceof operators.ForcedDeletion) {
       return undefined;
