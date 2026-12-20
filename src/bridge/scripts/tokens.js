@@ -488,8 +488,8 @@ export async function placeTokens({ scene, level, groups, approval }) {
       }
       planned[index].tokens = tokens;
    }
-   for (const { token, id } of turnedOn.replaced()) {
-      failures.notApplied(token, `Condition ${id} was replaced by another condition of this call.`);
+   for (const { subject, id } of turnedOn.replaced()) {
+      failures.notApplied(subject, `Condition ${id} was replaced by another condition of this call.`);
    }
    if (combatTokens.length > 0) {
       approval?.stopIfCancelled();
