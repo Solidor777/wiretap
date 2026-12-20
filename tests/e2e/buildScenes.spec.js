@@ -326,6 +326,20 @@ async function turnOffUnderAllow() {
    });
 }
 
+/**
+ * Close every open approval window; closing one answers Deny and frees the call waiting on it.
+ * @returns {Promise<void>} Resolves once each open window was told to close.
+ */
+async function closeApprovalWindows() {
+   await page.evaluate(() => {
+      for (const app of Object.values(foundry.applications.instances)) {
+         if (app.options.classes.includes('wiretap-write-approval')) {
+            void app.close();
+         }
+      }
+   });
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }) => {
@@ -365,14 +379,8 @@ test.afterAll(async () => {
    /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
    let settled;
    try {
-      // A failed test can leave a window open with its call waiting; closing it answers Deny and frees the call.
-      await page.evaluate(() => {
-         for (const app of Object.values(foundry.applications.instances)) {
-            if (app.options.classes.includes('wiretap-write-approval')) {
-               void app.close();
-            }
-         }
-      });
+      // A failed test can leave a window open with its call waiting.
+      await closeApprovalWindows();
       await client?.close();
       client = undefined;
       await deleteRecordedSceneCombats();
@@ -719,9 +727,10 @@ test('turns a condition on and off for a world actor and a token\'s actor', asyn
 
 test('asks once for a world actor and a token\'s actor turning a condition off', async () => {
    await setPermissions(page, Object.keys(WRITE_PERMISSIONS), 'allow');
+   let pending;
    try {
       await turnOnThenAsk();
-      const pending = callText('edit_conditions', {
+      pending = callText('edit_conditions', {
          actors: [
             target.actorUuid,
             tokenUuid(),
@@ -750,6 +759,9 @@ test('asks once for a world actor and a token\'s actor turning a condition off',
          false,
       ]);
    } finally {
+      // A failed step can leave the window open with the call waiting; the off call below needs it answered.
+      await closeApprovalWindows();
+      await pending?.catch(() => undefined);
       await turnOffUnderAllow();
    }
 });
@@ -768,6 +780,7 @@ test('refuses the off under Always deny of world changes', async () => {
       });
       expect(call.isError).toBe(true);
       expect(call.text).toContain('GATE_DENIED');
+      await expect(page.locator(WINDOW)).toHaveCount(0, { timeout: POLL_MS });
       expect(await readStatuses([
          target.actorUuid,
          tokenUuid(),

@@ -36,22 +36,10 @@ export const CONDITION_TARGET_NAME = `${E2E_PREFIX}Condition Target`;
  * @returns {Promise<BuildScene>} The ids of the scene and its levels, and the Actor uuid.
  */
 export async function createBuildScene(page) {
-   /** @type {string} The Actor subtype the world's system offers first. */
-   const actorType = await firstSubtype(page, 'Actor');
-   /** @type {string} The id of the goblin Actor. */
-   const actorId = await page.evaluate(
-      async (data) => (await Actor.implementation.create(data)).id,
-      {
-         name: GOBLIN_NAME,
-         type: actorType,
-         prototypeToken: { actorLink: false },
-      },
-   );
-   await recordDocument(page, {
-      documentName: 'Actor',
-      id: actorId,
-      uuid: `Actor.${actorId}`,
-      createdBy: CREATED_BY,
+   /** @type {{ actorId: string, actorUuid: string }} The goblin Actor. */
+   const actor = await createRecordedActor(page, {
+      name: GOBLIN_NAME,
+      prototypeToken: { actorLink: false },
    });
    /** @type {{ id: string, ground: string, upper: string }} The new scene and its level ids. */
    const scene = await page.evaluate(
@@ -159,25 +147,26 @@ export async function createBuildScene(page) {
    );
    return {
       sceneId: scene.id,
-      actorUuid: `Actor.${actorId}`,
+      actorUuid: actor.actorUuid,
       ground: scene.ground,
       upper: scene.upper,
    };
 }
 
 /**
- * Create and record the world actor the condition cases change, of the first Actor subtype the world's system offers.
+ * Create an Actor of the first Actor subtype the world's system offers and record it on the e2e running list.
  * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @param {object} data - The Actor's create data without `type`.
  * @returns {Promise<{ actorId: string, actorUuid: string }>} The id and uuid of the created Actor.
  */
-export async function createConditionActor(page) {
+async function createRecordedActor(page, data) {
    /** @type {string} The Actor subtype the world's system offers first. */
    const actorType = await firstSubtype(page, 'Actor');
-   /** @type {string} The id of the condition target Actor. */
+   /** @type {string} The id of the created Actor. */
    const actorId = await page.evaluate(
-      async (data) => (await Actor.implementation.create(data)).id,
+      async (createData) => (await Actor.implementation.create(createData)).id,
       {
-         name: CONDITION_TARGET_NAME,
+         ...data,
          type: actorType,
       },
    );
@@ -191,4 +180,13 @@ export async function createConditionActor(page) {
       actorId,
       actorUuid: `Actor.${actorId}`,
    };
+}
+
+/**
+ * Create and record the world actor the condition cases change.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @returns {Promise<{ actorId: string, actorUuid: string }>} The id and uuid of the created Actor.
+ */
+export async function createConditionActor(page) {
+   return createRecordedActor(page, { name: CONDITION_TARGET_NAME });
 }
