@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { getBudget } from '../../shared/budgets.js';
 import {
+   DISPATCHER_TOOL_NAMES,
    RESERVED_SCRIPT_NAMES,
    SCRIPT_API_VERSION,
    SCRIPT_REQUIRES,
@@ -357,6 +358,23 @@ describe('validateScriptDefinition: name', () => {
       const outcome = shipped(script('placeholder', { name }));
       expect(outcome.ok).toBe(false);
       expect(outcome.reason).toContain('name');
+   });
+
+   it.each([
+      'list_scripts',
+      'describe_script',
+      'run_script',
+      'run_change_script',
+   ])('refuses the dispatcher tool name %s on the shipped and the agent route as reserved', (name) => {
+      expect(DISPATCHER_TOOL_NAMES).toContain(name);
+      expect(shipped(script('placeholder', { name }))).toEqual({
+         ok: false,
+         reason: 'name is reserved',
+      });
+      expect(validateScriptDefinition(script(name), 'agent')).toEqual({
+         ok: false,
+         reason: 'name is reserved',
+      });
    });
 
    it('does not reserve the names of the shipped write scripts', () => {

@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SKILL_TOOL_DESCRIPTION, createSkillTool } from '../../server/skillTool.ts';
+import { DISPATCH_GUIDE_LINE, SKILL_TOOL_DESCRIPTION, createSkillTool } from '../../server/skillTool.ts';
 import { skillText } from './scriptFixtures.js';
 
 /**
@@ -22,6 +22,15 @@ function skill(name, description, files = [['SKILL.md', skillText(name, descript
       sha256: '0'.repeat(64),
       powers: [],
    };
+}
+
+/**
+ * Read the text of a tool result's first item.
+ * @param {import('@modelcontextprotocol/sdk/types.js').CallToolResult} result - What the handler answered.
+ * @returns {string} The first item's text.
+ */
+function text(result) {
+   return result.content[0].text;
 }
 
 /** @type {import('../../server/skillRegistry.ts').RegistrySkill[]} The skills the fake bridge lists. */
@@ -121,5 +130,33 @@ describe('read_skill', () => {
       const handler = createSkillTool(bridge)().handler;
       current = [];
       expect(JSON.parse((await handler({})).content[0].text)).toEqual({ skills: [] });
+   });
+});
+
+describe('read_skill in a dispatcher session', () => {
+   it('puts the dispatcher line and an empty line before every file it returns in a dispatcher session', async () => {
+      expect(DISPATCH_GUIDE_LINE).toBe('Wiretap dispatcher session: a tool named mcp__wiretap__<tool> here is run with '
+         + 'run_script or run_change_script and name: "<tool>", or called directly when it is listed.');
+      const handler = createSkillTool(bridge)(undefined, true).handler;
+      expect(text(await handler({ name: 'my-mod__guide' })))
+         .toBe(`${DISPATCH_GUIDE_LINE}\n\n${skillText('my-mod__guide')}`);
+      expect(text(await handler({
+         name: 'my-mod__guide',
+         file: 'references/a.md',
+      }))).toBe(`${DISPATCH_GUIDE_LINE}\n\nA`);
+   });
+
+   it('returns the files unchanged in a normal session and lists skills and errors without the line', async () => {
+      for (const handler of [
+         createSkillTool(bridge)().handler,
+         createSkillTool(bridge)(undefined, false).handler,
+      ]) {
+         expect(text(await handler({ name: 'my-mod__guide' }))).toBe(skillText('my-mod__guide'));
+      }
+      const dispatcher = createSkillTool(bridge)(undefined, true).handler;
+      expect(text(await dispatcher({}))).not.toContain(DISPATCH_GUIDE_LINE);
+      expect(JSON.parse(text(await dispatcher({}))).skills).toHaveLength(2);
+      expect(text(await dispatcher({ name: 'nope' }))).not.toContain(DISPATCH_GUIDE_LINE);
+      expect(text(await dispatcher({ name: 'nope' }))).toMatch(/^SKILL_NOT_FOUND: /);
    });
 });
