@@ -483,7 +483,7 @@ function placedRows(count, prefix, first = 1) {
 
 /**
  * Build the ten failure entries an ack keeps, each message cut to 120 bytes.
- * @param {string} key - The key that names the failed document: `token` or `target`.
+ * @param {string} key - The key that names the failed document: `token`, `target` or `actor`.
  * @returns {Array<Record<string, string>>} The entries.
  */
 function tenFailures(key) {
@@ -1200,6 +1200,27 @@ export const FIXTURES = {
                   reason: 'MOCK hide the ambush',
                },
             }), 'edit_tokens');
+         },
+      },
+   ],
+   edit_conditions: [
+      {
+         label: 'edit_conditions ack with 10 failures',
+         budget: 'ACK_BATCH_MAX_BYTES',
+         run: async ({ client, setGmAck }) => {
+            setGmAck(okAck({
+               changed: 40,
+               failed: 25,
+               failures: tenFailures('actor'),
+            }));
+            return reachedGm(await client.callTool({
+               name: 'edit_conditions',
+               arguments: {
+                  actors: ['Actor.MOCKACTOR0000001'],
+                  conditions: { on: ['MOCK_poisoned'] },
+                  reason: 'MOCK poison the scout',
+               },
+            }), 'edit_conditions');
          },
       },
    ],

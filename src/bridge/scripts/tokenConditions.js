@@ -1,6 +1,6 @@
 /**
  * Turning a condition on or off for a token or an actor, told apart from a change a hook stopped, and the need and
- * write loops the token tools share. A game system may override
+ * write loops shared by every tool that turns conditions on or off. A game system may override
  * `Actor#toggleStatusEffect`: Foundry's own answers the created effect, or `true` when the status was already on
  * (`client/documents/actor.mjs:547`), while a system that keeps conditions as items may answer nothing for one it
  * added. So an empty answer alone does not show that the condition is missing, and the actor's effects alone do not

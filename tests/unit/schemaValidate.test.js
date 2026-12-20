@@ -1326,6 +1326,7 @@ describe('the guidelines warn for every source', () => {
          'search_documents',
          'place_tokens',
          'edit_tokens',
+         'edit_conditions',
          'place_tiles',
          'update_matching',
       ]);

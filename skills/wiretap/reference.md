@@ -68,15 +68,21 @@ text `value` for the token's own actor data; unlinked tokens only, a linked toke
 `name` (a pattern such as `Goblin {n}`) and `combat: true`, which adds the tokens to the scene's combat (its active
 one, else the first linked to the scene, else a new one), never rolling or starting it. The result lists, per group,
 the token ids and the view numbers `mcp__wiretap__view_scene` shows.
-- **Failures.** Both token tools add `failed` and `failures` (`token`, `code`, `message`) when Foundry did not apply a
-condition or a combat entry, for example because another module stopped it. The placed tokens stay placed.
-`place_tokens` also leaves off a condition that may replace another one of a linked token; use `edit_tokens` for it.
-Both fail a token when one condition of the call replaced another: ask for only one of them.
+- **Failures.** The token tools add `failed` and `failures` (`token`, `code`, `message`) when Foundry did not apply a
+condition or a combat entry, for example because another module stopped it; `edit_conditions` keys its failures by
+`actor`. The placed tokens stay placed. `place_tokens` also leaves off a condition that may replace another one of a
+linked token; use `edit_tokens` for it. Both token tools fail a token when one condition of the call replaced another:
+ask for only one of them.
 - **`mcp__wiretap__edit_tokens`.** `move` takes `at` (spread, with the same reach rule) or `positions`, and `level` to
 change the level; `combat` is `add` or `remove`. Turning a condition off asks as a change of the token's actor (in the
 world for a linked token, under Map changes for an unlinked one), and so does turning one on when the game system may
 replace another condition with it; removing from combat asks as a world delete. One approval covers the whole call,
 naming the count and the kinds of change.
+- **`mcp__wiretap__edit_conditions`.** `actors` lists Actor or Token uuids and `conditions` has `on` and `off` lists of
+condition ids; `reason` is optional. A token uuid reaches the token's actor: a linked token's world actor, an unlinked
+token's own actor. Two uuids of one actor count once. Compendium entries are refused: put the actor in the world first.
+It asks exactly as `edit_tokens` does for the same actor and condition, with one approval for the whole call, and its
+failures are keyed by `actor`.
 
 ## Placing tiles
 

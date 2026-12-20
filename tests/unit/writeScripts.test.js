@@ -145,6 +145,7 @@ describe('shipped scripts', () => {
          'reset_fog',
          'place_tokens',
          'edit_tokens',
+         'edit_conditions',
          'place_tiles',
          'update_matching',
          'inspect_element',

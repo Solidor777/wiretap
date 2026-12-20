@@ -7,6 +7,7 @@ import {
    placeTokensDefinition,
 } from '~/bridge/scripts/buildDefinitions.js';
 import { closeSheetHandler } from '~/bridge/scripts/closeSheet.js';
+import { editConditionsDefinition } from '~/bridge/scripts/conditionDefinitions.js';
 import { createPackHandler } from '~/bridge/scripts/createPack.js';
 import {
    batchDefinition,
@@ -24,6 +25,7 @@ import { deletePackHandler } from '~/bridge/scripts/deletePack.js';
 import { describeSchemaHandler } from '~/bridge/scripts/describeSchema.js';
 import { drawTableDefinition, rollDefinition } from '~/bridge/scripts/diceDefinitions.js';
 import { drawTableHandler } from '~/bridge/scripts/drawTable.js';
+import { editConditionsHandler } from '~/bridge/scripts/editConditions.js';
 import { editTokensHandler } from '~/bridge/scripts/editTokens.js';
 import { executeMacroHandler } from '~/bridge/scripts/executeMacro.js';
 import { browseFilesDefinition, findFilesDefinition } from '~/bridge/scripts/fileDefinitions.js';
@@ -142,6 +144,10 @@ export const SHIPPED_SCRIPTS = Object.freeze([
    {
       definition: editTokensDefinition,
       handler: editTokensHandler,
+   },
+   {
+      definition: editConditionsDefinition,
+      handler: editConditionsHandler,
    },
    {
       definition: placeTilesDefinition,

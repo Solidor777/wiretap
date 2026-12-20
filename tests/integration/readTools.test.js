@@ -69,6 +69,7 @@ describe('the core read tools over the bridge', () => {
          'describe_schema',
          'disable_script',
          'draw_table',
+         'edit_conditions',
          'edit_tokens',
          'execute_macro',
          'find_files',
