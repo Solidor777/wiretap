@@ -21,7 +21,7 @@ collection's own `set` and `delete`, and a phantom update is reverted in place o
 `tests/unit/mockWriteWorld.js`, Playwright headless e2e against the shared `test-titan` world.
 
 **Spec:** `docs/specs/2026-12-20-wiretap-batch-pack-repair-design.md` (the approved design; every task implements
-exactly it). The owner's own words for this run: `C:/Users/emper/.claude/work/dispatcher-mode/user-words.md`
+exactly it). The owner's own words for this run: `~/.claude/work/dispatcher-mode/user-words.md`
 (reviewers receive both).
 
 **Test order (project testing rule).** The design's first build step is a measurement with no verdict (Task 1). New
@@ -64,7 +64,7 @@ Every task's requirements include these.
   branches). Use absolute paths in commands.
 - Load the named `wiretap:*` skills before reading the files a task touches (project rule: they describe the current
   code and nothing loads them by path). Client tasks also load `foundry-vtt:foundry-vtt` and read Foundry source from
-  `C:/Users/emper/.claude/corpora/foundry-source/14.365/` (the design's line numbers are 14.364; the mirror is 14.365,
+  `~/.claude/corpora/foundry-source/14.365/` (the design's line numbers are 14.364; the mirror is 14.365,
   so search by name, not by line).
 - 120-column wrap. Multi-line `{}` for every conditional scope. Objects with more than one property and arrays with more
   than one entry are multi-line.
@@ -130,7 +130,7 @@ the task named.
   `tests/unit/writtenOnFailure.test.js`, `tests/unit/restoreBackup.test.js`, `tests/integration/writeToolsB.test.js`,
   `tests/e2e/writeTools.spec.js`.
 - Docs: `docs/TODO.md`, `docs/OPEN_BUGS.md`, `docs/CLOSED_BUGS.md`, `docs/PROGRESS.md`, `README.md`,
-  `skills/wiretap/reference.md`; skills under `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`
+  `skills/wiretap/reference.md`; skills under `~/.claude/plugins/local/personal-skills/wiretap/skills/`
   (outside the repository).
 - Scratch (never committed, recycled in Task 10): `tests/e2e/batchPackProbe.spec.js` (Playwright reads specs only from
   `tests/e2e/`) and its dumps under `debug/dumps/`.
@@ -1002,7 +1002,7 @@ Claude-Session: https://claude.ai/code/session_01GuTjnWMoGZ1pmZto7TwRum"
 
 The project requires every `wiretap-*` skill whose files the work touched (or whose claims it made wrong) to describe
 the built state, current state only, before the plan is complete. The skill files live in
-`C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`, outside the repository, so their edits are not
+`~/.claude/plugins/local/personal-skills/wiretap/skills/`, outside the repository, so their edits are not
 committed. Each `SKILL.md` must stay under 20,000 characters (Claude Code re-attaches only that much after a
 compaction). Measured before this work: `wiretap-writes` 19,997, `wiretap-backups` 19,878, `wiretap-scripts` 19,492,
 `wiretap-write-guard` 16,510, `wiretap-packs` 9,993, `wiretap-build-test` 9,218. So put detail in a `references/` file

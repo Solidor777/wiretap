@@ -20,7 +20,7 @@ only up to its last settle, then takes the new snapshot; global teardown compare
 world, vitest 4 with the in-place page stand-in of `tests/unit/e2eRegistry.test.js`, Node `fs` for the state files.
 
 **Spec:** `docs/specs/2026-12-20-wiretap-e2e-registry-design.md` (the design this plan implements exactly). The owner's
-own words for this run: `C:/Users/emper/.claude/work/dispatcher-mode/user-words.md` (reviewers receive both).
+own words for this run: `~/.claude/work/dispatcher-mode/user-words.md` (reviewers receive both).
 
 **Test order (project testing rule).** New behaviour is run once end to end before its tests are written; the owner is
 away, so each such run saves its output under `debug/dumps/` (gitignored) for the controller to show at return. A
@@ -111,7 +111,7 @@ the task named.
 - Tests: `tests/unit/e2eRegistry.test.js`, `tests/e2e/registry.spec.js`.
 - Docs: `docs/PLAN.md` 4.8, `docs/TODO.md`, `docs/PROGRESS.md`, `docs/OPEN_BUGS.md` / `docs/CLOSED_BUGS.md` as needed,
   `README.md` if it describes the cleanup; skills under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
+  `~/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
 - Scratch (never committed): `tests/e2e/scratchRegistry.spec.js`, recycled at the end of each step that writes it;
   dumps under `debug/dumps/` (gitignored), kept for the owner.
 
@@ -923,7 +923,7 @@ restores and reports settings at every settle and at the run end, and recovers a
 - Modify: `docs/PLAN.md` (section 4.8), `docs/TODO.md`, `docs/PROGRESS.md`, `docs/OPEN_BUGS.md` /
   `docs/CLOSED_BUGS.md` as needed, `README.md` only if it describes the e2e cleanup
 - Skills (outside the repository, not committed), under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-build-test/SKILL.md`,
+  `~/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-build-test/SKILL.md`,
   `wiretap-build-test/references/e2e-pack-registry.md` renamed to `references/e2e-registry.md`,
   `wiretap-build-test/references/test-layout.md`, `wiretap-build-test/references/unit-tests.md`,
   `wiretap-scripts/SKILL.md` and `references/tests.md`, `wiretap-codebase-core/SKILL.md` (subsystem row),

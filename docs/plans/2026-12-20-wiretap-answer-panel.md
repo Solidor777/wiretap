@@ -21,7 +21,7 @@ by the measurements of Task 1, never by the builder.
 vitest 4, Playwright headless with the real `claude` (Claude Code 2.1.353, Haiku).
 
 **Spec:** `docs/specs/2026-12-20-wiretap-answer-panel-design.md` (the design). The owner's words for this run:
-`C:/Users/emper/.claude/work/dispatcher-mode/user-words.md` (the owner delegated design and plans, wants the best
+`~/.claude/work/dispatcher-mode/user-words.md` (the owner delegated design and plans, wants the best
 long-term solution and the module release ready). Reviewers receive both.
 
 **Test order (project testing rule).** Task 1 measures the unverified Claude Code facts first, as readings with no
@@ -155,7 +155,7 @@ Five inputs the design implies but its own test list does not pin, most likely t
   `tests/unit/TerminalConnection.test.js`, `tests/integration/claudeRequests.test.js`,
   `tests/e2e/answerButtons.spec.js`.
 - Docs: `docs/PLAN.md` (D44), `README.md`, `docs/TODO.md`, `docs/PROGRESS.md`; skills under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
+  `~/.claude/plugins/local/personal-skills/wiretap/skills/` (outside the repository).
 - Scratch (gitignored, not committed): `debug/dumps/answer-panel-hooks/` (Task 1), `debug/answer-panel-live.mjs` and
   `debug/dumps/answer-panel-live-<UTC time>.json` (Task 4).
 
@@ -948,7 +948,7 @@ code of Tasks 2 and 3.
 - Modify: `docs/PLAN.md` (D44), `README.md` ("Terminal buttons"), `docs/TODO.md`, `docs/PROGRESS.md`,
   `docs/OPEN_BUGS.md` / `docs/CLOSED_BUGS.md` only if a bug was found during this plan
 - Modify (outside the repository):
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-sidecar/references/answer-buttons.md`,
+  `~/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-sidecar/references/answer-buttons.md`,
   `.../wiretap-sidecar/SKILL.md` (the `onInput` option beside `onEnd` in "Terminal relay"; the `buildClaudeSettings` and
   `SWEEP_EVENTS` line in the `mcpWiring.ts` entry), `.../wiretap-client/SKILL.md` (the terminal buttons entry: no hiding
   rule on keys; `#hiddenIds` holds this browser's button answers, pruned by each list)
@@ -982,8 +982,8 @@ the 600 s hang-up rule, `terminalKey` and its gate, the sweep if built), the set
 oversize body, Known limits (the README's list), Tests (the new tests by file). Then measure every edited `SKILL.md`:
 
 Run (PowerShell): `Get-ChildItem
-C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-sidecar/SKILL.md,
-C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-client/SKILL.md | Select-Object Name,
+~/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-sidecar/SKILL.md,
+~/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-client/SKILL.md | Select-Object Name,
 Length` Expected: each `Length` below 20,000. If one is over, move detail into its `references/` and measure again.
 
 - [ ] **Step 5: Graph, checks and commit**

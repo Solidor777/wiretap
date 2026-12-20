@@ -18,7 +18,7 @@ are fixed by a fixed triage rule until the job is green.
 eslint 9 flat config, the `gh` CLI.
 
 **Spec:** `docs/specs/2026-12-20-wiretap-linux-ci-design.md` (the owner delegated the design). The owner's own words for
-this run: `C:/Users/emper/.claude/work/dispatcher-mode/user-words.md` (reviewers receive both).
+this run: `~/.claude/work/dispatcher-mode/user-words.md` (reviewers receive both).
 
 **Test order (project testing rule).** New behaviour is run once end to end, with its output saved under `debug/dumps/`,
 before its tests are written. Here the new behaviour is the CI job itself: Task 2 pushes it and saves the first run's
@@ -99,7 +99,7 @@ task named.
 - Modify `tests/unit/backups.test.js`, `tests/unit/agentScripts.test.js`: the two split mode tests.
 - Whatever product or test file a first-run failure points at (Task 5, by the triage rule).
 - Docs: `docs/TODO.md`, `README.md`, `docs/POST_WORK_FINDINGS.md`, `docs/PROGRESS.md`, `docs/OPEN_BUGS.md` and
-  `docs/CLOSED_BUGS.md` as needed; skills under `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`
+  `docs/CLOSED_BUGS.md` as needed; skills under `~/.claude/plugins/local/personal-skills/wiretap/skills/`
   (outside the repository).
 - Dumps (gitignored, kept for the owner): `debug/dumps/ci-first-run-<UTC>.log` and `.json`,
   `debug/dumps/excluded-ports-<UTC>.txt`, `debug/dumps/mode-tests-windows-{before,after}-<UTC>.txt`,
@@ -584,7 +584,7 @@ gives you the first-run and green-run dump paths, the Task 5 report (fixes, dura
 - Modify: `docs/TODO.md`, `README.md`, `docs/POST_WORK_FINDINGS.md`, `docs/PROGRESS.md`; `docs/OPEN_BUGS.md` and
   `docs/CLOSED_BUGS.md` only to check Task 5 left no CI bug open
 - Modify (outside the repository):
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-build-test/` (`SKILL.md`,
+  `~/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-build-test/` (`SKILL.md`,
   `references/unit-tests.md` if it names the two changed tests or the pool), and any other `wiretap-*` skill whose files
   Tasks 1-5 changed and whose text names what changed (search the skills folder for `32000`, `48999`, `eslint .`,
   `0o600`, `exclusively at 0o600` and each file Task 5 touched)
