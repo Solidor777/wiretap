@@ -277,19 +277,35 @@ function touchedKeys(documentClass, update) {
  * embedded collection is left to its own operation.
  * @param {{ hierarchy: Record<string, unknown> }} documentClass - The configured document class.
  * @param {Record<string, unknown>} update - One update entry, with its `_id`.
- * @returns {string[]} The keys to revert.
+ * @returns {string[]} The keys to revert, in the order the entry writes them.
  */
 function revertedKeys(documentClass, update) {
-   /** @type {string[]} The top-level keys the entry writes. */
-   const written = Object.keys(foundry.utils.expandObject(update));
-   /** @type {string[]} The single embedded document fields the entry writes. */
-   const single = Object.entries(documentClass.hierarchy)
-      .filter(([key, field]) => written.includes(key) && field instanceof foundry.data.fields.EmbeddedDocumentField)
-      .map(([key]) => key);
-   return [
-      ...touchedKeys(documentClass, update),
-      ...single,
-   ];
+   return Object.keys(foundry.utils.expandObject(update)).filter(
+      (key) => key !== '_id' &&
+         (!(key in documentClass.hierarchy) ||
+            documentClass.hierarchy[key] instanceof foundry.data.fields.EmbeddedDocumentField),
+   );
+}
+
+/**
+ * Tell whether an embedded operation's parent, or any ancestor of it, is a target of a delete operation of the same
+ * call. A delete is matched by class, id, parent and pack, so a document of the same id elsewhere does not count.
+ * @param {SettleEntry} entry - The operation.
+ * @param {SettleEntry[]} entries - Every operation of the call, in send order.
+ * @returns {boolean} True when the batch deletes a document the operation lies under.
+ */
+function underDeletedParent(entry, entries) {
+   /** @type {SettleEntry[]} The delete operations of the call. */
+   const deletes = entries.filter((other) => other.kind === 'delete');
+   for (let ancestor = entry.parent; ancestor; ancestor = ancestor.parent) {
+      if (deletes.some((other) => other.operation.documentName === ancestor.documentName &&
+         other.operation.ids.includes(ancestor.id) &&
+         (other.parent?.uuid ?? null) === (ancestor.parent?.uuid ?? null) &&
+         packOf(other) === (ancestor.pack ?? null))) {
+         return true;
+      }
+   }
+   return false;
 }
 
 /**
@@ -300,14 +316,18 @@ function revertedKeys(documentClass, update) {
  * carry `ForcedReplacement` and `ForcedDeletion` operators, and `diffObject` always reports a `ForcedReplacement` as
  * a difference (`common/utils/helpers.mjs` `_diffObject`), so a written update would read as unwritten. An entry with
  * no touched key is no evidence either way.
+ *
+ * An embedded operation under a parent that the same batch deletes is no evidence either: once the server has deleted
+ * the parent, a read through it finds no child whether or not the operation was written.
  * @param {SettleEntry} entry - The answered operation.
  * @param {object[]} documents - The documents Foundry reported for it.
+ * @param {SettleEntry[]} entries - Every operation of the call, in send order.
  * @returns {Promise<boolean | null>} True when the server holds the operation's change, false when it holds none of
- * it, null when this cannot be told (a mixed answer, no touched key, a missing pack or server document, a read that
- * throws).
+ * it, null when this cannot be told (a mixed answer, no touched key, a missing pack or server document, a parent the
+ * batch deletes, a read that throws).
  */
-async function checkWritten(entry, documents) {
-   if (packGone(entry)) {
+async function checkWritten(entry, documents, entries) {
+   if (packGone(entry) || underDeletedParent(entry, entries)) {
       return null;
    }
    try {
@@ -373,11 +393,10 @@ async function checkWritten(entry, documents) {
  * checked in order until one gives a verdict: the server wrote all of them or none.
  * @param {SettleEntry[]} entries - The operations, in send order.
  * @param {OperationResult[]} states - What `settle` made of them; at least one is `failed`.
+ * @param {number} firstFailed - The position of the first failed operation.
  * @returns {Promise<'validation' | 'sequential' | null>} The outcome, or null when no check could tell it.
  */
-async function decideOutcome(entries, states) {
-   /** @type {number} The position of the first failed operation. */
-   const firstFailed = states.findIndex((result) => result.state === 'failed');
+async function decideOutcome(entries, states, firstFailed) {
    if (states.slice(firstFailed + 1).some((result) => isAnswered(result))) {
       return 'validation';
    }
@@ -386,7 +405,7 @@ async function decideOutcome(entries, states) {
          continue;
       }
       /** @type {boolean | null} Whether the server wrote this operation. */
-      const written = await checkWritten(entries[index], result.documents);
+      const written = await checkWritten(entries[index], result.documents, entries);
       if (written !== null) {
          return written ? 'sequential' : 'validation';
       }
@@ -450,14 +469,14 @@ function revertToServer(document, serverDocument, keys) {
  * a pack that is gone, skips the operation, whose client copy then stays as the echo made it.
  * @param {SettleEntry} entry - The echoed operation.
  * @param {object[]} documents - The documents Foundry reported for it.
- * @returns {Promise<void>} Resolves once the operation is repaired or skipped.
+ * @returns {Promise<boolean>} True once the operation is repaired, false when it is skipped.
  */
 async function repairEcho(entry, documents) {
-   /** @type {object | null} The client collection of the operation's documents. */
-   const collection = clientCollection(entry);
-   if (collection === null || packGone(entry)) {
-      return;
+   if (packGone(entry)) {
+      return false;
    }
+   /** @type {object} The client collection of the operation's documents; its pack is present. */
+   const collection = clientCollection(entry);
    /** @type {Function & { hierarchy: Record<string, unknown>, fromSource: Function }} The configured document class. */
    const documentClass = CONFIG[entry.operation.documentName].documentClass;
    /** @type {string | null} The pack of the operation. */
@@ -475,7 +494,7 @@ async function repairEcho(entry, documents) {
       /** @type {Map<string, object> | null} The server copies, or null when the read threw. */
       const held = await serverDocuments(entry, ids).catch(() => null);
       if (held === null) {
-         return;
+         return false;
       }
       if (entry.kind === 'delete') {
          for (const [id, document] of held) {
@@ -520,12 +539,15 @@ async function repairEcho(entry, documents) {
    } else {
       collection.render(false);
    }
+   return true;
 }
 
 /**
  * After a failure, tell the outcome of the batch and act on it. Validation pass: every answered operation becomes
  * `echo` and is repaired, then the canvas is redrawn once when a repaired document is the viewed scene or lies under
- * it, since `collection.set`, `collection.delete` and `updateSource` draw, move or destroy no placeable object.
+ * it, since `collection.set`, `collection.delete` and `updateSource` draw, move or destroy no placeable object. A
+ * repair that throws skips its operation alone: the operation stays `echo` with its client copy part repaired, and
+ * the other repairs, the redraw and the caller's `WRITE_NOT_APPLIED` still follow.
  * Sequential pass: nothing changes, the client already holds what the server wrote. Unknown: every answered operation
  * before the failure becomes `unverified` and nothing is repaired, because the right repair is unknown.
  * @param {SettleEntry[]} entries - The operations.
@@ -533,14 +555,14 @@ async function repairEcho(entry, documents) {
  * @returns {Promise<void>} Resolves once every answered operation is settled and the client repaired.
  */
 export async function confirmAfterFailure(entries, states) {
+   /** @type {number} The position of the first failed operation. */
+   const firstFailed = states.findIndex((result) => result.state === 'failed');
    /** @type {'validation' | 'sequential' | null} The outcome of the batch. */
-   const outcome = await decideOutcome(entries, states);
+   const outcome = await decideOutcome(entries, states, firstFailed);
    if (outcome === 'sequential') {
       return;
    }
    if (outcome === null) {
-      /** @type {number} The position of the first failed operation. */
-      const firstFailed = states.findIndex((result) => result.state === 'failed');
       for (const result of states.slice(0, firstFailed).filter((candidate) => isAnswered(candidate))) {
          result.state = 'unverified';
       }
@@ -548,9 +570,15 @@ export async function confirmAfterFailure(entries, states) {
    }
    /** @type {number[]} The positions of the echoed operations. */
    const echoed = states.flatMap((result, index) => (isAnswered(result) ? [index] : []));
+   /** @type {number[]} The positions of the echoed operations whose repair finished. */
+   const repaired = [];
    for (const index of echoed) {
       states[index].state = 'echo';
-      await repairEcho(entries[index], states[index].documents);
+      /** @type {boolean} Whether the repair of this operation finished. */
+      const done = await repairEcho(entries[index], states[index].documents).catch(() => false);
+      if (done) {
+         repaired.push(index);
+      }
    }
    /** @type {object | null | undefined} The viewed scene; absent in a client with the canvas off. */
    const scene = globalThis.canvas?.scene;
@@ -558,7 +586,7 @@ export async function confirmAfterFailure(entries, states) {
       return;
    }
    /** @type {object[]} The top-level documents of the repaired operations. */
-   const roots = echoed.flatMap((index) => (entries[index].parent
+   const roots = repaired.flatMap((index) => (entries[index].parent
       ? [rootOf(entries[index].parent)]
       : states[index].documents));
    if (roots.some((root) => root.uuid === scene.uuid)) {

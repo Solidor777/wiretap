@@ -272,4 +272,100 @@ describe('the documents a failed write call records as written', () => {
       })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
       expect([...written]).toEqual([]);
    });
+   it('a create under a parent the same batch deletes gives no verdict, so the parent stays deleted', async () => {
+      const doomedItem = world.add('Item', {
+         name: 'MOCK_doomed_item',
+         type: 'weapon',
+      });
+      world.batch.failure = {
+         index: 2,
+         phase: 2,
+      };
+      await expect(batchDocuments({
+         creates: [
+            {
+               documentName: 'Item',
+               parentUuid: actor.uuid,
+               data: [
+                  {
+                     name: 'MOCK_carried',
+                     type: 'weapon',
+                  },
+               ],
+            },
+         ],
+         deletes: [
+            actor.uuid,
+            doomedItem.uuid,
+         ],
+         approval,
+      })).rejects.toMatchObject({
+         code: 'WRITE_NOT_APPLIED',
+         message: expect.stringContaining('2 of 3 operations applied'),
+      });
+      expect(game.collections.get('Actor').get(actor.id)).toBeUndefined();
+      expect(written.has(actor.uuid)).toBe(true);
+   });
+
+   it('a repair that throws skips its operation alone; the other repairs and the redraw still run', async () => {
+      const scene = world.add('Scene', { name: 'MOCK_scene' });
+      const other = world.add('Actor', {
+         name: 'MOCK_other',
+         type: 'npc',
+      });
+      globalThis.canvas.scene = scene;
+      world.documentIndex.removeDocument.mockImplementationOnce(() => {
+         throw new Error('MOCK_index_broken');
+      });
+      world.batch.failure = {
+         index: 2,
+         phase: 1,
+      };
+      await expect(batchDocuments({
+         creates: [
+            {
+               documentName: 'Actor',
+               data: [
+                  {
+                     name: 'MOCK_ghost',
+                     type: 'npc',
+                  },
+               ],
+            },
+         ],
+         updates: [rename(scene)],
+         deletes: [other.uuid],
+         approval,
+      })).rejects.toMatchObject({
+         code: 'WRITE_NOT_APPLIED',
+         message: expect.stringContaining('2 not written'),
+      });
+      expect(scene.name).toBe('MOCK_scene');
+      expect(world.canvas.draw).toHaveBeenCalledTimes(1);
+      expect([...written]).toEqual([]);
+   });
+
+   it('a repair skipped because its pack is gone adds no canvas redraw', async () => {
+      setUp({ packs: { 'world.mock-scenes': { documentName: 'Scene' } } });
+      const packScene = world.add('Scene', { name: 'MOCK_pack_scene' }, { pack: 'world.mock-scenes' });
+      globalThis.canvas.scene = packScene;
+      const send = globalThis.foundry.documents.modifyBatch.getMockImplementation();
+      globalThis.foundry.documents.modifyBatch.mockImplementationOnce(async (operations) => {
+         const results = await send(operations);
+         delete world.packs['world.mock-scenes'];
+         return results;
+      });
+      world.batch.failure = {
+         index: 0,
+         phase: 1,
+      };
+      await expect(batchDocuments({
+         updates: [
+            rename(actor),
+            rename(packScene),
+         ],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      expect(world.canvas.draw).not.toHaveBeenCalled();
+   });
 });
