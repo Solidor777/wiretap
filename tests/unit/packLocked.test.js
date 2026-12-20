@@ -238,6 +238,20 @@ describe('the locked-pack refusal', () => {
             {
                creates: [
                   {
+                     documentName: 'Actor',
+                     pack: LOCKED,
+                     data: [
+                        {
+                           name: 'MOCK_new_actor',
+                           type: 'npc',
+                        },
+                     ],
+                  },
+               ],
+            },
+            {
+               creates: [
+                  {
                      documentName: 'Item',
                      parentUuid: actor.uuid,
                      data: [
