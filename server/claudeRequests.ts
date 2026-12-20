@@ -73,8 +73,6 @@ interface Tombstone {
    toolName: string;
    /** The `tool_input` of the hook body, exactly as received. */
    toolInput: Record<string, unknown>;
-   /** The `tool_use_id` of the hook body, when it is a non-empty string. */
-   toolUseId?: string;
 }
 
 /** An open or held request with what the store keeps to answer it and to match the end of its call. */
@@ -87,8 +85,6 @@ interface OpenRequest {
    toolName: string;
    /** The `tool_input` of the hook body, exactly as received. */
    toolInput: Record<string, unknown>;
-   /** The `tool_use_id` of the hook body, when it is a non-empty string. */
-   toolUseId?: string;
    /**
     * `Date.now()` when the post reached the store; a held hang-up within `HOOK_TIMEOUT_MARGIN_MS` of Claude's hook
     * timeout at this age counts as that timeout.
@@ -261,9 +257,6 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
          toolName: call.toolName,
          toolInput: call.toolInput,
       };
-      if (call.toolUseId !== undefined) {
-         stone.toolUseId = call.toolUseId;
-      }
       tombstones.push(stone);
    }
 
@@ -422,9 +415,6 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
          const sessionId: string = body.session_id;
          const toolName: string = body.tool_name;
          const toolInput: Record<string, unknown> = body.tool_input;
-         // The call id of the body; absent unless it is a non-empty string.
-         const toolUseId: string | undefined =
-            typeof body.tool_use_id === 'string' && body.tool_use_id !== '' ? body.tool_use_id : undefined;
          if (FINISHED_EVENTS.has(body.hook_event_name as string)) {
             // The finished call.
             const call: Tombstone = {
@@ -432,9 +422,6 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
                toolName,
                toolInput,
             };
-            if (toolUseId !== undefined) {
-               call.toolUseId = toolUseId;
-            }
             finish(call);
             respond({});
             return () => undefined;
@@ -466,9 +453,6 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
             background: typeof body.agent_id === 'string' && body.agent_id !== '',
             respond,
          };
-         if (toolUseId !== undefined) {
-            entry.toolUseId = toolUseId;
-         }
          open.push(entry);
          broadcast();
          return (): void => {
