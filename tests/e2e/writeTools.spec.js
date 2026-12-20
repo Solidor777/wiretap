@@ -1917,6 +1917,75 @@ test.describe('wiretap core write tools', () => {
       }
    });
 
+   test('creates a Folder in an unlocked pack with create_documents, and the Folder is in pack.folders', async ({
+      page,
+   }) => {
+      /** @type {number} The time that makes this pack's label and the Folder name unique. */
+      const stamp = Date.now();
+      /** @type {{ id: string }} The `create_pack` ack. */
+      const pack = await callJson('create_pack', {
+         label: `${E2E_PREFIX}Pack ${stamp}`,
+         type: 'Actor',
+      });
+      await recordDocument(page, {
+         documentName: 'Compendium',
+         id: pack.id,
+         uuid: `Compendium.${pack.id}`,
+         createdBy: 'writeTools.spec',
+      });
+      /** @type {string | undefined} The uuid of the created Folder, once the create answered. */
+      let folderUuid;
+      try {
+         const [row] = await callJson(
+            'create_documents',
+            createArguments('Folder', [
+               {
+                  name: `${E2E_PREFIX}Pack Folder ${stamp}`,
+                  type: 'Actor',
+               },
+            ], { pack: pack.id }),
+         );
+         folderUuid = row.uuid;
+         expect(row.uuid.startsWith(`Compendium.${pack.id}.Folder.`)).toBe(true);
+         expect(
+            await page.evaluate(
+               ({ packId, id }) => {
+                  const folder = game.packs.get(packId).folders.get(id);
+                  return {
+                     name: folder?.name ?? null,
+                     type: folder?.type ?? null,
+                     pack: folder?.pack ?? null,
+                     inWorld: game.folders.has(id),
+                  };
+               },
+               {
+                  packId: pack.id,
+                  id: idOf(row.uuid),
+               },
+            ),
+         ).toEqual({
+            name: `${E2E_PREFIX}Pack Folder ${stamp}`,
+            type: 'Actor',
+            pack: pack.id,
+            inWorld: false,
+         });
+      } finally {
+         await page.evaluate(
+            async ({ packId, id }) => {
+               const collection = game.packs.get(packId);
+               if (id !== null) {
+                  await collection?.folders.get(id)?.delete();
+               }
+               await collection?.deleteCompendium();
+            },
+            {
+               packId: pack.id,
+               id: folderUuid === undefined ? null : idOf(folderUuid),
+            },
+         );
+      }
+   });
+
    test('resets a field the data omits, keeps the Wiretap record and the preserved fields', async ({ page }) => {
       const actorType = await firstSubtype(page, 'Actor');
       const itemType = await firstSubtype(page, 'Item');

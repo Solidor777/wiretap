@@ -324,7 +324,9 @@ export function refuseLockedPack(packId) {
 }
 
 /**
- * Resolve where a create lands.
+ * Resolve where a create lands. A pack takes documents of its own class and Folders, which Foundry's server routes
+ * to the pack's Folder store (`dist/database/backend/server-backend.mjs` `modifyDocument`); the type a pack Folder
+ * holds is checked by `refuseFolderTypes`.
  * @param {string} documentName - The class to create.
  * @param {string | undefined} parentUuid - The parent uuid, for embedded documents.
  * @param {string | undefined} pack - The pack id, for documents created in a pack.
@@ -355,7 +357,7 @@ async function resolveCreateTarget(documentName, parentUuid, pack) {
       if (compendium === undefined) {
          throw new ScriptError('ARGS_INVALID', `No pack '${cleanForLog(pack, ECHO_MAX_BYTES)}'.`);
       }
-      if (compendium.documentName !== documentName) {
+      if (documentName !== 'Folder' && compendium.documentName !== documentName) {
          throw new ScriptError('ARGS_INVALID', `Pack '${cleanForLog(pack, ECHO_MAX_BYTES)}' holds another class.`);
       }
       return {
@@ -498,26 +500,44 @@ export function rowOf(document, dryRun) {
  */
 
 /**
- * Refuse a Folder whose type is neither `Compendium` nor a world document collection: Foundry's server creates such a
- * Folder but cannot delete it afterwards. An entry whose `type` is missing or not a string is left to Foundry
- * validation.
+ * Refuse a Folder whose type cannot be stored where it lands. In the world the type is `Compendium` or a world
+ * document collection: Foundry's server creates a Folder of another type but cannot delete it afterwards. In a pack the
+ * type is the pack's class, as Foundry's server `Folder#_preCreate` requires (`dist/database/documents/folder.mjs`:
+ * "Attempted to create a Folder for <type> Documents in a compendium that only allows for <class> Documents."). An
+ * entry whose `type` is missing or not a string is left to Foundry validation.
  * @param {string} documentName - The document class to create.
+ * @param {{ pack: string | null }} target - Where the documents land.
  * @param {Record<string, unknown>[]} data - The data of each document.
  * @param {string} prefix - The position of the create in a larger call, for example `creates[1]`; empty for a call of
  * its own.
  * @returns {void}
  * @throws {ScriptError} `ARGS_INVALID` naming the position and type of the first such Folder.
  */
-function refuseUndeletableFolders(documentName, data, prefix) {
+function refuseFolderTypes(documentName, target, data, prefix) {
    if (documentName !== 'Folder') {
       return;
    }
+   /** @type {string | null} The class the pack holds, or null for a create in the world. */
+   const packClass = target.pack === null ? null : game.packs.get(target.pack).documentName;
    for (const [index, item] of data.entries()) {
       /** @type {unknown} The document type the Folder holds. */
       const type = item.type;
-      if (typeof type === 'string' && type !== 'Compendium' && game.collections.get(type) === undefined) {
-         /** @type {string} Where the Folder sits: its index, under the prefix as validation failures name it. */
-         const position = prefix === '' ? `documents ${index}` : `${prefix}[${index}]`;
+      if (typeof type !== 'string') {
+         continue;
+      }
+      /** @type {string} Where the Folder sits: its index, under the prefix as validation failures name it. */
+      const position = prefix === '' ? `documents ${index}` : `${prefix}[${index}]`;
+      if (packClass !== null) {
+         if (type !== packClass) {
+            throw new ScriptError(
+               'ARGS_INVALID',
+               `${position}: a Folder of type '${cleanForLog(type, ECHO_MAX_BYTES)}' cannot go in a pack of ` +
+                  `${packClass} documents; use type ${packClass}.`,
+            );
+         }
+         continue;
+      }
+      if (type !== 'Compendium' && game.collections.get(type) === undefined) {
          throw new ScriptError(
             'ARGS_INVALID',
             `${position}: a Folder of type '${cleanForLog(type, ECHO_MAX_BYTES)}' could not be deleted later; ` +
@@ -569,7 +589,7 @@ export async function prepareCreate({
    /** @type {Awaited<ReturnType<typeof resolveCreateTarget>>} Where the documents land. */
    const target = await resolveCreateTarget(documentName, parentUuid, pack);
    refuseLockedPack(target.pack ?? target.parent?.pack ?? null);
-   refuseUndeletableFolders(documentName, data, prefix);
+   refuseFolderTypes(documentName, target, data, prefix);
    /** @type {boolean} Whether `_stats` was dropped from the agent's data, which Foundry keeps as its bookkeeping. */
    let statsDropped = false;
    if (agentData) {
