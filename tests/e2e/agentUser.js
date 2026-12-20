@@ -39,32 +39,34 @@ function recordedUserIds() {
 }
 
 /**
- * Create the Assistant user the agent runner logs in as and record it on the running list at once, so the teardown or
- * a later run's sweep removes it. Refuses when a user of that name exists that the running list does not hold, because
- * that account was not made by an e2e run.
+ * Create an Assistant user (by default the one the agent runner logs in as) and record it on the running list at once,
+ * so the teardown or a later run's sweep removes it. Refuses when a user of that name exists that the running list does
+ * not hold, because that account was not made by an e2e run.
  * @param {import('@playwright/test').Page} page - A logged-in GM page.
+ * @param {string} [name] - The user's name; it must start with the e2e prefix. Defaults to `AGENT_USER`.
+ * @param {string} [createdBy] - The spec named on the running list. Defaults to `agentRunner.spec`.
  * @returns {Promise<string>} The id of the created user.
- * @throws {Error} When an unrecorded user named `AGENT_USER` exists.
+ * @throws {Error} When an unrecorded user of that name exists.
  */
-export async function createAgentUser(page) {
+export async function createAgentUser(page, name = AGENT_USER, createdBy = 'agentRunner.spec') {
    /** @type {string | null} The id of an existing user of that name, or null. */
-   const existing = await page.evaluate((name) => game.users.getName(name)?.id ?? null, AGENT_USER);
+   const existing = await page.evaluate((userName) => game.users.getName(userName)?.id ?? null, name);
    if (existing !== null && !recordedUserIds().includes(existing)) {
-      throw new Error(`e2e refuses to create the agent user: an unrecorded user named '${AGENT_USER}' exists.`);
+      throw new Error(`e2e refuses to create the user: an unrecorded user named '${name}' exists.`);
    }
    /** @type {string} The id Foundry gave the new user. */
    const id = await page.evaluate(
-      async (name) => (await User.create({
-         name,
+      async (userName) => (await User.create({
+         name: userName,
          role: CONST.USER_ROLES.ASSISTANT,
       })).id,
-      AGENT_USER,
+      name,
    );
    await recordDocument(page, {
       documentName: 'User',
       id,
       uuid: `User.${id}`,
-      createdBy: 'agentRunner.spec',
+      createdBy,
    });
    return id;
 }
