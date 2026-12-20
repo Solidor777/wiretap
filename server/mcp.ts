@@ -41,6 +41,17 @@ import {
 } from './resultBudget.ts';
 import { resolveHandleArgs, type HandleInputOutcome } from './handleInput.ts';
 import { toolContent } from './resultContent.ts';
+import {
+   DISPATCHER_INSTRUCTIONS,
+   DISPATCHER_MODE,
+   DISPATCHER_QUERY_PARAM,
+   DISPATCHER_TOOL_NAMES,
+   createDispatcherTools,
+   dispatchedFromRegistration,
+   dispatchedFromRegistry,
+   isListedInDispatcher,
+   type DispatchTable,
+} from './dispatcher.ts';
 import { createSkillTool, type SkillBridge } from './skillTool.ts';
 import { RESULT_SPILL_KEYS, argumentSchema, type RegistryTool } from './toolRegistry.ts';
 import {
@@ -101,6 +112,12 @@ export interface ToolRegistration {
    mutates: boolean;
    /** Set on a changing tool that never deletes or overwrites existing content; listed as `destructiveHint: false`. */
    destructive?: false;
+   /**
+    * Set when the handler's results already passed a result enforcer: a run tool calls another tool's enforced
+    * handler, so a second enforcer would put a result inside its own budget behind a handle or cut an SDK-identical
+    * validation text. The server registers such a handler as it is.
+    */
+   selfEnforced?: true;
 }
 
 /**
@@ -171,7 +188,10 @@ export interface McpHttpLimits {
 export interface McpServerOptions {
    /** Tools registered after the built-in ones in every session; each is wrapped by the result enforcer. */
    tools?: ToolRegistration[];
-   /** The server `instructions` text each session receives at initialize (default `WIRETAP_INSTRUCTIONS`). */
+   /**
+    * The server `instructions` text a normal session receives at initialize (default `WIRETAP_INSTRUCTIONS`); a
+    * dispatcher session receives `DISPATCHER_INSTRUCTIONS`.
+    */
    instructions?: string;
    /** The store that holds the sessions' large results (default: a new store). */
    handleStore?: HandleStore;
@@ -391,6 +411,8 @@ interface McpSession extends ManagedSession {
    connection: string;
    /** Builds the approval ask of one of this session's tool calls, bound to this session's server and that call. */
    askFor: AskFor;
+   /** The tools this dispatcher session runs through the dispatcher; undefined for a normal session. */
+   dispatched: DispatchTable | undefined;
 }
 
 // The sidecar's own tools that change something outside the sidecar's memory, each logged in the write log.
@@ -620,9 +642,12 @@ function makeRegistryToolHandler(
 }
 
 /**
- * Construct an MCP server for one session with the built-in tools and the given extra tools registered, each behind
- * the result enforcer: `read_handle`, `read_skill`, then the session's backup tools, then `save_script` and
- * `disable_script`, then the extra tools. Each tool is listed with the hints of `toolAnnotations`. A tool that sets
+ * Construct an MCP server for one session with the built-in tools and the given extra tools, each behind the result
+ * enforcer (a `selfEnforced` handler as it is): `read_handle`, `read_skill`, then the session's backup tools, then
+ * `save_script` and `disable_script`, then the extra tools. A normal session registers them all. A dispatcher session
+ * registers `read_handle`, `read_skill`, the four dispatcher tools over its table, then every other tool for which
+ * `isListedInDispatcher` is true; every remaining tool goes into the table with the same wrapped handler and is not
+ * registered. Each registered tool is listed with the hints of `toolAnnotations`. A tool that sets
  * `requiresUserInteraction` is listed with the user-interaction meta entry; no other fixed tool has a `_meta`. The
  * enforcer and `read_handle` use the session id as the handle owner, so a session reads only the handles its own calls
  * stored.
@@ -632,6 +657,8 @@ function makeRegistryToolHandler(
  * @param {ToolRegistration[]} backupTools - The backup tools built for the session's endpoint kind.
  * @param {ToolRegistration[]} agentTools - `save_script` and `disable_script` built for the session's endpoint kind.
  * @param {ToolRegistration[]} extraTools - Tools registered after the built-in ones.
+ * @param {DispatchTable | undefined} dispatched - The dispatch table of a dispatcher session, filled here with its
+ *        fixed tools; undefined for a normal session.
  * @param {string} instructions - The server instructions text.
  * @param {string} ownerKey - The session id, the owner of the session's handles.
  * @param {() => boolean} ownerLive - Whether that session is still held; a result is not stored for an ended one.
@@ -648,6 +675,7 @@ function buildServer(
    backupTools: ToolRegistration[],
    agentTools: ToolRegistration[],
    extraTools: ToolRegistration[],
+   dispatched: DispatchTable | undefined,
    instructions: string,
    ownerKey: string,
    ownerLive: () => boolean,
@@ -662,33 +690,55 @@ function buildServer(
       },
       { instructions },
    );
-   // The tools to register: `read_handle`, `read_skill`, the backup tools, the agent script tools, then the caller's.
-   const tools: ToolRegistration[] = [
-      {
-         name: 'read_handle',
-         description: 'Read a slice of a stored large result: optional document paths, then offset and length.',
-         inputSchema: {
-            handle: z.string().max(64).describe('Handle from an earlier large result.'),
-            paths: z.array(z.string()).optional().describe('Document paths to read.'),
-            offset: z.number().int().min(0).optional().describe('First UTF-16 unit to return.'),
-            length: z.number().int().min(1).optional().describe('Most UTF-16 units to return.'),
-            maxBytes: z
-               .number()
-               .int()
-               .min(READ_HANDLE_MIN_BYTES)
-               .max(READ_HANDLE_MAX_BYTES)
-               .optional()
-               .describe('Result size limit.'),
-         },
-         mutates: false,
-         handler: makeReadHandleHandler(store, ownerKey, logPaths),
+   // The tool reading stored large results.
+   const readHandle: ToolRegistration = {
+      name: 'read_handle',
+      description: 'Read a slice of a stored large result: optional document paths, then offset and length.',
+      inputSchema: {
+         handle: z.string().max(64).describe('Handle from an earlier large result.'),
+         paths: z.array(z.string()).optional().describe('Document paths to read.'),
+         offset: z.number().int().min(0).optional().describe('First UTF-16 unit to return.'),
+         length: z.number().int().min(1).optional().describe('Most UTF-16 units to return.'),
+         maxBytes: z
+            .number()
+            .int()
+            .min(READ_HANDLE_MIN_BYTES)
+            .max(READ_HANDLE_MAX_BYTES)
+            .optional()
+            .describe('Result size limit.'),
       },
+      mutates: false,
+      handler: makeReadHandleHandler(store, ownerKey, logPaths),
+   };
+   // The session's tools in registration order: `read_handle`, `read_skill`, the backup tools, the agent script tools,
+   // then the caller's; a dispatcher session puts its four tools after `read_skill`.
+   const tools: ToolRegistration[] = [
+      readHandle,
       skillTool,
+      ...(dispatched === undefined ? [] : createDispatcherTools(dispatched)),
       ...backupTools,
       ...agentTools,
       ...extraTools,
    ];
    for (const tool of tools) {
+      // The registry erases each handler's argument type; the zod shape has validated the arguments.
+      const handler: ToolHandler<Record<string, unknown>> = tool.handler as ToolHandler<Record<string, unknown>>;
+      // The handler a direct registration gets: behind the result enforcer, unless its results already passed one.
+      const wrapped: ToolHandler<Record<string, unknown>> = tool.selfEnforced
+         ? handler
+         : withResultBudget(handler, {
+            store,
+            ownerKey,
+            ownerLive,
+            toolName: tool.name,
+            budgetBytes: tool.budgetBytes,
+            log: logDropped,
+         });
+      // A dispatcher session's own four tools are always listed, as are the tools `isListedInDispatcher` names.
+      if (dispatched !== undefined && !DISPATCHER_TOOL_NAMES.includes(tool.name) && !isListedInDispatcher(tool)) {
+         dispatched.set(tool.name, dispatchedFromRegistration(tool, wrapped));
+         continue;
+      }
       server.registerTool(
          tool.name,
          {
@@ -697,15 +747,7 @@ function buildServer(
             annotations: toolAnnotations(tool),
             ...(tool.requiresUserInteraction ? { _meta: { [USER_INTERACTION_META_KEY]: true } } : {}),
          },
-         // The registry erases each handler's argument type; the zod shape above has validated the arguments.
-         withResultBudget(tool.handler as ToolHandler<Record<string, unknown>>, {
-            store,
-            ownerKey,
-            ownerLive,
-            toolName: tool.name,
-            budgetBytes: tool.budgetBytes,
-            log: logDropped,
-         }),
+         wrapped,
       );
    }
    return server;
@@ -918,9 +960,13 @@ function sessionIdOf(req: http.IncomingMessage): string | undefined {
  * with its own server, transport, tool set and result-handle owner; GET opens the session's event stream, POST carries
  * requests and DELETE ends the session. The tool set of a session is the built-in tools, the caller's tools and the
  * tools registered by the Foundry endpoint it routes to; when those change, the session is sent one debounced
- * `notifications/tools/list_changed`. Sessions expire after an idle period; their number is not capped, and a log line
- * warns past `MCP_SESSIONS_MAX`. Besides `/mcp`, the server answers POSTs to the Claude hook route (`CLAUDE_HOOK_PATH`)
- * when `options.claudeRequests` is given; every other path gets 404.
+ * `notifications/tools/list_changed`. An initialize with `?tools=dispatcher` opens a dispatcher session, which lists
+ * `read_handle`, `read_skill`, the four dispatcher tools and the tools that prompt the human before each call, and
+ * runs every other tool of that set through the dispatcher; only a change of its listed tools sends
+ * `notifications/tools/list_changed`. Another `tools` value is refused with 400. Sessions expire after an idle
+ * period; their number is not capped, and a log line warns past `MCP_SESSIONS_MAX`. Besides `/mcp`, the server answers
+ * POSTs to the Claude hook route (`CLAUDE_HOOK_PATH`) when `options.claudeRequests` is given; every other path gets
+ * 404.
  * @param {FoundryBridge} bridge - The Foundry bridge the tools execute against.
  * @param {number} port - The TCP port to listen on.
  * @param {McpServerOptions} [options] - Extra tools, the server instructions, a handle store, session settings, HTTP
@@ -985,8 +1031,8 @@ export function startMcpServer(
       }),
       log,
    });
-   // Builds a session's `read_skill` for its endpoint kind; it reads the skills from the bridge at call time.
-   const skillTool: (endpoint?: EndpointKind) => ToolRegistration = createSkillTool(bridge);
+   // Builds a session's `read_skill` for its endpoint kind and mode; it reads the skills from the bridge at call time.
+   const skillTool: (endpoint?: EndpointKind, dispatcher?: boolean) => ToolRegistration = createSkillTool(bridge);
    // The one agent script store every session's `save_script`, `disable_script` and saved tools share.
    const agentStore: AgentScriptStore = createAgentScriptStore({
       log,
@@ -1063,18 +1109,80 @@ export function startMcpServer(
    });
 
    /**
+    * Build the handler a synced tool gets in a session, behind its result enforcer: a saved tool runs through the agent
+    * script route, a GM client's tool through `callTool`. A registered tool and a dispatched one get the same handler.
+    * @param {SyncedTool} synced - The tool, marked with whether it is a saved tool.
+    * @param {McpSession} session - The session.
+    * @returns {ToolHandler<Record<string, unknown>>} The enforcing handler.
+    */
+   function syncedHandler(synced: SyncedTool, session: McpSession): ToolHandler<Record<string, unknown>> {
+      // The tool the handler runs.
+      const tool: RegistryTool = synced.tool;
+      // The enforcer settings of the tool's handler.
+      const enforcer: ResultBudgetOptions = {
+         store,
+         ownerKey: session.id,
+         ownerLive: () => manager.get(session.id) !== undefined,
+         toolName: tool.name,
+         budgetBytes: tool.budgetBytes,
+         log: logDroppedFields,
+      };
+      return synced.saved
+         ? withResultBudget(savedHandler(tool, session), enforcer)
+         : makeRegistryToolHandler(
+            bridge,
+            tool,
+            session.endpoint,
+            enforcer,
+            session.connection,
+            session.askFor,
+            writeLog,
+            log,
+         );
+   }
+
+   /**
+    * Make a session's dispatch table hold the dispatched tools: remove every synced entry (one with a `signature`)
+    * that is gone or whose definition changed and add each missing one. The fixed entries, which have no signature, are
+    * never touched.
+    * @param {McpSession} session - The session.
+    * @param {DispatchTable} table - The session's dispatch table.
+    * @param {Map<string, SyncedTool>} behind - The synced tools that go behind the dispatcher, by name.
+    * @returns {void}
+    */
+   function syncDispatchTable(session: McpSession, table: DispatchTable, behind: Map<string, SyncedTool>): void {
+      for (const [name, entry] of [...table]) {
+         if (entry.signature === undefined) {
+            continue;
+         }
+         // The tool of that name the session should dispatch now, if any.
+         const next: SyncedTool | undefined = behind.get(name);
+         if (next === undefined || next.tool.signature !== entry.signature) {
+            table.delete(name);
+         }
+      }
+      for (const synced of behind.values()) {
+         if (!table.has(synced.tool.name)) {
+            table.set(synced.tool.name, dispatchedFromRegistry(synced.tool, syncedHandler(synced, session)));
+         }
+      }
+   }
+
+   /**
     * Make a session's registry tools equal to the wanted tools followed by the saved tools: remove the ones that are
-    * gone, replace the ones whose definition changed and register the new ones. A tool named like a fixed tool, and a
-    * repeat of an earlier name, is skipped with one log line each on every sync (through `logSyncSkip`, at most
-    * `SYNC_SKIP_LOG_LIMIT` per minute over every session); every other tool is listed, however many there are. A saved
-    * tool cannot repeat a GM client's tool, because the shared definition check refuses a client tool whose name starts
-    * with `agent__`. The tools are looked up by name in a map, so one sync costs time linear in the held and wanted
-    * tools; every session re-syncs on each change the bridge or the agent script store announces. The server's own
-    * change notifications are withheld; the caller notifies once.
+    * gone, replace the ones whose definition changed and register the new ones. In a dispatcher session only the tools
+    * `isListedInDispatcher` names take that path; the rest go to the session's dispatch table (`syncDispatchTable`),
+    * and a table change alone reports no change, so it sends no `tools/list_changed`. A tool named like a fixed tool,
+    * and a repeat of an earlier name, is skipped with one log line each on every sync (through `logSyncSkip`, at most
+    * `SYNC_SKIP_LOG_LIMIT` per minute over every session); every other tool is listed or dispatched, however many
+    * there are. A saved tool cannot repeat a GM client's tool, because the shared definition check refuses a client
+    * tool whose name starts with `agent__`. The tools are looked up by name in maps, so one sync costs time linear in
+    * the held and wanted tools; every session re-syncs on each change the bridge or the agent script store announces.
+    * The server's own change notifications are withheld; the caller notifies once.
     * @param {McpSession} session - The session.
     * @param {RegistryTool[]} wanted - The tools of the endpoint the session routes to.
     * @param {RegistryTool[]} saved - The saved tools the session lists.
-    * @returns {boolean} Whether the session's tool list changed.
+    * @returns {boolean} Whether the session's listed tools changed.
     */
    function syncRegistryTools(session: McpSession, wanted: RegistryTool[], saved: RegistryTool[]): boolean {
       // The tools that may be listed, by name, each marked with whether it is a saved tool; the first of a name wins.
@@ -1105,17 +1213,33 @@ export function startMcpServer(
             listed.set(tool.name, synced);
          }
       }
+      // The tools the session registers: all of them in a normal session, the directly listed ones in a dispatcher
+      // session, whose other tools go to its dispatch table.
+      const direct: Map<string, SyncedTool> = listed;
+      if (session.dispatched !== undefined) {
+         // The tools that go behind the dispatcher, by name.
+         const behind: Map<string, SyncedTool> = new Map();
+         for (const [name, synced] of listed) {
+            if (!isListedInDispatcher(synced.tool)) {
+               behind.set(name, synced);
+               direct.delete(name);
+            }
+         }
+         syncDispatchTable(session, session.dispatched, behind);
+      }
       // Whether anything was added, replaced or removed.
       let changed: boolean = false;
       for (const [name, current] of [...session.registered]) {
-         const next: SyncedTool | undefined = listed.get(name);
+         const next: SyncedTool | undefined = direct.get(name);
          if (next === undefined || next.tool.signature !== current.signature) {
             current.handle.remove();
             session.registered.delete(name);
             changed = true;
          }
       }
-      for (const { tool, saved: isSaved } of listed.values()) {
+      for (const synced of direct.values()) {
+         // The tool to register.
+         const tool: RegistryTool = synced.tool;
          if (session.registered.has(tool.name)) {
             continue;
          }
@@ -1124,15 +1248,6 @@ export function startMcpServer(
          const meta: { _meta?: Record<string, unknown> } = tool.requiresUserInteraction
             ? { _meta: { [USER_INTERACTION_META_KEY]: true } }
             : {};
-         // The enforcer settings of the tool's handler.
-         const enforcer: ResultBudgetOptions = {
-            store,
-            ownerKey: session.id,
-            ownerLive: () => manager.get(session.id) !== undefined,
-            toolName: tool.name,
-            budgetBytes: tool.budgetBytes,
-            log: logDroppedFields,
-         };
          session.registered.set(tool.name, {
             signature: tool.signature,
             handle: session.server.registerTool(
@@ -1146,19 +1261,7 @@ export function startMcpServer(
                   annotations: toolAnnotations(tool),
                   ...meta,
                },
-               // A saved tool runs through the agent script route; a GM client's tool through `callTool`.
-               isSaved
-                  ? withResultBudget(savedHandler(tool, session), enforcer)
-                  : makeRegistryToolHandler(
-                     bridge,
-                     tool,
-                     session.endpoint,
-                     enforcer,
-                     session.connection,
-                     session.askFor,
-                     writeLog,
-                     log,
-                  ),
+               syncedHandler(synced, session),
             ),
          });
          changed = true;
@@ -1218,13 +1321,22 @@ export function startMcpServer(
    });
 
    /**
-    * Create a session's server and transport. The session is not held by the manager until its initialize succeeds.
+    * Create a session's server and transport. The session is not held by the manager until its initialize succeeds. A
+    * dispatcher session gets an empty dispatch table, which `buildServer` fills with its fixed tools and each sync
+    * with its registry and saved tools, its own `read_skill` and `DISPATCHER_INSTRUCTIONS`; a normal session gets no
+    * table and the configured instructions.
     * @param {string} id - The new session id.
     * @param {EndpointKind | undefined} endpoint - The endpoint kind the session routes to.
+    * @param {boolean} dispatcher - Whether the session is a dispatcher session.
     * @param {() => void} onInitialized - Called once the transport has accepted the initialize request.
     * @returns {McpSession} The session.
     */
-   function createSession(id: string, endpoint: EndpointKind | undefined, onInitialized: () => void): McpSession {
+   function createSession(
+      id: string,
+      endpoint: EndpointKind | undefined,
+      dispatcher: boolean,
+      onInitialized: () => void,
+   ): McpSession {
       // Set while the session closes, so a transport close that the close itself causes does not close it again.
       let closing: boolean = false;
       // The key this session's calls carry to the GM client; 16 random bytes, so another session cannot guess it.
@@ -1233,14 +1345,17 @@ export function startMcpServer(
       // (`extra.requestId` is the id of the `tools/call` being served).
       const askFor: AskFor = (extra: { requestId: RequestId }): ApprovalAsk =>
          createApprovalAsk(session.server.server, extra.requestId);
+      // The tools this session runs through the dispatcher; none for a normal session.
+      const dispatched: DispatchTable | undefined = dispatcher ? new Map() : undefined;
       const server: SessionMcpServer = buildServer(
          bridge,
          store,
-         skillTool(endpoint),
+         skillTool(endpoint, dispatcher),
          backupTools(endpoint, connection, askFor).map((tool) => withWriteLog(tool, writeLog, connection)),
          agentTools.fixed(endpoint).map((tool) => withWriteLog(tool, writeLog, connection)),
          extraTools,
-         instructions,
+         dispatched,
+         dispatcher ? DISPATCHER_INSTRUCTIONS : instructions,
          id,
          () => manager.get(id) !== undefined,
          logDroppedFields,
@@ -1258,6 +1373,7 @@ export function startMcpServer(
          registered: new Map(),
          connection,
          askFor,
+         dispatched,
          close: async () => {
             if (closing) {
                return;
@@ -1286,6 +1402,7 @@ export function startMcpServer(
     * @param {http.ServerResponse} res - The response.
     * @param {unknown} body - The parsed initialize body.
     * @param {EndpointKind | undefined} endpoint - The endpoint kind the session routes to.
+    * @param {boolean} dispatcher - Whether the session is a dispatcher session.
     * @returns {Promise<void>} Resolves when the transport answered; rejects when the session could not be held, which
     *          makes the transport answer with an error status and no session id.
     */
@@ -1294,10 +1411,11 @@ export function startMcpServer(
       res: http.ServerResponse,
       body: unknown,
       endpoint: EndpointKind | undefined,
+      dispatcher: boolean,
    ): Promise<void> {
       // Whether the transport accepted the initialize and assigned the id.
       let initialized: boolean = false;
-      const session: McpSession = createSession(randomUUID(), endpoint, () => {
+      const session: McpSession = createSession(randomUUID(), endpoint, dispatcher, () => {
          initialized = true;
          // The manager holds every session except while the server closes, when it closes the session instead.
          if (!manager.add(session)) {
@@ -1364,6 +1482,12 @@ export function startMcpServer(
          sendError(req, res, 400, -32000, `Bad Request: endpoint must be one of ${ENDPOINT_KINDS.join(', ')}`);
          return;
       }
+      // The tool list the new session asks for, from the `tools` query parameter; absent means the normal list.
+      const toolsMode: string | null = url.searchParams.get(DISPATCHER_QUERY_PARAM);
+      if (toolsMode !== null && toolsMode !== DISPATCHER_MODE) {
+         sendError(req, res, 400, -32000, 'Bad Request: tools must be dispatcher');
+         return;
+      }
       // Without a session id only an initialize may follow, so its (bounded) body is read to tell.
       const read: BodyResult = await readJsonBody(req, bodyMaxBytes);
       if (!read.ok) {
@@ -1374,7 +1498,13 @@ export function startMcpServer(
          sendError(req, res, 400, -32000, 'Bad Request: Mcp-Session-Id header is required');
          return;
       }
-      await openSession(req, res, read.body, (choice ?? undefined) as EndpointKind | undefined);
+      await openSession(
+         req,
+         res,
+         read.body,
+         (choice ?? undefined) as EndpointKind | undefined,
+         toolsMode === DISPATCHER_MODE,
+      );
    }
 
    /**
