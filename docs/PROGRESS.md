@@ -280,9 +280,10 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
 - **e2e** (MEASURED, `npx playwright test tests/e2e/writeTools.spec.js -g "repairs pack, world and embedded echoes|keeps
   the viewed canvas matching|refuses a batch into a locked pack"`): 3 passed. At the base before the change the pack
   repair and the lock cases failed and the canvas case passed.
-- **Bug found and logged:** `create_documents` and `batch` refuse a Folder create into a compendium pack ("holds another
-  class"), although Foundry packs hold folders; logged in `OPEN_BUGS.md`. The repair's Folder-create branch applies once
-  that create is allowed.
+- **Bug found and logged:** `create_documents` and the core op `ctx.core.batchDocuments` refuse a Folder create into a
+  compendium pack ("holds another class"), although Foundry packs hold folders; logged in `OPEN_BUGS.md`. The `batch`
+  tool takes no `pack` on a create; the repair's Folder-create branch is reached through the core op once that create
+  is allowed.
 - **Decisions:**
   - The repair compares with `foundry.utils.equals`; `objectsEqual` is deprecated in Foundry 14.365 and later and only
     forwards to it.
