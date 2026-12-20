@@ -14,6 +14,7 @@ import {
    cloneData,
    convertOperators,
 } from './mockFoundryData.js';
+import { createMockPack } from './mockPacks.js';
 import { ALLOW_WRITES } from './writePermissionsFixture.js';
 
 /** @type {number} The counter that makes generated document ids unique. */
@@ -114,6 +115,45 @@ function sortedKeys(value) {
       key,
       sortedKeys(value[key]),
    ]));
+}
+
+/**
+ * Tell whether a value is a plain object: an object literal or one with no prototype.
+ * @param {unknown} value - Any value to classify.
+ * @returns {boolean} True for a plain object.
+ */
+function isPlainObject(value) {
+   if (typeof value !== 'object' || value === null) {
+      return false;
+   }
+   /** @type {object | null} The prototype of the value. */
+   const prototype = Object.getPrototypeOf(value);
+   return prototype === Object.prototype || prototype === null;
+}
+
+/**
+ * Compare two values as Foundry's `objectsEqual` does (`common/utils/helpers.mjs`, an alias of `equals`): equal
+ * primitives, or two arrays or two plain objects of the same keys whose values are equal in both directions.
+ * @param {unknown} a - The first value.
+ * @param {unknown} b - The second value.
+ * @returns {boolean} True when the two values are equal.
+ */
+function objectsEqual(a, b) {
+   if (a === b) {
+      return true;
+   }
+   if (Array.isArray(a) && Array.isArray(b)) {
+      return a.length === b.length && a.every((member, index) => objectsEqual(member, b[index]));
+   }
+   if (!isPlainObject(a) || !isPlainObject(b)) {
+      return false;
+   }
+   /** @type {string[]} The keys of the first object. */
+   const keys = Object.keys(a);
+   return (
+      keys.length === Object.keys(b).length &&
+      keys.every((key) => Object.hasOwn(b, key) && objectsEqual(a[key], b[key]) && objectsEqual(b[key], a[key]))
+   );
 }
 
 /**
@@ -283,10 +323,13 @@ function markedFailures(changes) {
  * collection name.
  * @param {object[]} [options.users] - The users `{ id, role, name }` of `game.users`.
  * @param {string} [options.userId] - The signed-in user id.
- * @param {Record<string, { documentName: string, locked?: boolean, folders?: Map<string, object> }>} [options.packs] -
- * The packs by id.
+ * @param {Record<string, { documentName: string, locked?: boolean, packageType?: string, folders?: Map<string, object>
+ * }>} [options.packs] - The packs by id; each becomes a `createMockPack` pack that `game.packs.get` returns.
  * @param {Record<string, string[]>} [options.documentTypes] - The subtypes of each class (`game.documentTypes`).
- * @returns {object} The world: `classes`, `byUuid`, `add`, `calls`, `cancel` and `createOrder`.
+ * @returns {object} The world: `classes`, `byUuid`, `add`, `addChild`, `calls`, `cancel`, `createOrder`,
+ * `batch`, `importDefaults`, `server` (a snapshot of each stored document's own `_source` by uuid, embedded
+ * collections left out), `packs` (the mock packs by id), `documentIndex` (`game.documentIndex`, its three calls
+ * spies) and `canvas` (`globalThis.canvas`, no viewed scene, `draw` a spy).
  */
 export function installWriteWorld(fn, options = {}) {
    /** @type {Record<string, string>} Embedded collections: document name to collection name. */
@@ -323,8 +366,71 @@ export function installWriteWorld(fn, options = {}) {
     * @returns {object[]} The documents as the mocked server answers them.
     */
    const answerOrder = (documents) => (createOrder.reverse ? documents.toReversed() : documents);
-   /** @type {Map<string, object>} The documents the server holds, by uuid; a client-only ghost is not among them. */
+   /**
+    * What the server holds, by uuid: a copy of each stored document's own `_source`, embedded collections left out, so
+    * a change only the client made (a dry-run echo, `updateSource`) cannot be told from a server write. A client-only
+    * ghost is not among them.
+    * @type {Map<string, Record<string, unknown>>}
+    */
    const server = new Map();
+   /** @type {Record<string, import('./mockPacks.js').MockPack>} The compendium packs by id (`game.packs`). */
+   const packs = Object.fromEntries(Object.entries(options.packs ?? {}).map(([id, entry]) => [
+      id,
+      createMockPack(fn, id, entry),
+   ]));
+   /** @type {Record<string, Function>} The render spy of each world collection, by class name. */
+   const collectionRenders = {};
+
+   /**
+    * Copy a document's own source as the server stores it: the embedded collections are stored apart. The copy is
+    * `cloneData`'s, as `foundry.utils.deepClone` copies, since a mock source can hold an operator object inside a
+    * value that `structuredClone` cannot copy.
+    * @param {object} document - The stored or written document whose source is copied.
+    * @returns {Record<string, unknown>} The copy.
+    */
+   function snapshotOf(document) {
+      /** @type {Record<string, unknown>} The copy of the source. */
+      const source = cloneData(document._source);
+      for (const collection of Object.values(document.constructor.metadata.embedded)) {
+         delete source[collection];
+      }
+      return source;
+   }
+
+   /**
+    * Record a document's current source as what the server holds.
+    * @param {object} document - The written document.
+    * @returns {void}
+    */
+   function store(document) {
+      server.set(document.uuid, snapshotOf(document));
+   }
+
+   /**
+    * Remove a document and its embedded documents from what the server holds, as a delete cascades.
+    * @param {string} uuid - The uuid of the deleted document.
+    * @returns {void}
+    */
+   function unstore(uuid) {
+      /** @type {string[]} The uuids of the document and of every document embedded under it. */
+      const removed = [...server.keys()].filter((key) => key === uuid || key.startsWith(`${uuid}.`));
+      for (const key of removed) {
+         server.delete(key);
+      }
+   }
+
+   /**
+    * The client collection of a pack that holds documents of a class, as Foundry's `#getCollection` finds it
+    * (`client/data/client-backend.mjs`): the pack's Folder collection for a Folder, else the pack.
+    * @param {string} packId - The id of the pack, as `game.packs.get` takes it.
+    * @param {string} documentName - The class of the documents.
+    * @returns {{ get: Function, set: Function, delete: Function }} The pack, or its Folder collection.
+    */
+   function packCollection(packId, documentName) {
+      /** @type {import('./mockPacks.js').MockPack} The pack `game.packs` holds under the id. */
+      const pack = globalThis.game.packs.get(packId);
+      return documentName === 'Folder' ? pack.folders : pack;
+   }
    /** @type {string[]} The order in which write calls happened, as `<Class>.<call>`. */
    const calls = [];
    /** @type {Record<string, Function>} The document classes by name. */
@@ -427,24 +533,33 @@ export function installWriteWorld(fn, options = {}) {
          static database = {
             get: fn(async (documentClass, operation) => {
                calls.push(`${documentName}.get`);
+               /** @type {Record<string, unknown>} The query of the read. */
+               const query = operation.query ?? {};
+               /** @type {string} The uuid prefix of the documents in the scope of the read. */
+               const scope = operation.parent
+                  ? `${operation.parent.uuid}.${documentName}.`
+                  : operation.pack
+                     ? `Compendium.${operation.pack}.${documentName}.`
+                     : `${documentName}.`;
                // The server matches `_id` by equality only; an operator finds nothing (MEASURED on Foundry 14.364).
-               /** @type {string[]} The ids asked for. */
-               const ids = typeof operation.query?._id === 'string' ? [operation.query._id] : [];
-               /** @type {object[]} The documents the server holds in that scope. */
-               const held = operation.parent
-                  ? [...operation.parent.getEmbeddedCollection(documentName).values()].filter((child) =>
-                     server.has(child.uuid),
-                  )
-                  : [...server.values()].filter(
-                     (document) => document.documentName === documentName && !document.parent,
-                  );
-               return held.filter((document) => ids.includes(document.id)).map((document) => new MockDoc(
-                  document.toObject(),
-                  {
-                     parent: operation.parent,
+               // Its own list query `_id__in` finds world and pack documents (MEASURED on Foundry 14.370).
+               /** @type {unknown[]} The ids asked for. */
+               const ids = typeof query._id === 'string'
+                  ? [query._id]
+                  : Array.isArray(query._id__in) ? query._id__in : [];
+               /** @type {Record<string, unknown>[]} What the server holds in that scope; no deeper document. */
+               const held = [...server.entries()]
+                  .filter(([uuid]) => uuid.startsWith(scope) && !uuid.slice(scope.length).includes('.'))
+                  .map(([, source]) => source);
+               // A parent read answers the parent's whole child list whatever the query, as the server's
+               // `_getDocuments` does (`dist/database/backend/server-backend.mjs`).
+               return held
+                  .filter((source) => operation.parent || ids.includes(source._id))
+                  .map((source) => new MockDoc(cloneData(source), {
+                     parent: operation.parent ?? null,
+                     pack: operation.pack ?? null,
                      restoring: true,
-                  },
-               ));
+                  }));
             }),
          };
 
@@ -460,10 +575,15 @@ export function installWriteWorld(fn, options = {}) {
             return answerOrder(data.map((item) => {
                /** @type {Record<string, unknown>} The data as the backend cleans it. */
                const cleaned = cleanFor(documentName, item);
-               return new MockDoc({
+               /** @type {MockDoc} The created document. */
+               const document = new MockDoc({
                   ...cleaned,
                   _id: operation.keepId ? item._id : nextId()
                }, operation);
+               if (operation.pack) {
+                  packCollection(operation.pack, documentName).set(document.id, document);
+               }
+               return document;
             }));
          });
 
@@ -472,7 +592,16 @@ export function installWriteWorld(fn, options = {}) {
             if (cancel.cancelDelete) {
                return [];
             }
-            return ids.map((id) => byUuid.get(`${documentName}.${id}`)).filter((document) => document !== undefined);
+            /** @type {MockDoc[]} The documents the ids name. */
+            const documents = ids
+               .map((id) => byUuid.get(operation.pack
+                  ? `Compendium.${operation.pack}.${documentName}.${id}`
+                  : `${documentName}.${id}`))
+               .filter((document) => document !== undefined);
+            for (const document of documents) {
+               unstore(document.uuid);
+            }
+            return documents;
          });
 
          /**
@@ -508,12 +637,18 @@ export function installWriteWorld(fn, options = {}) {
                }
                // A merge by default; `recursive: false` replaces every top-level field it names as a whole.
                applyChanges(this._source, cleanFor(documentName, changes), options.recursive !== false);
+               store(this);
                return this;
             });
             this.delete = fn(async () => {
                calls.push(`${documentName}.delete`);
-               return cancel.cancelDelete ? undefined : this;
+               if (cancel.cancelDelete) {
+                  return undefined;
+               }
+               unstore(this.uuid);
+               return this;
             });
+            this.render = fn();
             this.canUserModify = fn((user) => {
                if (user.role >= 4) {
                   return true;
@@ -552,6 +687,7 @@ export function installWriteWorld(fn, options = {}) {
                   /** @type {object} The updated child. */
                   const child = this[children[name]].get(_id);
                   applyChanges(child._source, cleanFor(name, changes));
+                  store(child);
                   return child;
                });
             });
@@ -560,7 +696,12 @@ export function installWriteWorld(fn, options = {}) {
                if (cancel.cancelDelete) {
                   return [];
                }
-               return ids.map((id) => this[children[name]].get(id));
+               /** @type {(object | undefined)[]} The children the ids name. */
+               const deleted = ids.map((id) => this[children[name]].get(id));
+               for (const child of deleted.filter((candidate) => candidate !== undefined)) {
+                  unstore(child.uuid);
+               }
+               return deleted;
             });
             this.reset = () => undefined;
             this.traverseEmbeddedDocuments = function* traverse() {
@@ -574,7 +715,7 @@ export function installWriteWorld(fn, options = {}) {
             if (context.creation !== true && context.restoring !== true) {
                byUuid.set(this.uuid, this);
                if (context.ghost !== true) {
-                  server.set(this.uuid, this);
+                  store(this);
                }
             }
          }
@@ -608,9 +749,29 @@ export function installWriteWorld(fn, options = {}) {
          }
 
          get uuid() {
-            return this.parent === null || this.parent === undefined
-               ? `${documentName}.${this.id}`
-               : `${this.parent.uuid}.${documentName}.${this.id}`;
+            if (this.parent !== null && this.parent !== undefined) {
+               return `${this.parent.uuid}.${documentName}.${this.id}`;
+            }
+            return this._pack ? `Compendium.${this._pack}.${documentName}.${this.id}` : `${documentName}.${this.id}`;
+         }
+
+         /**
+          * Apply changes to the source in this client only, as Foundry's `DataModel#updateSource` does
+          * (`common/abstract/data.mjs`); the server copy is not touched.
+          * @param {Record<string, unknown>} changes - The changes to the source, dotted keys and operators allowed.
+          * @param {object} [options] - How to apply them.
+          * @param {boolean} [options.recursive] - Whether a plain object merges into the stored one; false assigns
+          * each named top-level field as a whole.
+          * @returns {Record<string, unknown>} The cleaned changes that were applied.
+          */
+         updateSource(changes, { recursive = true } = {}) {
+            /** @type {Record<string, unknown>} The changes as the backend cleans them. */
+            const cleaned = cleanFor(documentName, changes);
+            applyChanges(this._source, cleaned, recursive);
+            this.name = this._source.name;
+            this.flags = structuredClone(this._source.flags ?? {});
+            this._stats = this._source._stats;
+            return cleaned;
          }
 
          toObject() {
@@ -788,6 +949,7 @@ export function installWriteWorld(fn, options = {}) {
             return merged;
          },
          equals: (a, b) => JSON.stringify(sortedKeys(a)) === JSON.stringify(sortedKeys(b)),
+         objectsEqual: (a, b) => objectsEqual(a, b),
          diffObject: (original, other) =>
             Object.fromEntries(
                Object.entries(other).filter(([key, value]) => JSON.stringify(original[key]) !== JSON.stringify(value)),
@@ -829,9 +991,13 @@ export function installWriteWorld(fn, options = {}) {
     * @returns {object | undefined} The document.
     */
    function findTarget(operation, id) {
-      return operation.parent
-         ? operation.parent.getEmbeddedCollection(operation.documentName).get(id)
-         : byUuid.get(`${operation.documentName}.${id}`);
+      if (operation.parent) {
+         return operation.parent.getEmbeddedCollection(operation.documentName).get(id);
+      }
+      if (operation.pack) {
+         return packCollection(operation.pack, operation.documentName).get(id);
+      }
+      return byUuid.get(`${operation.documentName}.${id}`);
    }
 
    /**
@@ -864,7 +1030,10 @@ export function installWriteWorld(fn, options = {}) {
    }
 
    /**
-    * Apply (or echo) one sent operation and return the documents it reports.
+    * Apply (or echo) one sent operation and return the documents it reports. The echo changes the client as Foundry's
+    * client applies the dry-run answer (`client/data/client-backend.mjs`): a created document joins its collection,
+    * an update reaches the client source, a deleted document leaves its collection; only a real write reaches
+    * `server`. A pack operation reaches its pack's collection, as Foundry's `#getCollection` does.
     * @param {object} operation - The operation to perform.
     * @param {boolean} real - True when the server writes it; false for the dry-run echo of a failed validation pass.
     * @returns {object[]} The documents of the result.
@@ -876,21 +1045,28 @@ export function installWriteWorld(fn, options = {}) {
                ...cleanFor(operation.documentName, item),
                _id: operation.keepId && item._id ? item._id : nextId(),
             };
-            return operation.parent
-               ? operation.parent.attach(operation.documentName, item, operation, !real)
-               : new classes[operation.documentName](data, {
-                  pack: operation.pack,
-                  ghost: !real,
-               });
+            if (operation.parent) {
+               return operation.parent.attach(operation.documentName, item, operation, !real);
+            }
+            /** @type {object} The created top-level document. */
+            const document = new classes[operation.documentName](data, {
+               pack: operation.pack,
+               ghost: !real,
+            });
+            if (operation.pack) {
+               packCollection(operation.pack, operation.documentName).set(document.id, document);
+            }
+            return document;
          }));
       }
       if (operation.action === 'update') {
          return operation.updates.map((update) => {
             const document = findTarget(operation, update._id);
+            applyChanges(document._source, cleanFor(operation.documentName, update));
+            document._source._id = document.id;
+            document.name = document._source.name;
             if (real) {
-               applyChanges(document._source, cleanFor(operation.documentName, update));
-               document._source._id = document.id;
-               document.name = document._source.name;
+               store(document);
             }
             return document;
          });
@@ -900,10 +1076,13 @@ export function installWriteWorld(fn, options = {}) {
          if (operation.parent) {
             operation.parent.getEmbeddedCollection(operation.documentName).delete(id);
          } else {
+            if (operation.pack) {
+               packCollection(operation.pack, operation.documentName).delete(id);
+            }
             byUuid.delete(document.uuid);
          }
          if (real) {
-            server.delete(document.uuid);
+            unstore(document.uuid);
          }
          return document;
       });
@@ -978,11 +1157,17 @@ export function installWriteWorld(fn, options = {}) {
                   set: (id, document) => byUuid.set(`${name}.${id}`, document),
                   delete: (id) => byUuid.delete(`${name}.${id}`),
                   get: (id) => byUuid.get(`${name}.${id}`),
+                  render: (collectionRenders[name] ??= fn()),
                }
                : undefined,
       },
       packs: {
-         get: (id) => options.packs?.[id],
+         get: (id) => packs[id],
+      },
+      documentIndex: {
+         addDocument: fn(),
+         removeDocument: fn(),
+         replaceDocument: fn(),
       },
       world: { id: 'MOCKWORLD' },
       system: {
@@ -992,6 +1177,11 @@ export function installWriteWorld(fn, options = {}) {
       documentTypes: options.documentTypes ?? {},
    };
    globalThis.game.folders = globalThis.game.collections.get('Folder');
+   globalThis.canvas = {
+      scene: null,
+      level: null,
+      draw: fn(async () => undefined),
+   };
 
    return {
       classes,
@@ -1002,15 +1192,27 @@ export function installWriteWorld(fn, options = {}) {
       batch,
       server,
       importDefaults,
+      packs,
+      documentIndex: globalThis.game.documentIndex,
+      canvas: globalThis.canvas,
       /**
-       * Create a live world document directly, without a write call.
+       * Create a live stored document directly, without a write call. A top-level document with a `pack` also joins
+       * that pack's cache (a Folder its `folders`).
        * @param {string} documentName - The class name.
        * @param {Record<string, unknown>} data - The source data.
        * @param {object} [context] - The parent and pack.
        * @returns {object} The document.
        */
       add(documentName, data, context = {}) {
-         return new classes[documentName](data, context);
+         /** @type {object} The stored document. */
+         const document = new classes[documentName](data, context);
+         /** @type {import('./mockPacks.js').MockPack | undefined} The pack of the document, when the world has it. */
+         const pack = context.parent ? undefined : packs[context.pack];
+         // A pack the world was not given has no cache to join; the document stays reachable through `byUuid`.
+         if (pack !== undefined) {
+            pack.set(document.id, document);
+         }
+         return document;
       },
       /**
        * Add an embedded child to a live parent.
