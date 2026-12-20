@@ -96,6 +96,7 @@ const OPEN_GATES = [
  * @property {string} macroUuid - The uuid of the Macro the setup made.
  * @property {import('./buildScenes.js').BuildScene} scene - The build scene, its levels and its goblin Actor.
  * @property {string[]} tokenIds - The ids of the tokens `place_tokens` made.
+ * @property {string} statusId - The id of the first status effect the world's system offers.
  * @property {string} backupFile - The name of the file `backup_documents` wrote.
  * @property {string} handle - The handle `read_handle` reads.
  */
@@ -655,6 +656,17 @@ const MATRIX = [
       },
    },
    {
+      name: 'edit_conditions',
+      budget: 'ACK_BATCH_MAX_BYTES',
+      args: (s) => ({
+         actors: [`Scene.${s.scene.sceneId}.Token.${s.tokenIds[0]}`],
+         conditions: { on: [s.statusId] },
+      }),
+      verify: (text) => {
+         expect(JSON.parse(text).changed).toBe(1);
+      },
+   },
+   {
       name: 'place_tiles',
       budget: 'ACK_BATCH_MAX_BYTES',
       args: (s) => ({
@@ -803,6 +815,7 @@ test.beforeAll(async ({ browser }) => {
       await openGates(page, OPEN_GATES);
       await page.evaluate((dir) => game.settings.set('wiretap', 'backupFolder', dir), BACKUP_DIR);
       state.scene = await createBuildScene(page);
+      state.statusId = await page.evaluate(() => CONFIG.statusEffects[0].id);
       await createFixtures(page);
    } finally {
       await closeGmPage(page);

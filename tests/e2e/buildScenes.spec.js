@@ -1,8 +1,9 @@
 // The scene-building tools on the live world, through the gate sidecar with only the human GM tab connected:
 // `place_tokens` spreads goblins around a point on a two-level scene whose Ground level has walls and a closed door,
 // `edit_tokens` changes them under one Ask approval, and `place_tiles` places a prop, two edge-to-edge map sections
-// and a roof that `view_scene` then draws. The tests run in order on one GM page and one scene: each builds on the
-// documents the one before it placed.
+// and a roof that `view_scene` then draws. `edit_conditions` then turns a condition on and off for a separate world
+// actor and a placed goblin's actor, once under Always allow, once under one Ask approval and once refused under Always
+// deny. The tests run in order on one GM page and one scene: each builds on the documents the one before it placed.
 import { test, expect } from '@playwright/test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -13,7 +14,7 @@ import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { assertSettled, settleRegistry, teardownRecorded } from './registry.js';
 import { readValidRecord, DEFAULT_RECORD_FILE, TEST_WORLD } from './registryCore.js';
-import { createBuildScene, GOBLIN_NAME } from './buildScenes.js';
+import { createBuildScene, createConditionActor, CONDITION_TARGET_NAME, GOBLIN_NAME } from './buildScenes.js';
 import { installFileFixture } from './fileFixture.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
@@ -90,6 +91,9 @@ let client;
 
 /** @type {import('./buildScenes.js').BuildScene | undefined} The scene, its levels and the goblin Actor. */
 let made;
+
+/** @type {{ actorId: string, actorUuid: string } | undefined} The world actor the condition cases change. */
+let target;
 
 /** @type {string} The id of the first status effect the world's system offers; the goblins get it. */
 let statusId;
@@ -244,6 +248,84 @@ async function deleteRecordedSceneCombats() {
    }, sceneIds);
 }
 
+/**
+ * The uuid of the first Ground goblin token; its actor is the token's own unlinked actor.
+ * @returns {string} The `Scene.<id>.Token.<id>` uuid of the goblin, whose unlinked actor the cases change.
+ */
+function tokenUuid() {
+   return `Scene.${made.sceneId}.Token.${groundIds[0]}`;
+}
+
+/**
+ * Read, in the page, whether each actor holds the status `statusId`; a token uuid reads the token's actor.
+ * @param {string[]} uuids - The actor or token uuids to read.
+ * @returns {Promise<boolean[]>} Whether each one holds the status, in the order of `uuids`.
+ */
+async function readStatuses(uuids) {
+   return page.evaluate(
+      async ({ list, status }) => {
+         /** @type {boolean[]} Whether each actor holds the status. */
+         const held = [];
+         for (const uuid of list) {
+            /** @type {foundry.abstract.Document} The actor or token the uuid names. */
+            const document = await fromUuid(uuid);
+            /** @type {Actor} The actor itself, or the token's actor. */
+            const actor = document.documentName === 'Token' ? document.actor : document;
+            held.push(actor.statuses.has(status));
+         }
+         return held;
+      },
+      {
+         list: uuids,
+         status: statusId,
+      },
+   );
+}
+
+/**
+ * Turn `statusId` on for the condition target and the first goblin token's actor under Always allow, then set the
+ * write permissions of the world and map changes to Ask, so the next off call asks.
+ * @returns {Promise<void>} Resolves once both actors hold the status and the permissions ask.
+ */
+async function turnOnThenAsk() {
+   /** @type {any} The on call's result. */
+   const result = await callJson('edit_conditions', {
+      actors: [
+         target.actorUuid,
+         tokenUuid(),
+      ],
+      conditions: { on: [statusId] },
+   });
+   expect(result.changed).toBe(2);
+   expect(await readStatuses([
+      target.actorUuid,
+      tokenUuid(),
+   ])).toEqual([
+      true,
+      true,
+   ]);
+   await setPermissions(page, [
+      'worldChanges',
+      'mapChanges',
+   ], 'ask');
+}
+
+/**
+ * Turn `statusId` off for the condition target and the first goblin token's actor under Always allow, so each condition
+ * case leaves both actors as it found them.
+ * @returns {Promise<void>} Resolves once the off call answers.
+ */
+async function turnOffUnderAllow() {
+   await setPermissions(page, Object.keys(WRITE_PERMISSIONS), 'allow');
+   await callJson('edit_conditions', {
+      actors: [
+         target.actorUuid,
+         tokenUuid(),
+      ],
+      conditions: { off: [statusId] },
+   });
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }) => {
@@ -261,6 +343,7 @@ test.beforeAll(async ({ browser }) => {
       .toBe(true);
    // The scene and actor come before the tool-list check, so a run without the tools still exercises this setup.
    made = await createBuildScene(page);
+   target = await createConditionActor(page);
    statusId = await page.evaluate(() => CONFIG.statusEffects[0].id);
    client = new Client({
       name: 'wiretap-e2e',
@@ -272,6 +355,7 @@ test.beforeAll(async ({ browser }) => {
       .toEqual(expect.arrayContaining([
          'place_tokens',
          'edit_tokens',
+         'edit_conditions',
          'place_tiles',
          'view_scene',
       ]));
@@ -594,4 +678,104 @@ test('a missing image is FILE_NOT_FOUND', async () => {
    expect(call.isError).toBe(true);
    expect(call.text.startsWith('FILE_NOT_FOUND'), call.text).toBe(true);
    expect(await page.evaluate((sceneId) => game.scenes.get(sceneId).tiles.size, made.sceneId)).toBe(before);
+});
+
+test('turns a condition on and off for a world actor and a token\'s actor', async () => {
+   await setPermissions(page, Object.keys(WRITE_PERMISSIONS), 'allow');
+   try {
+      const both = [
+         target.actorUuid,
+         tokenUuid(),
+      ];
+      const on = await callJson('edit_conditions', {
+         actors: both,
+         conditions: { on: [statusId] },
+      });
+      expect(on.changed).toBe(2);
+      expect(await readStatuses(both)).toEqual([
+         true,
+         true,
+      ]);
+      const off = await callJson('edit_conditions', {
+         actors: both,
+         conditions: { off: [statusId] },
+      });
+      expect(off.changed).toBe(2);
+      expect(await readStatuses(both)).toEqual([
+         false,
+         false,
+      ]);
+      const actorId = await page.evaluate(async (uuid) => (await fromUuid(uuid)).actor.id, tokenUuid());
+      const own = await callJson('edit_conditions', {
+         actors: [`${tokenUuid()}.Actor.${actorId}`],
+         conditions: { on: [statusId] },
+      });
+      expect(own.changed).toBe(1);
+      expect(await readStatuses([tokenUuid()])).toEqual([true]);
+   } finally {
+      await turnOffUnderAllow();
+   }
+});
+
+test('asks once for a world actor and a token\'s actor turning a condition off', async () => {
+   await setPermissions(page, Object.keys(WRITE_PERMISSIONS), 'allow');
+   try {
+      await turnOnThenAsk();
+      const pending = callText('edit_conditions', {
+         actors: [
+            target.actorUuid,
+            tokenUuid(),
+         ],
+         conditions: { off: [statusId] },
+      });
+      await expect(page.locator(WINDOW)).toHaveCount(1, { timeout: POLL_MS });
+      const rows = await page.locator(`${WINDOW} .wiretap-approval__row`).allInnerTexts();
+      expect(rows).toHaveLength(2);
+      expect(rows[0].startsWith('World'), rows[0]).toBe(true);
+      expect(rows[0]).toContain(CONDITION_TARGET_NAME);
+      expect(rows[1].startsWith('Maps'), rows[1]).toBe(true);
+      expect(rows[1]).toContain(GOBLIN_NAME);
+      const detail = await page.locator(`${WINDOW} .wiretap-approval__detail`).innerText({ timeout: POLL_MS });
+      expect(detail.trim()).toBe(`edit_conditions: 2 actors; off: ${statusId}`);
+      await page.locator(`${WINDOW} .wiretap-approval__buttons button`).nth(APPROVE_ONCE).click({ timeout: POLL_MS });
+      const call = await pending;
+      expect(call.isError, call.text).toBe(false);
+      expect(JSON.parse(call.text).changed).toBe(2);
+      await expect(page.locator(WINDOW)).toHaveCount(0, { timeout: POLL_MS });
+      expect(await readStatuses([
+         target.actorUuid,
+         tokenUuid(),
+      ])).toEqual([
+         false,
+         false,
+      ]);
+   } finally {
+      await turnOffUnderAllow();
+   }
+});
+
+test('refuses the off under Always deny of world changes', async () => {
+   await setPermissions(page, Object.keys(WRITE_PERMISSIONS), 'allow');
+   try {
+      await turnOnThenAsk();
+      await setPermissions(page, ['worldChanges'], 'deny');
+      const call = await callText('edit_conditions', {
+         actors: [
+            target.actorUuid,
+            tokenUuid(),
+         ],
+         conditions: { off: [statusId] },
+      });
+      expect(call.isError).toBe(true);
+      expect(call.text).toContain('GATE_DENIED');
+      expect(await readStatuses([
+         target.actorUuid,
+         tokenUuid(),
+      ])).toEqual([
+         true,
+         true,
+      ]);
+   } finally {
+      await turnOffUnderAllow();
+   }
 });

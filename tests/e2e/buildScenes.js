@@ -1,11 +1,12 @@
 /**
- * Page-side creation of the build e2e scene: a prefixed Actor whose prototype token is unlinked, and a prefixed Scene of
- * 2000 x 2000 px on a square grid of 100 px with no padding, so scene points are canvas points. The scene has two
+ * Page-side creation of the build e2e scene: a prefixed Actor whose prototype token is unlinked, and a prefixed Scene
+ * of 2000 x 2000 px on a square grid of 100 px with no padding, so scene points are canvas points. The scene has two
  * levels, Ground (elevation 0 to 20) and Upper (20 to 40), both with Foundry's own `ui/denim075.png` as their
  * background so `view_scene` can draw them. Ground alone holds a solid wall at x 1300 and a wall at y 1300 split by a
  * closed door from x 900 to 1100, so the square from (0, 0) to (1300, 1300) is a room closed on Ground and open on
  * Upper. The Actor and the Scene are recorded on the e2e running list as soon as each exists; the walls go with the
- * Scene.
+ * Scene. A second prefixed Actor, which no token is made from, is the world actor the condition cases turn a condition
+ * on and off for: an unlinked token's actor shows every effect of its base actor, so the goblin cannot be that actor.
  */
 
 import { E2E_PREFIX, recordDocument } from './registry.js';
@@ -17,6 +18,9 @@ const CREATED_BY = 'buildScenes.spec.js';
 
 /** @type {string} The name of the test Actor; placed tokens take it from the prototype token unless renamed. */
 export const GOBLIN_NAME = `${E2E_PREFIX}Goblin`;
+
+/** @type {string} The name of the world actor the condition cases change. */
+export const CONDITION_TARGET_NAME = `${E2E_PREFIX}Condition Target`;
 
 /**
  * @typedef {object} BuildScene
@@ -158,5 +162,33 @@ export async function createBuildScene(page) {
       actorUuid: `Actor.${actorId}`,
       ground: scene.ground,
       upper: scene.upper,
+   };
+}
+
+/**
+ * Create and record the world actor the condition cases change, of the first Actor subtype the world's system offers.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @returns {Promise<{ actorId: string, actorUuid: string }>} The id and uuid of the created Actor.
+ */
+export async function createConditionActor(page) {
+   /** @type {string} The Actor subtype the world's system offers first. */
+   const actorType = await firstSubtype(page, 'Actor');
+   /** @type {string} The id of the condition target Actor. */
+   const actorId = await page.evaluate(
+      async (data) => (await Actor.implementation.create(data)).id,
+      {
+         name: CONDITION_TARGET_NAME,
+         type: actorType,
+      },
+   );
+   await recordDocument(page, {
+      documentName: 'Actor',
+      id: actorId,
+      uuid: `Actor.${actorId}`,
+      createdBy: CREATED_BY,
+   });
+   return {
+      actorId,
+      actorUuid: `Actor.${actorId}`,
    };
 }
