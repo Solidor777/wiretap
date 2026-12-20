@@ -611,12 +611,6 @@ describe('editConditions', () => {
          'Give at least one condition in on or off.',
       ],
    ])('refuses before any write: %s', async (label, actors, conditions, code, message) => {
-      const toggles = [...table.values()]
-         .flatMap((document) => [
-            document.toggleStatusEffect,
-            document.actor?.toggleStatusEffect,
-         ])
-         .filter((toggle) => toggle !== undefined);
       await expect(editConditions({
          actors,
          conditions,
@@ -627,9 +621,6 @@ describe('editConditions', () => {
       });
       expect(request).not.toHaveBeenCalled();
       expect(coreToggle).not.toHaveBeenCalled();
-      for (const toggle of toggles) {
-         expect(toggle).not.toHaveBeenCalled();
-      }
    });
 
    it('names at most 3 ids per list in the detail, cleaned, then how many more', async () => {
@@ -679,7 +670,6 @@ describe('editConditions', () => {
          controller.abort();
          return createEffect(this, id);
       });
-      scout.toggleStatusEffect = vi.fn(foundryToggle);
       await expect(editConditions({
          actors: [
             CAPTAIN,
@@ -688,7 +678,7 @@ describe('editConditions', () => {
          conditions: { on: ['prone'] },
          approval,
       })).rejects.toMatchObject({ code: APPROVAL_DENIED });
-      expect(scout.toggleStatusEffect).not.toHaveBeenCalled();
+      expect(coreToggle).not.toHaveBeenCalled();
       expect([...written]).toEqual([CAPTAIN + '.ActiveEffect.ONprone']);
    });
 
@@ -707,8 +697,10 @@ describe('editConditions', () => {
          conditions: { on: ['prone'] },
          approval,
       });
+      expect(result.changed).toBe(0);
       expect(result.failed).toBe(12);
       expect(result.failures).toHaveLength(10);
+      expect(result.failures.map((failure) => failure.actor)).toEqual(uuids.slice(0, 10));
       for (const failure of result.failures) {
          expect(Object.keys(failure)).toEqual([
             'actor',

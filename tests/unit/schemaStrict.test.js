@@ -184,7 +184,7 @@ describe('sanitizeRegistry: strict tools', () => {
 });
 
 describe('the item cap of the shipped list arguments', () => {
-   it('lists the five new tools among the uncapped-list tools', () => {
+   it('lists the scene building, condition and bulk edit tools among the uncapped-list tools', () => {
       expect(UNCAPPED_LIST_TOOLS).toEqual(expect.arrayContaining([
          'place_tokens',
          'edit_tokens',
