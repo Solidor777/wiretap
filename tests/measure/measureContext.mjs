@@ -42,7 +42,10 @@ registerHooks({
    },
 });
 // A static import would resolve before the hooks are registered, so the harness is imported after them.
-const { FIXTURES, HELPER_TOOL_NAME, collectReport, startHarness } = await import('../unit/contextBudgetHarness.js');
+/** @type {typeof import('../unit/contextBudgetHarness.js')} The harness module, imported once the hooks run. */
+const harness = await import('../unit/contextBudgetHarness.js');
+// The fixtures, the helper tool's name, the report builder and the server starter of the harness.
+const { FIXTURES, HELPER_TOOL_NAME, collectReport, startHarness } = harness;
 
 /**
  * Pad a value to a column width.
@@ -55,13 +58,13 @@ function cell(value, width) {
 }
 
 /** @type {Awaited<ReturnType<typeof startHarness>>} The running server, its client and its teardown. */
-const harness = await startHarness();
+const running = await startHarness();
 try {
    /** @type {import('../unit/contextBudgetHarness.js').BudgetReport} The measurements. */
    const report = await collectReport({
-      client: harness.client,
-      setGmAck: harness.setGmAck,
-      setGmHandler: harness.setGmHandler,
+      client: running.client,
+      setGmAck: running.setGmAck,
+      setGmHandler: running.setGmHandler,
       fixtures: FIXTURES,
    });
    // The helper tool is test-local, so the listing shows only the tools the module ships.
@@ -101,5 +104,5 @@ try {
       console.log(`  ${warning}`);
    }
 } finally {
-   await harness.close();
+   await running.close();
 }
