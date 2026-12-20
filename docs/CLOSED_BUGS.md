@@ -1,5 +1,14 @@
 # Closed bugs
 
+## An answer panel integration test assumed the order of two sockets
+
+- **Was:** `tests/integration/claudeRequests.test.js` "the first of two clients answers and both lists empty" failed
+  once in a focused run: the hook got the second client's deny instead of the first client's allow.
+- **Cause (inferred):** the test sent both answers at once on two separate socket connections, which give no order
+  between their messages.
+- **Fixed:** the second answer is sent after the first one has been applied, so it names a request the store no longer
+  holds; 5 of 5 runs of the file passed.
+
 ## batch counted compendium pack operations as applied after a failed batch
 
 - **Was:** after a failed `batch`, an operation on a compendium pack document (or on a document embedded under one) was
