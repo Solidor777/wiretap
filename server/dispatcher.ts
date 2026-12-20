@@ -18,7 +18,7 @@ import {
 } from '@modelcontextprotocol/sdk/server/zod-compat.js';
 import { toJsonSchemaCompat } from '@modelcontextprotocol/sdk/server/zod-json-schema-compat.js';
 import { z } from 'zod';
-import { DISPATCHER_TOOL_NAMES } from '../shared/scripts.js';
+import { CLIENT_TOOL_PREFIX, DISPATCHER_TOOL_NAMES } from '../shared/scripts.js';
 import { cleanForLog } from './logText.ts';
 import type { ToolRegistration } from './mcp.ts';
 import type { ToolExtra, ToolHandler } from './resultBudget.ts';
@@ -46,7 +46,7 @@ export const RUN_CHANGE_SCRIPT_TOOL: string = 'run_change_script';
 
 // The prefix Claude Code and the guides put before a Wiretap tool name; the run tools and `describe_script` accept a
 // name with it, so a name copied from a guide works.
-export const TOOL_NAME_PREFIX: string = 'mcp__wiretap__';
+export const TOOL_NAME_PREFIX: string = CLIENT_TOOL_PREFIX;
 
 // The error code of a name that no tool behind the dispatcher has.
 export const SCRIPT_NOT_FOUND: string = 'SCRIPT_NOT_FOUND';
@@ -55,14 +55,14 @@ export const SCRIPT_NOT_FOUND: string = 'SCRIPT_NOT_FOUND';
 export const WRONG_RUN_TOOL: string = 'WRONG_RUN_TOOL';
 
 // The server instructions a dispatcher session receives at initialize. Constraint: at most `INSTRUCTIONS_MAX_CHARS`
-// characters, no word "skill", and every `mcp__wiretap__<tool>` it names is a tool a dispatcher session lists.
+// characters and no word "skill". It names the tools plainly, as every MCP client lists them; the
+// `mcp__wiretap__<tool>` form is one client's own listing.
 export const DISPATCHER_INSTRUCTIONS: string =
    'Wiretap connects this session to the live Foundry VTT world through a GM browser. Most tools sit behind a ' +
-   'dispatcher: list them with mcp__wiretap__list_scripts, read the arguments of one with ' +
-   'mcp__wiretap__describe_script, then run it with mcp__wiretap__run_script (reads) or ' +
-   'mcp__wiretap__run_change_script (changes). A result over the size cap comes back as a handle: page it with ' +
-   'mcp__wiretap__read_handle (offset and length, or paths into the stored JSON). Tools can appear or vanish while ' +
-   'the session runs; list them again.';
+   'dispatcher: list them with list_scripts, read the arguments of one with describe_script, then run it with ' +
+   'run_script (reads) or run_change_script (changes). A result over the size cap comes back as a handle: page it ' +
+   'with read_handle (offset and length, or paths into the stored JSON). Tools can appear or vanish while the ' +
+   'session runs; list them again.';
 
 // The most UTF-8 bytes of a caller's name an error text echoes.
 const ECHO_MAX_BYTES: number = 64;
