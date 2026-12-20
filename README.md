@@ -299,10 +299,11 @@ method `405`.
   one socket: later pushes in the same second are coalesced, and the latest is applied when the second ends (an earlier
   coalesced push is acked `{ ok: true, coalesced: true }`). There is no cap on the number of tools or on their total
   size. The write tools, `roll`, `draw_table`, `execute_macro`, `create_pack`, `delete_pack`, `reset_fog`,
-  `place_tokens`, `edit_tokens`, `place_tiles` and `update_matching` are listed with `readOnlyHint` false; `open_sheet`,
-  `close_sheet`, `browse_files`, `find_files`, `view_scene` and `inspect_element` with true. `create_documents`, `roll`,
-  `create_pack` and `place_tiles` declare `destructive: false` and are listed with `destructiveHint` false. A tool added
-  during a `claude` session was deferred (found through `ToolSearch`) and callable in the same session.
+  `place_tokens`, `edit_tokens`, `edit_conditions`, `place_tiles` and `update_matching` are listed with `readOnlyHint`
+  false; `open_sheet`, `close_sheet`, `browse_files`, `find_files`, `view_scene` and `inspect_element` with true.
+  `create_documents`, `roll`, `create_pack` and `place_tiles` declare `destructive: false` and are listed with
+  `destructiveHint` false. A tool added during a `claude` session was deferred (found through `ToolSearch`) and callable
+  in the same session.
 - **Reading documents.** `list_document_types` returns the world's document classes (`world`, `embedded`, `packOnly`)
   and the subtypes of each (at most 3,000 bytes; the longest subtype lists are left out and named in `omitted` when they
   do not fit). `get_document` reads a world, embedded (`parentUuid`) or compendium (`pack`) document by `uuid`, or by
@@ -576,12 +577,16 @@ method `405`.
   placed token, it adds `failed` and the first 10 `failures` (`token`, `code`, `message`). A condition that may replace
   another one of a linked token (see Write permissions) is left off and reported the same way, unless the actor's change
   permission is Always allow; so is, in both token tools, a condition that a later one of the same call replaced.
-  `edit_tokens` takes
-  `scene`, `level`, and `tokens` (ids or view numbers such as `t3`) or `filter` (`name` as exact text or `/pattern/i`,
-  `actor` uuid, `hidden`), then any of `move` (`at` to spread with the same rules, `positions`, or `level` to change the
-  level), `hidden`, `conditions` (`on` and `off` lists), `values`, `name`, `combat` (`add` or `remove`) and `reason`.
-  It asks once for the whole call and returns `changed`, with the same `failed` and `failures` when any token failed, a
-  condition or combat entry another module stopped included. `place_tiles` takes `scene`,
+  `edit_tokens` takes `scene`, `level`, and `tokens` (ids or view numbers such as `t3`) or `filter` (`name` as exact
+  text or `/pattern/i`, `actor` uuid, `hidden`), then any of `move` (`at` to spread with the same rules, `positions`, or
+  `level` to change the level), `hidden`, `conditions` (`on` and `off` lists), `values`, `name`, `combat` (`add` or
+  `remove`) and `reason`. It asks once for the whole call and returns `changed`, with the same `failed` and `failures`
+  when any token failed, a condition or combat entry another module stopped included. `edit_conditions` takes `actors`
+  (uuids of actors, or of tokens on any scene, whose actor it changes: a linked token's world actor, an unlinked token's
+  own actor), `conditions` (`on` and `off` lists) and `reason`, and needs no scene. It turns conditions on and off
+  through the same toggle, write permissions and single approval as `edit_tokens`, refuses an actor or token in a
+  compendium, and returns `changed` with the same `failed` and `failures`, each failure keyed `actor` (the actor or
+  token uuid). `place_tiles` takes `scene`,
   `level` and `tiles`: `src` (an image path in the Foundry data, or an address of a bucket on the world's S3 storage;
   any other address is `ARGS_INVALID`, refused before anything loads it); `at` with `anchor` (`center`, the default, or
   `topLeft`), or `next` (`tile`, an id or view number such as `i2`, and `side`) to place it edge to edge against an
@@ -782,20 +787,21 @@ take a saved tool's name.
 
 ## Wiretap skill for Claude Code
 
-`skills/wiretap/SKILL.md` is a short user-facing skill that tells an agent which Wiretap tools exist (all 33
-built-in tools: `mcp__wiretap__list_document_types`, `mcp__wiretap__get_document`, `mcp__wiretap__search_documents`,
+`skills/wiretap/SKILL.md` is a short user-facing skill that tells an agent which Wiretap tools exist (all 34 built-in
+tools: `mcp__wiretap__list_document_types`, `mcp__wiretap__get_document`, `mcp__wiretap__search_documents`,
 `mcp__wiretap__describe_schema`, `mcp__wiretap__create_documents`, `mcp__wiretap__update_documents`,
 `mcp__wiretap__delete_documents`, `mcp__wiretap__replace_document`, `mcp__wiretap__batch`, `mcp__wiretap__open_sheet`,
 `mcp__wiretap__close_sheet`, `mcp__wiretap__roll`, `mcp__wiretap__draw_table`, `mcp__wiretap__execute_macro`,
 `mcp__wiretap__create_pack`, `mcp__wiretap__delete_pack`, `mcp__wiretap__browse_files`, `mcp__wiretap__find_files`,
 `mcp__wiretap__view_scene`, `mcp__wiretap__inspect_element`, `mcp__wiretap__reset_fog`, `mcp__wiretap__place_tokens`,
-`mcp__wiretap__edit_tokens`, `mcp__wiretap__place_tiles`, `mcp__wiretap__update_matching`,
-`mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`, `mcp__wiretap__restore_backup`,
-`mcp__wiretap__delete_backup`, `mcp__wiretap__save_script`, `mcp__wiretap__disable_script`, `mcp__wiretap__read_handle`,
-`mcp__wiretap__read_skill`) and how to use them, including when to make or offer a backup. Its
-`skills/wiretap/reference.md` holds the details that do not fit the main file (what deleting a pack and a restore's dry
-run do, and the ownership a restore gives nested embedded documents); the main file points to it. Wiretap delivers both
-files to agents itself, the same way as the guide skills of add-on modules (see [Guide skills](#guide-skills)):
+`mcp__wiretap__edit_tokens`, `mcp__wiretap__edit_conditions`, `mcp__wiretap__place_tiles`,
+`mcp__wiretap__update_matching`, `mcp__wiretap__backup_documents`, `mcp__wiretap__list_backups`,
+`mcp__wiretap__restore_backup`, `mcp__wiretap__delete_backup`, `mcp__wiretap__save_script`,
+`mcp__wiretap__disable_script`, `mcp__wiretap__read_handle`, `mcp__wiretap__read_skill`) and how to use them, including
+when to make or offer a backup. Its `skills/wiretap/reference.md` holds the details that do not fit the main file (what
+deleting a pack and a restore's dry run do, and the ownership a restore gives nested embedded documents); the main file
+points to it. Wiretap delivers both files to agents itself, the same way as the guide skills of add-on modules (see
+[Guide skills](#guide-skills)):
 
 - **A `claude` that Wiretap's terminal launches** gets the skill as a file. When Wiretap wires its MCP config into the
   launch, it also adds `--add-dir "<module root>/.wiretap/skills-<mcpPort>"`, and Claude Code loads every skill under
@@ -1476,22 +1482,24 @@ allow**, **Ask** or **Always deny**, and the default is **Ask**. A stored value 
 - Compendium changes, Compendium deletes: Documents inside a compendium pack
 
 `update_documents`, `replace_document` and `update_matching` are changes, `delete_documents` is a delete, and a `batch`
-is judged by what its steps do; `reset_fog` is a map delete. `edit_tokens` changes tokens (a map change); turning a
-condition off is a change of the token's actor in the actor's area (Foundry deletes the condition's effect, but the
-actor is what changes). Turning a condition on is the same change when the game system uses its own condition toggle and
-the actor already has another condition, because such a toggle can take the other one away (cover in D&D 5e); otherwise
-it asks nothing. Removing a token from combat deletes its combatant, so it is a world delete. An update or replace that
-removes embedded documents is both a change and a delete. **Creating never asks**, and a `dryRun` never asks and is
-never refused by a permission (the restore of a backup prepares as a real run even for its dry run, so a restore preview
-meets Always deny but never asks).
+is judged by what its steps do; `reset_fog` is a map delete. `edit_tokens` changes tokens (a map change). In
+`edit_tokens` and `edit_conditions`, turning a condition off is a change of the actor in the actor's area: World changes
+for a world actor or a linked token's actor, Map changes for an unlinked token's actor (Foundry deletes the condition's
+effect, but the actor is what changes). Turning a condition on is the same change when the game system uses its own
+condition toggle and the actor already has another condition, because such a toggle can take the other one away (cover
+in D&D 5e); otherwise it asks nothing. Removing a token from combat deletes its combatant, so it is a world delete. An
+update or replace that removes embedded documents is both a change and a delete. **Creating never asks**, and a `dryRun`
+never asks and is never refused by a permission (the restore of a backup prepares as a real run even for its dry run, so
+a restore preview meets Always deny but never asks).
 
 **The window.** When a write meets an Ask, a window opens on the GM client that runs the write. It lists each area and
 action with a count and sample names, shows the tool's detail line when it sends one (`edit_tokens` and
-`update_matching` name the count and the changes; `update_matching` adds the filters), and shows the agent's `reason` as
-plain text. Hidden characters in either (format characters such as zero-width and direction marks, and the line and
-paragraph separators) are shown as `\uXXXX` escapes. The detail is never cut: a long one scrolls inside its own box of
-fixed height, and the three buttons stay in view. When it is longer than 500 characters, `update_matching`'s result
-starts with a warning telling the agent the GM was shown a long change. The GM answers with one of three buttons:
+`update_matching` name the count and the changes; `update_matching` adds the filters; `edit_conditions` names the count
+of actors and up to 3 condition ids per list, then how many more), and shows the agent's `reason` as plain text. Hidden
+characters in either (format characters such as zero-width and direction marks, and the line and paragraph separators)
+are shown as `\uXXXX` escapes. The detail is never cut: a long one scrolls inside its own box of fixed height, and the
+three buttons stay in view. When it is longer than 500 characters, `update_matching`'s result starts with a warning
+telling the agent the GM was shown a long change. The GM answers with one of three buttons:
 
 - **Approve this request** lets the rest of that one call write.
 - **Approve for this turn** lets every area and action the window lists through for 5 minutes, for that agent
@@ -1541,6 +1549,8 @@ line and never fails the call.
   An effect or combatant a module kept from being deleted is not named. Their answers name tokens and tiles by id and
   view number, so they send these uuids in a separate `writtenUuids` list that the sidecar removes before the agent sees
   the answer.
+- `edit_conditions`: each condition effect or item it created or deleted, sent the same way in `writtenUuids`. A failed
+  actor is not named.
 
 **A call that fails.** A line carries the error code and, when the call had already written something before it failed
 or ran out of time, the uuids of those documents in `uuids` (the first 20) with `uuidCount` counting them all. A

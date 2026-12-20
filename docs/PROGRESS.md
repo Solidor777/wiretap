@@ -39,6 +39,7 @@ document, so none are stated here; the count at the time this file was written i
 | Backlog fixes (nine backlog items) | Done 2026-12-18 | 2026-12-17 to 2026-12-18 | `12edd65`, `d229564` (design); `6f8a6d0` (plan); `f274a13` (approval cause); `10345c8`, `8f5bf0c` (Folder types); `5e1b444` (status badge); `1d41f92` (power reasons); `1a1df2c`, `bb3a111` (registry refusals); `9a9923f`, `95acc0a`, `782a85c` (`destructive`); `d99d794`, `8b336ad`, `eed075e`, `577e440` (design and plan updates); `d1113b9` (unwired `claude` popups); `a6a9e17` (`terminalCwd`); `9b4f06c` (reattach measured); `1fdff52`, `53409c9`, `4ca618b` (secrets in test output); `docs: backlog fixes in the README, progress and docs index` | [`specs/2026-12-18-backlog-fixes-design.md`](specs/2026-12-18-backlog-fixes-design.md), [`plans/2026-12-18-backlog-fixes.md`](plans/2026-12-18-backlog-fixes.md); "Backlog fixes status" below |
 | Element capture (`inspect_element`) | Done 2026-12-19 | 2026-12-18 to 2026-12-19 | `5f24f0c`, `c748651` (design and plan); `36e7793` (`html-to-image` and the readings); `0022613`, `a1bf213` (element rows); `9527e1c`, `a094e4e` (rule finder); `5ed158d`, `621cb6e` (Allow capture button and tab capture); `a0956d1`, `78a558f` (pictures); `fa055d0`, `36051f7` (the tool); `afea97d`, `58fd96b` (agent browser switch and e2e); `docs: record the inspect_element milestone` | [`specs/2026-12-18-wiretap-element-capture-design.md`](specs/2026-12-18-wiretap-element-capture-design.md), [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md); "Element capture status" below; D37 |
 | Dispatcher mode | Done 2026-12-19 | 2026-12-19 | `3f72d50` (skill table); `bb5d1d0` (built-in hints); `c49df25`, `9f9c949` (dispatcher mode and its buddy-check fix); `36c466e` (spec: the absent `args` exception); `aa15e4e`, `a648339`, `43aa835`, `9de134b` (tests); `dd567bd`, `562e498`, `088c5df` (measure script bug and fix, budget report); `docs: record dispatcher mode` | [`specs/2026-12-19-wiretap-dispatcher-mode-design.md`](specs/2026-12-19-wiretap-dispatcher-mode-design.md), [`plans/2026-12-19-wiretap-dispatcher-mode.md`](plans/2026-12-19-wiretap-dispatcher-mode.md); "Dispatcher mode status" below; D19 DECIDED |
+| Edit conditions (`edit_conditions`) | Done 2026-12-19 | 2026-12-19 | `e28608c`, `f3c9ed4`, `cf07cb9` (design and plan); `b179a82` (design matched to the live reading); `b02a480` (shared condition writes); `9d9dbb7` (the tool); `a769ade`, `c44f2b5`, `2198ce1`, `8433767` (review fixes); `0123b5b`, `b490dea` (unit and integration tests); `6815ee4`, `80aecb7` (e2e cases); `docs: document edit_conditions` | [`specs/2026-12-20-wiretap-edit-conditions-design.md`](specs/2026-12-20-wiretap-edit-conditions-design.md), [`plans/2026-12-20-wiretap-edit-conditions.md`](plans/2026-12-20-wiretap-edit-conditions.md); "Edit conditions status" below |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -196,6 +197,32 @@ one line before each guide file telling how to run a `mcp__wiretap__<tool>` name
   - A `requiresUserInteraction` tool stays listed directly, so the per-call prompt is kept.
   - The unknown-name and wrong-run-tool errors are the new codes `SCRIPT_NOT_FOUND` and `WRONG_RUN_TOOL`.
   - A run call with no `args` is checked as `{}`.
+
+## Edit conditions status
+
+Done 2026-12-19, on branch `edit-conditions`. `edit_conditions` turns conditions on and off for actors named by actor or
+token uuid, with no scene, through `Actor#toggleStatusEffect` and the write permissions and single approval of
+`edit_tokens`. It closes the condition toggle entry of the deferred-work list. The reference is the
+`wiretap:wiretap-build` skill.
+
+- **Shared condition code:** `planConditionNeeds` and `applyConditions` in `tokenConditions.js` hold the need and write
+  loops both `edit_tokens` and `edit_conditions` run; `addNeed` moved to `callApproval.js`; the failure factory is
+  `createSubjectFailures(key)`, keyed `token` for the token tools and `actor` for `edit_conditions`.
+- **Live readings** (MEASURED, `debug/dumps/edit-conditions-reading-20261220T022600Z.json`): a uuid with an extra
+  trailing segment does not resolve in Foundry 14.370, so it is refused as not found. The end-to-end run before the
+  tests (`debug/dumps/edit-conditions-run-20261220T025530Z.json`): a world actor on, a token's actor off, one Ask
+  window.
+- **e2e** (MEASURED, 2026-12-19, `npx playwright test tests/e2e/buildScenes.spec.js`): 9 passed, the three
+  `edit_conditions` cases among them: on and off for a world actor and a token's actor (and the token's actor by its own
+  uuid), one Ask window with a World row and a Maps row and the detail `edit_conditions: 2 actors; off: <id>`, and
+  `GATE_DENIED` under Always deny of World changes with both statuses kept. `agentTools.spec.js` holds an
+  `edit_conditions` matrix entry (44 passed with `buildScenes.spec.js` on `6815ee4`).
+- **Unit** (MEASURED, 2026-12-19, `npx vitest run tests/unit/shippedSkill.test.js tests/unit/contextBudget.test.js
+  tests/unit/editConditions.test.js tests/unit/tokenFailures.test.js tests/unit/editTokens.test.js
+  tests/unit/tokenConditions.test.js`): 6 files, 132 passed.
+- **Measure script** (MEASURED, `npx tsx tests/measure/measureContext.mjs`): `edit_conditions` listed definition 569 B
+  (under the 800 B guideline); its fixture result with 10 failures 1,999 B of its 4,000 B budget; 34 tools, 21,399 B of
+  definitions.
 
 ## M12 status
 
