@@ -15,6 +15,9 @@ const LOCKED = 'world.locked-pack';
 /** @type {string} The id of the unlocked world pack of Actors. */
 const OPEN = 'world.open-pack';
 
+/** @type {string} The id of a system pack of Actors given no lock, which Foundry then locks. */
+const SYSTEM = 'mocksystem.system-pack';
+
 /** @type {{ code: string, message: string }} The refusal every write into a locked pack gives. */
 const REFUSAL = {
    code: 'PACK_LOCKED',
@@ -86,6 +89,10 @@ beforeEach(() => {
             locked: true,
          },
          [OPEN]: { documentName: 'Actor' },
+         [SYSTEM]: {
+            documentName: 'Actor',
+            packageType: 'system',
+         },
       },
    });
    stored = {
@@ -266,6 +273,15 @@ describe('the locked-pack refusal', () => {
       }
       expect(actor.name).toBe('MOCK_pack_actor');
       expect(actor.items.get(item.id)).toBe(item);
+   });
+
+   it('refuses a write into a system pack given no lock, as Foundry locks a pack outside the world', async () => {
+      const { actor } = fillPack(SYSTEM);
+      await expectRefused(updateDocuments({
+         updates: [rename(actor)],
+         approval,
+      }));
+      expect(actor.name).toBe('MOCK_pack_actor');
    });
 
    it('refuses update_matching on a match in a locked pack', async () => {
