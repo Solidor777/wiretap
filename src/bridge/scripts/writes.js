@@ -308,6 +308,22 @@ export function refuseUnsafeData(item) {
 }
 
 /**
+ * Refuse a write that lands in a locked compendium pack, before the guard, approval and Foundry are reached, so
+ * Foundry's error notification never shows. The `locked` getter is the right test: it returns `config.locked`,
+ * else whether `packageType` is not `'world'` (`compendium-collection.mjs` `get locked`), the setting and fallback
+ * Foundry's own check reads (`common/abstract/backend.mjs` `#assertCompendiumUnlocked`), so a system or module pack
+ * the GM never unlocked is refused as Foundry would refuse it.
+ * @param {string | null | undefined} packId - The id of the pack a write lands in, or none for the world.
+ * @returns {void}
+ * @throws {ScriptError} PACK_LOCKED when the pack exists and is locked.
+ */
+export function refuseLockedPack(packId) {
+   if (packId !== null && packId !== undefined && game.packs.get(packId)?.locked === true) {
+      throw new ScriptError('PACK_LOCKED', 'The pack is locked; unlock it in Foundry first.');
+   }
+}
+
+/**
  * Resolve where a create lands.
  * @param {string} documentName - The class to create.
  * @param {string | undefined} parentUuid - The parent uuid, for embedded documents.
@@ -530,8 +546,8 @@ function refuseUndeletableFolders(documentName, data, prefix) {
  * document embedded in it is then dropped, and a `_stats` key anywhere else is refused; false for data Wiretap builds
  * itself (a copy by uuid, a backup restore), which keeps its `_stats`.
  * @returns {Promise<CreatePlan>} The plan to run.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `STATS_READ_ONLY`, `GATE_DENIED`, `VALIDATION_FAILED`,
- * `ACT_AS_DENIED` or `IDEMPOTENCY_CONFLICT`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `STATS_READ_ONLY`, `GATE_DENIED`,
+ * `VALIDATION_FAILED`, `ACT_AS_DENIED` or `IDEMPOTENCY_CONFLICT`.
  */
 export async function prepareCreate({
    documentName,
@@ -552,6 +568,7 @@ export async function prepareCreate({
    }
    /** @type {Awaited<ReturnType<typeof resolveCreateTarget>>} Where the documents land. */
    const target = await resolveCreateTarget(documentName, parentUuid, pack);
+   refuseLockedPack(target.pack ?? target.parent?.pack ?? null);
    refuseUndeletableFolders(documentName, data, prefix);
    /** @type {boolean} Whether `_stats` was dropped from the agent's data, which Foundry keeps as its bookkeeping. */
    let statsDropped = false;
@@ -1143,8 +1160,8 @@ async function applyUpdate(plan, approval, recordEmbedded) {
  * @param {import('~/bridge/approvals/needs.js').NeedList} [options.needs] - Receives what needs approval;
  * required for a call that is not a preview.
  * @returns {Promise<UpdatePlan[]>} The plans, in the order given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `STATS_READ_ONLY`, `GATE_DENIED`,
- * `VALIDATION_FAILED` or `ACT_AS_DENIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, a `PATH_*` code, `PACK_LOCKED`, `STATS_READ_ONLY`,
+ * `GATE_DENIED`, `VALIDATION_FAILED` or `ACT_AS_DENIED`.
  */
 export async function prepareUpdates(updates, { actAsUser = null, prefix = '', dryRun = false, needs } = {}) {
    checkObjects(updates, 'updates');
@@ -1168,6 +1185,10 @@ export async function prepareUpdates(updates, { actAsUser = null, prefix = '', d
          seen.add(identity);
       }
       plans.push(plan);
+   }
+   // An embedded document inherits its parent's `pack`, so the plan's document names the pack of every write.
+   for (const plan of plans) {
+      refuseLockedPack(plan.document.pack);
    }
    for (const plan of plans) {
       guardUpdate(plan, dryRun, needs);
@@ -1465,11 +1486,15 @@ function previewDeletion(documents) {
  * @param {import('~/bridge/approvals/needs.js').NeedList} [needs] - Receives what needs approval; required
  * for a call that is not a preview.
  * @returns {Promise<object[]>} The live documents, in the order given.
- * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `GATE_DENIED`, `DELETE_REFUSED` or `ACT_AS_DENIED`.
+ * @throws {ScriptError} `ARGS_INVALID`, `DOC_NOT_FOUND`, `PACK_LOCKED`, `GATE_DENIED`, `DELETE_REFUSED` or
+ * `ACT_AS_DENIED`.
  */
 export async function prepareDeletes(uuids, actAsUser = null, dryRun = false, needs) {
    /** @type {object[]} The documents to delete. */
    const documents = await resolveDeletions(uuids);
+   for (const document of documents) {
+      refuseLockedPack(document.pack);
+   }
    for (const document of documents) {
       guardWrite({
          documentName: document.documentName,
