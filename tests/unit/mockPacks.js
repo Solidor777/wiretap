@@ -38,7 +38,8 @@
  * @param {(implementation?: Function) => Function} fn - The mock-function factory (vi.fn).
  * @param {string} id - The pack id, for example 'world.mock-pack'.
  * @param {{ documentName: string, locked?: boolean, packageType?: string, folders?: Map<string, object> }} options -
- * The class of the pack's documents, its lock, the type of the package that owns it and its Folder documents.
+ * The class of the pack's documents, its lock (when not given, locked unless the owning package is the world), the
+ * type of the package that owns it and its Folder documents.
  * @returns {MockPack} The pack, empty until documents are set into it.
  */
 export function createMockPack(fn, id, options) {
@@ -52,7 +53,8 @@ export function createMockPack(fn, id, options) {
    const pack = {
       collection: id,
       documentName: options.documentName,
-      locked: options.locked ?? false,
+      // Foundry's `CompendiumCollection#locked` falls back to whether the owning package is not the world.
+      locked: options.locked ?? (options.packageType ?? 'world') !== 'world',
       metadata: {
          id,
          label: id,
