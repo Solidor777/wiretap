@@ -21,8 +21,13 @@ let written;
 /** @type {object} The call approval the write operations receive. */
 let approval;
 
-beforeEach(() => {
-   world = installWriteWorld(vi.fn);
+/**
+ * Install the mock world with a live actor holding one item, and a fresh call approval.
+ * @param {object} [options] - The options of `installWriteWorld`.
+ * @returns {void}
+ */
+function setUp(options = {}) {
+   world = installWriteWorld(vi.fn, options);
    globalThis.game.settings.get = (module, key) => settingsGetter({})(module, key);
    globalThis.CONST.PRIMARY_DOCUMENT_TYPES = [
       'Actor',
@@ -43,6 +48,10 @@ beforeEach(() => {
       service: undefined,
       written,
    });
+}
+
+beforeEach(() => {
+   setUp();
 });
 
 afterEach(() => {
@@ -209,7 +218,7 @@ describe('the documents a failed write call records as written', () => {
    });
 
    it('a failed batch leaves out a compendium create, which cannot be confirmed', async () => {
-      globalThis.game.packs.get = () => ({ documentName: 'Actor' });
+      setUp({ packs: { 'world.mock-pack': { documentName: 'Actor' } } });
       world.batch.failure = {
          index: 1,
          phase: 1,
