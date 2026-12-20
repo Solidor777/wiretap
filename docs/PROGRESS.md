@@ -41,6 +41,7 @@ document, so none are stated here; the count at the time this file was written i
 | Dispatcher mode | Done 2026-12-19 | 2026-12-19 | `3f72d50` (skill table); `bb5d1d0` (built-in hints); `c49df25`, `9f9c949` (dispatcher mode and its buddy-check fix); `36c466e` (spec: the absent `args` exception); `aa15e4e`, `a648339`, `43aa835`, `9de134b` (tests); `dd567bd`, `562e498`, `088c5df` (measure script bug and fix, budget report); `docs: record dispatcher mode` | [`specs/2026-12-19-wiretap-dispatcher-mode-design.md`](specs/2026-12-19-wiretap-dispatcher-mode-design.md), [`plans/2026-12-19-wiretap-dispatcher-mode.md`](plans/2026-12-19-wiretap-dispatcher-mode.md); "Dispatcher mode status" below; D19 DECIDED |
 | Edit conditions (`edit_conditions`) | Done 2026-12-19 | 2026-12-19 | `e28608c`, `f3c9ed4`, `cf07cb9` (design and plan); `b179a82` (design matched to the live reading); `b02a480` (shared condition writes); `9d9dbb7` (the tool); `a769ade`, `c44f2b5`, `2198ce1`, `8433767` (review fixes); `0123b5b`, `b490dea` (unit and integration tests); `6815ee4`, `80aecb7` (e2e cases); `docs: document edit_conditions` | [`specs/2026-12-20-wiretap-edit-conditions-design.md`](specs/2026-12-20-wiretap-edit-conditions-design.md), [`plans/2026-12-20-wiretap-edit-conditions.md`](plans/2026-12-20-wiretap-edit-conditions.md); "Edit conditions status" below |
 | Batch pack repair | Done 2026-12-19 | 2026-12-19 | `cd306f3`, `b313a4d` (the shared lock refusal); `35d82e2`, `77e7e5d`, `9085ac7`, `1361774` (mock world packs, server copy and echo); `0a85f7e`, `7ae8a40`, `08fe882` (the outcome check and the repair); `af61ba1`, `8fed504` (unit tests); `9f50d3e`, `25ae58a` (lock refusal tests); `02da0b9`, `93e1f87` (e2e); `docs: record the batch pack repair and the shared lock refusal` | [`specs/2026-12-20-wiretap-batch-pack-repair-design.md`](specs/2026-12-20-wiretap-batch-pack-repair-design.md), [`plans/2026-12-20-wiretap-batch-pack-repair.md`](plans/2026-12-20-wiretap-batch-pack-repair.md); "Batch pack repair status" below |
+| Answer panel (terminal answers decided by the sidecar) | Done 2026-12-20 | 2026-12-20 | `e28608c`, `3d3671e`, `cf07cb9` (design and plan); `018913b`, `0462d31`, `504a17b` (the sidecar decides terminal answers and holds their hook connections, the buddy-check fixes); `39df362` (the client leaves the panel to the sidecar's list); `563aa89`, `dceb34d` (store unit tests); `55585cf`, `ebbcc8d` (settings file, terminal input, client and hook route tests); `c891bac`, `689a355` (e2e with the real `claude`); `docs: the sidecar decides terminal answers of the answer panel` | [`specs/2026-12-20-wiretap-answer-panel-design.md`](specs/2026-12-20-wiretap-answer-panel-design.md), [`plans/2026-12-20-wiretap-answer-panel.md`](plans/2026-12-20-wiretap-answer-panel.md); "Answer panel status" below; D44 |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -314,6 +315,60 @@ operations as applied" (`CLOSED_BUGS.md`). The reference is the `wiretap:wiretap
     evidence.
   - A mock pack given no lock is locked unless its package is the world, as Foundry's `CompendiumCollection#locked`
     falls back.
+
+## Answer panel status
+
+Done 2026-12-20, on branch `answer-panel`. It closes the "Answer panel limits" entry of the deferred-work list: the
+sidecar, not each browser, now decides that the terminal answered a permission request, so every browser shows the same
+list; the protocol version stays 7 and `terminal:input`, `terminal:requests` and `terminal:answer` keep their shapes.
+The reference is the `wiretap:wiretap-sidecar` skill, `references/answer-buttons.md`.
+
+- **What changed:**
+  - `server/claudeRequests.ts`: three lists (`open`, shown; `held`, answered in the terminal with the hook connection
+    kept open; `tombstones`, at most 16 `HIDDEN_MAX` markers of calls a button answered). `terminalKey` moves the oldest
+    open permission request to `held` on Enter, Esc or a digit 1 to 4, only while nothing is held and no background
+    subagent request (one with `agent_id`) is open. A finish consumes one entry: `held`, then `tombstones`, then `open`.
+    A held hang-up from 590 s after arrival counts as Claude's 600 s timeout and leaves a tombstone. `SessionEnd` sweeps
+    its session. Every answer the store sends on its own is `{}`.
+  - `server/mcpWiring.ts`: `SWEEP_EVENTS` (`['SessionEnd']`), added to the settings file with the 5 s timeout;
+    `PERMISSION_HOOK_TIMEOUT_SECONDS` exported.
+  - `server/terminal.ts` and `server/server.ts`: the `onInput` option hands each valid terminal input to
+    `terminalKey`.
+  - `server/mcp.ts`: a hook body over 1,048,576 bytes is answered 200 `{}` instead of 413.
+  - `src/bridge/TerminalConnection.svelte.js`: no hiding rule on keys; `#hiddenIds` holds this browser's button
+    answers and is pruned by each list.
+- **Branches built** (picked by the readings): the sweep, on `SessionEnd` only. Not built: the call-id match, a
+  tombstone for a button Deny, a held plan-approval entry, a tombstone for every held hang-up. The buddy check of the
+  store added the background key gate, the digit range 1 to 4 and the 10 s timeout margin.
+- **Readings** (claude 2.1.353, `debug/dumps/answer-panel-hooks/verdicts.json`, one line per item):
+  - U1: `UserPromptSubmit`, `Stop` and `SessionEnd` post as HTTP hooks with a string `session_id` and take `{}`;
+    `Stop` and `UserPromptSubmit` fire while a background subagent's request is live, so only `SessionEnd` sweeps.
+  - U2: `PermissionRequest` never carries `tool_use_id`; the finishes do. Matching stays by content.
+  - U3: a call denied by a hook posts no finish.
+  - U4: answering `{}` to a held request while the dialog shows leaves the dialog working.
+  - U5: a 413 finish answer is shown to the GM as a hook error; a reset request connection shows nothing; an unknown
+    event name gives a settings warning at start and is skipped.
+  - U6: two equal calls in one message ask one after the other.
+  - U7: a terminal allow (Enter, 1, 2) keeps the connection open until the sidecar answers after the finish; a terminal
+    deny (Esc, 4) closes it with no finish; a deny with feedback does neither until the session ends; Esc on an allowed
+    running call closes it with no finish.
+  - U8: no request posts while a feedback box or a plan dialog shows; the dialog order of two background subagents was
+    not observed.
+- **Live run** (`debug/answer-panel-live.mjs`, two runs): a two-question prompt stayed on both clients through every
+  terminal key until its finish; a terminal Enter on a 30 s call emptied both lists while the call ran, they stayed
+  empty after Esc, and a client connecting later got an empty list; a late button Allow to a request denied with
+  feedback did not run the call. `sleep` raised no permission request under claude 2.1.353, so the long call is a
+  `node -e` timer.
+- **Tests:** `npm test` at `55585cf`: 248 test files, 4,994 passed, 3 skipped. `tests/e2e/answerButtons.spec.js` at
+  `689a355`: 4 passed (2.1 minutes). At `689a355` (2026-12-20), the six answer panel files
+  (`tests/unit/claudeRequests.test.js`, `tests/integration/claudeRequests.test.js`, `mcpWiring`, `sidecarPty`,
+  `TerminalConnection`, `terminalPayloads`): 357 passed.
+- **Readings kept for the owner** (gitignored): `debug/dumps/answer-panel-hooks/` (`verdicts.json`,
+  the scenario readings and logs, the logger), `debug/answer-panel-live.mjs`,
+  `debug/dumps/answer-panel-live-2026-12-20T07-56-40.380Z.json` and `-output.txt`,
+  `debug/dumps/answer-panel-live-2026-12-20T07-58-51.062Z.json` and `-output.txt`,
+  `debug/dumps/answer-panel-task7-e2e-run2.txt`, `debug/dumps/answer-panel-task7-e2e-limit1-at-base.txt`.
+- **Known limits:** the README "Terminal buttons" list.
 
 ## M12 status
 
