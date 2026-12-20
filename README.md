@@ -576,17 +576,17 @@ method `405`.
   `placed` and each token's `id` and view number `label`; when another module stopped a condition or a combat entry of a
   placed token, it adds `failed` and the first 10 `failures` (`token`, `code`, `message`). A condition that may replace
   another one of a linked token (see Write permissions) is left off and reported the same way, unless the actor's change
-  permission is Always allow; so is, in both token tools, a condition that a later one of the same call replaced.
-  `edit_tokens` takes `scene`, `level`, and `tokens` (ids or view numbers such as `t3`) or `filter` (`name` as exact
-  text or `/pattern/i`, `actor` uuid, `hidden`), then any of `move` (`at` to spread with the same rules, `positions`, or
-  `level` to change the level), `hidden`, `conditions` (`on` and `off` lists), `values`, `name`, `combat` (`add` or
-  `remove`) and `reason`. It asks once for the whole call and returns `changed`, with the same `failed` and `failures`
-  when any token failed, a condition or combat entry another module stopped included. `edit_conditions` takes `actors`
-  (uuids of actors, or of tokens on any scene, whose actor it changes: a linked token's world actor, an unlinked token's
-  own actor), `conditions` (`on` and `off` lists) and `reason`, and needs no scene. It turns conditions on and off
-  through the same toggle, write permissions and single approval as `edit_tokens`, refuses an actor or token in a
-  compendium, and returns `changed` with the same `failed` and `failures`, each failure keyed `actor` (the actor or
-  token uuid). `place_tiles` takes `scene`,
+  permission is Always allow; so is, in the token and condition tools, a condition that a later one of the same call
+  replaced. `edit_tokens` takes `scene`, `level`, and `tokens` (ids or view numbers such as `t3`) or `filter` (`name` as
+  exact text or `/pattern/i`, `actor` uuid, `hidden`), then any of `move` (`at` to spread with the same rules,
+  `positions`, or `level` to change the level), `hidden`, `conditions` (`on` and `off` lists), `values`, `name`,
+  `combat` (`add` or `remove`) and `reason`. It asks once for the whole call and returns `changed`, with the same
+  `failed` and `failures` when any token failed, a condition or combat entry another module stopped included.
+  `edit_conditions` takes `actors` (uuids of actors, or of tokens on any scene, whose actor it changes: a linked token's
+  world actor, an unlinked token's own actor), `conditions` (`on` and `off` lists) and `reason`, and needs no scene. It
+  turns conditions on and off through the same toggle, write permissions and single approval as `edit_tokens`, refuses
+  an actor or token in a compendium, and returns `changed` with the same `failed` and `failures`, each failure keyed
+  `actor` (the actor or token uuid). `place_tiles` takes `scene`,
   `level` and `tiles`: `src` (an image path in the Foundry data, or an address of a bucket on the world's S3 storage;
   any other address is `ARGS_INVALID`, refused before anything loads it); `at` with `anchor` (`center`, the default, or
   `topLeft`), or `next` (`tile`, an id or view number such as `i2`, and `side`) to place it edge to edge against an
