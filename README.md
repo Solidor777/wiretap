@@ -33,21 +33,33 @@ deleting); the plugin-tool spec enables it in the world for its run and restores
 after. Foundry reads module folders only when it starts, so a server started before the first install must be
 restarted once.
 
-A spec that creates a world document records it in the running list `test/state/registry.json` (gitignored, overwritten,
-never deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`) after the
-test. Before it deletes anything the teardown checks every recorded entry: an allowed world document type, a uuid of the
-form `<Type>.<16-character id>` (never a compendium or embedded uuid), a resolved document of the recorded type that is
-not in a pack, not embedded and named with the `Wiretap E2E ` prefix; if any entry fails, nothing is deleted and the run
-fails. After the teardown a sweep deletes (through the same checks) every world document named with the prefix that no
-running list recorded, and the run fails when it finds one. A census then counts prefixed documents, every combat and
-every token whose actor no longer resolves; each test and the global teardown fail on a non-empty census, and the global
-setup removes what a crashed run left. The suite refuses to run these steps in any world but `FOUNDRY_WORLD` (default
-`test-titan`), and refuses any world whose id does not start with `test-` unless
+A spec that creates a document records it in the running list `test/state/registry.json` (gitignored, overwritten,
+never deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`,
+`pack.deleteCompendium()` for a world pack) after the test. An entry names its document by uuid: a world document
+`<Type>.<16-character id>`, a world pack `Compendium.world.<name>`, an embedded document under a world document, or a
+document inside a world pack. Before it deletes anything the teardown checks every recorded entry: an allowed type, a
+well-formed uuid of at most 300 characters, a resolved document of the recorded class named with the `Wiretap E2E `
+prefix, a world document in no pack, an embedded document whose top document is in no pack, a pack document in a world
+pack; if any entry fails, nothing is deleted and the run fails. Embedded and pack documents go first; a locked world
+pack is unlocked for the delete and locked again. A scene's combats go with the scene. After the teardown a sweep
+deletes (through the same checks) every world document named with the prefix that no running list recorded, then the
+chat messages posted since the run started and the hotbar slots of the e2e users whose macro is gone; the run fails when
+it finds any. A census then counts prefixed documents, every combat, every token whose actor no longer resolves, the
+run's chat messages and the broken hotbar slots; each test and the global teardown fail on a non-empty census.
+
+The run file `test/state/run.json` (gitignored, overwritten, never deleted) holds the run's start time, its last settle
+time and a snapshot of the world's stored settings taken when the run starts. Each test's settle and the global teardown
+put back every setting that differs from the snapshot and fail when they had to. The global setup removes what a crashed
+run left: its documents, its chat messages and its setting changes up to its last settle; a chat message or setting
+changed after that is logged and left as it is. The suite refuses to run these steps in any world but `FOUNDRY_WORLD`
+(default `test-titan`), and refuses any world whose id does not start with `test-` unless
 `WIRETAP_E2E_ALLOW_WORLD=<exact world id>` is set. A recorded teardown tests each document again immediately before it
 deletes it, and a sweep that finds a prefixed document it must not delete deletes nothing. Risk: the sweep deletes every
 world document whose name starts with `Wiretap E2E ` (a chat message's `flavor`, a setting's key prefix `wiretap-e2e.`),
-including one a person made by hand in the test world; keep the prefix out of real documents. A running list that cannot
-be read, belongs to another world or holds more than 1,000 entries is never replaced: the run fails instead.
+including one a person made by hand in the test world; keep the prefix out of real documents. The chat sweep deletes
+every message posted in the test world during a run, whoever posted it. A running list or run file that cannot be read,
+belongs to another world or holds more than its limit (1,000 entries, 5,000 settings) is never replaced: the run fails
+instead.
 
 ## Running the sidecar
 
