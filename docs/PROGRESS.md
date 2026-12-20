@@ -38,6 +38,7 @@ document, so none are stated here; the count at the time this file was written i
 | Terminal buttons and answer buttons | Done 2026-12-16 | 2026-12-15 to 2026-12-16 | `ba00526`, `ed0505a`, `9baa23a`, `e301916` (design, measurements and approval); `43ca0c3` (plan); `35deb54` (launch with the answer hooks, the `claude` terminal state); `96b463f`, `fd84cb8` (hook route and request store, deep-body fix); `b8243f4`, `0685f78`, `3c5fdb7` (second row, saved prompts and their fixes); `949885d`, `f8f9683` (answer panel and the test setup fix); `cbbc523`, `6f263c5`, `b9b5f31`, `f9aafd9`, `e9d14f4`, `74d9c5a` (live e2e and style); `docs: terminal buttons and answer buttons` | [`specs/2026-12-15-wiretap-terminal-buttons-design.md`](specs/2026-12-15-wiretap-terminal-buttons-design.md), [`plans/2026-12-16-wiretap-terminal-buttons-plan.md`](plans/2026-12-16-wiretap-terminal-buttons-plan.md); "Terminal buttons status" below; D44 |
 | Backlog fixes (nine backlog items) | Done 2026-12-18 | 2026-12-17 to 2026-12-18 | `12edd65`, `d229564` (design); `6f8a6d0` (plan); `f274a13` (approval cause); `10345c8`, `8f5bf0c` (Folder types); `5e1b444` (status badge); `1d41f92` (power reasons); `1a1df2c`, `bb3a111` (registry refusals); `9a9923f`, `95acc0a`, `782a85c` (`destructive`); `d99d794`, `8b336ad`, `eed075e`, `577e440` (design and plan updates); `d1113b9` (unwired `claude` popups); `a6a9e17` (`terminalCwd`); `9b4f06c` (reattach measured); `1fdff52`, `53409c9`, `4ca618b` (secrets in test output); `docs: backlog fixes in the README, progress and docs index` | [`specs/2026-12-18-backlog-fixes-design.md`](specs/2026-12-18-backlog-fixes-design.md), [`plans/2026-12-18-backlog-fixes.md`](plans/2026-12-18-backlog-fixes.md); "Backlog fixes status" below |
 | Element capture (`inspect_element`) | Done 2026-12-19 | 2026-12-18 to 2026-12-19 | `5f24f0c`, `c748651` (design and plan); `36e7793` (`html-to-image` and the readings); `0022613`, `a1bf213` (element rows); `9527e1c`, `a094e4e` (rule finder); `5ed158d`, `621cb6e` (Allow capture button and tab capture); `a0956d1`, `78a558f` (pictures); `fa055d0`, `36051f7` (the tool); `afea97d`, `58fd96b` (agent browser switch and e2e); `docs: record the inspect_element milestone` | [`specs/2026-12-18-wiretap-element-capture-design.md`](specs/2026-12-18-wiretap-element-capture-design.md), [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md); "Element capture status" below; D37 |
+| Dispatcher mode | Done 2026-12-19 | 2026-12-19 | `3f72d50` (skill table); `bb5d1d0` (built-in hints); `c49df25`, `9f9c949` (dispatcher mode and its buddy-check fix); `36c466e` (spec: the absent `args` exception); `aa15e4e`, `a648339`, `43aa835`, `9de134b` (tests); `dd567bd`, `562e498`, `088c5df` (measure script bug and fix, budget report); `docs: record dispatcher mode` | [`specs/2026-12-19-wiretap-dispatcher-mode-design.md`](specs/2026-12-19-wiretap-dispatcher-mode-design.md), [`plans/2026-12-19-wiretap-dispatcher-mode.md`](plans/2026-12-19-wiretap-dispatcher-mode.md); "Dispatcher mode status" below; D19 DECIDED |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -157,6 +158,44 @@ Open items:
   `tests/e2e/inspectElement.spec.js`, 5 passed on each (readings R8). The share prompt itself is answered by the
   auto-accept switch in those runs, not by a person.
 - Tab capture on a custom `browserPath` agent browser is unmeasured.
+
+## Dispatcher mode status
+
+Done 2026-12-19, on branch `dispatcher-mode`. An MCP client that loads every tool definition at the start asks for a
+dispatcher session with `?tools=dispatcher` on the initialize URL (D19 is now DECIDED). The session lists
+`read_handle`, `read_skill`, `list_scripts`, `describe_script`, `run_script`, `run_change_script` and every
+`requiresUserInteraction` tool; every other tool runs through the dispatcher against its own schema and handler. The
+sidecar built-ins carry read-only and destructive hints in every session. In a dispatcher session `read_skill` puts
+one line before each guide file telling how to run a `mcp__wiretap__<tool>` named there. The protocol version stays
+7; no setting was added. The reference is the `wiretap:wiretap-mcp-sessions` skill.
+
+- **Live run** (on `c49df25`, the real Foundry and an agent sidecar, MEASURED,
+  `debug/dumps/dispatcher-live-2026-12-20T00-28-50.764Z.json`): the dispatcher session listed 8 tools against 33 in a
+  normal one; `list_scripts` returned 29 rows in 4,068 bytes, inline; `describe_script get_document` returned the
+  schema the normal session lists; `run_script` gave the same text as a direct call for a good call and for a bad
+  argument; `run_script create_documents` was refused with `WRONG_RUN_TOOL` and `run_change_script save_script`
+  with `SCRIPT_NOT_FOUND`; a `backup_documents` dry run reached the GM client. After the buddy-check fix a second run
+  (`debug/dumps/dispatcher-guide-live-2026-12-20T00-39-32.244Z.json`) paged the `read_skill` handle and showed the
+  guide line in front of the guide.
+- **Tests** (MEASURED, 2026-12-19, `npx vitest run tests/unit/dispatcher.test.js tests/unit/mcp.test.js
+  tests/unit/skillTool.test.js tests/unit/contextBudget.test.js tests/integration/dispatcherMode.test.js
+  tests/integration/approvalAsk.test.js tests/integration/writeLog.test.js`): 7 files, 113 passed:
+  `dispatcher` 11, `mcp` 15, `skillTool` 8, `contextBudget` 31, `dispatcherMode` 18, `approvalAsk` 14,
+  `writeLog` 16.
+- **Measure script** (MEASURED, `npx tsx tests/measure/measureContext.mjs`, normal session): 33 tools, 20,830 B of
+  definitions, 0 hard failures, 5 warnings (definitions over the 800 B guideline: `search_documents` 1,055 B,
+  `place_tokens` 1,188 B, `edit_tokens` 1,426 B, `place_tiles` 1,311 B, `update_matching` 1,056 B). The script
+  measures a normal session only.
+- **Bug found and fixed:** the measure script did not run under tsx, because Node and tsx do not read the Vite aliases
+  (`CLOSED_BUGS.md`, "The measure script did not run under tsx").
+- **Decisions:**
+  - The mode is chosen per session in the address (owner's choice); a `tools` value other than `dispatcher` gets
+    `400`.
+  - Two run tools, `run_script` (read-only) and `run_change_script` (changing), so a client's per-tool permission rules
+    can allow reads and ask for changes.
+  - A `requiresUserInteraction` tool stays listed directly, so the per-call prompt is kept.
+  - The unknown-name and wrong-run-tool errors are the new codes `SCRIPT_NOT_FOUND` and `WRONG_RUN_TOOL`.
+  - A run call with no `args` is checked as `{}`.
 
 ## M12 status
 
@@ -1216,7 +1255,7 @@ form, `bridge:credentials` push and env-var credential file were not built.
 | D16 | DECIDED: User 2026-10-11; READ `.claude/claude.md:25` |
 | D17 | DECIDED: User 2026-10-10 |
 | D18 | DECIDED: User 2026-10-11; MEASURED (coord.) §2.1 R1–R6 |
-| D19 | DEFERRED (logged in `docs/TODO.md`): User 2026-10-11 |
+| D19 | DECIDED: User 2026-12-19 (dispatcher mode, chosen per session in the address); first DEFERRED by the user 2026-10-11 |
 | D20 | DECIDED (adoption); the value changes of revision 3 DECIDED (accepted 2026-10-11): User 2026-10-11; MEASURED (coord.) §2.1 |
 | D21 | DECIDED: option (b) (accepted 2026-10-11): §2.5; READ Claude Code permission and MCP docs |
 | D22 | DECIDED (coordinator's judgement, delegated by the user): User 2026-10-11 |

@@ -129,8 +129,10 @@ port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a G
   cannot be written drops only the buttons.
 - **Agents outside Wiretap:** any MCP client on this machine can use the same tools, in both modes, while the sidecar
   runs and a GM has the world open (or the [headless agent](#headless-agent) runs). Point it at
-  `http://127.0.0.1:31417/mcp` with the Streamable HTTP transport; there is no key. For every Claude Code session of
-  your account, register it once:
+  `http://127.0.0.1:31417/mcp` with the Streamable HTTP transport; there is no key. An MCP client other than Claude Code
+  that loads every tool definition at the start connects to `http://127.0.0.1:31417/mcp?tools=dispatcher` instead (see
+  [Dispatcher mode](#mcp-sessions-and-registered-tools)). For every Claude Code session of your account, register it
+  once:
 
   ```
   claude mcp add --scope user --transport http wiretap http://127.0.0.1:31417/mcp
@@ -227,9 +229,35 @@ method `405`.
 - **Endpoint choice.** `?endpoint=human` or `?endpoint=agent` on the initialize URL fixes which kind of Foundry GM
   client the session routes to (any other value gets `400`). Without it a call goes to the first healthy `agent`
   endpoint, then the first healthy `human` one.
-- **Instructions.** Every session receives a short server `instructions` text that names the tools and explains handles
-  and tool-list changes; it does not point to the Wiretap skill (see below). An earlier, longer text (531 characters)
-  cost about 221 tokens of context (measured, same results file); the current text is shorter and was not re-measured.
+- **Dispatcher mode.** `?tools=dispatcher` on the initialize URL opens a dispatcher session, for MCP clients that load
+  every tool definition at the start (Claude Code defers them and needs none of this). It combines with `?endpoint=`
+  (`/mcp?endpoint=human&tools=dispatcher`); any other `tools` value gets `400`. The session lists `read_handle`,
+  `read_skill`, the four dispatcher tools and every tool that asks the human on each call (`requiresUserInteraction`:
+  today `save_script`, and `delete_pack` when the endpoint lists it), so a client that honours that prompt keeps it.
+  Every other tool (the backup tools, `disable_script`, the registered scripts and the agent-saved tools) sits behind
+  the dispatcher: `list_scripts` returns one `[name, description, mutates]` row per such tool, sorted by name (a large
+  list comes back as a handle); `describe_script` returns a tool's description, its argument JSON Schema (the schema a
+  normal session lists for it), `mutates`, `destructive` and `version` where it has one; `run_script` runs a tool that
+  does not change the world and `run_change_script` one that does, each with `name` and an `args` object. A dispatched
+  call is checked and run exactly like a direct call: the same argument validation and refusal text, gates, approval,
+  write log, result budget and handles. `run_script` is listed read-only and `run_change_script` as changing, so a
+  client's per-tool permission rules can allow reads and ask for changes; each refuses a tool of the other kind with an
+  error that names the right one, and an unknown name gets an error that names `list_scripts`. The run tools and
+  `describe_script` also accept the `mcp__wiretap__<tool>` form of a name. The guides name tools as
+  `mcp__wiretap__<tool>`, so in a dispatcher session `read_skill` puts one line before every guide file it returns,
+  telling how to run such a tool through the dispatcher (or call it directly when it is listed). A registry or
+  saved-tool change shows at the next `list_scripts` and sends no `tools/list_changed`; a change to the directly listed
+  tools still sends it. The sidecar built-ins carry these hints in every session:
+
+  | Tool | Changes | Destructive |
+  |---|---|---|
+  | `read_handle`, `read_skill`, `list_backups` | no (`readOnlyHint: true`) | - |
+  | `backup_documents` | yes | no (`destructiveHint: false`: adds a file, overwrites nothing) |
+  | `restore_backup`, `delete_backup`, `save_script`, `disable_script` | yes | yes (the protocol default) |
+- **Instructions.** A normal session receives a short server `instructions` text that names the tools and explains
+  handles and tool-list changes; it does not point to the Wiretap skill (see below). An earlier, longer text (531
+  characters) cost about 221 tokens of context (measured, same results file); the current text is shorter and was not
+  re-measured. A dispatcher session receives its own text that points to the dispatcher tools.
 - **Registered scripts.** Every tool except the sidecar's built-ins (`read_handle`, `read_skill` (see [Wiretap skill for
   Claude Code](#wiretap-skill-for-claude-code)), the four backup tools (see [Document backups](#document-backups)), and
   `save_script` and `disable_script` (see [Agent-saved scripts](#agent-saved-scripts))) and the agent-saved tools

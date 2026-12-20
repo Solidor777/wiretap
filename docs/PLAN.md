@@ -90,10 +90,12 @@ Pre-written scripts are adopted, with these modifications:
 - **Adopt.** Pre-written, parameterised, schema-validated routines that run in a Foundry client and return budgeted
   results. Measured wins: one call instead of N (≈170 tokens floor each plus intermediate results) and numbers instead
   of screenshots (+172 vs +972).
-- **Each script is its own MCP tool**, not a generic `run_script(name, args)` dispatcher. In Claude Code a deferred
-  tool costs ≈13 tokens until used and its schema ≈310 tokens once; a dispatcher needs `list_scripts` and
-  `describe_script` round trips before the first call and loses the client-side schema check. The dispatcher mode for
-  clients that do not defer is DEFERRED (D19, logged in `docs/TODO.md`).
+- **Each script is its own MCP tool**, not a generic `run_script(name, args)` dispatcher. In Claude Code a deferred tool
+  costs ≈13 tokens until used and its schema ≈310 tokens once; a dispatcher needs `list_scripts` and `describe_script`
+  round trips before the first call and loses the client-side schema check. Clients that load every tool definition at
+  the start ask for dispatcher mode instead (D19): `?tools=dispatcher` on the initialize URL lists a small fixed set of
+  tools, and every other tool is found with `list_scripts` and `describe_script` and run with `run_script` or
+  `run_change_script`.
 - **One registry with the core tools.** The generic core tools are shipped scripts of the generic category: one
   registry, one validation path, one result enforcer. Task-shaped scripts call the same op functions (`ctx.core.*`).
 - **Skills reference the tools** (§2.7) so descriptions stay short.
@@ -337,7 +339,7 @@ entries of the same registry with the budgets of §2.6.
 | D16 | `create_actor` is removed when `create_documents` lands; no alias (no-backwards-compatibility rule) | DECIDED |
 | D17 | Context minimisation is a top-priority, cross-cutting requirement; every milestone has a context-budget criterion. Wiretap's size and complexity rules are warnings for every tool (shipped, plugin and agent-saved), never refusals: definition, description, name and version lengths, the schema guidelines, schema depth and expanded-node counts, result and image sizes, and the agent script store sizes. Kept limits protect the connection and the sidecar and refuse: the Socket.IO message (1,000,000 B, the engine.io default `maxHttpBufferSize`; a larger message closes the GM's connection), the 900,000 B result and registry push bounds that keep a message under it, the 1,048,576 B MCP request body cap (sidecar memory), the schema processing ceiling (1,000,000 expanded nodes, 256 nested values) and tool names of at most 50 characters (Claude Code lists `mcp__wiretap__<name>` and the Anthropic API accepts at most 64) | DECIDED |
 | D18 | Pre-written scripts, adopted as described in §2.3 (one registry with the core tools; each script its own deferred MCP tool; combined with result shaping); skills may reference tools as the discovery layer (§2.7) | DECIDED |
-| D19 | Dispatcher mode (`list_scripts` / `describe_script` / `run_script`) for clients that do not defer tools | DEFERRED |
+| D19 | Dispatcher mode, chosen per session with `?tools=dispatcher` on the initialize URL (combines with `?endpoint=`): the session lists `read_handle`, `read_skill`, `list_scripts`, `describe_script`, `run_script`, `run_change_script` and every `requiresUserInteraction` tool; every other tool runs through the dispatcher against its own schema and handler, so a dispatched call meets the same checks as a direct one; the sidecar built-ins carry read-only and destructive hints in every session | DECIDED |
 | D20 | Budgets of §2.6 enforced in bytes; constructed outputs CI-hard, requested outputs bounded by the runtime hard cap | DECIDED |
 | D21 | Agent-saved scripts are governed by Claude Code permissions plus minimal Wiretap safeguards (§2.5) | DECIDED: option (b) |
 | D22 | Ad-hoc agent code `run_js` is not built. Rationale: arbitrary GM-authority code per call defeats the gate hard rule (§4.6); its code travels in every call's arguments (the opposite of the context goal); `execute_macro` (gated) and D21 cover reuse | DECIDED |
@@ -1140,7 +1142,6 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
 - True per-user execution for non-agent users via `User#query` (`actAs` stays advisory).
 - Rate limiting / quotas per MCP session.
 - Structured chat UI: not planned; the terminal tab, with its buttons and answer panel (D44), is the interface.
-- Dispatcher exposure mode (D19; already in `docs/TODO.md`).
 
 ## 9. Open questions
 
