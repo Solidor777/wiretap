@@ -56,6 +56,7 @@ fields named there. Tasks 3, 4 and 9 read the newest such file themselves and fo
 - An update with no checkable keys is no evidence: it is never counted applied and reports as `unverified`.
 - The canvas check compares by uuid, as planned. The `wiretap-write-log` skill is updated in Task 10.
 
+- The repair compares with `foundry.utils.equals`, not `objectsEqual`: in Foundry 14.365+ `objectsEqual` is deprecated (`common/utils/helpers.mjs`), warns on every call and only forwards to `equals`. Where the design or a task says `objectsEqual`, read `equals`.
 ## Global Constraints
 
 Every task's requirements include these.
