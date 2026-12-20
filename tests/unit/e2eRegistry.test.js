@@ -2116,9 +2116,14 @@ describe('run file and settings snapshot', () => {
       ]);
    });
 
-   it('restoreCrashedRun restores up to the last settle and leaves later changes', async () => {
+   it('restoreCrashedRun restores up to the last settle and leaves later changes and additions', async () => {
       const early = addSetting('core.a', '2', null, { modifiedTime: 2000 });
       const late = addSetting('core.late', '2', null, {
+         modifiedTime: 2001,
+         lastModifiedBy: idOf(950),
+      });
+      const addedEarly = addSetting('core.addedEarly', '4', null, { modifiedTime: 2000 });
+      const addedLate = addSetting('core.addedLate', '5', null, {
          modifiedTime: 2001,
          lastModifiedBy: idOf(950),
       });
@@ -2145,11 +2150,15 @@ describe('run file and settings snapshot', () => {
          value: '3',
       });
       expect(late.update).not.toHaveBeenCalled();
+      expect(addedEarly.delete).toHaveBeenCalledTimes(1);
+      expect(addedLate.delete).not.toHaveBeenCalled();
       expect(restored).toEqual([
          'Setting core.a restored (changed), last modified 1970-01-01T00:00:02.000Z by E2E GM 1',
+         'Setting core.addedEarly restored (added), last modified 1970-01-01T00:00:02.000Z by E2E GM 1',
          'Setting core.gone restored (removed)',
       ]);
       expect(left).toEqual([
+         'Setting core.addedLate left as it is (added), last modified 1970-01-01T00:00:02.001Z by MOCK Person',
          'Setting core.late left as it is (changed), last modified 1970-01-01T00:00:02.001Z by MOCK Person',
       ]);
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
