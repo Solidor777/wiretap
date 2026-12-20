@@ -307,6 +307,33 @@ describe('the documents a failed write call records as written', () => {
       expect(written.has(actor.uuid)).toBe(true);
    });
 
+   it('a create under a parent whose delete fails in the validation pass is repaired from a read', async () => {
+      world.batch.failure = {
+         index: 1,
+         phase: 1,
+      };
+      await expect(batchDocuments({
+         creates: [
+            {
+               documentName: 'Item',
+               parentUuid: actor.uuid,
+               data: [
+                  {
+                     name: 'MOCK_carried',
+                     type: 'weapon',
+                  },
+               ],
+            },
+         ],
+         deletes: [actor.uuid],
+         approval,
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      const live = game.collections.get('Actor').get(actor.id);
+      expect(live).toBe(actor);
+      expect([...live.items.values()].map((item) => item.name)).toEqual(['MOCK_sword']);
+      expect([...written]).toEqual([]);
+   });
+
    it('a repair that throws skips its operation alone; the other repairs and the redraw still run', async () => {
       const scene = world.add('Scene', { name: 'MOCK_scene' });
       const other = world.add('Actor', {
@@ -314,11 +341,11 @@ describe('the documents a failed write call records as written', () => {
          type: 'npc',
       });
       globalThis.canvas.scene = scene;
-      world.documentIndex.removeDocument.mockImplementationOnce(() => {
+      world.documentIndex.replaceDocument.mockImplementationOnce(() => {
          throw new Error('MOCK_index_broken');
       });
       world.batch.failure = {
-         index: 2,
+         index: 3,
          phase: 1,
       };
       await expect(batchDocuments({
@@ -333,14 +360,17 @@ describe('the documents a failed write call records as written', () => {
                ],
             },
          ],
-         updates: [rename(scene)],
+         updates: [
+            rename(scene),
+            rename(actor),
+         ],
          deletes: [other.uuid],
          approval,
-      })).rejects.toMatchObject({
-         code: 'WRITE_NOT_APPLIED',
-         message: expect.stringContaining('2 not written'),
-      });
+      })).rejects.toMatchObject({ code: 'WRITE_NOT_APPLIED' });
+      const names = [...game.collections.get('Actor').values()].map((candidate) => candidate.name);
+      expect(names).not.toContain('MOCK_ghost');
       expect(scene.name).toBe('MOCK_scene');
+      expect(actor.name).toBe('MOCK_actor');
       expect(world.canvas.draw).toHaveBeenCalledTimes(1);
       expect([...written]).toEqual([]);
    });
