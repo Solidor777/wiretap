@@ -21,6 +21,7 @@ import {
    compareSettings,
    differenceLine,
    endRun,
+   isComparedSetting,
    readValidRunRecord,
    runRecordProblem,
    startRun,
@@ -1670,6 +1671,34 @@ describe('run file and settings snapshot', () => {
       await expect(endRun(page, { file: runFile })).rejects.toThrow(/not valid JSON/);
       expect(fs.readFileSync(runFile, 'utf8')).toBe('{ not json');
       expect(readValidRunRecord(path.join(SCRATCH, `run-missing-${serial}.json`), TEST_WORLD)).toBeNull();
+      writeRun({
+         ...pendingRun([snap(1)]),
+         world: 'test-spare',
+      });
+      const spare = fs.readFileSync(runFile, 'utf8');
+      await expect(startRun(page, { file: runFile })).rejects.toThrow(/belongs to world/);
+      await expect(touchRun(page, { file: runFile })).rejects.toThrow(/belongs to world/);
+      await expect(endRun(page, { file: runFile })).rejects.toThrow(/belongs to world/);
+      expect(fs.readFileSync(runFile, 'utf8')).toBe(spare);
+   });
+
+   it('touchRun and endRun refuse a page in another world and leave the pending file as it was', async () => {
+      addSetting('core.a', '2');
+      writeRun(pendingRun([snapOf('core.a', '1')]));
+      const before = fs.readFileSync(runFile, 'utf8');
+      game.world.id = 'test-spare';
+      await expect(touchRun(page, { file: runFile })).rejects.toThrow(/refuses to run in world 'test-spare'/);
+      await expect(endRun(page, { file: runFile })).rejects.toThrow(/refuses to run in world 'test-spare'/);
+      expect(fs.readFileSync(runFile, 'utf8')).toBe(before);
+   });
+
+   it('startRun refuses a live list over SETTINGS_MAX before it writes', async () => {
+      for (let number = 0; number <= 5000; number += 1) {
+         addSetting(`core.s${number}`, '1');
+      }
+      const before = fs.readFileSync(runFile, 'utf8');
+      await expect(startRun(page, { file: runFile })).rejects.toThrow(/at most 5000/);
+      expect(fs.readFileSync(runFile, 'utf8')).toBe(before);
    });
 
    it('startRun snapshots every world-collection setting but the e2e ones, stamped with the page clock', async () => {
@@ -1772,6 +1801,14 @@ describe('run file and settings snapshot', () => {
          expect(setting.update).not.toHaveBeenCalled();
          expect(setting.delete).not.toHaveBeenCalled();
       }
+   });
+
+   it('isComparedSetting leaves out e2e keys and ignored keys on either side of the compare', () => {
+      const ignored = ['core.noisy'];
+      expect(isComparedSetting('core.a', ignored)).toBe(true);
+      expect(isComparedSetting('core.noisy', ignored)).toBe(false);
+      expect(isComparedSetting(`${E2E_SETTING_KEY_PREFIX}a`, ignored)).toBe(false);
+      expect(isComparedSetting('core.noisy')).toBe(true);
    });
 
    it('compareSettings gives the modifier id when that user is gone', async () => {

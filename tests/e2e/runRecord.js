@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { E2E_SETTING_KEY_PREFIX, TEST_WORLD, assertTestWorld } from './registryCore.js';
 
-// Module cycle: `registryCore.js` imports this module too, so neither uses the other's bindings while the modules
-// evaluate; the imported names are read only inside functions and default parameter values.
+// Import rule: the names imported from `registryCore.js` are read only inside functions and default parameter values,
+// never while the module evaluates, so `registryCore.js` may import this module without a module-cycle failure.
 
 /** @type {string} The repo root, derived from this file's location. */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -137,12 +137,18 @@ export function readValidRunRecord(file, world) {
 }
 
 /**
- * Overwrite the run file.
+ * Overwrite the run file, after checking the record with `runRecordProblem`.
  * @param {string} file - The path of the JSON file that holds the run record.
  * @param {RunRecord} record - The record to write.
  * @returns {void}
+ * @throws {Error} When the record is invalid, such as a snapshot longer than `SETTINGS_MAX`; the file is not written.
  */
 function writeRunRecord(file, record) {
+   /** @type {string | null} Why the run file's own check would refuse the record. */
+   const problem = runRecordProblem(record, record.world);
+   if (problem !== null) {
+      throw new Error(`e2e run record refuses to write a record its own check refuses (${file}): ${problem}.`);
+   }
    fs.mkdirSync(path.dirname(file), { recursive: true });
    fs.writeFileSync(file, JSON.stringify(record, null, 3));
 }
@@ -188,6 +194,17 @@ async function liveSettings(page) {
 }
 
 /**
+ * Tell whether the compare looks at a setting key: e2e keys and the ignored keys are left out on both sides, so a key
+ * added to `SETTINGS_IGNORED` while a pending snapshot still holds it is not reported removed.
+ * @param {string} key - The key to test, `<namespace>.<name>`.
+ * @param {string[]} [ignored] - The ignored keys; the keys of `SETTINGS_IGNORED` by default.
+ * @returns {boolean} True when the key is compared.
+ */
+export function isComparedSetting(key, ignored = SETTINGS_IGNORED.map((entry) => entry.key)) {
+   return !key.startsWith(E2E_SETTING_KEY_PREFIX) && !ignored.includes(key);
+}
+
+/**
  * Build the match key of a setting: its key and user together, since a user-scope key exists once per user.
  * @param {{ key: string, user: string | null }} setting - The setting or snapshot.
  * @returns {string} The match key.
@@ -204,7 +221,8 @@ function settingId(setting) {
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
  * @returns {Promise<RunRecord>} The record written.
- * @throws {Error} When the page is not in the test world, the run file is corrupt, or a run is still pending.
+ * @throws {Error} When the page is not in the test world, the run file is corrupt, a run is still pending, or the
+ * world holds more than `SETTINGS_MAX` settings; the file is not written.
  */
 export async function startRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
    await assertTestWorld(page, world);
@@ -254,7 +272,7 @@ export async function compareSettings(page, snapshot, skip) {
       seen.add(settingId(before));
       /** @type {LiveSetting | undefined} The live copy of the snapshot setting. */
       const now = live.get(settingId(before));
-      if (skip.has(before.key) || before.key.startsWith(E2E_SETTING_KEY_PREFIX)) {
+      if (skip.has(before.key) || !isComparedSetting(before.key)) {
          continue;
       }
       if (now === undefined) {
@@ -278,7 +296,7 @@ export async function compareSettings(page, snapshot, skip) {
       }
    }
    for (const [id, now] of live) {
-      if (seen.has(id) || skip.has(now.key)) {
+      if (seen.has(id) || skip.has(now.key) || !isComparedSetting(now.key)) {
          continue;
       }
       differences.push({
@@ -330,9 +348,10 @@ export function differenceLine(difference, verb) {
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
  * @returns {Promise<void>} Resolves once the file is written or left.
- * @throws {Error} When the run file is corrupt.
+ * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
 export async function touchRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   await assertTestWorld(page, world);
    /** @type {RunRecord | null} The record, validated. */
    const record = readValidRunRecord(file, world);
    if (record === null || !record.pending) {
@@ -350,9 +369,10 @@ export async function touchRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
  * @returns {Promise<string[]>} One line per setting that differs from the snapshot; empty when none does.
- * @throws {Error} When the run file is corrupt.
+ * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
 export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   await assertTestWorld(page, world);
    /** @type {RunRecord | null} The record, validated. */
    const record = readValidRunRecord(file, world);
    if (record === null || !record.pending) {
