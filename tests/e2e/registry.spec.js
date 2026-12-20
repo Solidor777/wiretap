@@ -167,4 +167,42 @@ test.describe('e2e document registry safety nets', () => {
          )
          .toBe(false);
    });
+   test('sweeps and reports a chat message without the e2e flavor', async ({ page }) => {
+      const id = await page.evaluate(async () => (await ChatMessage.create({ content: 'MOCK chat line' })).id);
+      try {
+         const line = `ChatMessage ${id} (since run start)`;
+         expect(await censusPrefixed(page)).toContain(line);
+         expect((await settleRegistry(page)).swept).toContain(line);
+         expect(await page.evaluate((messageId) => game.messages.has(messageId), id)).toBe(false);
+      } finally {
+         // The spec made this message itself, so it removes it itself when the settle did not.
+         await page.evaluate((messageId) => game.messages.get(messageId)?.delete(), id);
+      }
+   });
+
+   test('clears a hotbar slot whose macro was deleted', async ({ page }) => {
+      try {
+         const userName = await page.evaluate(async (prefix) => {
+            const macro = await Macro.create({
+               name: `${prefix}Hotbar Macro ${Date.now()}`,
+               type: 'script',
+               command: '',
+            });
+            await game.user.assignHotbarMacro(macro, 10);
+            await macro.delete();
+            return game.user.name;
+         }, E2E_PREFIX);
+         const line = `Hotbar ${userName} slot 10`;
+         expect(await censusPrefixed(page)).toContain(line);
+         expect((await settleRegistry(page)).swept).toContain(line);
+         expect(await page.evaluate(() => game.user.hotbar[10])).toBeUndefined();
+      } finally {
+         // The spec filled slot 10 itself, so it empties it itself when the settle did not.
+         await page.evaluate(async () => {
+            if (10 in game.user.hotbar) {
+               await game.user.assignHotbarMacro(null, 10);
+            }
+         });
+      }
+   });
 });
