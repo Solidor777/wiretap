@@ -1537,8 +1537,9 @@ export function startMcpServer(
     * (a client's answer, the end of the call, a sweep or the end of the terminal) or Claude hangs up. The response's
     * `close` event fires on both a hang-up and a normal answer and calls the store's drop, which finds nothing for an
     * entry the store already answered. A body over `bodyMaxBytes` is answered 200 `{}` (no decision) before the store
-    * sees it, so Claude shows no hook error: a finish loses nothing, and a permission request over 1,048,576 bytes gets
-    * no panel and is answered in the terminal. Past the drain bound the connection is destroyed, as for `/mcp`.
+    * sees it, so Claude shows no hook error. An oversize permission request gets no panel and is answered in the
+    * terminal. An oversize finish is not matched, so its held entry or tombstone stays until a hang-up, a sweep, the
+    * tombstone bound or the end of the terminal. Past the drain bound the connection is destroyed, as for `/mcp`.
     * @param {ClaudeRequests} requests - The request store.
     * @param {http.IncomingMessage} req - The request.
     * @param {http.ServerResponse} res - The response.

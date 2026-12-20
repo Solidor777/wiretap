@@ -35,8 +35,12 @@ const FINISHED_EVENTS: ReadonlySet<string> = new Set(['PostToolUse', 'PostToolUs
 // The terminal inputs other than a digit that answer Claude's permission dialog: Enter (yes) and Esc (no).
 const ANSWER_KEYS: ReadonlySet<string> = new Set(['\r', '\x1b']);
 
-// A single digit, which picks an option of Claude's permission dialog.
-const DIGIT_KEY: RegExp = /^[0-9]$/;
+// A digit that picks one of the four options of Claude's permission dialog (measured with Claude Code 2.1.353).
+const DIGIT_KEY: RegExp = /^[1-4]$/;
+
+// How much earlier than Claude's hook timeout a held hang-up already counts as that timeout: the post reaches the store
+// after Claude starts its timer, so the age the store measures at Claude's timeout falls a little short of it.
+const HOOK_TIMEOUT_MARGIN_MS: number = 10_000;
 
 /** One option of a question, as offered to the clients. */
 interface ClaudeOption {
@@ -87,6 +91,11 @@ interface OpenRequest {
    toolUseId?: string;
    /** `Date.now()` when the post reached the store; a held hang-up this old is Claude's hook timeout. */
    receivedAt: number;
+   /**
+    * Whether the body carries a non-empty string `agent_id`: the request of a background subagent, which Claude answers
+    * with no dialog in the terminal. Kept in the store only, never sent to the clients.
+    */
+   background: boolean;
    /** Sends the hook's answer; called at most once. */
    respond: (answer: object) => void;
 }
@@ -100,7 +109,8 @@ export interface ClaudeRequests {
    /**
     * Take one terminal input. Enter, Esc or one digit while the oldest open request is a permission request and no
     * request is held moves that request to the held list and sends the new list; Claude is sent nothing, and the held
-    * hook connection stays open until Claude posts the finish or hangs up. Any other input does nothing.
+    * hook connection stays open until Claude posts the finish or hangs up. Any other input does nothing, and so does
+    * every input while a background subagent's request is open, since a key then cannot be tied to a dialog.
     */
    terminalKey: (data: string) => void;
    /** Answer every open and held request with no decision and forget every tombstone; called when the terminal ends. */
@@ -450,6 +460,7 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
             toolName,
             toolInput,
             receivedAt: Date.now(),
+            background: typeof body.agent_id === 'string' && body.agent_id !== '',
             respond,
          };
          if (toolUseId !== undefined) {
@@ -466,10 +477,11 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
                return;
             }
             held = held.filter((candidate: OpenRequest): boolean => candidate !== entry);
-            // A hang-up at or after Claude's hook timeout is not a deny: the call may still run and post its finish,
-            // so a tombstone keeps that finish from consuming an equal open request. A hang-up before it is a terminal
-            // deny, which posts no finish, so it leaves nothing that could swallow a later equal finish.
-            if (Date.now() - entry.receivedAt >= PERMISSION_HOOK_TIMEOUT_SECONDS * 1000) {
+            // A hang-up at or after Claude's hook timeout (less the margin) is not a deny: the call may still run and
+            // post its finish, so a tombstone keeps that finish from consuming an equal open request. A hang-up before
+            // it is a terminal deny, which posts no finish, so it leaves nothing that could swallow a later equal
+            // finish.
+            if (Date.now() - entry.receivedAt >= PERMISSION_HOOK_TIMEOUT_SECONDS * 1000 - HOOK_TIMEOUT_MARGIN_MS) {
                addTombstone(entry);
             }
          };
@@ -482,6 +494,11 @@ export function createClaudeRequests(io: Pick<Server, 'emit'>): ClaudeRequests {
 
       terminalKey(data: string): void {
          if ((!ANSWER_KEYS.has(data) && !DIGIT_KEY.test(data)) || held.length > 0) {
+            return;
+         }
+         // A background subagent's request has no dialog, so while one is open a key may answer nothing the panel
+         // shows; holding a request then could hide a prompt Claude still shows.
+         if (open.some((entry: OpenRequest): boolean => entry.background)) {
             return;
          }
          // The request whose dialog Claude shows; only the oldest, since Claude shows one dialog at a time.
