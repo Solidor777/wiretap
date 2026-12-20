@@ -415,6 +415,7 @@ describe('claude requests store', () => {
       store.clear();
       expect(io.emit).toHaveBeenCalledTimes(1);
    });
+
    /**
     * Read the commands of the last list the store broadcast.
     * @returns {string[]} The command of each request, in list order.
@@ -437,6 +438,7 @@ describe('claude requests store', () => {
     * @returns {{ now: number }} The holder; its `now` starts at 0.
     */
    function pinClock() {
+      /** @type {{ now: number }} The value Date.now returns. */
       const clock = { now: 0 };
       vi.spyOn(Date, 'now').mockImplementation(() => clock.now);
       return clock;
@@ -722,6 +724,12 @@ describe('claude requests store', () => {
          );
          expect(q2).not.toHaveBeenCalled();
          expect(lastList()).toHaveLength(1);
+         store.receive(
+            finished({ ...ASK, tool_input: { questions: [WALLS, LIGHTS], answers: { MOCK: 'x' } } }),
+            vi.fn(),
+         );
+         expect(q2).toHaveBeenCalledWith({});
+         expect(lastList()).toEqual([]);
       });
    });
 
