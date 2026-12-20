@@ -2,7 +2,8 @@
 /**
  * Dispatcher sessions over real HTTP with the SDK client and fake v7 GM clients: the session's listing, dispatched
  * calls equal to direct ones (results, payloads, validation texts, listed schemas), the dispatch table kept in step
- * without `tools/list_changed`, the refused `tools` value and a normal session left unchanged.
+ * without `tools/list_changed`, a large `list_scripts` result behind a handle, the refused `tools` value and a normal
+ * session left unchanged.
  */
 import { ToolListChangedNotificationSchema } from '@modelcontextprotocol/sdk/types.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -366,6 +367,41 @@ describe('dispatcher sessions over HTTP', () => {
       const page = await call(client, 'read_handle', { handle: stored.handle });
       expect(page.isError).toBeFalsy();
       expect(text(page).startsWith('xxxx')).toBe(true);
+   });
+
+   it('puts a list_scripts result over the default cap behind a handle that read_handle pages', async () => {
+      const many = Array.from({ length: 64 }, (_, index) => entry(`mock_many_${String(index).padStart(2, '0')}`, {
+         description: `MOCK_MANY_${index} ${'d'.repeat(140)}`,
+      }));
+      await gmWith(many);
+      const client = await dispatcher();
+      const listed = await call(client, 'list_scripts');
+      expect(listed.isError).toBeFalsy();
+      const stored = JSON.parse(text(listed));
+      expect(typeof stored.handle).toBe('string');
+      expect(stored.bytes).toBeGreaterThan(8000);
+      let whole = '';
+      let offset = 0;
+      let pages = 0;
+      for (;;) {
+         const page = await call(client, 'read_handle', {
+            handle: stored.handle,
+            offset,
+         });
+         expect(page.isError, text(page)).toBeFalsy();
+         const footer = JSON.parse(page.content[1].text);
+         whole += text(page);
+         pages += 1;
+         offset = footer.offset + footer.length;
+         if (offset >= footer.total) {
+            break;
+         }
+      }
+      expect(pages).toBeGreaterThan(1);
+      const names = JSON.parse(whole).scripts.map((row) => row[0]);
+      for (const tool of many) {
+         expect(names).toContain(tool.name);
+      }
    });
 
    it('changes list_scripts on a registry push without tools/list_changed', async () => {
