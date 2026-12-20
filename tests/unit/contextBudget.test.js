@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { z } from 'zod';
+import { DISPATCHER_INSTRUCTIONS } from '../../server/dispatcher.ts';
 import { WIRETAP_INSTRUCTIONS } from '../../server/mcp.ts';
 import { getBudget } from '../../shared/budgets.js';
 import { RESERVED_SCRIPT_NAMES } from '../../shared/scripts.js';
@@ -172,6 +173,46 @@ describe('context budgets of the real MCP server', () => {
       // 20 backup files written and 18 headers read on disk. It takes 0.4 to 0.6 s alone and measured 1.7 to 4.2 s
       // inside a default-worker `npm test`, where those file writes and reads slow down far more than the tool calls
       // do, so the default 5 s limit leaves too little room.
+   }, 10000);
+
+   it('keeps a dispatcher session listed tools, fixtures and instructions inside every budget', async () => {
+      harness = await startHarness({ dispatcher: true });
+      const report = await collectReport({
+         client: harness.client,
+         setGmAck: harness.setGmAck,
+         setGmHandler: harness.setGmHandler,
+         fixtures: FIXTURES,
+         runFixtures: [
+            'list_scripts',
+            'describe_script',
+            'run_script',
+            'run_change_script',
+         ],
+      });
+      for (const warning of report.warnings) {
+         console.warn(`context budget warning | ${warning}`);
+      }
+      expect(report.failures).toEqual([]);
+      expect(report.listing.map((row) => row.name).sort()).toEqual([
+         'delete_pack',
+         'describe_script',
+         'list_scripts',
+         'read_handle',
+         'read_skill',
+         'run_change_script',
+         'run_script',
+         'save_script',
+      ]);
+      expect(report.fixtureRuns.map((run) => run.tool).sort()).toEqual([
+         'describe_script',
+         'list_scripts',
+         'run_change_script',
+         'run_script',
+      ]);
+      expect(harness.client.getInstructions()).toBe(DISPATCHER_INSTRUCTIONS);
+      expect(DISPATCHER_INSTRUCTIONS.toLowerCase()).not.toContain('skill');
+      // The same limit as the production fixture test: a report over a running harness with fixtures through HTTP,
+      // Socket.IO and the fake GM.
    }, 10000);
 
    it('turns a create_documents ack over the batch budget into a handle within the ack budget', async () => {
