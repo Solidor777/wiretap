@@ -91,8 +91,9 @@ interface OpenRequest {
     */
    receivedAt: number;
    /**
-    * Whether the body carries a non-empty string `agent_id`: the request of a background subagent, which Claude answers
-    * with no dialog in the terminal. Kept in the store only, never sent to the clients.
+    * Whether the body carries a non-empty string `agent_id`: a subagent's request, background or not. A background
+    * subagent's request has no dialog in the terminal, so any subagent request closes the key gate. Kept in the store
+    * only, never sent to the clients.
     */
    background: boolean;
    /** Sends the hook's answer; called at most once. */

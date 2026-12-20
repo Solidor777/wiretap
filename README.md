@@ -114,8 +114,8 @@ Known limits:
 - While a call answered in the terminal is still unresolved (for example a long command it allowed is still running),
   terminal keys clear nothing, so another request answered in the terminal in that time keeps its panel until its own
   finish or end.
-- While a background subagent's permission request is open, terminal keys clear nothing, and every panel stays until
-  Claude reports its call finished or ends it.
+- While a subagent's permission request is open (any request from a subagent, background or not), terminal keys clear
+  nothing, and every panel stays until Claude reports its call finished or ends it.
 - A terminal key clears the oldest panel. The order of Claude's dialogs when several requests are open at once was not
   observed.
 - Between a terminal answer to a question and Claude's report that it is done, the panel stays up for the short time
