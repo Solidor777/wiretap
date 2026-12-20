@@ -140,6 +140,7 @@ describe('replace_document, batch, actAs and idempotencyKey over the bridge', ()
    it.each([
       'IDEMPOTENCY_CONFLICT',
       'WRITE_NOT_APPLIED',
+      'PACK_LOCKED',
    ])('shows %s as a code with its message', async (code) => {
       const { client } = await connect(() => ({
          ok: false,
@@ -154,6 +155,36 @@ describe('replace_document, batch, actAs and idempotencyKey over the bridge', ()
       });
       expect(result.isError).toBe(true);
       expect(textOf(result)).toBe(`${code}: MOCK_message`);
+   });
+
+   it('shows an unverified batch count and a lock refusal within 512 bytes', async () => {
+      const errors = [
+         {
+            code: 'WRITE_NOT_APPLIED',
+            message: '1 of 3 operations applied, 1 unverified, 1 failed; the batch is not atomic: ' +
+               'Compendium.world.e2e.Actor.abc.',
+         },
+         {
+            code: 'PACK_LOCKED',
+            message: 'The pack is locked; unlock it in Foundry first.',
+         },
+      ];
+      const answers = errors.map((error) => ({
+         ok: false,
+         error,
+      }));
+      const { client } = await connect(() => answers.shift());
+      for (const error of errors) {
+         const result = await client.callTool({
+            name: 'batch',
+            arguments: { deletes: ['Compendium.world.e2e.Actor.abc'] },
+         });
+         const text = textOf(result);
+         expect(result.isError).toBe(true);
+         expect(text).toBe(`${error.code}: ${error.message}`);
+         expect(new TextEncoder().encode(text).length).toBeLessThanOrEqual(512);
+      }
+      expect(answers).toEqual([]);
    });
 });
 
