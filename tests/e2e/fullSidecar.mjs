@@ -6,7 +6,6 @@
 import { createWiretapServer } from '../../server/server.ts';
 import { resolveMode } from '../../server/serverMode.ts';
 import { awaitStartup, shutdown } from '../../server/shutdown.ts';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
 import { E2E_FOUNDRY_ORIGINS } from './ports.js';
 
 /** @type {number} The Socket.IO port the sidecar listens on; overridable via WIRETAP_PORT. */
@@ -24,12 +23,8 @@ try {
    process.exit(1);
 }
 
-/**
- * The data folder of the sidecar: the run's own, which the global setup names, or a new scratch folder for an add-on
- * repository's e2e run, which starts this launcher without that setup.
- * @type {string}
- */
-const dataFolder = process.env.WIRETAP_E2E_DATA_FOLDER || scratchRoot('e2e-data');
+/** @type {string} The data folder of the sidecar: the e2e run's own, which the global setup names. */
+const dataFolder = process.env.WIRETAP_E2E_DATA_FOLDER;
 
 /** @type {ReturnType<typeof createWiretapServer>} The started sidecar; `ready` settles once both ports are bound. */
 const server = createWiretapServer(port, mcpPort, mode, {

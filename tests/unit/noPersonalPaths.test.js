@@ -18,14 +18,14 @@ const REPOSITORY_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const BINARY_PROBE_BYTES = 8000;
 
 /**
- * A Windows home path: a drive letter, a slash or backslash, the users folder, a slash or backslash and a name. A name
- * that starts with `<` is a placeholder and passes. The pattern is built from joined strings so that this file's own
- * text never matches it.
+ * A Windows home path: a drive letter, a separator, the users folder, a separator and a name. A separator is one or
+ * more slashes or backslashes, because JSON and JavaScript strings double each backslash. A name that starts with `<`
+ * is a placeholder and passes. The pattern is built from joined strings so that this file's own text never matches it.
  * @type {RegExp}
  */
 const HOME_PATH = new RegExp([
-   '[A-Za-z]:[\\\\/]',
-   'users[\\\\/]',
+   '[A-Za-z]:[\\\\/]+',
+   'users[\\\\/]+',
    '(?!<)[^\\\\/\\s]',
 ].join(''), 'i');
 
@@ -46,6 +46,14 @@ function listHomePaths(file) {
 }
 
 describe('no personal paths', () => {
+   it('finds a home path written with doubled backslashes', () => {
+      expect(HOME_PATH.test([
+         'C:',
+         'Users',
+         'mockname',
+      ].join('\\\\'))).toBe(true);
+   });
+
    it('holds no personal home path in a tracked text file', () => {
       // The -z option separates names with NUL bytes and leaves names with special characters unquoted.
       const files = execFileSync('git', [

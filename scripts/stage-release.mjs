@@ -19,13 +19,15 @@ import {
 
 /**
  * @type {readonly string[]} The only files a release ships; an entry ending in `/` stands for the tracked files under
- * it. `dist/index.js.map` is left out because it carries the source text.
+ * it. `NOTICE.md` holds the licences of the packages bundled in `dist/`, which must travel with them.
+ * `dist/index.js.map` is left out because it carries the source text.
  */
 export const RELEASE_FILES = [
    'module.json',
    'package.json',
    'package-lock.json',
    'LICENSE',
+   'NOTICE.md',
    'README.md',
    'CHANGELOG.md',
    'dist/index.js',

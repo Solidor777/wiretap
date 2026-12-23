@@ -68,9 +68,10 @@ describe('the e2e sidecars keep their files in the e2e data folder', () => {
          /** @type {RegExpMatchArray[]} The sidecar compositions the launcher starts. */
          const compositions = [...launcher.matchAll(/createWiretapServer\(([^;]*?)\);/gs)];
          expect(compositions, starter).toHaveLength(1);
-         expect(launcher, starter).toMatch(
-            /const dataFolder = process\.env\.WIRETAP_E2E_DATA_FOLDER \|\| scratchRoot\('e2e-data'\);/,
-         );
+         // Only the gate sidecar is also started by the add-on repositories, whose runs name no data folder.
+         expect(launcher, starter).toContain(starter === 'startGateSidecar'
+            ? 'const dataFolder = process.env.WIRETAP_E2E_DATA_FOLDER || scratchRoot(\'e2e-data\');'
+            : 'const dataFolder = process.env.WIRETAP_E2E_DATA_FOLDER;');
          expect(compositions[0][1], starter).toMatch(/^ {3}dataFolder,$/m);
          expect(compositions[0][1], starter).toMatch(/^ {3}allowedOrigins: E2E_FOUNDRY_ORIGINS,$/m);
       }

@@ -553,10 +553,10 @@ async function awaitSelfClose(child) {
 
 /**
  * Stop one sidecar process and wait until every port it listened on is released, also when the stop itself failed. A
- * sidecar launched to close by itself gets the time to do so first, and is killed only when it does not. On Windows it
- * also waits until every process of the sidecar's tree has ended: `taskkill /T /F` returns while processes it ended
- * still hold their handles, and Foundry closes the agent user's connection only when the agent's Chrome has ended
- * (`killAndAwaitTree`; a sidecar that has already exited is not killed).
+ * sidecar launched to close by itself gets the time to do so first, and is killed only when it does not. On Windows a
+ * killed sidecar's whole process tree is awaited: `taskkill /T /F` returns while processes it ended still hold their
+ * handles, and Foundry closes the agent user's connection only when the agent's Chrome has ended. No process of a
+ * sidecar that has exited by itself is awaited (`killAndAwaitTree`).
  * @param {import('node:child_process').ChildProcess} child - The sidecar process.
  * @param {Parameters<typeof killAndAwaitTree>[1]} [options] - The options of `killAndAwaitTree`; a unit test passes
  * fakes.

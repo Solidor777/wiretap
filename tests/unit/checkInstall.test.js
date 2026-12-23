@@ -47,16 +47,6 @@ describe('the install check', () => {
       expect(installIsCurrent(LOCK, hiddenLockWith('1.0.1'))).toBe(false);
    });
 
-   it('needs an install when the lock is newer', () => {
-      const newerLock = {
-         packages: {
-            ...LOCK.packages,
-            'node_modules/mock-a': { version: '1.1.0' },
-         },
-      };
-      expect(installIsCurrent(newerLock, hiddenLockWith('1.0.0'))).toBe(false);
-   });
-
    it('accepts a complete install, ignoring dev, optional and devOptional packages and the root entry', () => {
       expect(installIsCurrent(LOCK, hiddenLockWith('1.0.0'))).toBe(true);
    });

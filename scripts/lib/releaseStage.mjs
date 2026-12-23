@@ -19,15 +19,20 @@ import { findMissingBuildFiles } from './moduleBuildCheck.mjs';
  */
 
 /**
+ * @typedef {object} PackageLock
+ * @property {string} version - The module version.
+ * @property {Record<string, { version?: string }>} packages - The locked packages; the module itself is the entry `''`.
+ */
+
+/**
  * Read the release version and check that every place that states it agrees: the tag is `v` plus the manifest version,
  * and the package files, when given, hold the same version.
  * @param {object} input - The places that state the version.
- * @param {string} input.tag - The release tag.
+ * @param {string} input.tag - The git tag that starts the release.
  * @param {ModuleManifest} input.manifest - The parsed module.json.
  * @param {{ version: string }} [input.packageJson] - The parsed package.json.
- * @param {{ version: string, packages: Record<string, { version?: string }> }} [input.lock] - The parsed
- *    package-lock.json.
- * @returns {string} The release version.
+ * @param {PackageLock} [input.lock] - The parsed package-lock.json.
+ * @returns {string} The version that every place states.
  * @throws {Error} When one place states another version.
  */
 export function releaseVersion({ tag, manifest, packageJson, lock }) {
@@ -59,7 +64,7 @@ export function releaseVersion({ tag, manifest, packageJson, lock }) {
  * @param {object} release - What the addresses are built from.
  * @param {string} release.repoUrl - The repository address, with no trailing slash.
  * @param {string} release.id - The module id, which names the zip.
- * @param {string} release.version - The release version.
+ * @param {string} release.version - The version the tag names.
  * @returns {ModuleManifest} A copy with the released addresses.
  * @throws {Error} When the tracked `manifest` is not the address of the latest release.
  */
@@ -78,8 +83,8 @@ export function releaseManifest(manifest, { repoUrl, id, version }) {
 
 /**
  * Read one version's section of the changelog, which becomes the release notes.
- * @param {string} text - The changelog text.
- * @param {string} version - The release version.
+ * @param {string} text - The content of CHANGELOG.md.
+ * @param {string} version - The version whose section is read.
  * @returns {string} The trimmed text between the heading `## <version>` and the next `## ` heading.
  * @throws {Error} When the section is missing or empty.
  */
