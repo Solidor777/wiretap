@@ -3,6 +3,122 @@
 A Foundry VTT v14 module that adds a tab and a bridge for AI agents inside Foundry. Built with
 Svelte 5 (runes), SCSS, and Vite.
 
+## Install and quick start
+
+In this file `<user data>` is Foundry's user data folder (the User Data Path in Foundry's configuration), the folder
+that holds `Config`, `Data` and `Logs`.
+
+### What you need
+
+- **Foundry VTT 14**, build 14.370 or later, running on the computer you play on. Open it in a browser on that same
+  computer at `http://localhost:<port>` or `http://127.0.0.1:<port>`, where `<port>` is the port Foundry is configured
+  for (30000 unless you changed it; `https` when Foundry has a certificate). The sidecar reads the port from
+  `<user data>/Config/options.json` at each start. For any other address (a `--port` launch, a reverse proxy, a LAN
+  name) set `WIRETAP_FOUNDRY_ORIGIN` to the address in the browser bar without its path, for example
+  `http://localhost:31000` (see [Environment variables](#environment-variables)).
+- **Node.js** `^22.18.0 || >=24.0.0` (22.18 or a later 22, or 24 and up), with npm.
+- **Claude Code**, installed and signed in, for the terminal. Other MCP clients can connect without it (see
+  [MCP modes](#mcp-modes)).
+- **Network access** on the first start and on the first start after an update, to download the sidecar's packages.
+- **Linux only:** python3, make and a C++ compiler, because the terminal package node-pty is compiled during the
+  install. On Debian or Ubuntu: `sudo apt install build-essential python3`. On Fedora:
+  `sudo dnf install gcc-c++ make python3`. Windows and macOS, on x64 or ARM, need no build tools.
+
+Tested platforms: Windows (every test, including end-to-end) and Linux (unit and integration tests in CI). macOS is
+untested.
+
+### Install
+
+1. On Foundry's setup screen open **Add-on Modules**, choose **Install Module**, paste this into **Manifest URL** and
+   install:
+
+   ```
+   https://github.com/Solidor777/wiretap/releases/latest/download/module.json
+   ```
+
+2. Open your world as a GM and enable Wiretap under **Manage Modules**.
+
+A clone of the repository does not work as it is, because the built files in `dist/` are not tracked. To run from a
+clone: `npm ci`, then `npm run build`.
+
+### Start the sidecar
+
+Wiretap's terminal needs a small local Node program, the sidecar: it runs the real terminal, which a browser cannot.
+In the module folder, `<user data>/Data/modules/wiretap`:
+
+- **Windows:** double-click `scripts/start-wiretap.cmd`.
+- **macOS/Linux:** run `sh scripts/start-wiretap.sh`. Name `sh`: Foundry's installer does not mark the script as
+  executable.
+
+The first start checks the Node.js version and installs the sidecar's packages (`npm ci --omit=dev`, a minute or two).
+The console window stays up while the sidecar runs, and its log shows `listening on http://127.0.0.1:31416`. Keep it
+open.
+
+**To stop the sidecar, press Ctrl-C in that window, or close the window.** Prefer Ctrl-C: the sidecar then ends the
+command running in the terminal before it exits. On Windows it waits up to 10 s for that command to end; a second Ctrl-C
+exits at once and can leave the command running. A closed window gives the sidecar no time to end the command itself.
+
+### First connection
+
+1. Reload Foundry as the GM and open the **Wiretap** tab in the sidebar. It connects on its own once the sidecar is up;
+   until then it shows a "Sidecar not running" panel.
+2. Click **Launch**. The terminal runs `claude`, already connected to Wiretap's tools, in the `workspace` folder of
+   Wiretap's data folder (the **Terminal Starting Folder** setting names another one).
+3. Claude Code asks whether you trust the folder when it starts in one you have not trusted yet
+   ([Claude Code security](https://code.claude.com/docs/en/security)). Accept it to go on.
+
+**GM only.** Only a GM user gets the Wiretap tab and its terminal, and a player's Configure Settings does not show the
+five per-client terminal settings (sidecar URL, terminal command, terminal folder, theme, font size). Limit: the sidecar
+trusts every process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not
+stopped; the check in the browser closes the normal route.
+
+### Where your data is
+
+Wiretap's data folder is `<user data>/Wiretap/`, beside Foundry's `Data` folder. It holds the
+[backups](#document-backups), the [saved agent scripts](#agent-saved-scripts), the [agent file](#headless-agent), the
+[write log](#write-log) and `workspace/`, the folder the terminal starts in, plus files the sidecar writes again by
+itself. `WIRETAP_DATA_DIR` names another folder, never one inside `Data`, which Foundry serves to every visitor. An
+update or uninstall of the module leaves the data folder alone. When you no longer want it, move it to the recycle bin
+by hand.
+
+### Updating
+
+Stop the sidecar first, then update Wiretap on Foundry's setup screen. The next start of the sidecar installs its
+packages again. An update removes every file in the module folder, so keep your own files in `workspace/`.
+
+### Environment variables
+
+The sidecar reads these when it starts:
+
+- `WIRETAP_DATA_DIR`: Wiretap's data folder; default `<user data>/Wiretap`. An absolute path outside
+  `<user data>/Data`; any other value stops the start with an error. Needed when the module folder is a link to a clone
+  outside `<user data>/Data/modules`.
+- `WIRETAP_FOUNDRY_ORIGIN`: the one address the Foundry page is opened at, in place of the two from Foundry's
+  configuration (see [Origin validation](#origin-validation)). Scheme, host and port, with no path and no slash at the
+  end; any other value stops the start with an error.
+- `WIRETAP_PORT`: the port the Wiretap tab connects to; default 31416. After a change, set **Sidecar Server URL** in
+  Wiretap's settings to match in each GM's browser.
+- `WIRETAP_MCP_PORT`: the port of the MCP endpoint; default 31417.
+- `WIRETAP_MODE`: `full` (default) or `mcp-only` (see [MCP modes](#mcp-modes)).
+- `WIRETAP_PTY_BACKEND`: Windows only, for debugging the terminal: `conpty` (default), `conpty-dll` or `winpty`.
+
+### Safety
+
+The sidecar listens on 127.0.0.1 only, so other computers cannot reach it, but it has no key and trusts every process on
+your computer. It refuses browser pages other than Foundry's and Wiretap's own dev server's (see
+[Origin validation](#origin-validation)). Only a GM gets the tab. The risk gates start closed (see [Settings and risk gates](#settings-and-risk-gates)), and a change or
+delete of a document asks the GM first unless you set it otherwise; creating a document never asks (see
+[Write permissions](#write-permissions)).
+
+### Known limits
+
+- Exact pictures from `inspect_element` are untested on an agent browser you name yourself with `browserPath` (see
+  [Headless agent](#headless-agent)).
+- The answer buttons do not cover every prompt Claude shows (see [Terminal buttons](#terminal-buttons)).
+- `describe_schema` is checked only on Foundry's core classes and one game system; another system's own field classes
+  show as single fields named by their class (see [MCP sessions](#mcp-sessions-and-registered-tools)).
+- Wiretap's texts are in English only (see [`lang/en.json`](lang/en.json)).
+
 ## Development
 
 - `npm run dev` — Vite dev server (proxies to Foundry on :30000)
@@ -25,6 +141,19 @@ Svelte 5 (runes), SCSS, and Vite.
   workflow lists as skipped
 - `npm run foundry:start` — starts Foundry on the configured world if nothing answers on the port, and stops it when the
   process that ran the command ends
+
+### Releasing
+
+1. Check that `docs/OPEN_BUGS.md` holds no open bug and that CI is green on `main`.
+2. Set the version in `module.json`, `package.json` and `package-lock.json`
+   (`npm version <version> --no-git-tag-version` updates the last two) and write its `CHANGELOG.md` section. Set
+   `compatibility.verified` in `module.json` to the Foundry build of the last full e2e run. In each add-on's `module.json`, set the
+   `compatibility.minimum` of its `requires` entry for `wiretap` to the new version. Merge to `main`.
+3. Run the release workflow by hand on `main`: `gh workflow run release.yml --ref main`. This dry run publishes nothing
+   and keeps the zip as the workflow artifact `wiretap-dry-run`. Before the first tag, install that zip once in a
+   throwaway Foundry user data folder, never over a clone: Foundry removes the module folder before it unpacks.
+4. Tag the merged commit `v<version>` on `main` and push the tag; the workflow publishes the release. Tag Wiretap
+   before its add-ons, whose manifests point at Wiretap's latest release.
 
 ## Running e2e / starting Foundry
 
@@ -88,23 +217,6 @@ deletes nothing. Risk: the sweep deletes every world document whose name starts 
 out of real documents. The sweep does not delete messages other people posted. A running list or run file that cannot be
 read, belongs to another world or holds more than its limit (1,000 entries, 5,000 settings) is never replaced: the run
 fails instead.
-
-## Running the sidecar
-
-Wiretap's terminal needs a small local Node sidecar (it runs the real PTY; a browser can't). Start it with
-a single action. It needs Node.js `^22.18.0 || >=24.0.0` (22.18 or a later 22, or 24 and up).
-
-- **Windows:** double-click `scripts/start-wiretap.cmd` in the module folder.
-- **macOS/Linux:** run `./scripts/start-wiretap.sh` from the module folder.
-
-A console window opens and stays up while the sidecar runs — its log shows `listening on http://127.0.0.1:31416`.
-**Close that window (or press Ctrl-C) to stop the sidecar.** The Wiretap tab (GM-only) connects automatically
-once the sidecar is up; until then it shows a "Sidecar not running" panel.
-
-**GM only.** Only a GM user gets the Wiretap tab and its terminal, and a player's Configure Settings does not show the
-five per-client terminal settings (sidecar URL, terminal command, terminal folder, theme, font size). Limit: the sidecar
-trusts every process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not
-stopped; the check in the browser closes the normal route.
 
 ## Terminal buttons
 
@@ -1104,7 +1216,7 @@ call resolves to the view's text and PNG; return it as your tool's result. A too
 spell's area this way.
 
 **Asking the GM about a change that is not a document.** `await ctx.core.approveChange({ area, action, items, reason,
-detail, dryRun })` (Wiretap 0.0.2 or later) asks for approval of a change to your module's own data, such as a stored
+detail, dryRun })` (Wiretap 1.0.0 or later) asks for approval of a change to your module's own data, such as a stored
 preset, under the write permission settings, the way a document write is asked. `area` is `world`, `maps` or
 `compendiums` and `action` `change` or `delete`: together they name the setting that judges the change (`world` and
 `change` is **World changes**). `items` is a list of at least one `{ label, type }` whose text is not blank (text that
@@ -1393,9 +1505,17 @@ live in `shared/budgets.js` (design reasons: `docs/PLAN.md` section 2.6).
 
 ## Origin validation
 
-Both listeners refuse a request from a browser page of another origin. The allowed origins are the single constant
-`ALLOWED_ORIGINS` in `server/origins.ts` (`http://localhost:30000` and `http://127.0.0.1:30000`, the Foundry page
-origins, plus `http://localhost:30001` and `http://127.0.0.1:30001`, the Vite dev-server page origins of `npm run dev`):
+Both listeners refuse a request from a browser page of another origin. The sidecar works out the allowed origins once,
+at its start (`server/foundryOrigins.ts`), so a change of Foundry's port needs a restart of the sidecar. The Foundry
+page's origins are the first of these that applies:
+
+1. The one origin in `WIRETAP_FOUNDRY_ORIGIN`, when it is set.
+2. `localhost` and `127.0.0.1` with the `port` of `<user data>/Config/options.json` (30000 when it names none), on
+   `https` when that file names both `sslCert` and `sslKey`, else on `http`.
+3. `http://localhost:30000` and `http://127.0.0.1:30000`, when that file is missing or cannot be used.
+
+`http://localhost:30001` and `http://127.0.0.1:30001`, the Vite dev-server page origins of `npm run dev`, are always
+added. The start log names the list and its source in the line `Wiretap sidecar | Foundry page: ...`. The checks:
 
 - **Socket.IO:** the handshake (`allowRequest`) is refused when it carries an `Origin` header that is not listed
   (cross-site WebSocket hijack). A handshake with no `Origin` header, which is what a local non-browser process sends,
@@ -1407,8 +1527,6 @@ origins, plus `http://localhost:30001` and `http://127.0.0.1:30001`, the Vite de
   `localhost:<mcpPort>` is served; anything else gets `403` (DNS-rebinding defence). MCP clients send no `Origin`. The
   `Host` is compared with the port the server actually bound, so a server started on an ephemeral port (0) accepts its
   own Host.
-
-The list is not configurable yet; a Foundry served from another port or host needs the constant edited.
 
 ## Bridge routing and identify (protocol v7)
 
@@ -1715,11 +1833,6 @@ module) can call `game.settings.set` directly. While one is enabled, the guarant
 own can change a gate. The same holds for the [write permissions](#write-permissions): such code can set a permission
 to Always allow, or change and delete documents through Foundry directly, and no window opens. Only writes made
 through `ctx.core` (the core write functions a script is given) are judged by the permissions and asked about.
-
-Known limit (Foundry 14.364 and earlier builds): updating or deleting a wall, light or tile while the GM client is
-drawing its first scene of the session fails with `Cannot read properties of undefined (reading 'OBJECTS')`. This is a
-Foundry fault, fixed in Foundry 14.370. The e2e server is 14.370, so the limit applies only to Foundry 14.364 and
-earlier builds; there, retry once the scene has finished drawing.
 
 ## Documentation
 
