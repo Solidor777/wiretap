@@ -341,3 +341,11 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   earlier full run on a busy machine whose forks workers timed out on start. The change under test did not touch the
   file or the terminal request route. Inferred cause: machine load or a race between the two answers. Status: Needs
   review if it repeats in a quiet run.
+
+- Title: The e2e Foundry server exited at start right after another spec run. Summary: on 2026-12-22,
+  `npx playwright test tests/e2e/autoWiring.spec.js` started within seconds of a finished
+  `tests/e2e/inspectElement.spec.js` run, and the launcher reported "server exited (code 1)" before any test; Playwright
+  stopped with "Process from config.webServer was not able to start". No port of 30000, 31416-31419 listened before or
+  after. The same command run 5 s later passed (1 passed). Inferred cause: the previous run's Foundry server had not
+  fully released the world or its data folder; Foundry's own exit reason was not captured. Status: Needs review if it
+  repeats with a pause between runs.
