@@ -592,9 +592,9 @@ widens it:
   and fails the run when it restored any setting.
 - **Bounded crash recovery.** The global setup cleans up a run that crashed only up to its last settle: a crashed-run
   settle tears down the recorded and prefixed documents and deletes the messages stamped from `runStartedAt` to
-  `lastActiveAt` (later ones are logged and left), then the settings removed, or changed or added at or before
-  `lastActiveAt`, are put back and the later ones are logged and left. A crashed run's leftovers are warnings, not
-  failures of the new run.
+  `lastActiveAt` (later ones are logged and left), then the settings changed or added at or before `lastActiveAt`
+  are put back; the removed ones (a missing Setting carries no time), those with no modified time and the later ones
+  are logged and left. A crashed run's leftovers are warnings, not failures of the new run.
 - **Run order.** Setup: build, build check, fixture install, fixture record, gate record, crashed-run settle, crashed
   run's settings, run start. Teardown: fixture record, gate record, settle, run end.
 

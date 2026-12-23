@@ -2181,8 +2181,9 @@ describe('run file and settings snapshot', () => {
       ]);
    });
 
-   it('restoreCrashedRun restores up to the last settle and leaves later changes and additions', async () => {
+   it('restoreCrashedRun restores up to the last settle and leaves removals, untimed and later changes', async () => {
       const early = addSetting('core.a', '2', null, { modifiedTime: 2000 });
+      const untimed = addSetting('core.untimed', '6', null, { modifiedTime: null });
       const late = addSetting('core.late', '2', null, {
          modifiedTime: 2001,
          lastModifiedBy: idOf(950),
@@ -2209,22 +2210,20 @@ describe('run file and settings snapshot', () => {
       });
       const { restored, left } = await restoreCrashedRun(page, { file: runFile });
       expect(early.update).toHaveBeenCalledWith({ value: '1' });
-      expect(Setting.create).toHaveBeenCalledWith({
-         key: 'core.gone',
-         user: null,
-         value: '3',
-      });
+      expect(Setting.create).not.toHaveBeenCalled();
       expect(late.update).not.toHaveBeenCalled();
       expect(addedEarly.delete).toHaveBeenCalledTimes(1);
       expect(addedLate.delete).not.toHaveBeenCalled();
+      expect(untimed.delete).not.toHaveBeenCalled();
       expect(restored).toEqual([
          'Setting core.a restored (changed), last modified 1970-01-01T00:00:02.000Z by E2E GM 1',
          'Setting core.addedEarly restored (added), last modified 1970-01-01T00:00:02.000Z by E2E GM 1',
-         'Setting core.gone restored (removed)',
       ]);
       expect(left).toEqual([
          'Setting core.addedLate left as it is (added), last modified 1970-01-01T00:00:02.001Z by MOCK Person',
+         'Setting core.gone left as it is (removed)',
          'Setting core.late left as it is (changed), last modified 1970-01-01T00:00:02.001Z by MOCK Person',
+         'Setting core.untimed left as it is (added)',
       ]);
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
          pending: false,
@@ -2324,7 +2323,9 @@ describe('run file and settings snapshot', () => {
          runStartedAt: 1000,
          lastActiveAt: 2000,
       });
-      addMessage('m1', 1000);
+      // A live run's last settle deleted every message up to its chat sweep, so only a message stamped between that
+      // sweep and its `touchRun` write can still be inside the window.
+      addMessage('m1', 1999);
       addMessage('m2', 2000);
       addMessage('m3', 2001);
       vi.mocked(e2eLog).mockClear();

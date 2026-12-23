@@ -1,5 +1,20 @@
 # Closed bugs
 
+## Crash recovery re-created removed settings with no time bound
+
+- **Was:** `restoreCrashedRun` (`tests/e2e/runRecord.js`) re-created every setting the crashed run's snapshot held and
+  the world no longer stored, with no time bound, so a Setting that another suite or a person deleted between the
+  crash and the next run came back with its old value. It also counted a `changed` or `added` setting with no
+  `modifiedTime` as inside the crash window (`null <= lastActiveAt` is true).
+- **Cause (read):** a `removed` difference has no live Setting and so no time; the window filter let every `removed`
+  difference through, and compared `modifiedTime` without checking it for null.
+- **Fixed:** `restoreCrashedRun` restores only `changed` and `added` differences whose `modifiedTime` is a number at
+  or before `lastActiveAt`; `removed` ones and untimed ones are listed as `left as it is` and logged by
+  `restorePendingRun` (`left <n> settings the crashed run may not have changed: ...`). Unit test: "restoreCrashedRun
+  restores up to the last settle and leaves removals, untimed and later changes" (`tests/unit/e2eRegistry.test.js`).
+  The crashed-run chat window test there now stamps its in-window messages just before the last settle, the only
+  ones a live run can leave.
+
 ## The pack teardown and sweep deleted `core.compendiumConfiguration`, leaving Foundry's cached copy stale
 
 - **Was:** when removing the last e2e pack key left `core.compendiumConfiguration` empty and the run's snapshot held no
