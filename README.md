@@ -105,10 +105,10 @@ The sidecar reads these when it starts:
 ### Safety
 
 The sidecar listens on 127.0.0.1 only, so other computers cannot reach it, but it has no key and trusts every process on
-your computer. It refuses browser pages other than Foundry's and Wiretap's own dev server's (see
-[Origin validation](#origin-validation)). Only a GM gets the tab. The risk gates start closed (see [Settings and risk gates](#settings-and-risk-gates)), and a change or
-delete of a document asks the GM first unless you set it otherwise; creating a document never asks (see
-[Write permissions](#write-permissions)).
+your computer. It refuses browser pages other than Foundry's and Wiretap's own dev server's (see [Origin
+validation](#origin-validation)). Only a GM gets the tab. The risk gates start closed (see [Settings and risk
+gates](#settings-and-risk-gates)), and a change or delete of a document asks the GM first unless you set it otherwise;
+creating a document never asks (see [Write permissions](#write-permissions)).
 
 ### Known limits
 
@@ -147,8 +147,9 @@ delete of a document asks the GM first unless you set it otherwise; creating a d
 1. Check that `docs/OPEN_BUGS.md` holds no open bug and that CI is green on `main`.
 2. Set the version in `module.json`, `package.json` and `package-lock.json`
    (`npm version <version> --no-git-tag-version` updates the last two) and write its `CHANGELOG.md` section. Set
-   `compatibility.verified` in `module.json` to the Foundry build of the last full e2e run. In each add-on's `module.json`, set the
-   `compatibility.minimum` of its `requires` entry for `wiretap` to the new version. Merge to `main`.
+   `compatibility.verified` in `module.json` to the Foundry build of the last full e2e run. In each add-on's
+   `module.json`, set the `compatibility.minimum` of its `requires` entry for `wiretap` to the new version. Merge to
+   `main`.
 3. Run the release workflow by hand on `main`: `gh workflow run release.yml --ref main`. This dry run publishes nothing
    and keeps the zip as the workflow artifact `wiretap-dry-run`. Before the first tag, install that zip once in a
    throwaway Foundry user data folder, never over a clone: Foundry removes the module folder before it unpacks.
