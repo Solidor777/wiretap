@@ -79,5 +79,11 @@ const shutdown = () => {
    server.dispose();
    process.exit(0);
 };
+// `stopSidecar` closes the channel to stop this sidecar, and a test worker that dies closes it too. The process is not
+// exited here: it ends by itself once the runner has closed its browser, so Chrome closes its connection to Foundry.
+process.once('disconnect', () => {
+   observer.close();
+   server.dispose();
+});
 process.once('SIGINT', shutdown);
 process.once('SIGTERM', shutdown);
