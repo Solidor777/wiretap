@@ -60,8 +60,39 @@ function importCycles(folder) {
    return cycles;
 }
 
+/** @type {{ name: string, text: string }[]} The file name and source text of every e2e spec. */
+const specs = fs.readdirSync('tests/e2e').filter((name) => name.endsWith('.spec.js')).map((name) => ({
+   name,
+   text: fs.readFileSync(path.join('tests/e2e', name), 'utf8'),
+}));
+
+/**
+ * Read the source text of a spec's file-level `afterAll` hooks, each from its call to the closing line without indent.
+ * @param {{ text: string }} spec - The e2e spec to read, with its source text.
+ * @returns {string} The hooks' text; empty when the spec has none.
+ */
+function afterAllText({ text }) {
+   return (text.match(/^test\.afterAll\([\s\S]*?^\}\);/gm) ?? []).join('\n');
+}
+
 describe('e2e suite rules', () => {
    it('no two e2e modules import each other, directly or through others', () => {
       expect(importCycles('tests/e2e')).toEqual([]);
+   });
+
+   it('every spec takes its test from settledTest.js', () => {
+      expect(specs.length).toBeGreaterThan(0);
+      expect(specs.filter((spec) => !/from '\.\/settledTest\.js'/.test(spec.text)
+         || /from '@playwright\/test'/.test(spec.text)).map((spec) => spec.name)).toEqual([]);
+   });
+
+   it('a spec settles by hand only per file, in its afterAll', () => {
+      const perFile = specs.filter((spec) => /settleScope: 'file'/.test(spec.text));
+      const unsettled = perFile.filter((spec) => !/assertSettled\(/.test(afterAllText(spec)));
+      expect(unsettled.map((spec) => spec.name)).toEqual([]);
+      // registry.spec.js tests the settle itself.
+      const byHand = specs.filter((spec) => !perFile.includes(spec) && spec.name !== 'registry.spec.js'
+         && /settleRegistry\(/.test(spec.text));
+      expect(byHand.map((spec) => spec.name)).toEqual([]);
    });
 });

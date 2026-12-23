@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { test } from './settledTest.js';
 import { openTab } from './fixtures.js';
 import {
    CLAUDE_COMMAND,

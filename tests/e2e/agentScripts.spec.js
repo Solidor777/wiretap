@@ -6,14 +6,14 @@
 // - with the gate off again, a call of the saved tool is refused with `GATE_DENIED`;
 // - `disable_script` works with the gate off, and the saved tool is no longer listed.
 // The saved script only reads the world, so the test records no document on the running list.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
 import { readSidecarGateState, recordGateSettings, restoreGateSettings } from './gates.js';
-import { assertSettled, settleRegistry, teardownRecorded } from './registry.js';
+import { teardownRecorded } from './registry.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
@@ -109,8 +109,6 @@ test.describe('wiretap agent-saved scripts', () => {
       await client?.close();
       client = undefined;
       await restoreGateSettings(page);
-      // Anything the flow created and did not record is swept and fails the test, as does any leftover.
-      assertSettled(await settleRegistry(page));
    });
 
    test('saves, calls and disables a script, behind the gate at both ends', async ({ page }) => {

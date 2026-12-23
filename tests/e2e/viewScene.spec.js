@@ -1,13 +1,13 @@
 // `view_scene` on the live world, through the gate sidecar with only the human GM tab connected (no agent endpoint),
 // so a pass also proves that a `requires: 'dom'` tool falls back to a human GM tab. The scene has two levels; level 1
 // holds a token, a tile and a light, level 2 a wall of its own, and one wall is on every level.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { assertSettled, settleRegistry, teardownRecorded } from './registry.js';
+import { teardownRecorded } from './registry.js';
 import { createViewScene } from './viewScenes.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
@@ -65,11 +65,9 @@ test.describe('wiretap view_scene', () => {
       await expect.poll(toolNames, { timeout: POLL_MS }).toContain('view_scene');
    });
 
-   test.afterEach(async ({ page }) => {
+   test.afterEach(async () => {
       await client?.close();
       client = undefined;
-      // Anything the flow created and did not record is swept and fails the test, as does any leftover.
-      assertSettled(await settleRegistry(page));
    });
 
    test('draws level 1 with every overlay and numbers each kind', async ({ page }) => {

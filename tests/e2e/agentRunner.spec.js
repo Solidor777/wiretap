@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { ElicitRequestSchema } from '@modelcontextprotocol/sdk/types.js';
@@ -9,6 +9,9 @@ import { E2E_MCP_PORT } from './ports.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry } from './registry.js';
 import { startAgentSidecar, stopSidecar } from './sidecar.js';
 import { createArguments, firstSubtype, idOf, patch } from './writeHelpers.js';
+
+// The tests share documents made in `beforeAll`, which a settle after each test would delete.
+test.use({ settleScope: 'file' });
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;

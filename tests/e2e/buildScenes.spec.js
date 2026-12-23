@@ -4,7 +4,7 @@
 // and a roof that `view_scene` then draws. `edit_conditions` then turns a condition on and off for a separate world
 // actor and a placed goblin's actor, once under Always allow, once under one Ask approval and once refused under Always
 // deny. The tests run in order on one GM page and one scene: each builds on the documents the one before it placed.
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
@@ -15,6 +15,9 @@ import { recordGateSettings, restoreGateSettings, setPermissions } from './gates
 import { assertSettled, settleRegistry, teardownRecorded } from './registry.js';
 import { createBuildScene, createConditionActor, CONDITION_TARGET_NAME, GOBLIN_NAME } from './buildScenes.js';
 import { installFileFixture } from './fileFixture.js';
+
+// The tests share documents made in `beforeAll`, which a settle after each test would delete.
+test.use({ settleScope: 'file' });
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
@@ -356,23 +359,29 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
-   /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
-   let settled;
-   try {
+   /** @type {unknown[]} The errors of the steps that failed; every later step still runs. */
+   const failures = [];
+   for (const step of [
       // A failed test can leave a window open with its call waiting.
-      await closeApprovalWindows();
-      await client?.close();
-      client = undefined;
-      settled = await settleRegistry(page);
-   } finally {
+      closeApprovalWindows,
+      () => client?.close(),
+      () => restoreGateSettings(page),
+      async () => assertSettled(await settleRegistry(page)),
+      () => page.context().close(),
+      () => stopSidecar(sidecar),
+   ]) {
       try {
-         await restoreGateSettings(page);
-         await page.context().close();
-      } finally {
-         await stopSidecar(sidecar);
+         await step();
+      } catch (error) {
+         failures.push(error);
       }
    }
-   assertSettled(settled);
+   if (failures.length > 1) {
+      throw new AggregateError(failures, `build scenes spec teardown: ${failures.map(String).join('; ')}`);
+   }
+   if (failures.length === 1) {
+      throw failures[0];
+   }
 });
 
 test('places six hidden goblins reachable from the point on the ground level', async () => {

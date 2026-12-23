@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { openTab } from './fixtures.js';
 import { startSidecar, stopSidecar } from './sidecar.js';
 
