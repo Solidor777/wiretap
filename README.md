@@ -18,6 +18,11 @@ Svelte 5 (runes), SCSS, and Vite.
 - `npx tsx tests/measure/measureContext.mjs` — manual report of the real tool list and fixture result sizes against
   those budgets (not part of CI; needs no Foundry)
 - `npm run test:e2e` — end-to-end tests (Playwright)
+- Continuous integration — the GitHub Actions workflow `.github/workflows/ci.yml` runs the type check, eslint (any
+  warning fails), stylelint, the unit and integration tests, the build and the release check on Linux, on the lowest
+  supported Node version (`22.18.0`), for every push to `main` and every pull request. Two things run only on a machine
+  with Foundry installed, because Foundry is licensed: the e2e tests, and the seven hex placement unit tests, which the
+  workflow lists as skipped
 - `npm run foundry:start` — starts Foundry on the configured world if nothing answers on the port, and stops it when the
   process that ran the command ends
 
@@ -87,7 +92,7 @@ fails instead.
 ## Running the sidecar
 
 Wiretap's terminal needs a small local Node sidecar (it runs the real PTY; a browser can't). Start it with
-a single action:
+a single action. It needs Node.js `^22.18.0 || >=24.0.0` (22.18 or a later 22, or 24 and up).
 
 - **Windows:** double-click `scripts/start-wiretap.cmd` in the module folder.
 - **macOS/Linux:** run `./scripts/start-wiretap.sh` from the module folder.
