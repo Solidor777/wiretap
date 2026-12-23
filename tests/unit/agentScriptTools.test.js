@@ -159,7 +159,7 @@ beforeEach(() => {
       lines.push(line);
    };
    store = createAgentScriptStore({
-      root: scratchRoot('agent-script-tools'),
+      dataFolder: scratchRoot('agent-script-tools'),
       log,
    });
    tools = createAgentScriptTools({

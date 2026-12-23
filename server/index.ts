@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import { moduleRoot, resolveDataFolder, type DataFolder } from './dataFolder.ts';
 import { createWiretapServer } from './server.ts';
 import { resolveAgent, resolveMode, type ServerMode } from './serverMode.ts';
 import { awaitStartup, shutdown } from './shutdown.ts';
@@ -17,13 +19,30 @@ try {
    process.exit(1);
 }
 
+// The folder that holds every file the sidecar keeps: WIRETAP_DATA_DIR, else the `Wiretap` folder of the Foundry user
+// data the module is installed in; without a usable one the sidecar exits before listening.
+let dataFolder: DataFolder;
+try {
+   dataFolder = resolveDataFolder({
+      moduleRoot: fs.realpathSync.native(moduleRoot()),
+      env: process.env,
+      platform: process.platform,
+   });
+} catch (error) {
+   console.error(`Wiretap sidecar | cannot use a data folder: ${(error as Error).message}`);
+   process.exit(1);
+}
+
 // The started sidecar: its ports bind asynchronously, so `ready` settles once both are bound or one fails. With
 // `--agent` it also reads the agent file and starts the agent browser once both ports are bound.
 const server: { ready: Promise<void>; dispose: () => void } = createWiretapServer(
    port,
    mcpPort,
    mode,
-   resolveAgent(process.argv.slice(2)) ? { agent: {} } : {},
+   {
+      dataFolder: dataFolder.folder,
+      ...(resolveAgent(process.argv.slice(2)) ? { agent: {} } : {}),
+   },
 );
 // Tears down the PTY and both servers.
 const { dispose }: { dispose: () => void } = server;
@@ -33,6 +52,7 @@ await awaitStartup(
    server,
    () => {
       console.log(`Wiretap sidecar | mode: ${mode}`);
+      console.log(`Wiretap sidecar | data folder: ${dataFolder.folder}`);
       console.log(`Wiretap sidecar | listening on http://127.0.0.1:${port}`);
       console.log(`Wiretap MCP | ready on http://127.0.0.1:${mcpPort}/mcp`);
       console.log(

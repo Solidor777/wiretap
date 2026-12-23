@@ -1,8 +1,12 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createTerminalManager } from '../../server/terminal.ts';
+import { scratchRoot } from './backupTestHelpers.js';
 import { spawnCalls } from './spawnCalls.js';
 import { TERMINAL_LAUNCH, TERMINAL_INPUT, TERMINAL_RESIZE, TERMINAL_STATE } from '$shared/protocol.js';
+
+/** @type {string} The data folder every manager of these tests starts its terminal workspace in. */
+const DATA_FOLDER = scratchRoot('terminal-payloads');
 
 /** @type {unknown[]} Payloads that are not objects. */
 const NON_OBJECTS = [undefined, null, 'text', 42, true, ['a'], [80, 24]];
@@ -36,7 +40,7 @@ describe('terminal socket payload validation', () => {
             handlers[event] = fn;
          },
       };
-      createTerminalManager({ emit: vi.fn() }, spawn).handleConnection(socket);
+      createTerminalManager({ emit: vi.fn() }, spawn, { dataFolder: DATA_FOLDER }).handleConnection(socket);
       return { spawn, handlers, child, socket };
    }
 
@@ -93,7 +97,7 @@ describe('terminal socket payload validation', () => {
 
       it('keeps the stored size when a resize is invalid', () => {
          const child = { onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() };
-         const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child));
+         const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child), { dataFolder: DATA_FOLDER });
          const handlers = {};
          manager.handleConnection({
             emit: vi.fn(),

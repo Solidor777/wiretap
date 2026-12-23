@@ -26,9 +26,10 @@ import {
    wireMcpConfig,
    type McpWiringPlan,
 } from './mcpWiring.ts';
-import { writeClaudeSettings, writeMcpConfig } from './mcpConfigFile.ts';
+import { ensureWorkspace, writeClaudeSettings, writeMcpConfig } from './mcpConfigFile.ts';
 import { ensureSkillsDir } from './skillFolder.ts';
 import { createLogThrottle } from './logThrottle.ts';
+import { describeCause } from './logText.ts';
 
 // Largest accepted terminal dimension in columns or rows; bounds what an untrusted client can hand to node-pty.
 const MAX_TERMINAL_DIMENSION: number = 1000;
@@ -60,16 +61,17 @@ interface StartFolder {
 }
 
 /**
- * Choose the folder a launch starts its PTY in. No `cwd` starts in the sidecar's own folder; a string that is an
- * absolute path to an existing directory starts there; any other string (relative, empty, a file, a missing path, or
- * one whose check throws) starts in the sidecar's own folder and is reported as not found.
+ * Choose the folder a launch starts its PTY in. No `cwd` starts in the default folder; a string that is an absolute
+ * path to an existing directory starts there; any other string (relative, empty, a file, a missing path, or one whose
+ * check throws) starts in the default folder and is reported as not found.
  * @param {unknown} cwd - The launch payload's `cwd`, already known to be absent or a string.
+ * @param {string} defaultFolder - The folder of a launch that names none, or none that is found.
  * @returns {StartFolder} The folder to start in and whether the named folder was found.
  */
-function startFolder(cwd: unknown): StartFolder {
+function startFolder(cwd: unknown, defaultFolder: string): StartFolder {
    if (cwd === undefined) {
       return {
-         folder: process.cwd(),
+         folder: defaultFolder,
          found: true,
       };
    }
@@ -86,32 +88,29 @@ function startFolder(cwd: unknown): StartFolder {
       }
    }
    return {
-      folder: process.cwd(),
+      folder: defaultFolder,
       found: false,
    };
 }
 
 /** Options for the terminal manager. */
 export interface TerminalManagerOptions {
+   /** The data folder, for the MCP config, the Claude settings file, the skill folder and the terminal's workspace. */
+   dataFolder: string;
    /** The MCP port to auto-wire into a launched `claude`; when unset, commands are spawned unchanged. */
    mcpPort?: number;
-   /** Writes the MCP config file for a port under a root and returns its path; defaults to `writeMcpConfig`. */
-   writeConfig?: (mcpPort: number, root?: string) => string;
+   /** Writes the MCP config file for a port in the data folder and returns its path; defaults to `writeMcpConfig`. */
+   writeConfig?: (mcpPort: number, dataFolder: string) => string;
    /**
-    * Creates the skill folder of a port under a root when missing and returns its `--add-dir` path; called on every
-    * wired launch once the MCP config is written; defaults to `ensureSkillsDir` of `server/skillFolder.ts`.
+    * Creates the skill folder of a port in the data folder when missing and returns its `--add-dir` path; called on
+    * every wired launch once the MCP config is written; defaults to `ensureSkillsDir` of `server/skillFolder.ts`.
     */
-   ensureSkillsDir?: (mcpPort: number, root?: string) => string;
+   ensureSkillsDir?: (mcpPort: number, dataFolder: string) => string;
    /**
-    * Writes the Claude settings file (the answer hooks) for a port under a root and returns its path; called on every
-    * wired launch whose command passes no `--settings` of its own; defaults to `writeClaudeSettings`.
+    * Writes the Claude settings file (the answer hooks) for a port in the data folder and returns its path; called on
+    * every wired launch whose command passes no `--settings` of its own; defaults to `writeClaudeSettings`.
     */
-   writeSettings?: (mcpPort: number, root?: string) => string;
-   /**
-    * The directory containing `.wiretap/`, for the MCP config, the Claude settings file and the skill folder; defaults
-    * to the module root.
-    */
-   configRoot?: string;
+   writeSettings?: (mcpPort: number, dataFolder: string) => string;
    /** Called first when the PTY exits, before the exit is broadcast; the sidecar answers its open requests here. */
    onEnd?: () => void;
    /**
@@ -145,15 +144,15 @@ interface InputPayload {
  * close from any socket.
  * @param {Server} io - The Socket.IO server used to broadcast terminal events.
  * @param {typeof pty.spawn} [spawn] - The PTY spawner, injectable for testing; defaults to `pty.spawn`.
- * @param {TerminalManagerOptions} [options] - Optional MCP auto-wiring settings; a plain `claude` launch gets
- *        `--mcp-config` and `--add-dir` appended.
+ * @param {TerminalManagerOptions} options - The data folder and the optional MCP auto-wiring settings; a plain
+ *        `claude` launch gets `--mcp-config` and `--add-dir` appended.
  * @returns {{ handleConnection: (socket: Socket) => void; dispose: () => void }} The manager with a per-socket
  *          connection handler and a dispose method.
  */
 export function createTerminalManager(
    io: Server,
    spawn: typeof pty.spawn = pty.spawn,
-   options: TerminalManagerOptions = {},
+   options: TerminalManagerOptions,
 ): { handleConnection: (socket: Socket) => void; dispose: () => void } {
    // The running PTY, or null when none is running.
    let term: pty.IPty | null = null;
@@ -209,10 +208,10 @@ export function createTerminalManager(
          };
       }
       try {
-         // The config writer; defaults to the module-local owner-only writer.
-         const writeConfig: (port: number, root?: string) => string = options.writeConfig ?? writeMcpConfig;
+         // The config writer; defaults to the owner-only writer of the data folder.
+         const writeConfig: (port: number, dataFolder: string) => string = options.writeConfig ?? writeMcpConfig;
          // The config file path, rewritten on every wired launch.
-         const file: string = writeConfig(mcpPort, options.configRoot);
+         const file: string = writeConfig(mcpPort, options.dataFolder);
          if (!isSafeConfigPath(file)) {
             console.warn('Wiretap sidecar | MCP auto-wiring skipped: the config path cannot be safely quoted');
             return {
@@ -238,12 +237,12 @@ export function createTerminalManager(
     * @returns {string} The command line to spawn.
     */
    function withSkillFolder(command: string, mcpPort: number, configPath: string): string {
-      // The skill folder creator; defaults to the module-local one.
-      const ensure: (port: number, root?: string) => string = options.ensureSkillsDir ?? ensureSkillsDir;
+      // The skill folder creator; defaults to the one of the data folder.
+      const ensure: (port: number, dataFolder: string) => string = options.ensureSkillsDir ?? ensureSkillsDir;
       // The `--add-dir` path of the skill folder.
       let addDir: string;
       try {
-         addDir = ensure(mcpPort, options.configRoot);
+         addDir = ensure(mcpPort, options.dataFolder);
       } catch (error) {
          console.error(
             'Wiretap sidecar | could not create the skill folder; launching claude without --add-dir:',
@@ -272,12 +271,12 @@ export function createTerminalManager(
          console.warn('Wiretap sidecar | answer buttons off: the command already passes --settings');
          return wired;
       }
-      // The settings writer; defaults to the module-local owner-only writer.
-      const writeSettings: (port: number, root?: string) => string = options.writeSettings ?? writeClaudeSettings;
+      // The settings writer; defaults to the owner-only writer of the data folder.
+      const writeSettings: (port: number, dataFolder: string) => string = options.writeSettings ?? writeClaudeSettings;
       // The settings file path, rewritten on every wired launch.
       let settingsPath: string;
       try {
-         settingsPath = writeSettings(mcpPort, options.configRoot);
+         settingsPath = writeSettings(mcpPort, options.dataFolder);
       } catch (error) {
          console.error(
             'Wiretap sidecar | could not write the Claude settings file; launching claude without answer buttons:',
@@ -338,6 +337,20 @@ export function createTerminalManager(
    }
 
    /**
+    * Create the terminal's workspace when missing and return it. When it cannot be created or is a symbolic link, log
+    * why and return the sidecar's own folder.
+    * @returns {string} The folder of a launch that names none, or none that is found.
+    */
+   function defaultStartFolder(): string {
+      try {
+         return ensureWorkspace(options.dataFolder);
+      } catch (error) {
+         console.log(`Wiretap sidecar | could not create the terminal workspace: ${describeCause(error)}`);
+         return process.cwd();
+      }
+   }
+
+   /**
     * Spawn the PTY if none is running; a launch while one runs is ignored with one throttled log line, and the
     * launching socket alone is sent `LAUNCH_IGNORED_NOTICE` as terminal output every time (it is not kept in the
     * scrollback). A payload that is not an object, whose `command` is neither absent nor a string, or whose `cols` or
@@ -347,9 +360,10 @@ export function createTerminalManager(
     * default); a size past `TERMINAL_SCROLLBACK_WARN` is kept and logged once. The launch state, and every state
     * of this PTY run, carries the codes of its launch warnings (the wiring warning, then `cwd-missing`, when there are
     * any). A `cwd` that is neither absent nor a string launches nothing, before any file is written. The PTY starts in
-    * `cwd` when it is an absolute path to an existing directory; any other string starts it in the sidecar's own folder
-    * with the `cwd-missing` warning, whose code carries no path. Absent, it starts in the sidecar's own folder. The MCP
-    * config root does not depend on `cwd`.
+    * `cwd` when it is an absolute path to an existing directory; any other string starts it in the workspace of the
+    * data folder with the `cwd-missing` warning, whose code carries no path. Absent, it starts in the workspace. A
+    * workspace that cannot be created is logged, and the sidecar's own folder takes its place for that launch. The
+    * folder of the wired files does not depend on `cwd`.
     * @param {Socket} socket - The socket that asked for the launch.
     * @param {LaunchPayload} payload - The launch parameters.
     */
@@ -389,7 +403,7 @@ export function createTerminalManager(
          launchWarnings.push(wired.warning);
       }
       // The folder to start the PTY in.
-      const start: StartFolder = startFolder(payload.cwd);
+      const start: StartFolder = startFolder(payload.cwd, defaultStartFolder());
       if (!start.found) {
          launchWarnings.push(TERMINAL_WARNINGS.CWD_MISSING);
       }
