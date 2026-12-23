@@ -425,17 +425,12 @@ export async function recordDocument(page, entry, { file = DEFAULT_RECORD_FILE, 
  * (`client/documents/collections/compendium-collection.mjs`). Embedded and pack-document entries go first, in reverse
  * record order, so a leaf recorded after its own recorded parent is deleted before it; a leaf whose parent or pack is
  * already gone resolves to nothing and is skipped. A document in a locked world pack is deleted with the pack unlocked,
- * and the pack is locked again even when the delete throws. Then the key of each recorded pack that was deleted or was
- * already gone, and no other key, is removed from the core setting `configSetting`; the setting is written only when
- * one of those keys is present. When the removal leaves no key and `configStored` is false, the stored Setting is
- * deleted instead, so the setting is left as the run found it: unstored, reading its default.
+ * and the pack is locked again even when the delete throws.
  * @param {{ entries: KindedEntry[], order: string[], prefix: string, rules: IdentityRules, packType: string,
- * configSetting: string, configStored: boolean | null, remove: boolean }} input - The recorded entries, the type
- * deletion order, the e2e name prefix, the identity rules of the types that do not carry it in `name`, the document
- * name of a recorded pack, the core setting that holds the pack configurations, whether the pending run's snapshot
- * stored that setting (null: no run is pending) and whether to delete.
+ * remove: boolean }} input - The recorded entries, the type deletion order, the e2e name prefix, the identity rules of
+ * the types that do not carry it in `name`, the document name of a recorded pack and whether to delete.
  * @returns {Promise<string[]>} Without `remove`, one line per document that must not be deleted (empty when all are
- * safe); with `remove`, empty once the documents and packs are gone and their pack keys removed.
+ * safe); with `remove`, the ids of the recorded packs deleted or already gone, for `removePackKeys`.
  * @throws {Error} With `remove`, when a document or pack no longer passes the identity test just before its deletion.
  */
 async function inspectOrDeleteRecorded({
@@ -444,8 +439,6 @@ async function inspectOrDeleteRecorded({
    prefix,
    rules,
    packType,
-   configSetting,
-   configStored,
    remove,
 }) {
    /**
@@ -636,54 +629,48 @@ async function inspectOrDeleteRecorded({
       }
       await document.delete();
    }
-   /** @type {Record<string, object>} The pack configurations, keyed by pack id. */
-   const configuration = game.settings.get('core', configSetting);
-   if (gonePackIds.some((id) => Object.hasOwn(configuration, id))) {
-      /** @type {Record<string, object>} The configurations of every other pack. */
-      const kept = Object.fromEntries(Object.entries(configuration).filter(([id]) => !gonePackIds.includes(id)));
-      if (configStored === false && Object.keys(kept).length === 0) {
-         // The run started with no stored Setting for the key, so removing its last key deletes the Setting again.
-         await game.settings.storage.get('world').getSetting(`core.${configSetting}`)?.delete();
-      } else {
-         await game.settings.set('core', configSetting, kept);
-      }
-   }
-   return [];
+   return gonePackIds;
 }
 
 /**
- * Tell whether the pending run's settings snapshot holds a stored world Setting for `core.compendiumConfiguration`, so
- * the teardown and the sweep leave that setting as the run found it when they remove the last pack key from it, as the
- * gate restore does for its settings.
- * @param {SettleOptions} options - The world and run file.
- * @returns {boolean | null} Whether the snapshot holds the Setting; null when no run is pending, and the removal then
- * writes the emptied value.
- * @throws {Error} When the run file is corrupt or belongs to another world.
+ * Remove the given pack ids' keys, and no other key, from the core world setting `configSetting`, in the page. The
+ * setting is written only when one of those keys is present, and always through `game.settings.set`, even when no
+ * key is left: deleting the stored Setting would call no `onChange` (`client/documents/setting.mjs`), so
+ * `CompendiumCollection._onConfigure` would never refresh its cached configuration and the next `pack.configure()`
+ * would write the removed keys back (`client/documents/collections/compendium-collection.mjs`). An emptied `{}`
+ * equals the registered default, which the settings compare counts as no stored Setting. Runs in the browser: it reads
+ * only its argument and the Foundry globals.
+ * @param {{ configSetting: string, ids: string[] }} input - The core setting that holds the pack configurations and
+ * the ids of the packs whose keys go.
+ * @returns {Promise<void>} Resolves once the setting holds none of the keys.
  */
-function packConfigStored({ world = TEST_WORLD, runFile = DEFAULT_RUN_FILE }) {
-   /** @type {import('./runRecord.js').RunRecord | null} The run file, validated. */
-   const record = readValidRunRecord(runFile, world);
-   if (record === null || !record.pending) {
-      return null;
+async function removePackKeys({ configSetting, ids }) {
+   /** @type {Record<string, object>} The pack configurations, keyed by pack id. */
+   const configuration = game.settings.get('core', configSetting);
+   if (!ids.some((id) => Object.hasOwn(configuration, id))) {
+      return;
    }
-   return record.settings.some((setting) => setting.key === `core.${PACK_CONFIG_SETTING}` && setting.user === null);
+   await game.settings.set(
+      'core',
+      configSetting,
+      Object.fromEntries(Object.entries(configuration).filter(([id]) => !ids.includes(id))),
+   );
 }
 
 /**
  * Delete every recorded document and pack through a Foundry call, never by touching files, then mark the record as
  * restored. Every entry is validated first (uuid grammar of its kind, world document, embedded document outside any
  * pack, document in a world pack or world pack, e2e prefix); if any is not safe, nothing is deleted, the record stays
- * pending and the call throws.
+ * pending and the call throws. Then the key of each recorded pack deleted or already gone is removed from
+ * `core.compendiumConfiguration` (`removePackKeys`).
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} [options] - The file, world and run file (read for `packConfigStored`).
+ * @param {SettleOptions} [options] - The file and world.
  * @returns {Promise<void>} Resolves once the recorded documents are gone; does nothing when nothing is pending.
- * @throws {Error} When the record or run file is corrupt, belongs to another world, or names a document that must not
- * be deleted.
+ * @throws {Error} When the record is corrupt, belongs to another world, or names a document that must not be deleted.
  */
 export async function teardownRecorded(page, {
    file = DEFAULT_RECORD_FILE,
    world = TEST_WORLD,
-   runFile = DEFAULT_RUN_FILE,
 } = {}) {
    /** @type {RegistryRecord | null} The validated running list, or null when no file exists. */
    const record = readValidRecord(file, world);
@@ -703,11 +690,6 @@ export async function teardownRecorded(page, {
       prefix: E2E_PREFIX,
       rules: IDENTITY_RULES,
       packType: PACK_DOCUMENT_NAME,
-      configSetting: PACK_CONFIG_SETTING,
-      configStored: packConfigStored({
-         world,
-         runFile,
-      }),
    };
    /** @type {string[]} The documents the teardown must not delete. */
    const violations = await page.evaluate(inspectOrDeleteRecorded, {
@@ -717,9 +699,14 @@ export async function teardownRecorded(page, {
    if (violations.length > 0) {
       throw new Error(`e2e registry refuses to delete: ${listed(violations)}. Nothing was deleted.`);
    }
-   await page.evaluate(inspectOrDeleteRecorded, {
+   /** @type {string[]} The ids of the recorded packs deleted or already gone. */
+   const gonePackIds = await page.evaluate(inspectOrDeleteRecorded, {
       ...input,
       remove: true,
+   });
+   await page.evaluate(removePackKeys, {
+      configSetting: PACK_CONFIG_SETTING,
+      ids: gonePackIds,
    });
    writeRecord(file, {
       ...record,
@@ -734,22 +721,20 @@ export async function teardownRecorded(page, {
  * else named with the prefix is reported as a violation and left alone. A User that is the signed-in user or holds
  * game-master powers (`isGM`: an Assistant or a Gamemaster) is a violation too: an unrecorded one is reported, never
  * deleted. A locked pack is unlocked first because
- * `deleteCompendium` throws for a locked one (`client/documents/collections/compendium-collection.mjs`). The key of
- * each deleted pack, and no other key, is then removed from the core setting `configSetting`; the setting is written
- * only when one of those keys is present. When the removal leaves no key and `configStored` is false, the stored
- * Setting is deleted instead, so the setting is left as the run found it: unstored, reading its default.
- * @param {{ prefix: string, order: string[], rules: IdentityRules, packType: string, configSetting: string,
- * configStored: boolean | null }} input - The e2e name prefix, the allowed types in deletion order, the identity rules
- * of the types that do not carry it in `name`, the document name of a pack, the core setting that holds the pack
- * configurations and whether the pending run's snapshot stored that setting (null: no run is pending).
- * @returns {Promise<{ swept: string[], violations: string[] }>} The documents and packs deleted and the ones left
- * alone.
+ * `deleteCompendium` throws for a locked one (`client/documents/collections/compendium-collection.mjs`).
+ * @param {{ prefix: string, order: string[], rules: IdentityRules, packType: string }} input - The e2e name prefix,
+ * the allowed types in deletion order, the identity rules of the types that do not carry it in `name` and the
+ * document name of a pack.
+ * @returns {Promise<{ swept: string[], violations: string[], packIds: string[] }>} The documents and packs deleted,
+ * the ones left alone and the ids of the packs deleted, for `removePackKeys`.
  */
-async function sweepPrefixed({ prefix, order, rules, packType, configSetting, configStored }) {
+async function sweepPrefixed({ prefix, order, rules, packType }) {
    /** @type {string[]} The documents deleted. */
    const swept = [];
    /** @type {string[]} The documents named with the prefix that were not deleted. */
    const violations = [];
+   /** @type {string[]} The ids of the packs deleted. */
+   const packIds = [];
    /** @type {Array<{ document: any, line: string }>} The documents to delete, in deletion order. */
    const doomed = [];
    /** @type {Array<{ pack: any, line: string }>} The world packs to delete after the documents. */
@@ -809,56 +794,44 @@ async function sweepPrefixed({ prefix, order, rules, packType, configSetting, co
          }
          await pack.deleteCompendium();
          swept.push(line);
-      }
-      /** @type {string[]} The ids of the packs deleted. */
-      const deletedIds = doomedPacks.map(({ pack }) => pack.collection);
-      /** @type {Record<string, object>} The pack configurations, keyed by pack id. */
-      const configuration = game.settings.get('core', configSetting);
-      if (deletedIds.some((id) => Object.hasOwn(configuration, id))) {
-         /** @type {Record<string, object>} The configurations of every other pack. */
-         const kept = Object.fromEntries(Object.entries(configuration).filter(([id]) => !deletedIds.includes(id)));
-         if (configStored === false && Object.keys(kept).length === 0) {
-            // The run started with no stored Setting for the key, so removing its last key deletes the Setting again.
-            await game.settings.storage.get('world').getSetting(`core.${configSetting}`)?.delete();
-         } else {
-            await game.settings.set('core', configSetting, kept);
-         }
+         packIds.push(pack.collection);
       }
    }
    return {
       swept,
       violations,
+      packIds,
    };
 }
 
 /**
  * Sweep the world documents named with the e2e prefix and the packs titled with it that no running list recorded,
  * deleting them through Foundry calls (`document.delete()`, `pack.deleteCompendium()`) with the same validation as the
- * recorded teardown. Call it after `teardownRecorded`: whatever it finds is unrecorded.
+ * recorded teardown. Call it after `teardownRecorded`: whatever it finds is unrecorded. The key of each pack deleted is
+ * then removed from `core.compendiumConfiguration` (`removePackKeys`).
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} [options] - The world and run file (read for `packConfigStored`).
+ * @param {SettleOptions} [options] - The world.
  * @returns {Promise<string[]>} `<DocumentName> <name>` of each unrecorded document and `Compendium <title>` of each
  * unrecorded pack that was deleted.
  * @throws {Error} When a document named with the prefix is not a world document of an allowed type, or a pack titled
- * with it is not a world pack, or when the run file is corrupt or belongs to another world.
+ * with it is not a world pack.
  */
-export async function sweepUnrecorded(page, { world = TEST_WORLD, runFile = DEFAULT_RUN_FILE } = {}) {
+export async function sweepUnrecorded(page, { world = TEST_WORLD } = {}) {
    await assertTestWorld(page, world);
-   /** @type {{ swept: string[], violations: string[] }} What the sweep did. */
+   /** @type {{ swept: string[], violations: string[], packIds: string[] }} What the sweep did. */
    const outcome = await page.evaluate(sweepPrefixed, {
       prefix: E2E_PREFIX,
       order: [...ALLOWED_DOCUMENT_NAMES],
       rules: IDENTITY_RULES,
       packType: PACK_DOCUMENT_NAME,
-      configSetting: PACK_CONFIG_SETTING,
-      configStored: packConfigStored({
-         world,
-         runFile,
-      }),
    });
    if (outcome.violations.length > 0) {
       throw new Error(`e2e sweep refuses to delete: ${listed(outcome.violations)}.`);
    }
+   await page.evaluate(removePackKeys, {
+      configSetting: PACK_CONFIG_SETTING,
+      ids: outcome.packIds,
+   });
    return outcome.swept;
 }
 
