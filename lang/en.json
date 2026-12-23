@@ -58,7 +58,7 @@
             "unwired-command": "Claude started without the Wiretap tools: the command line is not one Wiretap adds them to. The sidecar log has the details.",
             "unwired-path": "Claude started without the Wiretap tools: the path of the MCP config file cannot be quoted safely. The sidecar log has the details.",
             "unwired-write": "Claude started without the Wiretap tools: the MCP config file could not be written. The sidecar log has the details.",
-            "cwd-missing": "The terminal folder setting is not an absolute path to an existing folder; the terminal started in the sidecar's folder."
+            "cwd-missing": "The terminal folder setting is not an absolute path to an existing folder; the terminal started in Wiretap's workspace folder."
          }
       },
       "Settings": {
@@ -72,7 +72,7 @@
          },
          "TerminalCwd": {
             "Name": "Terminal Starting Folder",
-            "Hint": "Absolute path of the folder the terminal command starts in. Leave empty to start in the folder the sidecar was started in. If the folder is not found, the terminal starts there and shows a warning."
+            "Hint": "Absolute path of the folder the terminal command starts in. Leave empty to start in the workspace folder in Wiretap's data folder (<user data>/Wiretap/workspace). If the folder is not found, the terminal starts there and shows a warning."
          },
          "TerminalTheme": {
             "Name": "Terminal Theme",
