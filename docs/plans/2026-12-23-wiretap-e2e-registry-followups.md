@@ -601,7 +601,7 @@ and brings every document to the current state.
 
 **Files:** Modify `docs/PLAN.md` (section 4.8), `docs/PROGRESS.md`, `README.md` ("Running e2e / starting Foundry"),
 `docs/OPEN_BUGS.md`, `docs/CLOSED_BUGS.md`, and, for anomalies, `docs/POST_WORK_FINDINGS.md`. Outside the repository, in
-`C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-build-test/SKILL.md` and its
+`<home>/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-build-test/SKILL.md` and its
 `references/e2e-registry.md`, `references/test-layout.md`, `references/unit-tests.md`; `wiretap-scripts/SKILL.md` and
 its `references/tests.md`; `wiretap-codebase-core/SKILL.md` and `wiretap-packs/SKILL.md` where they describe the settle.
 

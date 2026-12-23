@@ -8,7 +8,7 @@
 
 **Tech Stack:** JavaScript (Foundry v14 client), Svelte 5 runes, SCSS, `html-to-image` 1.11.x (MIT, new runtime dependency, owner-approved), TypeScript sidecar (one launch option), vitest with happy-dom, headless Playwright.
 
-**Spec:** `docs/specs/2026-12-18-wiretap-element-capture-design.md` (the owner's words: `C:/Users/emper/.claude/work/element-capture/user-words.md`).
+**Spec:** `docs/specs/2026-12-18-wiretap-element-capture-design.md` (the owner's words: `<home>/.claude/work/element-capture/user-words.md`).
 
 **Repository:** `C:/FoundryVTT/V14/dev/foundryuserdata/Data/modules/wiretap`, branch `element-capture`. Every path below is relative to it.
 
