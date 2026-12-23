@@ -3,10 +3,10 @@ import path from 'node:path';
 import trash from 'trash';
 import { WRITE_LOG_UUIDS_MAX, WRITTEN_UUIDS_KEY } from '../shared/protocol.js';
 import { describeCause } from './logText.ts';
-import { defaultConfigRoot, ensureWiretapDir } from './mcpConfigFile.ts';
+import { ensureDataFolder } from './mcpConfigFile.ts';
 
 /*
- * The write log: one JSON line per mutating tool call in `<root>/.wiretap/write-log.jsonl`, naming the tool, the
+ * The write log: one JSON line per mutating tool call in `<dataFolder>/write-log.jsonl`, naming the tool, the
  * endpoint kind, the MCP session key, the document uuids and changed paths the tool's ack names, and the result code.
  * It never holds document values: only strings under a `uuid` key, the first item of each `rows` entry, the strings of
  * a `changed` array and the strings of the written-uuids list (`WRITTEN_UUIDS_KEY`) are read from an ack. The line of a
@@ -15,7 +15,7 @@ import { defaultConfigRoot, ensureWiretapDir } from './mcpConfigFile.ts';
  * `server/backups.ts` and `server/skillFolder.ts`).
  */
 
-// The log file's name inside `<root>/.wiretap/`.
+// The log file's name inside the data folder.
 export const WRITE_LOG_FILE_NAME: string = 'write-log.jsonl';
 
 // The file size, in bytes, that a new line may not take the file past; the full file is recycled first.
@@ -54,10 +54,10 @@ export interface WriteLogEntry {
    dryRun?: true;
 }
 
-/** The injectable settings of a write log. */
+/** The data folder and the injectable settings of a write log. */
 export interface WriteLogOptions {
-   /** The directory that contains `.wiretap/` (default: the module root). */
-   root?: string;
+   /** The data folder, which holds the log file. */
+   dataFolder: string;
    /** The size a new line may not take the file past (default `WRITE_LOG_ROTATE_BYTES`). */
    rotateBytes?: number;
    /** The clock of the `time` field, in epoch milliseconds (default `Date.now`). */
@@ -284,17 +284,17 @@ async function readEntries(file: string): Promise<{ line: number; entry: WriteLo
 }
 
 /**
- * Create the write log over `<root>/.wiretap/write-log.jsonl`. Appends are queued, so lines never interleave, and a
+ * Create the write log over `<dataFolder>/write-log.jsonl`. Appends are queued, so lines never interleave, and a
  * read waits for the appends queued before it. Before a line that would take the file past `rotateBytes`, the file
  * is moved to the recycle bin and the line starts a new one.
- * @param {WriteLogOptions} [options] - The root, the rotation size, the clock, the recycle bin and the log sink.
+ * @param {WriteLogOptions} options - The data folder, the rotation size, the clock, the recycle bin and the log sink.
  * @returns {WriteLog} The log.
  */
-export function createWriteLog(options: WriteLogOptions = {}): WriteLog {
-   // The directory that contains `.wiretap/`.
-   const root: string = options.root ?? defaultConfigRoot();
+export function createWriteLog(options: WriteLogOptions): WriteLog {
+   // The data folder.
+   const dataFolder: string = options.dataFolder;
    // The log file.
-   const file: string = path.join(root, '.wiretap', WRITE_LOG_FILE_NAME);
+   const file: string = path.join(dataFolder, WRITE_LOG_FILE_NAME);
    // The size a new line may not take the file past.
    const rotateBytes: number = options.rotateBytes ?? WRITE_LOG_ROTATE_BYTES;
    // The clock of the `time` field.
@@ -319,7 +319,7 @@ export function createWriteLog(options: WriteLogOptions = {}): WriteLog {
             time: new Date(now()).toISOString(),
             ...entry,
          })}\n`;
-         ensureWiretapDir(root);
+         ensureDataFolder(dataFolder);
          // The current size of the file.
          const size: number = await sizeOf(file);
          if (size > 0 && size + Buffer.byteLength(line, 'utf8') > rotateBytes) {

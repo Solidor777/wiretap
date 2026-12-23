@@ -52,18 +52,21 @@ const SAVED_AT = '2026-11-29T00:00:00.000Z';
 
 /** @type {string} The scratch root of the current test. */
 let root;
+/** @type {string} The data folder of the current test, inside the scratch root; not created. */
+let dataFolder;
 /** @type {string[]} The log lines of the current test. */
 let lines;
 /** @type {AgentScriptStoreOptions} The options every store of the current test is built with. */
 let options;
-/** @type {AgentScriptStore} The store of the current test, built over an empty root. */
+/** @type {AgentScriptStore} The store of the current test, built over a missing data folder. */
 let store;
 
 beforeEach(() => {
    root = scratchRoot('agent-scripts');
+   dataFolder = path.join(root, 'data');
    lines = [];
    options = {
-      root,
+      dataFolder,
       now: () => new Date(SAVED_AT),
       log: (line) => lines.push(line),
    };
@@ -117,14 +120,14 @@ function entryOf(saved, version, enabled) {
 }
 
 /**
- * Write a store file under a root, creating `.wiretap`.
- * @param {string} dir - The root that holds `.wiretap/`.
- * @param {string} text - The text to put in `.wiretap/agent-scripts.json`.
+ * Write a store file in a data folder, creating the folder.
+ * @param {string} dir - The data folder.
+ * @param {string} text - The text to put in `agent-scripts.json`.
  * @returns {void}
  */
 function writeFile(dir, text) {
-   fs.mkdirSync(path.join(dir, '.wiretap'), { recursive: true });
-   fs.writeFileSync(path.join(dir, '.wiretap', 'agent-scripts.json'), text);
+   fs.mkdirSync(dir, { recursive: true });
+   fs.writeFileSync(path.join(dir, 'agent-scripts.json'), text);
 }
 
 /**
@@ -214,10 +217,10 @@ function badFile(kind) {
 
 describe('createAgentScriptStore', () => {
    it('starts empty and usable when the file is missing, and creates nothing', () => {
-      expect(store.file).toBe(path.join(root, '.wiretap', 'agent-scripts.json'));
+      expect(store.file).toBe(path.join(dataFolder, 'agent-scripts.json'));
       expect(store.usable()).toBe(true);
       expect(store.listed()).toEqual([]);
-      expect(fs.existsSync(path.join(root, '.wiretap'))).toBe(false);
+      expect(fs.existsSync(dataFolder)).toBe(false);
    });
 
    it('saves version 1 and writes the whole file with every entry field', () => {
@@ -313,7 +316,7 @@ describe('createAgentScriptStore', () => {
    });
 
    it('reads a usable file and lists its enabled entries in file order', () => {
-      writeFile(root, formatAgentScriptsFile({
+      writeFile(dataFolder, formatAgentScriptsFile({
          version: 1,
          entries: [
             entryOf(input({ name: 'agent__b' }), 1, true),
@@ -404,7 +407,7 @@ describe('createAgentScriptStore', () => {
          ],
       });
       expect(Buffer.byteLength(text)).toBeGreaterThan(1_000_000);
-      writeFile(root, text);
+      writeFile(dataFolder, text);
       /** @type {AgentScriptStore} The store over the full file. */
       const full = createAgentScriptStore(options);
       /** @type {ReturnType<AgentScriptStore['save']>} The save over the guideline. */
@@ -462,7 +465,7 @@ describe('createAgentScriptStore', () => {
          'TWO_ENABLED',
       ],
    ])('treats an unusable file (%s) as unusable and never overwrites it', (label, kind) => {
-      writeFile(root, badFile(kind));
+      writeFile(dataFolder, badFile(kind));
       /** @type {AgentScriptStore} The store over the bad file. */
       const bad = createAgentScriptStore(options);
       /** @type {Buffer} The file before any call. */
@@ -474,7 +477,7 @@ describe('createAgentScriptStore', () => {
          ok: false,
          code: 'AGENT_SCRIPTS_UNUSABLE',
          message: 'The saved-script file agent-scripts.json could not be read, so saving is off; the GM can move it '
-            + 'from the module\'s .wiretap folder to the recycle bin by hand and restart the sidecar.',
+            + 'from Wiretap\'s data folder to the recycle bin by hand and restart the sidecar.',
       });
       expect(bad.disable('agent__double').code).toBe('AGENT_SCRIPTS_UNUSABLE');
       expect(bytes(bad).equals(before)).toBe(true);
@@ -482,7 +485,7 @@ describe('createAgentScriptStore', () => {
    });
 
    it('names the reason a file is unusable in its one log line', () => {
-      writeFile(root, badFile('TWO_ENABLED'));
+      writeFile(dataFolder, badFile('TWO_ENABLED'));
       createAgentScriptStore(options);
       expect(lines).toEqual([
          'Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: agent__double has '
@@ -491,7 +494,7 @@ describe('createAgentScriptStore', () => {
    });
 
    it('skips an entry that fails the current validator, logs it once and keeps the rest usable', () => {
-      writeFile(root, formatAgentScriptsFile({
+      writeFile(dataFolder, formatAgentScriptsFile({
          version: 1,
          entries: [
             entryOf(input({ name: 'agent__good' }), 1, true),
@@ -516,7 +519,7 @@ describe('createAgentScriptStore', () => {
    });
 
    it('refuses only a stored entry whose schema nests 1,200 object levels, logs it once and loads the rest', () => {
-      writeFile(root, formatAgentScriptsFile({
+      writeFile(dataFolder, formatAgentScriptsFile({
          version: 1,
          entries: [
             entryOf(input({ name: 'agent__good' }), 1, true),
@@ -565,7 +568,7 @@ describe('createAgentScriptStore', () => {
          false,
       ],
    ])('skips an entry that carries %s, logs it once and keeps the rest usable', (field, value) => {
-      writeFile(root, formatAgentScriptsFile({
+      writeFile(dataFolder, formatAgentScriptsFile({
          version: 1,
          entries: [
             entryOf(input({ name: 'agent__good' }), 1, true),
@@ -593,7 +596,7 @@ describe('createAgentScriptStore', () => {
          version: 1,
          entries: [],
       }));
-      fs.mkdirSync(path.join(root, '.wiretap'));
+      fs.mkdirSync(dataFolder);
       try {
          fs.symlinkSync(target, store.file, 'file');
       } catch (error) {
@@ -606,8 +609,8 @@ describe('createAgentScriptStore', () => {
       const linked = createAgentScriptStore(options);
       expect(linked.usable()).toBe(false);
       expect(lines).toEqual([
-         'Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: .wiretap or the file '
-            + 'is a symbolic link',
+         'Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: the data folder or '
+            + 'the file is a symbolic link',
       ]);
       expect(linked.save(input()).code).toBe('AGENT_SCRIPTS_UNUSABLE');
       expect(fs.readFileSync(target, 'utf8')).toBe(formatAgentScriptsFile({
@@ -616,17 +619,17 @@ describe('createAgentScriptStore', () => {
       }));
    });
 
-   it('refuses a junction at .wiretap and writes nothing through it', () => {
+   it('refuses a junction at the data folder and writes nothing through it', () => {
       /** @type {string} The directory the junction points at. */
       const target = path.join(root, 'elsewhere');
       fs.mkdirSync(target);
-      fs.symlinkSync(target, path.join(root, '.wiretap'), 'junction');
+      fs.symlinkSync(target, dataFolder, 'junction');
       /** @type {AgentScriptStore} The store over the linked folder. */
       const linked = createAgentScriptStore(options);
       expect(linked.usable()).toBe(false);
       expect(lines).toEqual([
-         'Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: .wiretap or the file '
-            + 'is a symbolic link',
+         'Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: the data folder or '
+            + 'the file is a symbolic link',
       ]);
       expect(linked.save(input()).code).toBe('AGENT_SCRIPTS_UNUSABLE');
       expect(fs.readdirSync(target)).toEqual([]);
@@ -665,7 +668,7 @@ describe('createAgentScriptStore', () => {
    });
 
    it('refuses to write over a file another store wrote after this one read it', () => {
-      /** @type {AgentScriptStore} A second store over the same root, read while the file was missing. */
+      /** @type {AgentScriptStore} A second store over the same data folder, read while the file was missing. */
       const other = createAgentScriptStore(options);
       expect(store.save(input()).ok).toBe(true);
       /** @type {Buffer} The file the first store wrote. */
@@ -712,7 +715,7 @@ describe('createAgentScriptStore', () => {
    });
 
    it('refuses a save whose next version would pass 999,999,999, for that name only', () => {
-      writeFile(root, formatAgentScriptsFile({
+      writeFile(dataFolder, formatAgentScriptsFile({
          version: 1,
          entries: [
             entryOf(input(), 999_999_999, false),
@@ -736,7 +739,7 @@ describe('createAgentScriptStore', () => {
    });
 
    it('names the stored version when a hand-edited entry holds a version above 999,999,999', () => {
-      writeFile(root, formatAgentScriptsFile({
+      writeFile(dataFolder, formatAgentScriptsFile({
          version: 1,
          entries: [entryOf(input(), 1_500_000_000, false)],
       }));

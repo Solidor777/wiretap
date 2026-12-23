@@ -3,7 +3,7 @@
  * three importers of the `trash` package (with `server/skillFolder.ts` and `server/writeLog.ts`). It never
  * overwrites a file (every create is exclusive), never reads or recycles a file whose name is off the backup pattern or
  * whose header and size do not check out, and refuses every symbolic link (on Windows a directory junction counts as
- * one) on the folder, on `.wiretap` for the default folder, and on the file.
+ * one) on the folder, on the data folder for the default folder, and on the file.
  * Residual risk, as for the MCP config file: each link check and the following open are separate calls (time-of-check
  * to time-of-use), so a link swapped in between is not caught; no `O_NOFOLLOW` open is used.
  */
@@ -32,16 +32,16 @@ import { getBudget } from '../shared/budgets.js';
 import { describeCause } from '../shared/logText.js';
 import { utf8Bytes } from '../shared/utf8.js';
 import { BridgeError } from './endpoints.ts';
-import { defaultConfigRoot, ensureWiretapDir, refuseSymbolicLink } from './mcpConfigFile.ts';
+import { ensureDataFolder, refuseSymbolicLink } from './mcpConfigFile.ts';
 import { truncateUtf8 } from './utf8.ts';
 
 /** Moves files to the recycle bin; the `trash` package's call shape. */
 export type TrashFunction = (paths: string[], options: { glob: false }) => Promise<void>;
 
-/** Injectable dependencies of the store; each has a production default. */
+/** The data folder and the injectable dependencies of the store; each dependency has a production default. */
 export interface BackupStoreOptions {
-   /** The directory holding `.wiretap/`; default the module root. */
-   root?: string;
+   /** The data folder, which holds the default backup folder. */
+   dataFolder: string;
    /** The recycle bin; default the `trash` package. */
    trash?: TrashFunction;
    /** The clock; default `() => new Date()`. */
@@ -110,7 +110,7 @@ export interface BackupListing {
 
 /** The backup file store. */
 export interface BackupStore {
-   /** `<root>/.wiretap/backups`. */
+   /** `<dataFolder>/backups`. */
    defaultFolder: string;
    /** Resolve the caller's folder (or none) against the default and the Backup folder setting. */
    resolveFolder(folder: string | undefined, settingFolder: string): ResolvedFolder;
@@ -239,12 +239,12 @@ export function namePartialFile(error: BridgeError, file: string): BridgeError {
 
 /**
  * Create the backup file store. No file is touched until a method is called.
- * @param {BackupStoreOptions} [options] - Dependencies to replace.
+ * @param {BackupStoreOptions} options - The data folder and the dependencies to replace.
  * @returns {BackupStore} The store.
  */
-export function createBackupStore(options: BackupStoreOptions = {}): BackupStore {
-   // The directory holding `.wiretap/`.
-   const root: string = options.root ?? defaultConfigRoot();
+export function createBackupStore(options: BackupStoreOptions): BackupStore {
+   // The data folder.
+   const dataFolder: string = options.dataFolder;
    // The recycle bin.
    const moveToTrash: TrashFunction = options.trash ?? trash;
    // The clock.
@@ -255,10 +255,8 @@ export function createBackupStore(options: BackupStoreOptions = {}): BackupStore
    const platform: NodeJS.Platform = options.platform ?? process.platform;
    // The sidecar log.
    const log: (line: string) => void = options.log ?? ((line: string) => console.log(line));
-   // The `.wiretap` directory.
-   const wiretapDir: string = path.join(root, '.wiretap');
    // The default backup folder.
-   const defaultFolder: string = path.join(wiretapDir, 'backups');
+   const defaultFolder: string = path.join(dataFolder, 'backups');
 
    /**
     * Log a file-system failure and return the fixed `BACKUP_WRITE_FAILED` error that replaces it.
@@ -337,13 +335,13 @@ export function createBackupStore(options: BackupStoreOptions = {}): BackupStore
     */
    function checkFolder(folder: ResolvedFolder, create: boolean): boolean {
       if (folder.kind === 'default') {
-         // What is at `.wiretap`.
-         const wiretap: PathState = inspectFolder(wiretapDir);
-         if (wiretap === 'missing' && !create) {
+         // What is at the data folder's path.
+         const data: PathState = inspectFolder(dataFolder);
+         if (data === 'missing' && !create) {
             return false;
          }
          if (create) {
-            ensureWiretapDir(root);
+            ensureDataFolder(dataFolder);
             if (inspectFolder(folder.path) === 'missing') {
                fs.mkdirSync(folder.path, { mode: 0o700 });
             }

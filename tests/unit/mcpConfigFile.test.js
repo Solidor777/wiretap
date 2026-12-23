@@ -3,9 +3,9 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { moduleRoot } from '../../server/dataFolder.ts';
 import {
-   defaultConfigRoot,
-   ensureWiretapDir,
+   ensureDataFolder,
    refuseSymbolicLink,
    writeClaudeSettings,
    writeMcpConfig,
@@ -47,22 +47,22 @@ function freshRoot(name) {
    return root;
 }
 
-/** @type {string} The module root, used only to assert the default root path (nothing is written there). */
+/** @type {string} The module root, used only to assert `moduleRoot` (nothing is written there). */
 const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 afterEach(() => {
    vi.restoreAllMocks();
 });
 
-describe('defaultConfigRoot', () => {
+describe('moduleRoot', () => {
    it('is the module root (the parent of server/), independent of the working directory', () => {
-      expect(defaultConfigRoot()).toBe(MODULE_ROOT);
+      expect(moduleRoot()).toBe(MODULE_ROOT);
    });
 });
 
 describe('refuseSymbolicLink', () => {
    it('refuses a symbolic link with the purpose in the message', () => {
-      /** @type {string} The root used by this test. */
+      /** @type {string} The data folder used by this test. */
       const root = freshRoot('refuse');
       /** @type {string} A real directory the link points at. */
       const target = path.join(root, 'target');
@@ -76,31 +76,31 @@ describe('refuseSymbolicLink', () => {
    });
 });
 
-describe('ensureWiretapDir', () => {
-   it('ensureWiretapDir creates .wiretap and returns its path', () => {
-      /** @type {string} The root used by this test. */
+describe('ensureDataFolder', () => {
+   it('creates the data folder and returns its path', () => {
+      /** @type {string} The data folder used by this test. */
       const root = freshRoot('ensure');
       /** @type {string} The returned directory. */
-      const dir = ensureWiretapDir(root);
-      expect(dir).toBe(path.join(root, '.wiretap'));
+      const dir = ensureDataFolder(root);
+      expect(dir).toBe(root);
       expect(fs.statSync(dir).isDirectory()).toBe(true);
-      expect(ensureWiretapDir(root)).toBe(dir);
+      expect(ensureDataFolder(root)).toBe(dir);
    });
 });
 
 describe('writeMcpConfig', () => {
-   it('writes <root>/.wiretap/mcp-<port>.json with the config JSON and returns the path', () => {
-      /** @type {string} The root used by this test. */
+   it('writes <dataFolder>/mcp-<port>.json with the config JSON and returns the path', () => {
+      /** @type {string} The data folder used by this test. */
       const root = freshRoot('write');
       /** @type {string} The written config file path. */
       const file = writeMcpConfig(31417, root);
       expect(fs.existsSync(root)).toBe(true);
-      expect(file).toBe(path.join(root, '.wiretap', 'mcp-31417.json'));
+      expect(file).toBe(path.join(root, 'mcp-31417.json'));
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers.wiretap.url).toBe('http://127.0.0.1:31417/mcp');
    });
 
-   it('creates the root and .wiretap directories when they do not exist yet', () => {
-      /** @type {string} A nested root that is created by the writer itself. */
+   it('creates the data folder and its parents when they do not exist yet', () => {
+      /** @type {string} A nested data folder that is created by the writer itself. */
       const root = freshRoot('nested');
       /** @type {string} The written config file path. */
       const file = writeMcpConfig(31417, root);
@@ -109,10 +109,10 @@ describe('writeMcpConfig', () => {
    });
 
    it('overwrites an existing file', () => {
-      /** @type {string} The root used by this test. */
+      /** @type {string} The data folder used by this test. */
       const root = freshRoot('overwrite');
       /** @type {string} The target path. */
-      const file = path.join(root, '.wiretap', 'mcp-31417.json');
+      const file = path.join(root, 'mcp-31417.json');
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, 'pre-existing');
       expect(writeMcpConfig(31417, root)).toBe(file);
@@ -120,7 +120,7 @@ describe('writeMcpConfig', () => {
    });
 
    it('is idempotent across repeated writes', () => {
-      /** @type {string} The root used by this test. */
+      /** @type {string} The data folder used by this test. */
       const root = freshRoot('idempotent');
       /** @type {string} The first write's content. */
       const first = fs.readFileSync(writeMcpConfig(31417, root), 'utf8');
@@ -128,7 +128,7 @@ describe('writeMcpConfig', () => {
    });
 
    it.skipIf(isWindows)('creates the directory 0o700 and the file 0o600', () => {
-      /** @type {string} A root no other test has created, so the writer creates the modes under test. */
+      /** @type {string} A data folder no other test has created, so the writer creates the modes under test. */
       const root = freshRoot('modes');
       /** @type {string} The written config file path. */
       const file = writeMcpConfig(31418, root);
@@ -137,10 +137,10 @@ describe('writeMcpConfig', () => {
    });
 
    it('refuses a file path that is a symbolic link and leaves the target untouched', () => {
-      /** @type {string} The root used by this test. */
+      /** @type {string} The data folder used by this test. */
       const root = freshRoot('symlink-file');
       /** @type {string} The target path. */
-      const file = path.join(root, '.wiretap', 'mcp-31417.json');
+      const file = path.join(root, 'mcp-31417.json');
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, 'pre-existing');
       /** @type {typeof fs.lstatSync} The real lstat, used for every path except the file under test. */
@@ -152,11 +152,9 @@ describe('writeMcpConfig', () => {
       expect(fs.readFileSync(file, 'utf8')).toBe('pre-existing');
    });
 
-   it('refuses a .wiretap directory that is a symbolic link and writes nothing', () => {
-      /** @type {string} The root used by this test. */
-      const root = freshRoot('symlink-dir');
-      /** @type {string} The config directory under test. */
-      const dir = path.join(root, '.wiretap');
+   it('refuses a data folder that is a symbolic link and writes nothing', () => {
+      /** @type {string} The data folder under test. */
+      const dir = freshRoot('symlink-dir');
       /** @type {typeof fs.lstatSync} The real lstat, used for every path except the directory under test. */
       const realLstat = fs.lstatSync;
       vi.spyOn(fs, 'lstatSync').mockImplementation((target, ...rest) =>
@@ -164,12 +162,12 @@ describe('writeMcpConfig', () => {
       );
       /** @type {import('vitest').MockInstance} Records writes so none can slip through. */
       const writeSpy = vi.spyOn(fs, 'writeFileSync');
-      expect(() => writeMcpConfig(31417, root)).toThrow(/\.wiretap is a symbolic link/);
+      expect(() => writeMcpConfig(31417, dir)).toThrow(/symlink-dir is a symbolic link/);
       expect(writeSpy).not.toHaveBeenCalled();
    });
 
-   it('throws when the root path is a regular file', () => {
-      /** @type {string} A file standing where the root directory would be. */
+   it('throws when the data folder path is a regular file', () => {
+      /** @type {string} A file standing where the data folder would be. */
       const blocker = path.join(freshRoot('blocker'), 'blocker.txt');
       fs.mkdirSync(path.dirname(blocker), { recursive: true });
       fs.writeFileSync(blocker, 'not a directory');
@@ -178,16 +176,16 @@ describe('writeMcpConfig', () => {
 });
 
 describe('writeClaudeSettings', () => {
-   it('writes <root>/.wiretap/claude-settings-<port>.json and returns the path', () => {
+   it('writes <dataFolder>/claude-settings-<port>.json and returns the path', () => {
       const root = freshRoot('claude-settings');
       const file = writeClaudeSettings(31417, root);
-      expect(file).toBe(path.join(root, '.wiretap', 'claude-settings-31417.json'));
+      expect(file).toBe(path.join(root, 'claude-settings-31417.json'));
       expect(fs.readFileSync(file, 'utf8')).toBe(buildClaudeSettings(31417));
    });
 
    it('refuses a file path that is a symbolic link', () => {
       const root = freshRoot('claude-settings-symlink');
-      const file = path.join(root, '.wiretap', 'claude-settings-31417.json');
+      const file = path.join(root, 'claude-settings-31417.json');
       fs.mkdirSync(path.dirname(file), { recursive: true });
       const realLstat = fs.lstatSync;
       vi.spyOn(fs, 'lstatSync').mockImplementation((target, ...rest) =>

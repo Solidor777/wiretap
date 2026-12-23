@@ -186,6 +186,8 @@ export interface McpHttpLimits {
 
 /** Settings of the MCP server. */
 export interface McpServerOptions {
+   /** The data folder, which holds the default backup folder and the agent script store's file. */
+   dataFolder: string;
    /** Tools registered after the built-in ones in every session; each is wrapped by the result enforcer. */
    tools?: ToolRegistration[];
    /**
@@ -199,10 +201,10 @@ export interface McpServerOptions {
    sessions?: McpSessionSettings;
    /** Limits of the HTTP server (defaults: the `MCP_*` constants and the `MCP_BODY_MAX_BYTES` budget). */
    limits?: McpHttpLimits;
-   /** The backup store behind the backup tools (defaults: the module root and the `trash` package). */
-   backups?: BackupStoreOptions;
-   /** The agent script store behind `save_script`, `disable_script` and the saved tools (default: the module root). */
-   agentScripts?: AgentScriptStoreOptions;
+   /** The backup store behind the backup tools (default recycle bin: the `trash` package). */
+   backups?: Omit<BackupStoreOptions, 'dataFolder'>;
+   /** The agent script store behind `save_script`, `disable_script` and the saved tools. */
+   agentScripts?: Omit<AgentScriptStoreOptions, 'dataFolder'>;
    /** The write log that receives one line per mutating call; absent, nothing is logged. */
    writeLog?: WriteLog;
    /** The store behind the Claude hook route; absent, that route is not served and answers 404. */
@@ -969,8 +971,8 @@ function sessionIdOf(req: http.IncomingMessage): string | undefined {
  * 404.
  * @param {FoundryBridge} bridge - The Foundry bridge the tools execute against.
  * @param {number} port - The TCP port to listen on.
- * @param {McpServerOptions} [options] - Extra tools, the server instructions, a handle store, session settings, HTTP
- *        limits and the backup store options.
+ * @param {McpServerOptions} options - The data folder, and optionally extra tools, the server instructions, a handle
+ *        store, session settings, HTTP limits and the options of the backup and agent script stores.
  * @returns {{ close: () => void; ready: Promise<void>; port: () => number; sessions: () => number }} A handle with a
  *          `close` method that ends every session and stops the HTTP server, a promise that resolves once the port is
  *          bound or rejects (for example EADDRINUSE) when binding fails, `port()`, the port actually bound (the
@@ -979,7 +981,7 @@ function sessionIdOf(req: http.IncomingMessage): string | undefined {
 export function startMcpServer(
    bridge: FoundryBridge,
    port: number,
-   options: McpServerOptions = {},
+   options: McpServerOptions,
 ): { close: () => void; ready: Promise<void>; port: () => number; sessions: () => number } {
    // The settings of the sessions.
    const settings: McpSessionSettings = options.sessions ?? {};
@@ -1028,6 +1030,7 @@ export function startMcpServer(
       store: createBackupStore({
          log,
          ...options.backups,
+         dataFolder: options.dataFolder,
       }),
       log,
    });
@@ -1037,6 +1040,7 @@ export function startMcpServer(
    const agentStore: AgentScriptStore = createAgentScriptStore({
       log,
       ...options.agentScripts,
+      dataFolder: options.dataFolder,
    });
    // Builds a session's `save_script` and `disable_script`, lists its saved tools and runs their calls.
    const agentTools: AgentScriptTools = createAgentScriptTools({

@@ -71,6 +71,7 @@ function manualTrash() {
 /**
  * @typedef {object} FolderSetup
  * @property {string} root - The test's scratch root.
+ * @property {string} dataFolder - The data folder, inside the scratch root; not created.
  * @property {ReturnType<typeof fakeTrash>} trash - The recycle bin stand-in.
  * @property {string[]} lines - The log lines written.
  * @property {(line: string) => void} log - Collects a log line.
@@ -86,6 +87,8 @@ function manualTrash() {
 function setup() {
    /** @type {string} The test's scratch root. */
    const root = scratchRoot('skills');
+   /** @type {string} The folder the sidecar files belong in. */
+   const dataFolder = path.join(root, 'data');
    /** @type {ReturnType<typeof fakeTrash>} The recycle bin stand-in. */
    const trash = fakeTrash(path.join(root, 'bin'));
    /** @type {string[]} The log lines written. */
@@ -100,16 +103,17 @@ function setup() {
    };
    return {
       root,
+      dataFolder,
       trash,
       lines,
       log,
       folder: createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash,
          log,
       }),
-      dir: path.join(root, '.wiretap', `skills-${PORT}`, '.claude', 'skills'),
-      holding: path.join(root, '.wiretap', `skills-${PORT}-holding`),
+      dir: path.join(dataFolder, `skills-${PORT}`, '.claude', 'skills'),
+      holding: path.join(dataFolder, `skills-${PORT}-holding`),
    };
 }
 
@@ -119,18 +123,19 @@ afterEach(() => {
 
 describe('skill folder', () => {
    it('creates the skills directory and returns the add-dir path', () => {
-      const { root, folder, dir } = setup();
-      expect(ensureSkillsDir(PORT, root)).toBe(path.join(root, '.wiretap', `skills-${PORT}`));
+      const { dataFolder, folder, dir } = setup();
+      expect(ensureSkillsDir(PORT, dataFolder)).toBe(path.join(dataFolder, `skills-${PORT}`));
       expect(fs.statSync(dir).isDirectory()).toBe(true);
-      expect(ensureSkillsDir(PORT, root)).toBe(folder.addDir);
+      expect(ensureSkillsDir(PORT, dataFolder)).toBe(folder.addDir);
    });
 
    it('refuses a junction at the add-dir path', () => {
-      const { root } = setup();
-      fs.mkdirSync(path.join(root, '.wiretap'), { recursive: true });
+      const { root, dataFolder } = setup();
+      fs.mkdirSync(dataFolder, { recursive: true });
       fs.mkdirSync(path.join(root, 'elsewhere'));
-      fs.symlinkSync(path.join(root, 'elsewhere'), path.join(root, '.wiretap', `skills-${PORT}`), 'junction');
-      expect(() => ensureSkillsDir(PORT, root)).toThrow(/refusing to use the skill folder: .* is a symbolic link/);
+      fs.symlinkSync(path.join(root, 'elsewhere'), path.join(dataFolder, `skills-${PORT}`), 'junction');
+      expect(() => ensureSkillsDir(PORT, dataFolder))
+         .toThrow(/refusing to use the skill folder: .* is a symbolic link/);
       expect(fs.readdirSync(path.join(root, 'elsewhere'))).toEqual([]);
    });
 
@@ -148,7 +153,7 @@ describe('skill folder', () => {
    });
 
    it('overwrites a changed file and recycles removed files, folders and skills through the holding area', async () => {
-      const { folder, dir, trash, holding, root } = setup();
+      const { root, folder, dir, trash, holding } = setup();
       await folder.sync([
          skill('a__s', [
             ['SKILL.md', 'S'],
@@ -175,10 +180,10 @@ describe('skill folder', () => {
    });
 
    it('takes a removed skill off the add-dir path at once and hands its held folder to the recycle bin', async () => {
-      const { root, dir, holding, log } = setup();
+      const { dataFolder, dir, holding, log } = setup();
       const bin = manualTrash();
       const folder = createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash: bin.trash,
          log,
       });
@@ -197,10 +202,10 @@ describe('skill folder', () => {
    });
 
    it('holds two removals of the same skill name apart', async () => {
-      const { root, holding, log } = setup();
+      const { dataFolder, holding, log } = setup();
       const bin = manualTrash();
       const folder = createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash: bin.trash,
          log,
       });
@@ -223,12 +228,12 @@ describe('skill folder', () => {
    });
 
    it('recycles what an earlier run left in the holding area at the first sync only', async () => {
-      const { root, holding, log } = setup();
+      const { dataFolder, holding, log } = setup();
       fs.mkdirSync(path.join(holding, 'old__s-abc123', 'old__s'), { recursive: true });
       fs.writeFileSync(path.join(holding, 'old__s-abc123', 'old__s', 'SKILL.md'), 'old');
       const bin = manualTrash();
       const folder = createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash: bin.trash,
          log,
       });
@@ -242,13 +247,13 @@ describe('skill folder', () => {
    });
 
    it('refuses a junction at the holding area and moves nothing through it', async () => {
-      const { root, dir, holding, lines, trash } = setup();
+      const { root, dataFolder, dir, holding, lines, trash } = setup();
       fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
       fs.writeFileSync(path.join(dir, 'stale__s', 'SKILL.md'), 'old');
       fs.mkdirSync(path.join(root, 'elsewhere'));
       fs.symlinkSync(path.join(root, 'elsewhere'), holding, 'junction');
       const folder = createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash,
          log: (line) => {
             lines.push(line);
@@ -264,9 +269,9 @@ describe('skill folder', () => {
    });
 
    it('leaves the folders of other ports alone', async () => {
-      const { root, folder } = setup();
+      const { dataFolder, folder } = setup();
       /** @type {string} A skill folder of another port. */
-      const other = path.join(root, '.wiretap', 'skills-31498', '.claude', 'skills', 'x__s');
+      const other = path.join(dataFolder, 'skills-31498', '.claude', 'skills', 'x__s');
       fs.mkdirSync(other, { recursive: true });
       await folder.sync([]);
       expect(fs.existsSync(other)).toBe(true);
@@ -281,11 +286,11 @@ describe('skill folder', () => {
    });
 
    it('calls trash with one held path and glob false', async () => {
-      const { root, dir, holding, log } = setup();
+      const { dataFolder, dir, holding, log } = setup();
       fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
       const spy = vi.fn(async () => {});
       await createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash: spy,
          log,
       }).sync([]);
@@ -343,7 +348,7 @@ describe('skill folder', () => {
 
    it('recycles an unlisted skill whole, a junction inside it included, and leaves the link target intact',
       async () => {
-         const { root, dir, holding, lines, log } = setup();
+         const { root, dataFolder, dir, holding, lines, log } = setup();
          /** @type {string} The folder outside the skill folder that the junction points to. */
          const outside = path.join(root, 'outside');
          fs.mkdirSync(outside);
@@ -353,7 +358,7 @@ describe('skill folder', () => {
          fs.symlinkSync(outside, path.join(dir, 'held__s', 'refs'), 'junction');
          /** @type {import('../../server/skillFolder.ts').SkillFolder} A folder on the real recycle bin. */
          const real = createSkillFolder(PORT, {
-            root,
+            dataFolder,
             log,
          });
          expect(await real.sync([])).toBe(true);
@@ -371,10 +376,10 @@ describe('skill folder', () => {
       }, 60_000);
 
    it('logs a failed background recycle and leaves the held folder for the next start', async () => {
-      const { root, dir, holding, lines, log } = setup();
+      const { dataFolder, dir, holding, lines, log } = setup();
       const bin = manualTrash();
       const failing = createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash: bin.trash,
          log,
       });
@@ -391,9 +396,9 @@ describe('skill folder', () => {
    });
 
    it('logs a failed move and leaves the skill in place', async () => {
-      const { root, dir, lines, log, trash } = setup();
+      const { dataFolder, dir, lines, log, trash } = setup();
       const folder = createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash,
          log,
       });
@@ -407,10 +412,10 @@ describe('skill folder', () => {
    });
 
    it('logs a failed ensure and resolves false without throwing', async () => {
-      const { root, folder, lines } = setup();
-      fs.mkdirSync(path.join(root, '.wiretap'), { recursive: true });
+      const { root, dataFolder, folder, lines } = setup();
+      fs.mkdirSync(dataFolder, { recursive: true });
       fs.mkdirSync(path.join(root, 'elsewhere'));
-      fs.symlinkSync(path.join(root, 'elsewhere'), path.join(root, '.wiretap', `skills-${PORT}`), 'junction');
+      fs.symlinkSync(path.join(root, 'elsewhere'), path.join(dataFolder, `skills-${PORT}`), 'junction');
       expect(await folder.sync([skill('a__s', [['SKILL.md', 'S']], 'a')])).toBe(false);
       expect(fs.readdirSync(path.join(root, 'elsewhere'))).toEqual([]);
       expect(lines.some((l) => /skill folder: could not create .*: refusing to use the skill folder/.test(l)))
@@ -601,7 +606,7 @@ describe('skill mirror', () => {
    });
 
    it('syncs the same set again after a sync with a failure', async () => {
-      const { root, dir, log, trash } = setup();
+      const { dataFolder, dir, log, trash } = setup();
       const { bridge, state } = fakeBridge();
       fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
       /** @type {import('vitest').MockInstance} The move, failing once. */
@@ -609,7 +614,7 @@ describe('skill mirror', () => {
          throw new Error('busy');
       });
       const mirror = startSkillMirror(bridge, createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash,
          log,
       }));
@@ -626,12 +631,12 @@ describe('skill mirror', () => {
    });
 
    it('ends a sync whose recycle is still pending and writes the next set before it resolves', async () => {
-      const { root, dir, log } = setup();
+      const { dataFolder, dir, log } = setup();
       const { bridge, state } = fakeBridge();
       fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
       const bin = manualTrash();
       const mirror = startSkillMirror(bridge, createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash: bin.trash,
          log,
       }));
@@ -647,12 +652,12 @@ describe('skill mirror', () => {
    });
 
    it('empties the folder at start even with no endpoint', async () => {
-      const { root, dir, log, trash } = setup();
+      const { dataFolder, dir, log, trash } = setup();
       const { bridge, state } = fakeBridge();
       state.connected = false;
       fs.mkdirSync(path.join(dir, 'stale__s'), { recursive: true });
       const mirror = startSkillMirror(bridge, createSkillFolder(PORT, {
-         root,
+         dataFolder,
          trash,
          log,
       }));

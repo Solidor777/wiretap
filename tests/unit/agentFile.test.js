@@ -16,16 +16,15 @@ import { scratchRoot } from './backupTestHelpers.js';
 const SECRET = 'MOCK_SECRET_PW';
 
 /**
- * Write an agent file under a fresh scratch root.
+ * Write an agent file into a fresh data folder.
  * @param {string} text - The content written to agent.json.
- * @returns {string} The scratch root that holds `.wiretap/agent.json`.
+ * @returns {string} The data folder that holds `agent.json`.
  */
-function rootWithFile(text) {
-   /** @type {string} The scratch root. */
-   const root = scratchRoot('agent-file');
-   fs.mkdirSync(path.join(root, '.wiretap'));
-   fs.writeFileSync(path.join(root, '.wiretap', AGENT_FILE_NAME), text);
-   return root;
+function folderWithFile(text) {
+   /** @type {string} The folder the sidecar files belong in. */
+   const dataFolder = scratchRoot('agent-file');
+   fs.writeFileSync(path.join(dataFolder, AGENT_FILE_NAME), text);
+   return dataFolder;
 }
 
 /**
@@ -63,8 +62,8 @@ function canSymlink() {
 const SYMLINKS = canSymlink();
 
 describe('agentFilePath', () => {
-   it('names agent.json in the .wiretap folder', () => {
-      expect(agentFilePath('/x')).toBe(path.join('/x', '.wiretap', 'agent.json'));
+   it('names agent.json in the data folder', () => {
+      expect(agentFilePath('/x')).toBe(path.join('/x', 'agent.json'));
       expect(DEFAULT_FOUNDRY_URL).toBe('http://localhost:30000');
    });
 });
@@ -238,12 +237,12 @@ describe('parseAgentConfig', () => {
 });
 
 describe('readAgentFile', () => {
-   it('reads the file from <root>/.wiretap/agent.json', () => {
-      /** @type {string} The scratch root. */
-      const root = rootWithFile(JSON.stringify({ user: 'MOCK' }));
-      expect(readAgentFile(root)).toEqual({
+   it('reads the file from <dataFolder>/agent.json', () => {
+      /** @type {string} The folder the sidecar files belong in. */
+      const dataFolder = folderWithFile(JSON.stringify({ user: 'MOCK' }));
+      expect(readAgentFile(dataFolder)).toEqual({
          kind: 'ok',
-         path: agentFilePath(root),
+         path: agentFilePath(dataFolder),
          config: {
             user: 'MOCK',
             foundryUrl: 'http://localhost:30000',
@@ -252,58 +251,56 @@ describe('readAgentFile', () => {
    });
 
    it('reports a missing file and a missing folder as missing without creating anything', () => {
-      /** @type {string} A root with no .wiretap folder. */
-      const bare = scratchRoot('agent-file');
+      /** @type {string} A data folder that does not exist. */
+      const bare = path.join(scratchRoot('agent-file'), 'data');
       expect(readAgentFile(bare)).toEqual({
          kind: 'missing',
          path: agentFilePath(bare),
       });
-      expect(fs.existsSync(path.join(bare, '.wiretap'))).toBe(false);
-      /** @type {string} A root with an empty .wiretap folder. */
+      expect(fs.existsSync(bare)).toBe(false);
+      /** @type {string} An empty data folder. */
       const empty = scratchRoot('agent-file');
-      fs.mkdirSync(path.join(empty, '.wiretap'));
       expect(readAgentFile(empty)).toEqual({
          kind: 'missing',
          path: agentFilePath(empty),
       });
-      expect(fs.readdirSync(path.join(empty, '.wiretap'))).toEqual([]);
+      expect(fs.readdirSync(empty)).toEqual([]);
    });
 
    it('reports a file problem as invalid with the path', () => {
-      /** @type {string} The scratch root. */
-      const root = rootWithFile('{"user":"MOCK","password":"MOCK_SECRET_PW"');
-      expect(readAgentFile(root)).toEqual({
+      /** @type {string} The folder the sidecar files belong in. */
+      const dataFolder = folderWithFile('{"user":"MOCK","password":"MOCK_SECRET_PW"');
+      expect(readAgentFile(dataFolder)).toEqual({
          kind: 'invalid',
-         path: agentFilePath(root),
+         path: agentFilePath(dataFolder),
          problem: 'the file is not valid JSON',
       });
    });
 
    it('reports a read error by its code', () => {
-      /** @type {string} A root whose agent.json is a folder. */
-      const root = scratchRoot('agent-file');
-      fs.mkdirSync(path.join(root, '.wiretap', AGENT_FILE_NAME), { recursive: true });
-      expect(readAgentFile(root)).toEqual({
+      /** @type {string} A data folder whose agent.json is a folder. */
+      const dataFolder = scratchRoot('agent-file');
+      fs.mkdirSync(path.join(dataFolder, AGENT_FILE_NAME));
+      expect(readAgentFile(dataFolder)).toEqual({
          kind: 'invalid',
-         path: agentFilePath(root),
+         path: agentFilePath(dataFolder),
          problem: 'the file cannot be read (EISDIR)',
       });
    });
 
    it.skipIf(!SYMLINKS)('refuses a symbolic link', () => {
       /** @type {string} A real folder holding a valid agent file. */
-      const target = rootWithFile(JSON.stringify({ user: 'MOCK' }));
-      /** @type {string} A root whose .wiretap is a link to that folder. */
-      const linkedFolder = scratchRoot('agent-file');
-      fs.symlinkSync(path.join(target, '.wiretap'), path.join(linkedFolder, '.wiretap'), 'dir');
+      const target = folderWithFile(JSON.stringify({ user: 'MOCK' }));
+      /** @type {string} A data folder that is a link to that folder. */
+      const linkedFolder = path.join(scratchRoot('agent-file'), 'data');
+      fs.symlinkSync(target, linkedFolder, 'dir');
       expect(readAgentFile(linkedFolder)).toEqual({
          kind: 'invalid',
          path: agentFilePath(linkedFolder),
          problem: 'a symbolic link is refused',
       });
-      /** @type {string} A root whose agent.json is a link to the real file. */
+      /** @type {string} A data folder whose agent.json is a link to the real file. */
       const linkedFile = scratchRoot('agent-file');
-      fs.mkdirSync(path.join(linkedFile, '.wiretap'));
       /** @type {boolean} Whether a file link could be created (Windows may refuse it without the privilege). */
       let fileLinked = true;
       try {

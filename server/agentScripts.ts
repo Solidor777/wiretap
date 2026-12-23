@@ -1,9 +1,9 @@
 /**
- * The agent script store: the sidecar file `<root>/.wiretap/agent-scripts.json`, the only home of the scripts agents
+ * The agent script store: the sidecar file `<dataFolder>/agent-scripts.json`, the only home of the scripts agents
  * save with `save_script`.
  *
  * Format: `{ version: 1, entries: AgentScriptEntry[] }`, written whole by `formatAgentScriptsFile` with mode 0o600
- * (the mode applies only when the file is created; Windows relies on the module directory ACL). Each save appends a new
+ * (the mode applies only when the file is created; Windows relies on the data folder's ACL). Each save appends a new
  * version of its name and disables the older ones; `disable` turns an entry off. No code path removes an entry or the
  * file: the store has no removal method, and the file is only ever overwritten with content that keeps every entry.
  * The GM can move the file to the recycle bin by hand and restart the sidecar to start an empty store.
@@ -20,13 +20,13 @@
  * local process that rewrites both.
  *
  * Before each write the store reads the file again and refuses the write when the text differs from the text it last
- * read or wrote (a missing file counts as a state of its own), so two stores on one module root, for example two
+ * read or wrote (a missing file counts as a state of its own), so two stores on one data folder, for example two
  * sidecars, never erase each other's entries, and a file moved away by hand is not written back. The sidecar must be
  * restarted to read the changed file.
  *
- * Residual risks: `.wiretap` and the file are checked with `lstat` before the write, but the check and the write are
- * separate calls (time-of-check to time-of-use), so a link swapped in between is not caught; no `O_NOFOLLOW` open is
- * used. The same gap exists for the MCP config file (`server/mcpConfigFile.ts`). The changed-file check and the write
+ * Residual risks: the data folder and the file are checked with `lstat` before the write, but the check and the write
+ * are separate calls (time-of-check to time-of-use), so a link swapped in between is not caught; no `O_NOFOLLOW` open
+ * is used. The same gap exists for the MCP config file (`server/mcpConfigFile.ts`). The changed-file check and the write
  * are separate calls too, so a write by another process between them is lost. The write overwrites the file in place,
  * so a write that fails partway leaves a cut-short file on disk: memory is unchanged, but the next start finds the
  * store unusable and the entries on disk are lost.
@@ -40,11 +40,11 @@ import { AGENT_PREFIX, type ScriptDefinition } from '../shared/scripts.js';
 import { sha256Hex } from '../shared/skills.js';
 import { utf8Bytes } from '../shared/utf8.js';
 import { cleanForLog, describeCause } from './logText.ts';
-import { defaultConfigRoot, ensureWiretapDir, refuseSymbolicLink } from './mcpConfigFile.ts';
+import { ensureDataFolder, refuseSymbolicLink } from './mcpConfigFile.ts';
 import { sanitizeAgentDefinition, type AgentToolOutcome, type RegistryTool } from './toolRegistry.ts';
 import { truncateUtf8 } from './utf8.ts';
 
-/** The file name of the store inside `.wiretap`. */
+/** The file name of the store inside the data folder. */
 export const AGENT_SCRIPTS_FILE_NAME: string = 'agent-scripts.json';
 
 /** The format version of the store file; a file of another version is unusable. */
@@ -116,7 +116,7 @@ const SHA256_PATTERN: RegExp = /^[0-9a-f]{64}$/;
 
 /** The refusal of a store that could not read its file. */
 const UNUSABLE_MESSAGE: string = `The saved-script file ${AGENT_SCRIPTS_FILE_NAME} could not be read, so saving is `
-   + 'off; the GM can move it from the module\'s .wiretap folder to the recycle bin by hand and restart the sidecar.';
+   + 'off; the GM can move it from Wiretap\'s data folder to the recycle bin by hand and restart the sidecar.';
 
 /** The refusal of a write over a file that changed on disk after the store read it. */
 const CHANGED_MESSAGE: string = 'The saved-script file changed on disk after the sidecar read it; restart the sidecar '
@@ -202,8 +202,8 @@ export type DisableOutcome = { ok: true; name: string; disabled: number } | Stor
 
 /** The options of `createAgentScriptStore`. */
 export interface AgentScriptStoreOptions {
-   /** The directory that holds `.wiretap/`; defaults to the module root. */
-   root?: string;
+   /** The data folder, which holds the store file. */
+   dataFolder: string;
    /** Receives each log line; defaults to `console.log`. */
    log?: (line: string) => void;
    /** The clock of `savedAt`; defaults to `new Date()`. */
@@ -349,20 +349,20 @@ function judgeContent(parsed: unknown): JudgeOutcome {
 
 /**
  * Read and judge the store file. A missing file is an empty store; nothing is created.
- * @param {string} root - The directory that holds `.wiretap/`.
+ * @param {string} dataFolder - The data folder.
  * @param {string} file - The store file path.
  * @returns {LoadOutcome} The content, or the reason it is unusable.
  */
-function loadFile(root: string, file: string): LoadOutcome {
+function loadFile(dataFolder: string, file: string): LoadOutcome {
    try {
-      refuseSymbolicLink(path.join(root, '.wiretap'), 'read the agent scripts');
+      refuseSymbolicLink(dataFolder, 'read the agent scripts');
       refuseSymbolicLink(file, 'read the agent scripts');
    } catch (error) {
       // `refuseSymbolicLink` throws a plain Error for a link and passes an `lstat` failure through with its code.
       if ((error as NodeJS.ErrnoException).code === undefined) {
          return {
             ok: false,
-            reason: '.wiretap or the file is a symbolic link',
+            reason: 'the data folder or the file is a symbolic link',
          };
       }
       return {
@@ -481,22 +481,22 @@ function failure(code: string, message: string): StoreFailure {
 
 /**
  * Create the agent script store: read and judge the file once, then serve listings, saves and disables.
- * @param {AgentScriptStoreOptions} [options] - The root, the log sink and the clock.
+ * @param {AgentScriptStoreOptions} options - The data folder, the log sink and the clock.
  * @returns {AgentScriptStore} The store.
  */
-export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): AgentScriptStore {
-   // The directory that holds `.wiretap/`.
-   const root: string = options.root ?? defaultConfigRoot();
+export function createAgentScriptStore(options: AgentScriptStoreOptions): AgentScriptStore {
+   // The data folder.
+   const dataFolder: string = options.dataFolder;
    // The log sink.
    const log: (line: string) => void = options.log ?? ((line: string): void => console.log(line));
    // The clock of `savedAt`.
    const now: () => Date = options.now ?? ((): Date => new Date());
    // The store file path.
-   const file: string = path.join(root, '.wiretap', AGENT_SCRIPTS_FILE_NAME);
+   const file: string = path.join(dataFolder, AGENT_SCRIPTS_FILE_NAME);
    // The listeners run after each change.
    const listeners: Set<() => void> = new Set();
    // The outcome of reading the file.
-   const loaded: LoadOutcome = loadFile(root, file);
+   const loaded: LoadOutcome = loadFile(dataFolder, file);
    if (!loaded.ok) {
       log(`Wiretap sidecar | agent scripts unusable, no saved tool is listed and saving is off: `
          + cleanForLog(loaded.reason, REASON_LOG_BYTES));
@@ -564,7 +564,7 @@ export function createAgentScriptStore(options: AgentScriptStoreOptions = {}): A
             log('Wiretap sidecar | agent scripts not written: the file changed on disk after it was read');
             return failure(AGENT_SCRIPTS_WRITE_FAILED, CHANGED_MESSAGE);
          }
-         ensureWiretapDir(root);
+         ensureDataFolder(dataFolder);
          refuseSymbolicLink(file, 'write the agent scripts');
          fs.writeFileSync(file, text, { mode: 0o600 });
       } catch (error) {
