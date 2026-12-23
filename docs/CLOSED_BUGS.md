@@ -23,7 +23,8 @@
   last as little as 0.13 s. Inferred: Playwright's samples, up to about 0.5 s apart, missed it; no failing run was
   instrumented. The dots after the marker were too few for the first process in both failures, so the relaunch happened.
 - **Fixed:** `tests/e2e/marker.js` prints its process id, and the test compares the id on the screen before and after
-  the restart, which stays there (`c2efaf4`).
+  the restart, which stays there (`c2efaf4`). It passed live on 2026-12-23
+  (`debug/dumps/e2e-followups-fixwave.txt`).
 
 ## The e2e sidecar stop's process read and the observer's connection reset (closed by the owner)
 

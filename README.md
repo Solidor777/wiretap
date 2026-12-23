@@ -45,33 +45,35 @@ pack; if any entry fails, nothing is deleted and the run fails. Embedded and pac
 pack is unlocked for the delete and locked again. A scene's combats go with the scene. After the teardown a sweep
 deletes (through the same checks) every world document named with the prefix that no running list recorded, then the
 chat messages the run's own users posted since the run started, and empties those users' hotbar slots whose macro is
-gone; the test fails when it finds any. A census then counts prefixed documents, every combat, every token whose actor
-no longer resolves, and the chat messages and broken hotbar slots of the run's users. This settle runs after every test
-(once per file for the specs whose tests share documents) and in the global teardown, and fails on a non-empty census.
+gone; the test fails when it finds any. A census then counts prefixed documents, and the combats, chat messages and
+broken hotbar slots of the run's users, and tokens whose actor no longer resolves in a scene one of them last changed.
+This settle runs after every test (once per file for the specs whose tests share documents) and in the global teardown,
+and fails on a non-empty census.
 
 **The run's user.** The specs log in as `Wiretap GM`. The first run adds this user to the test world: a permanent
 Gamemaster with no password, which no run deletes. Anyone who can open that world's join page can log in as it, so use a
 test world only. To create it the setup logs in as `E2E GM 1`, which the world must have. It stops when a user named
 `Wiretap GM` exists without the Gamemaster role. Set `FOUNDRY_USER` to log in as another Gamemaster instead; nothing is
-created then, but whatever other people do as that user counts as the run's own. Set `FOUNDRY_PASSWORD` only together
-with `FOUNDRY_USER`: it is typed for whichever user logs in, and `Wiretap GM` has none. With `FOUNDRY_USER='E2E GM 1'`
-one test of `registry.spec.js` cannot pass, because it logs in as that user a second time.
+created then, but whatever other people do as that user counts as the run's own. `FOUNDRY_PASSWORD` is the password of
+the user `FOUNDRY_USER` names and is typed for no one else.
 
 **What a run leaves alone.** A run deletes a chat message, or puts back a changed or added setting, only when one of its
-own users made it: the user it logs in as and the test users it creates. A message or setting change of anyone else
-stays, fails one test so you know about it, and is then accepted for the rest of the run. A setting that is removed
-during a run is the exception: Foundry does not say who removed it, so the run puts it back and fails the test. The run
-ends with one log line that names the other world documents changed since it started, split into those its own users
-changed last and the rest.
+own users made it: the user it logs in as and the test users it creates. A message or setting change of anyone else, a
+combat someone else last changed, and a token without its actor in a scene someone else last changed stay. Each fails
+one test so you know about it, and is then accepted for the rest of the run. A setting that is removed during a run is
+the exception: Foundry does not say who removed it, so the run puts it back and fails the test. The run ends with one
+log line that names the other world documents changed since it started, split into those its own users changed last and
+the rest.
 
 The run file `test/state/run.json` (gitignored, overwritten, never deleted) holds the run's start time, its last settle
-time, a snapshot of the world's stored settings taken when the run starts, the ids of the run's users and the messages
-it accepted. While a run lives it also writes `test/state/heartbeat.json` every 2 s. A second run refuses to start while
-another one is alive, and so also for 30 s after a crash: wait and start again. Two runs started at the same moment,
-both still in their setup, do not see each other. The suite runs with one worker and refuses more. The next setup
-removes what a crashed run left: its documents, and its users' chat messages and setting changes up to its last sign of
-life (the last settle or heartbeat); anything later, anything of someone else and any removed setting is logged and left
-as it is.
+time, a snapshot of the world's stored settings taken when the run starts, the ids of the run's users and the ids of the
+messages, combats and tokens it accepted. While a run lives it also writes `test/state/heartbeat.json` every 2 s. A
+second run refuses to start while another one is alive, and so also for 30 s after a crash: wait and start again. Start
+one run at a time all the same: the setup looks for a live run three times (before the build, before it restores
+anything and before it ends a crashed run), and a run that begins between two looks can have its build overwritten or
+lose documents and messages. The suite runs with one worker and refuses more. The next setup removes what a crashed run
+left: its documents, and its users' chat messages and setting changes up to its last sign of life (the last settle or
+heartbeat); anything later, anything of someone else and any removed setting is logged and left as it is.
 
 The suite refuses to run these steps in any world but `FOUNDRY_WORLD` (default `test-titan`), and refuses any world
 whose id does not start with `test-` unless `WIRETAP_E2E_ALLOW_WORLD=<exact world id>` is set. A recorded teardown tests
