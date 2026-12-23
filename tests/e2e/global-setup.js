@@ -15,7 +15,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
  * (probe-enabled) into dist/ once before the suite, check that the files module.json names exist, install the fixture
  * plugin module, make sure the run's GM exists, restore the fixture's module configuration entry and any gate setting
  * values, delete any e2e documents a crashed earlier run left (recorded or not), end a run a crash left pending, then
- * start this run and its heartbeat. A live run is refused before the build, which would overwrite the live run's dist/.
+ * start this run and its heartbeat. A live run is refused before the build, which would overwrite the live run's dist/,
+ * and again before the first restore and before the pending run is ended, because another run can begin meanwhile.
  * The run's GM comes before the restores, which log in as it. Documents go before settings, so a crashed run's e2e
  * packs are gone before `core.compendiumConfiguration` is compared; the run starts last, so its settings snapshot holds
  * the clean world. Each spec file manages its own fresh sidecar (see tests/e2e/sidecar.js), so the sidecar is not
@@ -27,7 +28,8 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
  * heartbeat last, once the e2e bundle is built, the fixture plugin module is installed, its module configuration entry
  * and the recorded gate values are restored, no e2e document or run of an earlier run is left, and the run file is
  * pending with this run's snapshot.
- * @throws {Error} When the run has more than one worker or another run is alive, before any step, or when a step fails.
+ * @throws {Error} When the run has more than one worker, before any step, when another run is alive, or when a step
+ * fails.
  */
 export default async function globalSetup(config) {
    if (config.workers !== 1) {
@@ -40,9 +42,12 @@ export default async function globalSetup(config) {
    execSync('npm run check:build', { cwd: repoRoot, stdio: 'inherit' });
    installFixturePlugin();
    await ensureRunGm();
+   // Another run can have begun during the build and the login; the restores would clean it up as a crashed one.
+   refuseLiveRun();
    await restorePendingFixtureRecord();
    await restorePendingGateRecord();
    await restorePendingRegistry();
+   refuseLiveRun();
    await restorePendingRun();
    /** @type {() => void} Stops the heartbeat of this run. */
    const stopHeartbeat = await beginRun();

@@ -12,8 +12,8 @@ export async function login(page, user = process.env.FOUNDRY_USER || RUN_GM) {
    await page.goto('/join');
    await page.selectOption('select[name="userId"]', { label: user });
 
-   // Fill the password only when one is configured (the test world has none by default).
-   if (process.env.FOUNDRY_PASSWORD) {
+   // FOUNDRY_PASSWORD belongs to the user FOUNDRY_USER names; the users the suite makes itself have none.
+   if (process.env.FOUNDRY_PASSWORD && user === process.env.FOUNDRY_USER) {
       await page.fill('input[name="password"]', process.env.FOUNDRY_PASSWORD);
    }
 

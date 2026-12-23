@@ -151,7 +151,8 @@ const CREATED_BY_MAX_CHARS = 64;
  * @property {string[]} hotbar - The run users' hotbar slots emptied because their Macro is gone.
  * @property {string[]} census - The leftovers still in the world.
  * @property {string[]} settings - The settings put back.
- * @property {string[]} foreign - The chat messages and setting changes of anyone else, left as they are.
+ * @property {string[]} foreign - The chat messages, combats, tokens without their actor and setting changes of
+ * anyone else, left as they are.
  */
 
 /** @typedef {import('./registryShared.js').EvaluatePage} EvaluatePage */
@@ -836,8 +837,8 @@ export async function sweepUnrecorded(page, { world = TEST_WORLD } = {}) {
  * @typedef {object} RunScope
  * @property {ChatWindow | null} window - The chat window; null when the settle touches no message.
  * @property {string[]} runUserIds - The ids of the run's users; empty when no run is pending.
- * @property {string[]} acceptedMessageIds - The ids of other users' messages already reported; empty when no run is
- * pending.
+ * @property {string[]} acceptedIds - The ids of other users' messages, combats and tokens already reported; empty when
+ * no run is pending.
  */
 
 /**
@@ -846,7 +847,7 @@ export async function sweepUnrecorded(page, { world = TEST_WORLD } = {}) {
  * (`lastSignOfLife`) in a crashed-run recovery. Deleting messages by time is the one exception to the e2e prefix rule,
  * so it is bounded to the run and to its users: other suites and people use the world too.
  * @param {SettleOptions} options - The world, run file, heartbeat file and crashed-run flag.
- * @returns {RunScope} The chat window, the run's users and the accepted messages.
+ * @returns {RunScope} The chat window, the run's users and the accepted documents.
  * @throws {Error} When the run file is corrupt or belongs to another world.
  */
 function runScope({
@@ -861,7 +862,7 @@ function runScope({
       return {
          window: null,
          runUserIds: [],
-         acceptedMessageIds: [],
+         acceptedIds: [],
       };
    }
    return {
@@ -870,32 +871,41 @@ function runScope({
          to: crashedRun ? lastSignOfLife(record, heartbeatFile) : null,
       },
       runUserIds: record.runUserIds,
-      acceptedMessageIds: record.acceptedMessageIds,
+      acceptedIds: record.acceptedIds,
    };
 }
 
 /**
- * @typedef {object} WindowOutcome
+ * @typedef {object} UserScan
  * @property {string[]} messages - `ChatMessage <id> (since run start)` per message of a run user in the window.
  * @property {string[]} hotbar - `Hotbar <user name> slot <n>` per broken slot of a run user.
- * @property {Array<{ id: string, line: string }>} foreign - The messages of anyone else in the window that are not
- * accepted yet, each with its line `ChatMessage <id> at <ISO time> by <author name or id>`.
- * @property {string[]} late - The same line per message stamped after the window's end.
+ * @property {string[]} leftovers - `Combat <id>` per combat a run user last changed and `Token <scene>.<id> (orphan)`
+ * per token without its actor in a scene a run user last changed.
+ * @property {Array<{ id: string, line: string }>} foreign - The messages of anyone else in the window and the other
+ * combats and tokens without their actor, each not accepted yet and with its line: `ChatMessage <id> at <ISO time> by
+ * <author name or id>`, `Combat <id> last changed by <user name or id>` or `Token <scene>.<id> (orphan) in a scene last
+ * changed by <user name or id>`.
+ * @property {string[]} late - The line per message stamped after the window's end.
  */
 
 /**
- * List, and with `clear` remove, in the page, the run users' chat messages in the run window and their hotbar slots
- * whose Macro is gone. Messages go in one `ChatMessage.deleteDocuments` call; a slot is emptied with
- * `assignHotbarMacro(null, slot)`, because deleting a Macro leaves its slot. The author is read from `_source`, which
- * keeps the id of a deleted user. Messages of anyone else and those stamped after a bounded window's end are only
- * listed. Runs in the browser: it reads only its argument and the Foundry globals.
+ * List, in the page, the chat messages in the run window, the broken hotbar slots of the run users, every combat and
+ * every token whose actor no longer resolves, split by whether a run user made or last changed them, and with `clear`
+ * remove the run users' messages and slots. The signed-in user counts as a run user, so a combat its earlier run left
+ * is a leftover when no run is pending. A combat names its last user in `_stats`; a token has no `_stats`, so its
+ * scene's stand in, which an embedded change does not move: they name who last changed the scene itself. Messages go in
+ * one `ChatMessage.deleteDocuments` call; a slot is emptied with `assignHotbarMacro(null, slot)`, because deleting a
+ * Macro leaves its slot. The author is read from `_source`, which keeps the id of a deleted user. Everything else is
+ * only listed. Runs in the browser: it reads only its argument and the Foundry globals.
  * @param {RunScope & { clear: boolean }} input - The run scope and whether to remove what is found.
- * @returns {Promise<WindowOutcome>} The messages and slots found.
+ * @returns {Promise<UserScan>} What was found.
  */
-async function windowAndHotbar({ window, runUserIds, acceptedMessageIds, clear }) {
+async function scanByUser({ window, runUserIds, acceptedIds, clear }) {
    /** @type {string[]} The ids of the run users' messages in the window. */
    const ids = [];
-   /** @type {Array<{ id: string, line: string }>} Anyone else's messages in the window. */
+   /** @type {string[]} The run users' combats and tokens without their actor. */
+   const leftovers = [];
+   /** @type {Array<{ id: string, line: string }>} What anyone else made or last changed. */
    const foreign = [];
    /** @type {string[]} The messages stamped after the window's end. */
    const late = [];
@@ -913,11 +923,39 @@ async function windowAndHotbar({ window, runUserIds, acceptedMessageIds, clear }
          late.push(line);
       } else if (runUserIds.includes(message._source.author)) {
          ids.push(message.id);
-      } else if (!acceptedMessageIds.includes(message.id)) {
+      } else if (!acceptedIds.includes(message.id)) {
          foreign.push({
             id: message.id,
             line,
          });
+      }
+   }
+   /**
+    * List a combat or token as a run leftover or, unless it is accepted, as someone else's.
+    * @param {string} id - The document id.
+    * @param {string} line - The report line of a run leftover.
+    * @param {string} place - The words between the line and the user in someone else's line.
+    * @param {string | null} userId - The user who last changed the combat or the token's scene.
+    * @returns {void}
+    */
+   function sortByUser(id, line, place, userId) {
+      if (userId === game.user.id || runUserIds.includes(userId)) {
+         leftovers.push(line);
+      } else if (!acceptedIds.includes(id)) {
+         foreign.push({
+            id,
+            line: `${line}${place} last changed by ${game.users.get(userId)?.name ?? userId}`,
+         });
+      }
+   }
+   for (const combat of game.combats) {
+      sortByUser(combat.id, `Combat ${combat.id}`, '', combat._stats.lastModifiedBy);
+   }
+   for (const scene of game.scenes) {
+      for (const token of scene.tokens) {
+         if (token.actorId && !game.actors.has(token.actorId)) {
+            sortByUser(token.id, `Token ${scene.id}.${token.id} (orphan)`, ' in a scene', scene._stats.lastModifiedBy);
+         }
       }
    }
    if (clear && ids.length > 0) {
@@ -940,6 +978,7 @@ async function windowAndHotbar({ window, runUserIds, acceptedMessageIds, clear }
    return {
       messages: ids.map((id) => `ChatMessage ${id} (since run start)`),
       hotbar,
+      leftovers,
       foreign,
       late,
    };
@@ -948,18 +987,18 @@ async function windowAndHotbar({ window, runUserIds, acceptedMessageIds, clear }
 /**
  * Delete the run users' chat messages of the run window and empty their hotbar slots whose Macro is gone. Call it after
  * `sweepUnrecorded`: recorded and prefixed messages are gone by then, so the window finds only messages nothing else
- * accounted for. In a crashed-run recovery, the messages after the run's last sign of life and those of anyone else are
- * left and logged.
+ * accounted for. In a crashed-run recovery, the messages after the run's last sign of life and the messages, combats
+ * and tokens of anyone else are left and logged.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettleOptions} options - The world, run file, heartbeat file and crashed-run flag.
- * @returns {Promise<Omit<WindowOutcome, 'late'>>} The messages deleted, the slots emptied and, in a live run only, the
- * messages of anyone else, which are left.
+ * @returns {Promise<Omit<UserScan, 'late' | 'leftovers'>>} The messages deleted, the slots emptied and, in a
+ * live run only, what anyone else made or last changed, which is left.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
-async function sweepWindowAndHotbar(page, options) {
+async function sweepByUser(page, options) {
    await assertTestWorld(page, options.world ?? TEST_WORLD);
-   /** @type {WindowOutcome} What the sweep removed and the messages it left. */
-   const { messages, hotbar, foreign, late } = await page.evaluate(windowAndHotbar, {
+   /** @type {UserScan} What the sweep removed and what it left. */
+   const { messages, hotbar, foreign, late } = await page.evaluate(scanByUser, {
       ...runScope(options),
       clear: true,
    });
@@ -969,7 +1008,7 @@ async function sweepWindowAndHotbar(page, options) {
       }`);
    }
    if (options.crashedRun && foreign.length > 0) {
-      e2eLog(`left ${foreign.length} chat messages no user of the crashed run wrote: ${
+      e2eLog(`left ${foreign.length} items no run user made or changed: ${
          listed(foreign.map(({ line }) => line))
       }`);
    }
@@ -1020,31 +1059,21 @@ function countLeftovers({ prefix, order, rules, packType, configSetting, packIdP
          }
       }
    }
-   for (const combat of game.combats ?? []) {
-      found.push(`Combat ${combat.id}`);
-   }
-   for (const scene of game.scenes ?? []) {
-      for (const token of scene.tokens ?? []) {
-         if (token.actorId && !game.actors.has(token.actorId)) {
-            found.push(`Token ${scene.id}.${token.id} (orphan)`);
-         }
-      }
-   }
    return found;
 }
 
 /**
  * Count what a finished run must not leave in the test world: world documents named with the e2e prefix, world packs
- * titled with it, `compendiumConfiguration` keys of e2e pack ids whose pack no longer exists, every combat, every
- * token whose actor no longer resolves, every chat message a run user wrote in the run window (see `runScope`) and
- * every hotbar slot of a run user whose Macro is gone. What anyone else wrote is not counted, because it would stop the
- * next setup. A non-empty result means a flow created something it did not record, a teardown failed, or another run
- * left combats behind.
+ * titled with it, `compendiumConfiguration` keys of e2e pack ids whose pack no longer exists, every combat a run user
+ * last changed, every token whose actor no longer resolves in a scene a run user last changed, every chat message a run
+ * user wrote in the run window (see `runScope`) and every hotbar slot of a run user whose Macro is gone. What anyone
+ * else made is not counted, because it would stop the next setup and fail every later settle. A non-empty result means
+ * a flow created something it did not record or a teardown failed.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettleOptions} [options] - The world, run file, heartbeat file and crashed-run flag.
  * @returns {Promise<string[]>} One line per leftover: `<DocumentName> <name>`, `Compendium <title>`,
- * `compendiumConfiguration <pack id>`, `Combat <id>`, `Token <scene>.<id>`, `ChatMessage <id> (since run start)`,
- * `Hotbar <user name> slot <n>`.
+ * `compendiumConfiguration <pack id>`, `Combat <id>`, `Token <scene>.<id> (orphan)`,
+ * `ChatMessage <id> (since run start)`, `Hotbar <user name> slot <n>`.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
 export async function censusPrefixed(page, {
@@ -1054,7 +1083,7 @@ export async function censusPrefixed(page, {
    crashedRun = false,
 } = {}) {
    await assertTestWorld(page, world);
-   /** @type {string[]} The leftover documents, packs, keys, combats and tokens. */
+   /** @type {string[]} The leftover documents, packs and keys. */
    const found = await page.evaluate(countLeftovers, {
       prefix: E2E_PREFIX,
       order: [...ALLOWED_DOCUMENT_NAMES],
@@ -1063,8 +1092,8 @@ export async function censusPrefixed(page, {
       configSetting: PACK_CONFIG_SETTING,
       packIdPrefix: E2E_PACK_ID_PREFIX,
    });
-   /** @type {WindowOutcome} The run users' messages in the run window and broken hotbar slots. */
-   const { messages, hotbar } = await page.evaluate(windowAndHotbar, {
+   /** @type {UserScan} The run users' messages, broken hotbar slots, combats and tokens. */
+   const { messages, hotbar, leftovers } = await page.evaluate(scanByUser, {
       ...runScope({
          world,
          runFile,
@@ -1075,6 +1104,7 @@ export async function censusPrefixed(page, {
    });
    return [
       ...found,
+      ...leftovers,
       ...messages,
       ...hotbar,
    ];
@@ -1147,9 +1177,10 @@ async function restoreRunSettings(page, {
 /**
  * Tear down the recorded documents, sweep the unrecorded e2e documents, the run users' chat messages of the run window
  * and their broken hotbar slots, census the world and, while the run file is pending, put back the settings the run
- * changed and move its `lastActiveAt`, as the end of a spec or a run does. A message or setting change of anyone else
- * is left, listed in `foreign` and then accepted in the run file, so only one settle reports it. Accepting is the last
- * step, so a settle that throws has accepted nothing and the next one still reports the change.
+ * changed and move its `lastActiveAt`, as the end of a spec or a run does. A message, combat, token without its actor
+ * or setting change of anyone else is left, listed in `foreign` and then accepted in the run file, so only one settle
+ * reports it. Accepting is the last step, so a settle that throws has accepted nothing and the next one still reports
+ * the change.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettleOptions} [options] - The running-list file, world, run file, heartbeat file and crashed-run flag.
  * @returns {Promise<SettleResult>} What the settle removed, found, restored and left.
@@ -1158,15 +1189,15 @@ export async function settleRegistry(page, options = {}) {
    await teardownRecorded(page, options);
    /** @type {string[]} The unrecorded documents removed. */
    const documents = await sweepUnrecorded(page, options);
-   /** @type {Omit<WindowOutcome, 'late'>} The messages and slots removed and the messages left. */
-   const { messages, hotbar, foreign } = await sweepWindowAndHotbar(page, options);
+   /** @type {Omit<UserScan, 'late' | 'leftovers'>} The messages and slots removed and the items left. */
+   const { messages, hotbar, foreign } = await sweepByUser(page, options);
    /** @type {string[]} The leftovers the census found. */
    const census = await censusPrefixed(page, options);
    /** @type {Awaited<ReturnType<typeof restoreRunSettings>>} The settings put back and the differences left. */
    const settings = await restoreRunSettings(page, options);
    if (foreign.length > 0 || settings.foreign.length > 0) {
       acceptForeign({
-         messageIds: foreign.map(({ id }) => id),
+         documentIds: foreign.map(({ id }) => id),
          settings: settings.foreign,
       }, {
          file: options.runFile,

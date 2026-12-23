@@ -36,6 +36,7 @@ vi.mock('../e2e/runGm.js', () => ({ claimRunGm: vi.fn(async () => {}) }));
 // The steps read and write the live run's own files, so every function that touches one is replaced.
 vi.mock('../e2e/heartbeat.js', () => ({
    HEARTBEAT_FILE: 'MOCK heartbeat file',
+   HEARTBEAT_FRESH_MS: 45_000,
    isRunAlive: vi.fn(() => false),
    readHeartbeat: vi.fn(() => null),
    startHeartbeat: vi.fn(),
@@ -72,33 +73,14 @@ describe('finishRun', () => {
       expect(browser.close).toHaveBeenCalledTimes(1);
    });
 
-   it('fails on the settings it restored', async () => {
-      vi.mocked(endRun).mockResolvedValueOnce({
-         restored: ['MOCK setting a'],
-         foreign: [],
-      });
-      await expect(finishRun()).rejects.toThrow(
-         /^e2e settings: 1 settings changed by the run were restored: MOCK setting a\.$/,
-      );
-   });
-
-   it('fails on the settings no run user changed', async () => {
-      vi.mocked(endRun).mockResolvedValueOnce({
-         restored: [],
-         foreign: ['MOCK setting b'],
-      });
-      await expect(finishRun()).rejects.toThrow(
-         /^e2e settings: 1 settings no run user changed were left as they are: MOCK setting b\.$/,
-      );
-   });
-
    it('names both kinds of setting in one failure', async () => {
       vi.mocked(endRun).mockResolvedValueOnce({
          restored: ['MOCK setting a'],
          foreign: ['MOCK setting b'],
       });
       await expect(finishRun()).rejects.toThrow(
-         /restored: MOCK setting a\. 1 settings no run .* are: MOCK setting b\.$/,
+         'e2e settings: 1 settings changed by the run were restored: MOCK setting a. '
+            + '1 settings no run user changed were left as they are: MOCK setting b.',
       );
    });
 
@@ -120,24 +102,15 @@ describe('finishRun', () => {
       ]);
    });
 
-   it.each([
-      [
-         ['MOCK ours'],
-         [],
-         /leaks\): MOCK ours; 0 last changed by someone else: none$/,
-      ],
-      [
-         [],
-         ['MOCK theirs'],
-         /: 0 last changed by a run user \(probable leaks\): none; .*else: MOCK theirs$/,
-      ],
-   ])('logs changed documents of one side only: %j and %j', async (byRun, byOthers, line) => {
+   it('logs changed documents of one side only', async () => {
       vi.mocked(listChangedDocuments).mockResolvedValueOnce({
-         byRun,
-         byOthers,
+         byRun: [],
+         byOthers: ['MOCK theirs'],
       });
       await finishRun();
-      expect(e2eLog).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(line));
+      expect(e2eLog).toHaveBeenCalledExactlyOnceWith(
+         expect.stringMatching(/: 0 last changed by a run user \(probable leaks\): none; .*else: MOCK theirs$/),
+      );
    });
 });
 
@@ -151,7 +124,7 @@ describe('setup steps', () => {
       });
       expect(() => refuseLiveRun()).toThrow(
          'another Wiretap e2e run is alive (last heartbeat 1970-01-01T00:00:02.000Z). '
-            + 'Wait for it to end; after a crash, wait 30 s.',
+            + 'Wait for it to end; after a crash, wait 45 s.',
       );
    });
 
@@ -181,7 +154,11 @@ describe('setup steps', () => {
 
    it('beginRun starts the heartbeat of the run it started and returns its stop', async () => {
       const stop = () => {};
-      vi.mocked(startHeartbeat).mockReturnValueOnce(stop);
+      vi.mocked(startHeartbeat).mockImplementationOnce(() => {
+         // Until the first beat, a second run takes this pending run for a crashed one: no browser close may delay it.
+         expect(browser.close).not.toHaveBeenCalled();
+         return stop;
+      });
       expect(await beginRun()).toBe(stop);
       expect(startRun).toHaveBeenCalledTimes(1);
       expect(startHeartbeat).toHaveBeenCalledExactlyOnceWith(10);

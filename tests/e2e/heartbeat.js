@@ -29,9 +29,12 @@ export const HEARTBEAT_FRESH_MS = 30_000;
 /**
  * Start writing the heartbeat of a run: one beat at once, then one per interval. The timer does not keep the process
  * alive. Call it in the Playwright runner, whose life is the run's; a worker ends and restarts within a run.
+ * The first beat must be written, because a run without one is cleaned up by a second run as a crashed one; a later
+ * beat that fails is skipped.
  * @param {number} runStartedAt - The start stamp of the run, from its run record.
  * @param {string} [file] - The path of the JSON file the beats overwrite.
  * @returns {() => void} Stops the heartbeat; the last beat stays in the file.
+ * @throws {Error} When the first beat cannot be written; no timer is then started.
  */
 export function startHeartbeat(runStartedAt, file = HEARTBEAT_FILE) {
    /** @type {string} The file a beat is written to before it replaces the heartbeat file. */
@@ -41,23 +44,26 @@ export function startHeartbeat(runStartedAt, file = HEARTBEAT_FILE) {
     * Replace the heartbeat file with a beat of the current time. The beat is written beside it and renamed over it, so
     * a second run never reads a half-written file and takes this run for a crashed one.
     * @returns {void}
+    * @throws {Error} When the beat cannot be written.
     */
    function beat() {
-      try {
-         fs.mkdirSync(path.dirname(file), { recursive: true });
-         fs.writeFileSync(nextFile, JSON.stringify({
-            runStartedAt,
-            beatAt: Date.now(),
-         }));
-         fs.renameSync(nextFile, file);
-      } catch {
-         // An error thrown in a timer ends the runner, and the next beat repairs a missed one, so this beat is skipped.
-      }
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(nextFile, JSON.stringify({
+         runStartedAt,
+         beatAt: Date.now(),
+      }));
+      fs.renameSync(nextFile, file);
    }
 
    beat();
    /** @type {NodeJS.Timeout} The timer of the later beats. */
-   const timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
+   const timer = setInterval(() => {
+      try {
+         beat();
+      } catch {
+         // An error thrown in a timer ends the runner, and the next beat repairs a missed one, so this beat is skipped.
+      }
+   }, HEARTBEAT_INTERVAL_MS);
    timer.unref();
    return () => clearInterval(timer);
 }
