@@ -1,6 +1,3 @@
-import path from 'node:path';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import {
    SPREAD_RINGS_MAX,
@@ -8,36 +5,7 @@ import {
    crossesWall,
    spreadPositions,
 } from '~/bridge/scripts/placement.js';
-
-/** @type {string} The module repository root, found as `scripts/e2e-foundry-server.mjs` finds it. */
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-/** @type {string} The Foundry user-data directory: three levels above the module folder unless overridden. */
-const dataPath = process.env.FOUNDRY_DATA_PATH ?? path.resolve(repoRoot, '..', '..', '..');
-
-/**
- * The installed Foundry application directory, the one the e2e server launches (`scripts/e2e-foundry-server.mjs`): a
- * sibling of the data directory unless overridden.
- * @type {string}
- */
-const appDir = process.env.FOUNDRY_APP_DIR ?? path.resolve(dataPath, '..', 'foundry');
-
-/**
- * Node's own module loader, which loads Foundry's ES modules from outside the repository; the test runner's loader
- * does not resolve them by path.
- * @type {NodeJS.Require}
- */
-const requireFoundry = createRequire(import.meta.url);
-
-/**
- * Foundry's own `BaseToken` document class, loaded from the installed Foundry, so the spread's hex spaces come from
- * Foundry's real `_getHexagonalOffsets` and a change to it shows here.
- * @type {Function}
- */
-const { default: BaseToken } = requireFoundry(path.join(appDir, 'common', 'documents', 'token.mjs'));
-
-/** @type {object} Foundry's own utility functions, loaded from the installed Foundry for `BaseToken` to call. */
-const foundryUtils = requireFoundry(path.join(appDir, 'common', 'utils', '_module.mjs'));
+import { BaseToken, foundryUtils, hasFoundrySource } from './foundrySource.js';
 
 /** @type {number} Foundry's default token shape, `CONST.TOKEN_SHAPES.RECTANGLE_1` (`common/constants.mjs:1202`). */
 const RECTANGLE_1 = 4;
@@ -516,7 +484,7 @@ describe('spreadPositions', () => {
       expect(new Set(positions.map(key)).size).toBe(5);
    });
 
-   it('spreads on a hex grid by grid adjacency', () => {
+   it.skipIf(!hasFoundrySource)('spreads on a hex grid by grid adjacency', () => {
       const { positions } = spreadPositions({
          grid: hex,
          sceneRect,
@@ -539,7 +507,7 @@ describe('spreadPositions', () => {
       expect(positions.map(key).sort()).toEqual(expected.sort());
    });
 
-   it('a 1x1 token on the neighbouring hex space blocks only that space', () => {
+   it.skipIf(!hasFoundrySource)('a 1x1 token on the neighbouring hex space blocks only that space', () => {
       /** @type {{ i: number, j: number }} The hex space holding the point. */
       const home = hex.getOffset(origin);
       /** @type {{ i: number, j: number }} The space east of it, where a token already stands. */
@@ -573,61 +541,64 @@ describe('spreadPositions', () => {
       expect(expected).not.toContain(key(positions[6]));
    });
 
-   it('a 6-space tall token on a row-hex grid covers the six spaces Foundry gives it, no more', () => {
-      /** @type {{ i: number, j: number }} The first space of the tall token, an odd row. */
-      const first = {
-         i: 1,
-         j: 5,
-      };
-      /** @type {{ x: number, y: number }} The centre of the first space. */
-      const centre = hexCenter(first);
-      const { positions } = spreadPositions({
-         grid: hex,
-         sceneRect,
-         at: hexCenter({
-            i: 4,
-            j: 3,
-         }),
-         count: 60,
-         size: oneSpace,
-         occupied: [
-            {
-               // Foundry places a 1 by 6 rectangle token with its anchor (0.25, 0.25) in its first space.
-               x: centre.x - 0.25 * hex.sizeX,
-               y: centre.y - 0.25 * hex.sizeY,
-               width: 1,
-               height: 6,
-               shape: RECTANGLE_1,
-            },
-         ],
-         walls: [],
-         levelId: L1,
-      });
-      /** @type {string[]} The top-left points placed. */
-      const placed = positions.map(key);
-      // Foundry's even set for a 1 by 6 rectangle on a row grid zigzags between the first column and the next.
-      for (const [row, column] of [
-         [1, 5],
-         [2, 6],
-         [3, 5],
-         [4, 6],
-         [5, 5],
-         [6, 6],
-      ]) {
-         expect(placed).not.toContain(key(hex.getTopLeftPoint({
-            i: row,
-            j: column,
-         })));
-      }
-      for (const row of [2, 4, 6]) {
-         expect(placed).toContain(key(hex.getTopLeftPoint({
-            i: row,
-            j: first.j,
-         })));
-      }
-   });
+   it.skipIf(!hasFoundrySource)(
+      'a 6-space tall token on a row-hex grid covers the six spaces Foundry gives it, no more',
+      () => {
+         /** @type {{ i: number, j: number }} The first space of the tall token, an odd row. */
+         const first = {
+            i: 1,
+            j: 5,
+         };
+         /** @type {{ x: number, y: number }} The centre of the first space. */
+         const centre = hexCenter(first);
+         const { positions } = spreadPositions({
+            grid: hex,
+            sceneRect,
+            at: hexCenter({
+               i: 4,
+               j: 3,
+            }),
+            count: 60,
+            size: oneSpace,
+            occupied: [
+               {
+                  // Foundry places a 1 by 6 rectangle token with its anchor (0.25, 0.25) in its first space.
+                  x: centre.x - 0.25 * hex.sizeX,
+                  y: centre.y - 0.25 * hex.sizeY,
+                  width: 1,
+                  height: 6,
+                  shape: RECTANGLE_1,
+               },
+            ],
+            walls: [],
+            levelId: L1,
+         });
+         /** @type {string[]} The top-left points placed. */
+         const placed = positions.map(key);
+         // Foundry's even set for a 1 by 6 rectangle on a row grid zigzags between the first column and the next.
+         for (const [row, column] of [
+            [1, 5],
+            [2, 6],
+            [3, 5],
+            [4, 6],
+            [5, 5],
+            [6, 6],
+         ]) {
+            expect(placed).not.toContain(key(hex.getTopLeftPoint({
+               i: row,
+               j: column,
+            })));
+         }
+         for (const row of [2, 4, 6]) {
+            expect(placed).toContain(key(hex.getTopLeftPoint({
+               i: row,
+               j: first.j,
+            })));
+         }
+      },
+   );
 
-   it('spreads around a 2x2 hex token by exactly the three spaces Foundry gives it', () => {
+   it.skipIf(!hasFoundrySource)('spreads around a 2x2 hex token by exactly the three spaces Foundry gives it', () => {
       /** @type {{ i: number, j: number }} The first space of the 2x2 token, an odd row. */
       const first = {
          i: 1,
@@ -673,7 +644,7 @@ describe('spreadPositions', () => {
       })));
    });
 
-   it('keeps a hex token inside the scene by its full hex height, not the grid size', () => {
+   it.skipIf(!hasFoundrySource)('keeps a hex token inside the scene by its full hex height, not the grid size', () => {
       /** @type {{ x: number, y: number }} The top-left point of the space at row 9, column 4. */
       const top = hex.getTopLeftPoint({
          i: 9,
@@ -730,91 +701,94 @@ describe('spreadPositions', () => {
 
 describe("Foundry's hex token offsets", () => {
    // The spread reads a hex token's spaces from this internal Foundry method; these are its answers in Foundry 14.
-   it('gives a 2x2 rectangle three spaces on row and column grids, and a 1x6 rectangle a zigzag', () => {
-      expect(typeof BaseToken._getHexagonalOffsets).toBe('function');
-      expect(BaseToken._getHexagonalOffsets(2, 2, RECTANGLE_1, false)).toEqual({
-         even: [
-            {
-               i: 0,
-               j: 0,
+   it.skipIf(!hasFoundrySource)(
+      'gives a 2x2 rectangle three spaces on row and column grids, and a 1x6 rectangle a zigzag',
+      () => {
+         expect(typeof BaseToken._getHexagonalOffsets).toBe('function');
+         expect(BaseToken._getHexagonalOffsets(2, 2, RECTANGLE_1, false)).toEqual({
+            even: [
+               {
+                  i: 0,
+                  j: 0,
+               },
+               {
+                  i: 0,
+                  j: 1,
+               },
+               {
+                  i: 1,
+                  j: 1,
+               },
+            ],
+            odd: [
+               {
+                  i: 0,
+                  j: 0,
+               },
+               {
+                  i: 0,
+                  j: 1,
+               },
+               {
+                  i: 1,
+                  j: 0,
+               },
+            ],
+            anchor: {
+               x: 0.5,
+               y: 0.5,
             },
-            {
-               i: 0,
-               j: 1,
+         });
+         expect(BaseToken._getHexagonalOffsets(2, 2, RECTANGLE_1, true)).toEqual({
+            even: [
+               {
+                  i: 0,
+                  j: 0,
+               },
+               {
+                  i: 1,
+                  j: 0,
+               },
+               {
+                  i: 1,
+                  j: 1,
+               },
+            ],
+            odd: [
+               {
+                  i: 0,
+                  j: 0,
+               },
+               {
+                  i: 1,
+                  j: 0,
+               },
+               {
+                  i: 0,
+                  j: 1,
+               },
+            ],
+            anchor: {
+               x: 0.5,
+               y: 0.5,
             },
-            {
-               i: 1,
-               j: 1,
-            },
-         ],
-         odd: [
-            {
-               i: 0,
-               j: 0,
-            },
-            {
-               i: 0,
-               j: 1,
-            },
-            {
-               i: 1,
-               j: 0,
-            },
-         ],
-         anchor: {
-            x: 0.5,
-            y: 0.5,
-         },
-      });
-      expect(BaseToken._getHexagonalOffsets(2, 2, RECTANGLE_1, true)).toEqual({
-         even: [
-            {
-               i: 0,
-               j: 0,
-            },
-            {
-               i: 1,
-               j: 0,
-            },
-            {
-               i: 1,
-               j: 1,
-            },
-         ],
-         odd: [
-            {
-               i: 0,
-               j: 0,
-            },
-            {
-               i: 1,
-               j: 0,
-            },
-            {
-               i: 0,
-               j: 1,
-            },
-         ],
-         anchor: {
-            x: 0.5,
-            y: 0.5,
-         },
-      });
-      /** @type {object} Foundry's offsets of a 1 by 6 rectangle on a row grid. */
-      const tall = BaseToken._getHexagonalOffsets(1, 6, RECTANGLE_1, false);
-      expect(tall.even.map(({ i, j }) => `${i},${j}`)).toEqual([
-         '0,0',
-         '1,1',
-         '2,0',
-         '3,1',
-         '4,0',
-         '5,1',
-      ]);
-      expect(tall.anchor).toEqual({
-         x: 0.25,
-         y: 0.25,
-      });
-   });
+         });
+         /** @type {object} Foundry's offsets of a 1 by 6 rectangle on a row grid. */
+         const tall = BaseToken._getHexagonalOffsets(1, 6, RECTANGLE_1, false);
+         expect(tall.even.map(({ i, j }) => `${i},${j}`)).toEqual([
+            '0,0',
+            '1,1',
+            '2,0',
+            '3,1',
+            '4,0',
+            '5,1',
+         ]);
+         expect(tall.anchor).toEqual({
+            x: 0.25,
+            y: 0.25,
+         });
+      },
+   );
 });
 
 describe('blocksMovement', () => {
