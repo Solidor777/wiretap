@@ -6,6 +6,9 @@
    "private": true,
    "type": "module",
    "author": "Solidor",
+   "engines": {
+      "node": "^22.12.0 || >=24.0.0"
+   },
    "dependencies": {
       "@modelcontextprotocol/sdk": "^1.29.0",
       "@xterm/addon-fit": "^0.10.0",
@@ -57,7 +60,7 @@
       "test:e2e:headed": "playwright test --headed",
       "test:e2e:ui": "playwright test --ui",
       "foundry:start": "node scripts/e2e-foundry-server.mjs --standalone",
-      "eslint": "eslint .",
+      "eslint": "eslint . --max-warnings 0",
       "eslint-fix": "eslint . --fix",
       "server": "tsx watch server/index.ts",
       "server:start": "tsx server/index.ts",
