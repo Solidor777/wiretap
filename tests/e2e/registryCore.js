@@ -4,22 +4,21 @@ import { fileURLToPath } from 'node:url';
 import { pendingGateSettingKeys } from './gates.js';
 import { e2eLog } from './log.js';
 import { pendingFixtureSettingKeys } from './pluginFixture.js';
+import {
+   E2E_PREFIX,
+   E2E_SETTING_KEY_PREFIX,
+   ID_PATTERN,
+   TEST_WORLD,
+   assertTestWorld,
+   listed,
+} from './registryShared.js';
 import { DEFAULT_RUN_FILE, compareSettings, readValidRunRecord, restoreSettings, touchRun } from './runRecord.js';
-
-// `runRecord.js` imports this module back: the names imported from it are read only inside functions and default
-// parameter values, never while this module evaluates.
 
 /** @type {string} The repo root, derived from this file's location. */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** @type {string} The running list of documents the e2e flows created; overwritten, never deleted. */
 export const DEFAULT_RECORD_FILE = path.join(repoRoot, 'test', 'state', 'registry.json');
-
-/** @type {string} The name prefix of every document an e2e flow creates; census, sweep and teardown key on it. */
-export const E2E_PREFIX = 'Wiretap E2E ';
-
-/** @type {string} The world the census, sweep and teardown may touch; override with FOUNDRY_WORLD. */
-export const TEST_WORLD = process.env.FOUNDRY_WORLD || 'test-titan';
 
 /**
  * The world document types a flow may create and the teardown or sweep may delete, in deletion order: documents that
@@ -61,9 +60,6 @@ const PACK_CONFIG_SETTING = 'compendiumConfiguration';
 /** @type {string} The id prefix of every world pack an e2e flow creates: `world.` and the slug of `E2E_PREFIX`. */
 const E2E_PACK_ID_PREFIX = 'world.wiretap-e2e-';
 
-/** @type {string} The key prefix of every Setting document an e2e flow creates; a Setting has no name. */
-export const E2E_SETTING_KEY_PREFIX = 'wiretap-e2e.';
-
 /**
  * The field that carries the e2e prefix, by document type; a type not listed carries it in `name`. A chat message has
  * no name, so its `flavor` carries it; a setting has no name, so its `key` carries the setting prefix.
@@ -80,9 +76,6 @@ export const IDENTITY_RULES = Object.freeze({
    },
 });
 
-/** @type {RegExp} A Foundry document id: 16 alphanumeric characters. */
-const ID_PATTERN = /^[A-Za-z0-9]{16}$/;
-
 /** @type {RegExp} A world compendium pack id, `world.<name>`, with a pack name of 1 to 64 characters. */
 const PACK_ID_PATTERN = /^world\.[A-Za-z0-9_-]{1,64}$/;
 
@@ -97,9 +90,6 @@ const ENTRIES_MAX = 1000;
 
 /** @type {number} The longest `createdBy` text of an entry, in characters. */
 const CREATED_BY_MAX_CHARS = 64;
-
-/** @type {number} The most leftovers or violations a failure message lists. */
-const REPORT_MAX = 10;
 
 /**
  * @typedef {Record<string, { field: string, prefix: string }>} IdentityRules
@@ -142,10 +132,7 @@ const REPORT_MAX = 10;
  * the settle cleans up after a crashed run, which leaves the settings and the run file alone.
  */
 
-/**
- * @typedef {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} EvaluatePage
- * The part of a Playwright page this module uses; unit tests pass a stand-in that runs the function in place.
- */
+/** @typedef {import('./registryShared.js').EvaluatePage} EvaluatePage */
 
 /**
  * Tell an entry's kind from its uuid alone, by the count of its dot-separated parts. A uuid starting `Compendium.` is a
@@ -344,40 +331,6 @@ export function readValidRecord(file, world) {
 }
 
 /**
- * Throw unless the page is in the world the e2e suite may modify.
- * @param {EvaluatePage} page - The logged-in GM page.
- * @param {string} world - The only world that may be touched.
- * @returns {Promise<string>} The world id.
- */
-export async function assertTestWorld(page, world = TEST_WORLD) {
-   // The registry deletes by name prefix, so it only runs in a world that is marked as a test world by its id, or that
-   // the environment names exactly. A human-made document named with the prefix in such a world is deleted.
-   if (!world.startsWith('test-') && process.env.WIRETAP_E2E_ALLOW_WORLD !== world) {
-      throw new Error(
-         `e2e registry refuses world '${world}': its id must start with 'test-' ` +
-            'or WIRETAP_E2E_ALLOW_WORLD must name it.',
-      );
-   }
-   /** @type {string} The id of the world the page is in. */
-   const actual = await page.evaluate(() => game.world.id);
-   if (actual !== world) {
-      throw new Error(`e2e registry refuses to run in world '${actual}'; it only runs in '${world}'.`);
-   }
-   return actual;
-}
-
-/**
- * Format a bounded list for a failure message.
- * @param {string[]} lines - The items.
- * @returns {string} The first items and the count of the rest.
- */
-export function listed(lines) {
-   /** @type {string} The shown items. */
-   const shown = lines.slice(0, REPORT_MAX).join('; ');
-   return lines.length > REPORT_MAX ? `${shown}; and ${lines.length - REPORT_MAX} more` : shown;
-}
-
-/**
  * Record a document an e2e flow created, as soon as its id is known. The record survives a spec, a reload and a crash,
  * so the next run can tear the document down. An entry the teardown would refuse is refused here.
  * @param {EvaluatePage} page - The logged-in GM page, used for the world id.
@@ -414,8 +367,8 @@ export async function recordDocument(page, entry, { file = DEFAULT_RECORD_FILE, 
 
 /**
  * Inspect the recorded documents in the page or, with `remove`, delete them. Runs in the browser: it reads only its
- * argument and the Foundry globals. Both modes judge an embedded or pack-document entry with the same `judgeLeaf`, so
- * the inspection and the check repeated right before each delete cannot drift apart.
+ * argument and the Foundry globals. Both modes judge an entry with the same nested function (`judgeLeaf`, `judgePack`
+ * or `judgeWorldDocument`), so the inspection and the check repeated right before each delete cannot drift apart.
  * Without `remove` it checks that every recorded document is still one the teardown may delete and deletes nothing. A
  * pack is safe only when it is a world pack whose title starts with the e2e prefix. A User is safe only when it is
  * neither the signed-in user nor a Gamemaster (role 4), so a prefixed Assistant test user can be deleted. An embedded
@@ -499,58 +452,79 @@ async function inspectOrDeleteRecorded({
       };
    }
 
-   if (!remove) {
-      /** @type {string[]} The violations found. */
-      const violations = [];
-      for (const entry of entries) {
-         if (entry.kind !== 'world') {
-            /** @type {{ problem: string | null }} The judged leaf. */
-            const { problem } = await judgeLeaf(entry);
-            if (problem !== null) {
-               violations.push(problem);
-            }
-            continue;
-         }
-         if (entry.documentName === packType) {
-            /** @type {any} The recorded pack, or undefined when it no longer exists. */
-            const pack = game.packs.get(entry.id);
-            if (
-               pack &&
-               (
-                  pack.metadata.packageType !== 'world' ||
-                  typeof pack.title !== 'string' ||
-                  !pack.title.startsWith(prefix)
-               )
-            ) {
-               violations.push(`${entry.id} is not a world pack titled with the e2e prefix`);
-            }
-            continue;
-         }
-         /** @type {any} The resolved document, or null when it no longer exists. */
-         const document = await fromUuid(entry.uuid);
-         if (!document) {
-            continue;
-         }
+   /**
+    * Resolve a recorded world document in the page and judge it: the recorded class, in no pack and under no parent,
+    * the e2e prefix by its identity rule and, for a User, neither the signed-in user nor a Gamemaster.
+    * @param {KindedEntry} entry - The world entry of any type but a pack.
+    * @returns {Promise<{ problem: string | null, document: any }>} Why the document must not be deleted (null when it
+    * is safe or gone) and the document (null when it is gone).
+    */
+   async function judgeWorldDocument(entry) {
+      /** @type {any} The resolved document, or null when it no longer exists. */
+      const document = await fromUuid(entry.uuid);
+      /** @type {string | null} Why the document must not be deleted. */
+      let problem = null;
+      if (document) {
+         /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
+         const rule = rules[entry.documentName] ?? {
+            field: 'name',
+            prefix,
+         };
          if (document.documentName !== entry.documentName) {
-            violations.push(`${entry.uuid} resolves to a ${document.documentName}, not a ${entry.documentName}`);
+            problem = `${entry.uuid} resolves to a ${document.documentName}, not a ${entry.documentName}`;
          } else if (document.pack) {
-            violations.push(`${entry.uuid} is in a compendium`);
+            problem = `${entry.uuid} is in a compendium`;
          } else if (document.parent) {
-            violations.push(`${entry.uuid} is not a world document`);
+            problem = `${entry.uuid} is not a world document`;
          } else if (
             document.documentName === 'User' &&
             (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER)
          ) {
-            violations.push(`${entry.uuid} is the signed-in user or a game master`);
+            problem = `${entry.uuid} is the signed-in user or a game master`;
+         } else if (typeof document[rule.field] !== 'string' || !document[rule.field].startsWith(rule.prefix)) {
+            problem = `${entry.uuid} is not named with the e2e prefix`;
+         }
+      }
+      return {
+         problem,
+         document,
+      };
+   }
+
+   /**
+    * Find a recorded pack in the page and judge it: a world pack whose title starts with the e2e prefix.
+    * @param {KindedEntry} entry - The world entry of a pack.
+    * @returns {{ problem: string | null, pack: any }} Why the pack must not be deleted (null when it is safe or gone)
+    * and the pack (null when it is gone).
+    */
+   function judgePack(entry) {
+      /** @type {any} The recorded pack, or null when it no longer exists. */
+      const pack = game.packs.get(entry.id) ?? null;
+      /** @type {boolean} True when the pack is gone or is one the teardown may delete. */
+      const safe =
+         pack === null ||
+         (pack.metadata.packageType === 'world' && typeof pack.title === 'string' && pack.title.startsWith(prefix));
+      return {
+         problem: safe ? null : `${entry.id} is not a world pack titled with the e2e prefix`,
+         pack,
+      };
+   }
+
+   if (!remove) {
+      /** @type {string[]} The violations found. */
+      const violations = [];
+      for (const entry of entries) {
+         /** @type {string | null} Why the recorded document or pack must not be deleted. */
+         let problem;
+         if (entry.kind !== 'world') {
+            ({ problem } = await judgeLeaf(entry));
+         } else if (entry.documentName === packType) {
+            ({ problem } = judgePack(entry));
          } else {
-            /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
-            const rule = rules[entry.documentName] ?? {
-               field: 'name',
-               prefix,
-            };
-            if (typeof document[rule.field] !== 'string' || !document[rule.field].startsWith(rule.prefix)) {
-               violations.push(`${entry.uuid} is not named with the e2e prefix`);
-            }
+            ({ problem } = await judgeWorldDocument(entry));
+         }
+         if (problem !== null) {
+            violations.push(problem);
          }
       }
       return violations;
@@ -586,17 +560,13 @@ async function inspectOrDeleteRecorded({
    const gonePackIds = [];
    for (const entry of sorted) {
       if (entry.documentName === packType) {
-         /** @type {any} The recorded pack, or undefined when it no longer exists. */
-         const pack = game.packs.get(entry.id);
+         // The same test as the inspection, repeated for this pack immediately before it is deleted.
+         /** @type {{ problem: string | null, pack: any }} The judged pack. */
+         const { problem, pack } = judgePack(entry);
+         if (problem !== null) {
+            throw new Error(`${problem}.`);
+         }
          if (pack) {
-            // The same test as the inspection, repeated for this pack immediately before it is deleted.
-            if (
-               pack.metadata.packageType !== 'world' ||
-               typeof pack.title !== 'string' ||
-               !pack.title.startsWith(prefix)
-            ) {
-               throw new Error(`${entry.id} is no longer a world pack titled with the e2e prefix.`);
-            }
             if (pack.locked) {
                await pack.configure({ locked: false });
             }
@@ -605,27 +575,14 @@ async function inspectOrDeleteRecorded({
          gonePackIds.push(entry.id);
          continue;
       }
-      /** @type {any} The resolved document, or null when it no longer exists. */
-      const document = await fromUuid(entry.uuid);
+      // The same test as the inspection, repeated for this document immediately before it is deleted.
+      /** @type {{ problem: string | null, document: any }} The judged document. */
+      const { problem, document } = await judgeWorldDocument(entry);
+      if (problem !== null) {
+         throw new Error(`${problem}.`);
+      }
       if (!document) {
          continue;
-      }
-      // The same test as the inspection, repeated for this document immediately before it is deleted.
-      /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
-      const rule = rules[entry.documentName] ?? {
-         field: 'name',
-         prefix,
-      };
-      if (
-         document.documentName !== entry.documentName ||
-         document.pack ||
-         document.parent ||
-         typeof document[rule.field] !== 'string' ||
-         !document[rule.field].startsWith(rule.prefix) ||
-         (entry.documentName === 'User' &&
-            (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER))
-      ) {
-         throw new Error(`${entry.uuid} is not named with the e2e prefix or is no longer a deletable world document.`);
       }
       await document.delete();
    }

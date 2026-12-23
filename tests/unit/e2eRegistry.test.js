@@ -9,9 +9,6 @@ import { e2eLog } from '../e2e/log.js';
 import { finalizeRegistry, finishRun, restorePendingRegistry } from '../e2e/registry.js';
 import {
    ALLOWED_DOCUMENT_NAMES,
-   E2E_PREFIX,
-   E2E_SETTING_KEY_PREFIX,
-   TEST_WORLD,
    assertSettled,
    censusPrefixed,
    entryKind,
@@ -23,6 +20,7 @@ import {
    sweepUnrecorded,
    teardownRecorded,
 } from '../e2e/registryCore.js';
+import { E2E_PREFIX, E2E_SETTING_KEY_PREFIX, TEST_WORLD } from '../e2e/registryShared.js';
 import {
    compareSettings,
    differenceLine,
@@ -1107,7 +1105,7 @@ describe('safety of the record, the sweep and the world guard', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/is not named with the e2e prefix\./);
       expect(deleted).not.toContain(`Actor.${idOf(1)}`);
    });
 
@@ -1249,7 +1247,7 @@ describe('safety of the record, the sweep and the world guard', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/is the signed-in user or a game master\./);
       // Refused by the sweep.
       await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete: User/);
       expect(deleted).toEqual([]);
@@ -1468,7 +1466,9 @@ describe('compendium packs', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/world\.racing/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(
+         /is not a world pack titled with the e2e prefix\./,
+      );
       expect(pack.configure).not.toHaveBeenCalled();
       expect(pack.deleteCompendium).not.toHaveBeenCalled();
    });

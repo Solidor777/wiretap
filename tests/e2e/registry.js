@@ -2,13 +2,12 @@ import { chromium } from '@playwright/test';
 import config from '../../playwright.config.mjs';
 import { login } from './fixtures.js';
 import { e2eLog } from './log.js';
-import { TEST_WORLD, assertSettled, listed, settleRegistry } from './registryCore.js';
+import { assertSettled, settleRegistry } from './registryCore.js';
+import { TEST_WORLD, listed } from './registryShared.js';
 import { DEFAULT_RUN_FILE, endRun, readValidRunRecord, restoreCrashedRun, startRun } from './runRecord.js';
 
 export {
    ALLOWED_DOCUMENT_NAMES,
-   E2E_PREFIX,
-   E2E_SETTING_KEY_PREFIX,
    assertSettled,
    censusPrefixed,
    recordDocument,
@@ -16,6 +15,7 @@ export {
    sweepUnrecorded,
    teardownRecorded,
 } from './registryCore.js';
+export { E2E_PREFIX, E2E_SETTING_KEY_PREFIX } from './registryShared.js';
 
 /**
  * Run a step from a headless browser of its own, logged in as the GM, for the global setup and the global teardown.
