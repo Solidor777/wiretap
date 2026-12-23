@@ -359,8 +359,8 @@ describe('terminal manager MCP auto-wiring', () => {
 
    it('spawns the wired command with all three flags as a verbatim string on win32', () => {
       usePlatform('win32');
-      const cfg = String.raw`C:\Users\Some User\wiretap\.wiretap\mcp-31417.json`;
-      const dir = String.raw`C:\Users\Some User\wiretap\.wiretap\skills-31417`;
+      const cfg = String.raw`D:\Games\Some User\wiretap\.wiretap\mcp-31417.json`;
+      const dir = String.raw`D:\Games\Some User\wiretap\.wiretap\skills-31417`;
       const writeConfig = vi.fn(() => cfg);
       const ensureSkillsDir = vi.fn(() => dir);
       const { spawn } = launchWith('claude', {
