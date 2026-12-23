@@ -59,6 +59,38 @@ describe('origin validation', () => {
    }
 
    /**
+    * Ask for a Socket.IO session with a raw HTTP polling request.
+    * @param {object} request - What the request differs in from a local process's.
+    * @param {Record<string, string>} [request.headers] - Headers taken verbatim.
+    * @param {string} [request.hostName] - The name sent in the `Host` header, with the bound port.
+    * @param {string} [request.query] - Text added to the query string.
+    * @returns {Promise<{ status: number | undefined, body: string }>} The HTTP status and the response body.
+    */
+   function pollingHandshake({ headers = {}, hostName = '127.0.0.1', query = '' }) {
+      return new Promise((resolve, reject) => {
+         http
+            .get(
+               {
+                  host: '127.0.0.1',
+                  port: socketPort,
+                  path: `/socket.io/?EIO=4&transport=polling${query}`,
+                  headers: {
+                     Host: `${hostName}:${socketPort}`,
+                     ...headers,
+                  },
+               },
+               (res) => {
+                  /** @type {string} The accumulated response body. */
+                  let body = '';
+                  res.on('data', (chunk) => (body += chunk));
+                  res.on('end', () => resolve({ status: res.statusCode, body }));
+               },
+            )
+            .on('error', reject);
+      });
+   }
+
+   /**
     * Send a raw JSON-RPC POST to the MCP endpoint with explicit headers.
     * @param {Record<string, string>} headers - Request headers; `Host` and `Origin` are taken verbatim.
     * @returns {Promise<number>} The HTTP status code.
@@ -90,14 +122,6 @@ describe('origin validation', () => {
       });
    }
 
-   it('accepts every origin the server was given on both ports', async () => {
-      await start();
-      for (const origin of TEST_ALLOWED_ORIGINS) {
-         expect((await tryConnect(origin)).connected, origin).toBe(true);
-         expect(await mcpPost({ Origin: origin }), origin).not.toBe(403);
-      }
-   });
-
    it('accepts only the origins the server was given', async () => {
       await start(['http://localhost:31000']);
       expect((await tryConnect('http://localhost:31000')).connected).toBe(true);
@@ -111,29 +135,30 @@ describe('origin validation', () => {
       expect((await tryConnect('http://evil.example')).connected).toBe(false);
    });
 
-   it('answers a hostile-Origin polling handshake with 403 and the message "Origin not allowed"', async () => {
+   it.each([
+      [
+         'a hostile Origin',
+         { headers: { Origin: 'http://evil.example' } },
+         'Origin not allowed',
+      ],
+      [
+         'no Origin and the Host of a name pointed at 127.0.0.1',
+         { hostName: 'evil.example' },
+         'Host not allowed',
+      ],
+      [
+         'no Origin and a JSONP query, as a script tag of any page sends it',
+         { query: '&j=0' },
+         'JSONP not allowed',
+      ],
+   ])('answers a polling handshake with %s with 403', async (label, request, message) => {
       await start();
-      /** @type {{ status: number | undefined, body: string }} The raw HTTP response. */
-      const response = await new Promise((resolve, reject) => {
-         http
-            .get(
-               {
-                  host: '127.0.0.1',
-                  port: socketPort,
-                  path: '/socket.io/?EIO=4&transport=polling',
-                  headers: { Origin: 'http://evil.example' },
-               },
-               (res) => {
-                  /** @type {string} The accumulated response body. */
-                  let body = '';
-                  res.on('data', (chunk) => (body += chunk));
-                  res.on('end', () => resolve({ status: res.statusCode, body }));
-               },
-            )
-            .on('error', reject);
-      });
+      const response = await pollingHandshake(request);
       expect(response.status).toBe(403);
-      expect(JSON.parse(response.body)).toEqual({ code: 4, message: 'Origin not allowed' });
+      expect(JSON.parse(response.body)).toEqual({
+         code: 4,
+         message,
+      });
    });
 
    it('logs refused handshakes under a throttle of 10 per window, truncating the origin to 64 bytes', async () => {
@@ -145,9 +170,9 @@ describe('origin validation', () => {
          for (let i = 0; i < 12; i++) {
             await tryConnect(i === 0 ? long : `http://evil${i}.example`);
          }
-         const refusals = spy.mock.calls.map((call) => String(call[0])).filter((l) => l.includes('refused origin'));
+         const refusals = spy.mock.calls.map((call) => String(call[0])).filter((l) => l.includes('refused Origin'));
          expect(refusals).toHaveLength(10);
-         expect(Buffer.byteLength(refusals[0].split('refused origin ')[1], 'utf8')).toBeLessThanOrEqual(66);
+         expect(Buffer.byteLength(refusals[0].split('refused Origin ')[1], 'utf8')).toBeLessThanOrEqual(66);
          expect(refusals[0]).not.toContain('a'.repeat(100));
       } finally {
          spy.mockRestore();

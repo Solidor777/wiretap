@@ -1,7 +1,7 @@
 /**
  * The approval-ask contract shared by the Foundry client and the Node sidecar: the limits of a write summary row, the
  * answers and deny causes of a `bridge:approvalAsk`, and the sanitizer the sidecar runs on each ask. Plain JS with no
- * dependencies beyond the shared protocol, write-permission and log-text modules.
+ * dependencies beyond the shared protocol, write-permission, log-text and schema-validation modules.
  */
 
 import { CONNECTION_KEY_PATTERN } from './protocol.js';
@@ -12,6 +12,7 @@ import {
    WRITE_PERMISSIONS,
 } from './writePermissions.js';
 import { cleanForApproval } from './logText.js';
+import { codePointLength } from './schemaValidate.js';
 
 /**
  * The most document names one summary row lists.
@@ -204,7 +205,7 @@ export function sanitizeApprovalAsk(payload) {
          reason: `the rows are not a list of 1 to ${APPROVAL_ROWS_MAX} summary rows`,
       };
    }
-   if (reason !== undefined && (typeof reason !== 'string' || reason.length > REASON_MAX_CHARS)) {
+   if (reason !== undefined && (typeof reason !== 'string' || codePointLength(reason) > REASON_MAX_CHARS)) {
       return {
          ok: false,
          reason: `the reason is not a string of at most ${REASON_MAX_CHARS} characters`,
