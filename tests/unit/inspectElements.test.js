@@ -132,7 +132,16 @@ describe('resolveTarget by selector', () => {
          expect.objectContaining({ code: 'ARGS_INVALID' }),
       );
       expect(() => resolveTarget({}, deps)).toThrow(expect.objectContaining({ code: 'ARGS_INVALID' }));
-      expect(() => resolveTarget({ selector: 'div[' }, deps)).toThrow(
+      // A browser throws a DOMException named SyntaxError for a selector it cannot parse.
+      const browser = {
+         ...deps,
+         document: {
+            querySelectorAll: () => {
+               throw new DOMException('MOCK_REFUSAL', 'SyntaxError');
+            },
+         },
+      };
+      expect(() => resolveTarget({ selector: 'div[' }, browser)).toThrow(
          expect.objectContaining({
             code: 'ARGS_INVALID',
             message: 'selector is not a valid CSS selector.',
