@@ -69,7 +69,7 @@ export function startHeartbeat(runStartedAt, file = HEARTBEAT_FILE) {
 }
 
 /**
- * Read the heartbeat file. A kill can leave it empty, so a file that cannot be used counts as no heartbeat.
+ * Read the heartbeat file. A file that cannot be used counts as no heartbeat.
  * @param {string} file - The path of the JSON file a run writes its beats to.
  * @returns {Heartbeat | null} The last beat, or null when the file is missing, unreadable, empty or invalid.
  */
