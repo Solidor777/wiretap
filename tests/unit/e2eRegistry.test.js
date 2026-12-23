@@ -406,15 +406,11 @@ function absentRunFile() {
 }
 
 /**
- * Name the files of a teardown or sweep in the test now running: its running list and a run file no test writes, so
- * the suite's real run file is never read.
- * @returns {{ file: string, runFile: string }} The running-list file and the absent run file.
+ * Name the running list of a teardown or sweep in the test now running, so the suite's real running list is never read.
+ * @returns {{ file: string }} The running-list file.
  */
 function ownFiles() {
-   return {
-      file,
-      runFile: absentRunFile(),
-   };
+   return { file };
 }
 
 /** @type {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} A page whose evaluate runs in place. */
@@ -451,6 +447,7 @@ beforeEach(() => {
       settings: {
          get: (namespace, key) => (namespace === 'core' && key === 'compendiumConfiguration' ? packConfiguration : {}),
          set: settingsSet,
+         settings: new Map(),
       },
       get combats() {
          return world.combats;
@@ -1651,7 +1648,7 @@ describe('compendiumConfiguration keys of e2e packs', () => {
       ]);
    });
 
-   it('the sweep deletes the stored setting it empties when the run started without one', async () => {
+   it('the sweep and the teardown write the emptied setting and delete no Setting', async () => {
       const stored = { delete: vi.fn(async () => {}) };
       game.settings.storage = new Map([
          [
@@ -1659,62 +1656,16 @@ describe('compendiumConfiguration keys of e2e packs', () => {
             { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
          ],
       ]);
-      packConfiguration = { 'world.wiretap-e2e-locked': { locked: true } };
-      addPack('wiretap-e2e-locked', { locked: true });
-      settingsSet.mockClear();
-      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
-      writeRun(pendingRun());
-      expect(await sweepUnrecorded(page, { runFile })).toEqual([`Compendium ${E2E_PREFIX}pack wiretap-e2e-locked`]);
-      expect(stored.delete).toHaveBeenCalledTimes(1);
-      expect(settingsSet).not.toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
-   });
-
-   it('the teardown deletes the stored setting it empties when the run started without one', async () => {
-      const stored = { delete: vi.fn(async () => {}) };
-      game.settings.storage = new Map([
-         [
-            'world',
-            { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
-         ],
-      ]);
-      packConfiguration = { 'world.wiretap-e2e-locked': { locked: true } };
-      addPack('wiretap-e2e-locked', { locked: true });
-      settingsSet.mockClear();
-      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
-      writeRun(pendingRun());
-      writeRaw(pendingOf([packEntryOf('wiretap-e2e-locked')]));
-      await teardownRecorded(page, {
-         file,
-         runFile,
-      });
-      expect(deleted).toEqual(['world.wiretap-e2e-locked']);
-      expect(stored.delete).toHaveBeenCalledTimes(1);
-      expect(settingsSet).not.toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
-   });
-
-   it('the sweep and the teardown write the emptied setting when the run started with it stored', async () => {
-      const stored = { delete: vi.fn(async () => {}) };
-      game.settings.storage = new Map([
-         [
-            'world',
-            { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
-         ],
-      ]);
-      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
-      writeRun(pendingRun([snapOf('core.compendiumConfiguration', '{}')]));
       packConfiguration = { 'world.wiretap-e2e-swept': { locked: true } };
       addPack('wiretap-e2e-swept', { locked: true });
       settingsSet.mockClear();
-      await sweepUnrecorded(page, { runFile });
+      await sweepUnrecorded(page, ownFiles());
       expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
       packConfiguration = { 'world.wiretap-e2e-recorded': { locked: false } };
       addPack('wiretap-e2e-recorded');
       writeRaw(pendingOf([packEntryOf('wiretap-e2e-recorded')]));
       settingsSet.mockClear();
-      await teardownRecorded(page, {
-         file,
-         runFile,
-      });
+      await teardownRecorded(page, ownFiles());
       expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
       expect(stored.delete).not.toHaveBeenCalled();
    });
@@ -2042,6 +1993,24 @@ describe('run file and settings snapshot', () => {
       addSetting('core.a', '2', null, { lastModifiedBy: GONE_USER });
       const [difference] = await compareSettings(page, [snapOf('core.a', '1')], new Set());
       expect(difference.modifiedBy).toBe(GONE_USER);
+   });
+
+   it('compareSettings counts a stored value equal to the registered default as no stored Setting', async () => {
+      game.settings.settings.set('core.emptied', { default: {} });
+      game.settings.settings.set('core.cleared', { default: 'x' });
+      game.settings.settings.set('core.other', { default: 1 });
+      addSetting('core.emptied', '{}');
+      addSetting('core.unregistered', '{}');
+      addSetting('core.other', '2');
+      const differences = await compareSettings(page, [
+         snapOf('core.cleared', '"x"'),
+         snapOf('core.gone', '1'),
+      ], new Set());
+      expect(differences.map(({ key, kind }) => `${key} ${kind}`)).toEqual([
+         'core.gone removed',
+         'core.other added',
+         'core.unregistered added',
+      ]);
    });
 
    it('differenceLine writes the user and the modifier when known', () => {

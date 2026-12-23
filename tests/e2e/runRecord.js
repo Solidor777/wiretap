@@ -18,8 +18,7 @@ export const SETTINGS_MAX = 5000;
 
 /**
  * World-collection settings the snapshot and compare leave out, each with the reason it changes on its own during a
- * run. Implicit coupling: the pack teardown and sweep in `registryCore.js` (`packConfigStored`) read the snapshot to
- * learn whether `core.compendiumConfiguration` was stored before the run, so that key must not be listed here.
+ * run.
  * @type {readonly { key: string, reason: string }[]}
  */
 export const SETTINGS_IGNORED = Object.freeze([]);
@@ -196,6 +195,31 @@ async function liveSettings(page) {
 }
 
 /**
+ * Read, in the page, the registered default of each given setting key as the JSON string Foundry stores, so a stored
+ * value can be matched against it. Runs in the browser: it reads only its argument and the Foundry globals.
+ * @param {string[]} keys - The `<namespace>.<name>` keys to read.
+ * @returns {Record<string, string>} The default of each registered key whose default serializes to JSON; an
+ * unregistered key is left out, so no stored value equals its default.
+ */
+function readSettingDefaults(keys) {
+   /** @type {Record<string, string>} The defaults found, by key. */
+   const defaults = {};
+   for (const key of keys) {
+      /** @type {{ default: unknown } | undefined} The registered configuration of the key. */
+      const config = game.settings.settings.get(key);
+      if (config === undefined) {
+         continue;
+      }
+      /** @type {string | undefined} The default as Foundry would store it; undefined for a function default. */
+      const json = JSON.stringify(config.default);
+      if (typeof json === 'string') {
+         defaults[key] = json;
+      }
+   }
+   return defaults;
+}
+
+/**
  * Tell whether the compare looks at a setting key: e2e keys and the ignored keys are left out on both sides, so a key
  * added to `SETTINGS_IGNORED` while a pending snapshot still holds it is not reported removed.
  * @param {string} key - The key to test, `<namespace>.<name>`.
@@ -254,7 +278,12 @@ export async function startRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
 }
 
 /**
- * Compare the live settings with a snapshot, by key and user. Values are compared as strings. Changes nothing.
+ * Compare the live settings with a snapshot, by key and user. Values are compared as strings. A stored value equal to
+ * the setting's registered default counts as no stored Setting, in both directions: a Setting the run created with its
+ * default is not `added`, and one it deleted while it held its default is not `removed`, since the setting reads the
+ * same either way. Writing the default back is the only way to empty a setting whose `onChange` keeps a cache: a
+ * deleted Setting calls no `onChange` (`client/documents/setting.mjs` calls it only in `_onCreate` and
+ * `_onUpdate`). Changes nothing.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettingSnapshot[]} snapshot - The settings at the run start.
  * @param {Set<string>} skip - Keys left out of the compare.
@@ -266,6 +295,13 @@ export async function compareSettings(page, snapshot, skip) {
       settingId(setting),
       setting,
    ]));
+   /** @type {Record<string, string>} The registered defaults of every key on either side. */
+   const defaults = await page.evaluate(readSettingDefaults, [
+      ...new Set([
+         ...snapshot.map((setting) => setting.key),
+         ...[...live.values()].map((setting) => setting.key),
+      ]),
+   ]);
    /** @type {SettingDifference[]} The differences found. */
    const differences = [];
    /** @type {Set<string>} The match keys the snapshot holds. */
@@ -278,6 +314,9 @@ export async function compareSettings(page, snapshot, skip) {
          continue;
       }
       if (now === undefined) {
+         if (before.value === defaults[before.key]) {
+            continue;
+         }
          differences.push({
             key: before.key,
             user: before.user,
@@ -298,7 +337,7 @@ export async function compareSettings(page, snapshot, skip) {
       }
    }
    for (const [id, now] of live) {
-      if (seen.has(id) || skip.has(now.key) || !isComparedSetting(now.key)) {
+      if (seen.has(id) || skip.has(now.key) || !isComparedSetting(now.key) || now.value === defaults[now.key]) {
          continue;
       }
       differences.push({
