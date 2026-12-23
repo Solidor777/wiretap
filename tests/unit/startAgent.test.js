@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGENT_LOG_PREFIX, startAgent } from '../../server/agentRunner.ts';
-import { scratchRoot } from './backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from './backupTestHelpers.js';
 
 // The password every file of these tests holds; no log line may contain it.
 const SECRET = 'MOCK_SECRET_PW';
@@ -75,6 +75,7 @@ function makeBridge() {
 function start(dataFolder, fake, lines) {
    return startAgent({
       dataFolder,
+      allowedOrigins: TEST_ALLOWED_ORIGINS,
       launcher: { launch: fake.launch },
       log: (line) => lines.push(line),
       sidecarPort: SIDECAR_PORT,

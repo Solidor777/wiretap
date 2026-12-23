@@ -50,14 +50,14 @@ function matchResult(count) {
 describe('the update_matching rows spill', () => {
    /** @type {ReturnType<typeof createHarness>} The sidecar, fake GM clients and cleanup. */
    const harness = createHarness();
-   /** @type {string} The scratch root of the sidecar's write log. */
-   let root;
+   /** @type {string} The data folder of the sidecar. */
+   let dataFolder;
    /** @type {Client[]} The SDK clients connected to the sidecar's own MCP server. */
    let clients = [];
 
    beforeEach(async () => {
-      root = scratchRoot('rows-spill');
-      await harness.start({ serverOptions: { writeLog: { root } } });
+      dataFolder = scratchRoot('rows-spill');
+      await harness.start({ serverOptions: { dataFolder } });
    });
 
    afterEach(async () => {
@@ -128,7 +128,7 @@ describe('the update_matching rows spill', () => {
     */
    async function firstLogLine() {
       /** @type {string} The log file path. */
-      const file = path.join(root, '.wiretap', 'write-log.jsonl');
+      const file = path.join(dataFolder, 'write-log.jsonl');
       await expect.poll(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('\n'), { timeout: 1000 })
          .toBe(true);
       return JSON.parse(fs.readFileSync(file, 'utf8').split('\n')[0]);

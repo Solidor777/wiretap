@@ -4,13 +4,11 @@ import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import {
    AGENT_FILE_NAME,
-   DEFAULT_FOUNDRY_URL,
    agentFilePath,
    parseAgentConfig,
    readAgentFile,
 } from '../../server/agentFile.ts';
-import { ALLOWED_ORIGINS } from '../../server/origins.ts';
-import { scratchRoot } from './backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from './backupTestHelpers.js';
 
 /** @type {string} The synthetic password every test file carries. */
 const SECRET = 'MOCK_SECRET_PW';
@@ -35,7 +33,7 @@ function folderWithFile(text) {
  */
 function problemOf(value) {
    /** @type {ReturnType<typeof parseAgentConfig>} The parse result. */
-   const result = parseAgentConfig(JSON.stringify(value));
+   const result = parseAgentConfig(JSON.stringify(value), TEST_ALLOWED_ORIGINS);
    if (result.ok) {
       throw new Error('the value was accepted');
    }
@@ -64,7 +62,6 @@ const SYMLINKS = canSymlink();
 describe('agentFilePath', () => {
    it('names agent.json in the data folder', () => {
       expect(agentFilePath('/x')).toBe(path.join('/x', 'agent.json'));
-      expect(DEFAULT_FOUNDRY_URL).toBe('http://localhost:30000');
    });
 });
 
@@ -77,7 +74,7 @@ describe('parseAgentConfig', () => {
          foundryUrl: 'http://localhost:30000',
          browserPath: 'C:/Example/browser.exe',
       };
-      expect(parseAgentConfig(JSON.stringify(input))).toEqual({
+      expect(parseAgentConfig(JSON.stringify(input), TEST_ALLOWED_ORIGINS)).toEqual({
          ok: true,
          config: input,
       });
@@ -87,7 +84,7 @@ describe('parseAgentConfig', () => {
       expect(parseAgentConfig(JSON.stringify({
          user: 'MOCK',
          foundryUrl: 'http://127.0.0.1:30000/game?x=1',
-      }))).toEqual({
+      }), TEST_ALLOWED_ORIGINS)).toEqual({
          ok: true,
          config: {
             user: 'MOCK',
@@ -101,7 +98,7 @@ describe('parseAgentConfig', () => {
       const result = parseAgentConfig(JSON.stringify({
          user: 'MOCK',
          password: '',
-      }));
+      }), TEST_ALLOWED_ORIGINS);
       expect(result).toEqual({
          ok: true,
          config: {
@@ -113,14 +110,14 @@ describe('parseAgentConfig', () => {
    });
 
    it('refuses an unparsable file', () => {
-      expect(parseAgentConfig('{')).toEqual({
+      expect(parseAgentConfig('{', TEST_ALLOWED_ORIGINS)).toEqual({
          ok: false,
          problem: 'the file is not valid JSON',
       });
    });
 
    it('an unparsable file names no file text', () => {
-      expect(parseAgentConfig('{"user":"MOCK","password":"MOCK_SECRET_PW"')).toEqual({
+      expect(parseAgentConfig('{"user":"MOCK","password":"MOCK_SECRET_PW"', TEST_ALLOWED_ORIGINS)).toEqual({
          ok: false,
          problem: 'the file is not valid JSON',
       });
@@ -138,7 +135,7 @@ describe('parseAgentConfig', () => {
          colour: 'red',
          other: 1,
       })).toBe('unknown key "colour"');
-      expect(parseAgentConfig('{"user":"MOCK","__proto__":{}}')).toEqual({
+      expect(parseAgentConfig('{"user":"MOCK","__proto__":{}}', TEST_ALLOWED_ORIGINS)).toEqual({
          ok: false,
          problem: 'unknown key "__proto__"',
       });
@@ -188,7 +185,7 @@ describe('parseAgentConfig', () => {
          foundryUrl: 'https://foundry.example.com/game',
       });
       expect(problem).toBe(`the Foundry address https://foundry.example.com is not an allowed origin (${
-         ALLOWED_ORIGINS.join(', ')})`);
+         TEST_ALLOWED_ORIGINS.join(', ')})`);
       expect(Buffer.byteLength(problem)).toBeLessThanOrEqual(256);
    });
 
@@ -229,7 +226,7 @@ describe('parseAgentConfig', () => {
       ];
       for (const text of variants) {
          /** @type {ReturnType<typeof parseAgentConfig>} The parse result. */
-         const result = parseAgentConfig(text);
+         const result = parseAgentConfig(text, TEST_ALLOWED_ORIGINS);
          expect(result.ok).toBe(false);
          expect(result.ok ? '' : result.problem).not.toContain(SECRET);
       }
@@ -240,7 +237,7 @@ describe('readAgentFile', () => {
    it('reads the file from <dataFolder>/agent.json', () => {
       /** @type {string} The folder the sidecar files belong in. */
       const dataFolder = folderWithFile(JSON.stringify({ user: 'MOCK' }));
-      expect(readAgentFile(dataFolder)).toEqual({
+      expect(readAgentFile(dataFolder, TEST_ALLOWED_ORIGINS)).toEqual({
          kind: 'ok',
          path: agentFilePath(dataFolder),
          config: {
@@ -253,14 +250,14 @@ describe('readAgentFile', () => {
    it('reports a missing file and a missing folder as missing without creating anything', () => {
       /** @type {string} A data folder that does not exist. */
       const bare = path.join(scratchRoot('agent-file'), 'data');
-      expect(readAgentFile(bare)).toEqual({
+      expect(readAgentFile(bare, TEST_ALLOWED_ORIGINS)).toEqual({
          kind: 'missing',
          path: agentFilePath(bare),
       });
       expect(fs.existsSync(bare)).toBe(false);
       /** @type {string} An empty data folder. */
       const empty = scratchRoot('agent-file');
-      expect(readAgentFile(empty)).toEqual({
+      expect(readAgentFile(empty, TEST_ALLOWED_ORIGINS)).toEqual({
          kind: 'missing',
          path: agentFilePath(empty),
       });
@@ -270,7 +267,7 @@ describe('readAgentFile', () => {
    it('reports a file problem as invalid with the path', () => {
       /** @type {string} The folder the sidecar files belong in. */
       const dataFolder = folderWithFile('{"user":"MOCK","password":"MOCK_SECRET_PW"');
-      expect(readAgentFile(dataFolder)).toEqual({
+      expect(readAgentFile(dataFolder, TEST_ALLOWED_ORIGINS)).toEqual({
          kind: 'invalid',
          path: agentFilePath(dataFolder),
          problem: 'the file is not valid JSON',
@@ -281,7 +278,7 @@ describe('readAgentFile', () => {
       /** @type {string} A data folder whose agent.json is a folder. */
       const dataFolder = scratchRoot('agent-file');
       fs.mkdirSync(path.join(dataFolder, AGENT_FILE_NAME));
-      expect(readAgentFile(dataFolder)).toEqual({
+      expect(readAgentFile(dataFolder, TEST_ALLOWED_ORIGINS)).toEqual({
          kind: 'invalid',
          path: agentFilePath(dataFolder),
          problem: 'the file cannot be read (EISDIR)',
@@ -294,7 +291,7 @@ describe('readAgentFile', () => {
       /** @type {string} A data folder that is a link to that folder. */
       const linkedFolder = path.join(scratchRoot('agent-file'), 'data');
       fs.symlinkSync(target, linkedFolder, 'dir');
-      expect(readAgentFile(linkedFolder)).toEqual({
+      expect(readAgentFile(linkedFolder, TEST_ALLOWED_ORIGINS)).toEqual({
          kind: 'invalid',
          path: agentFilePath(linkedFolder),
          problem: 'a symbolic link is refused',
@@ -309,7 +306,7 @@ describe('readAgentFile', () => {
          fileLinked = false;
       }
       if (fileLinked) {
-         expect(readAgentFile(linkedFile)).toEqual({
+         expect(readAgentFile(linkedFile, TEST_ALLOWED_ORIGINS)).toEqual({
             kind: 'invalid',
             path: agentFilePath(linkedFile),
             problem: 'a symbolic link is refused',

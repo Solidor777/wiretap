@@ -5,7 +5,7 @@ import { io as ioClient } from 'socket.io-client';
 import { createWiretapServer } from '../../server/server.ts';
 import { TerminalConnection } from '~/bridge/TerminalConnection.svelte.js';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * @typedef {object} TcpRelay
@@ -80,8 +80,8 @@ describe('TerminalConnection against the real sidecar', () => {
       const port = await reservePort();
       /** @type {ReturnType<typeof createWiretapServer>} The sidecar under test. */
       const server = createWiretapServer(port, 0, 'mcp-only', {
-         agentScripts: { root: scratchRoot('terminalConnectionDrop') },
-         writeLog: { root: scratchRoot('terminalConnectionDrop-write-log') },
+         dataFolder: scratchRoot('terminalConnectionDrop'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       cleanups.push(() => server.dispose());
       await server.ready;

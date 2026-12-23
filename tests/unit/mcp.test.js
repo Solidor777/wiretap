@@ -9,7 +9,7 @@ import { createBackupStore } from '../../server/backups.ts';
 import { createSkillTool } from '../../server/skillTool.ts';
 import { createHandleStore } from '../../server/handles.ts';
 import { getBudget } from '../../shared/budgets.js';
-import { scratchRoot } from './backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from './backupTestHelpers.js';
 
 /** @type {string} The answer for a handle that cannot be read, with the default store bounds. */
 const HANDLE_NOT_FOUND_TEXT = 'HANDLE_NOT_FOUND: Handle not found: it may have expired (1800 s unread) or been evicted '
@@ -67,7 +67,8 @@ describe('startMcpServer on an ephemeral port', () => {
 
    it('accepts the Host of the real bound port and refuses any other Host', async () => {
       const mcp = startMcpServer(idleBridge(), 0, {
-         agentScripts: { root: scratchRoot('agent-scripts-harness') },
+         dataFolder: scratchRoot('mcp-unit'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       try {
          await mcp.ready;
@@ -268,7 +269,7 @@ describe('built-in tool hints', () => {
       const skillTool = createSkillTool({ skills: () => [] })();
       const backupTools = createBackupTools({
          bridge: {},
-         store: createBackupStore({ root: scratchRoot('mcp-hints-backups') }),
+         store: createBackupStore({ dataFolder: scratchRoot('mcp-hints-backups') }),
          log: () => undefined,
       })(undefined, 'abcdefghijklmnopqrstuv', () => async () => ({
          answer: 'deny',
@@ -277,7 +278,7 @@ describe('built-in tool hints', () => {
       const agentTools = createAgentScriptTools({
          bridge: {},
          store: createAgentScriptStore({
-            root: scratchRoot('mcp-hints-agent-scripts'),
+            dataFolder: scratchRoot('mcp-hints-agent-scripts'),
             log: () => undefined,
          }),
          log: () => undefined,

@@ -7,7 +7,7 @@ import { startMcpServer } from './mcp.ts';
 import { createClaudeRequests, type ClaudeRequests } from './claudeRequests.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
-import { ALLOWED_ORIGINS, isOriginAllowed } from './origins.ts';
+import { isOriginAllowed } from './origins.ts';
 import type { AgentScriptStoreOptions } from './agentScripts.ts';
 import { startAgent, type AgentOptions } from './agentRunner.ts';
 import type { BackupStoreOptions } from './backups.ts';
@@ -49,14 +49,16 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
  *        used by tests).
  * @param {number} mcpPort - The TCP port the MCP HTTP server listens on.
  * @param {ServerMode} [mode] - `'full'` (terminal + MCP, default) or `'mcp-only'` (MCP and the Foundry bridge only).
- * @param {{ dataFolder: string; backups?: Omit<BackupStoreOptions, 'dataFolder'>;
+ * @param {{ dataFolder: string; allowedOrigins: readonly string[]; backups?: Omit<BackupStoreOptions, 'dataFolder'>;
  *        skills?: Omit<SkillFolderOptions, 'dataFolder'>; agentScripts?: Omit<AgentScriptStoreOptions, 'dataFolder'>;
- *        agent?: Omit<AgentOptions, 'dataFolder'>; writeLog?: Omit<WriteLogOptions, 'dataFolder'> }} options - The data
- *        folder, which every store, the skill folder, the agent file and the terminal use; and the optional injected
- *        settings of the backup store and the agent script store (passed to the MCP server), the skill folder, the
- *        agent (given only with `--agent`) and the write log (one write log, which the MCP server writes and the
- *        Foundry bridge reads). Only the backup store, the skill folder and the write log recycle files through the
- *        `trash` package; the agent script store removes no file.
+ *        agent?: Omit<AgentOptions, 'dataFolder' | 'allowedOrigins'>;
+ *        writeLog?: Omit<WriteLogOptions, 'dataFolder'> }} options - The data folder, which every store, the skill
+ *        folder, the agent file and the terminal use; the page origins the Socket.IO and MCP servers accept, one of
+ *        which the agent file's Foundry address must be; and the optional injected settings of the backup store and
+ *        the agent script store (passed to the MCP server), the skill folder, the agent (given only with `--agent`)
+ *        and the write log (one write log, which the MCP server writes and the Foundry bridge reads). Only the backup
+ *        store, the skill folder and the write log recycle files through the `trash` package; the agent script store
+ *        removes no file.
  * @returns {{ io: Server; bridge: ReturnType<typeof createFoundryBridge>; ready: Promise<void>; dispose: () => void }}
  *          The started server; the Foundry bridge (its `invoke` accepts the per-call `endpoint` option); a promise
  *          that resolves once both ports are bound (or rejects when either bind fails); and a dispose function that
@@ -69,10 +71,11 @@ export function createWiretapServer(
    mode: ServerMode = 'full',
    options: {
       dataFolder: string;
+      allowedOrigins: readonly string[];
       backups?: Omit<BackupStoreOptions, 'dataFolder'>;
       skills?: Omit<SkillFolderOptions, 'dataFolder'>;
       agentScripts?: Omit<AgentScriptStoreOptions, 'dataFolder'>;
-      agent?: Omit<AgentOptions, 'dataFolder'>;
+      agent?: Omit<AgentOptions, 'dataFolder' | 'allowedOrigins'>;
       writeLog?: Omit<WriteLogOptions, 'dataFolder'>;
    },
 ): {
@@ -103,14 +106,14 @@ export function createWiretapServer(
    // The Socket.IO server carrying terminal and bridge events; `io.close()` also closes `httpServer`.
    const io: Server = new Server(httpServer, {
       cors: {
-         origin: [...ALLOWED_ORIGINS],
+         origin: [...options.allowedOrigins],
       },
       // `cors` only shapes browser responses; this refuses a WebSocket or polling handshake from a page of any other
       // origin (cross-site WebSocket hijack). A handshake with no Origin (a local non-browser process) is allowed.
       // A refusal is logged through a throttle with the origin bounded to 64 bytes: an unauthenticated page could
       // otherwise write unbounded log output.
       allowRequest: (req, callback) => {
-         if (isOriginAllowed(req.headers.origin)) {
+         if (isOriginAllowed(req.headers.origin, options.allowedOrigins)) {
             callback(null, true);
          } else {
             logOriginRefusal(
@@ -163,6 +166,7 @@ export function createWiretapServer(
    // The MCP HTTP server.
    const mcp: ReturnType<typeof startMcpServer> = startMcpServer(bridge, mcpPort, {
       dataFolder: options.dataFolder,
+      allowedOrigins: options.allowedOrigins,
       backups: options.backups,
       agentScripts: options.agentScripts,
       writeLog,
@@ -175,7 +179,7 @@ export function createWiretapServer(
    // The agent runner, once started.
    let agent: { stop(): void } | undefined;
    // The agent options, read into a constant so the start callback sees the same value.
-   const agentOptions: Omit<AgentOptions, 'dataFolder'> | undefined = options.agent;
+   const agentOptions: Omit<AgentOptions, 'dataFolder' | 'allowedOrigins'> | undefined = options.agent;
    if (agentOptions !== undefined) {
       // The runner needs the bound Socket.IO port for its sidecar address. A bind failure is reported through `ready`
       // itself, so this chain drops it rather than raising a second, unhandled rejection.
@@ -185,6 +189,7 @@ export function createWiretapServer(
                agent = startAgent({
                   ...agentOptions,
                   dataFolder: options.dataFolder,
+                  allowedOrigins: options.allowedOrigins,
                   sidecarPort: (httpServer.address() as AddressInfo).port,
                   bridge,
                });

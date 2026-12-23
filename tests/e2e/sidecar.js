@@ -8,6 +8,21 @@ import { E2E_MCP_PORT, GATE_OBSERVER_PORT, SIDECAR_MCP_PORT, SIDECAR_PORT } from
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /**
+ * Read the data folder every sidecar of this e2e run keeps its files in. The global setup sets it, so a spec reads it
+ * in a hook or a test, never while the file loads.
+ * @returns {string} The absolute path of the folder.
+ * @throws {Error} When the global setup did not run.
+ */
+export function e2eDataFolder() {
+   /** @type {string | undefined} The folder the global setup created. */
+   const folder = process.env.WIRETAP_E2E_DATA_FOLDER;
+   if (!folder) {
+      throw new Error('WIRETAP_E2E_DATA_FOLDER is not set: the e2e global setup creates the data folder');
+   }
+   return folder;
+}
+
+/**
  * The ports each launched sidecar listens on, so stopping it waits until every one is free and the next spec's sidecar
  * can bind them all. A sidecar launched to close by itself has a channel to this process (`child.connected`).
  * @type {WeakMap<import('node:child_process').ChildProcess, number[]>}
@@ -204,8 +219,8 @@ export async function launch(script, ports, closesItself = false) {
 
 /**
  * Start a fresh full-mode Wiretap sidecar for one spec file and wait until its Socket.IO and MCP ports are listening.
- * It runs the shipping entry's composition through `tests/e2e/fullSidecar.mjs`, whose agent script store is a new
- * scratch root, so no spec reads or writes the module's own `.wiretap/agent-scripts.json`.
+ * It runs the shipping entry's composition through `tests/e2e/fullSidecar.mjs`, which keeps its files in the run's data
+ * folder (`e2eDataFolder`).
  * @returns {Promise<import('node:child_process').ChildProcess>} The spawned sidecar process.
  */
 export async function startSidecar() {
