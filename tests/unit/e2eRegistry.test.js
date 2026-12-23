@@ -1648,7 +1648,14 @@ describe('compendiumConfiguration keys of e2e packs', () => {
       ]);
    });
 
-   it('the sweep and the teardown write the emptied setting and delete no Setting', async () => {
+   it('the sweep and the teardown write the emptied setting while the pending run\'s snapshot lacks it', async () => {
+      // A fresh world: the run started with no stored Setting for the pack configuration, and the removal empties it.
+      const runFile = path.join(SCRATCH, `run-fresh-${serial}.json`);
+      fs.writeFileSync(runFile, JSON.stringify(pendingRun([snapOf('core.other', '1')])));
+      const files = {
+         ...ownFiles(),
+         runFile,
+      };
       const stored = { delete: vi.fn(async () => {}) };
       game.settings.storage = new Map([
          [
@@ -1659,13 +1666,13 @@ describe('compendiumConfiguration keys of e2e packs', () => {
       packConfiguration = { 'world.wiretap-e2e-swept': { locked: true } };
       addPack('wiretap-e2e-swept', { locked: true });
       settingsSet.mockClear();
-      await sweepUnrecorded(page, ownFiles());
+      await sweepUnrecorded(page, files);
       expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
       packConfiguration = { 'world.wiretap-e2e-recorded': { locked: false } };
       addPack('wiretap-e2e-recorded');
       writeRaw(pendingOf([packEntryOf('wiretap-e2e-recorded')]));
       settingsSet.mockClear();
-      await teardownRecorded(page, ownFiles());
+      await teardownRecorded(page, files);
       expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
       expect(stored.delete).not.toHaveBeenCalled();
    });
@@ -2059,7 +2066,7 @@ describe('run file and settings snapshot', () => {
       });
    });
 
-   it('restoreSettings updates a changed setting, creates a removed one and deletes an added one', async () => {
+   it('restoreSettings updates changed, creates removed and deletes unregistered added settings', async () => {
       const unchanged = addSetting('core.b', '"x"', U);
       const changed = addSetting('core.b', '"z"', U2);
       const added = addSetting('core.new', '4');
@@ -2082,6 +2089,21 @@ describe('run file and settings snapshot', () => {
          'Setting core.gone restored (removed)',
          'Setting core.new restored (added), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
       ]);
+   });
+
+   it('restoreSettings writes an added setting\'s registered default, deleting it only without one', async () => {
+      game.settings.settings.set('core.compendiumConfiguration', { default: {} });
+      game.settings.settings.set('core.computed', { default: () => 1 });
+      const registered = addSetting('core.compendiumConfiguration', '{"world.wiretap-e2e-pack":{"locked":false}}');
+      const computed = addSetting('core.computed', '2');
+      const unregistered = addSetting('core.unknown', '4');
+      await restoreSettings(page, await compareSettings(page, [], new Set()));
+      expect(registered.update).toHaveBeenCalledWith({ value: '{}' });
+      expect(registered.delete).not.toHaveBeenCalled();
+      expect(computed.delete).toHaveBeenCalledTimes(1);
+      expect(computed.update).not.toHaveBeenCalled();
+      expect(unregistered.delete).toHaveBeenCalledTimes(1);
+      expect(unregistered.update).not.toHaveBeenCalled();
    });
 
    it('restoreSettings skips the settings of a user who no longer exists and logs the user id once', async () => {
