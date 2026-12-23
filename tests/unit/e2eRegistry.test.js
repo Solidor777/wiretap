@@ -5,8 +5,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import config from '../../playwright.config.mjs';
 import globalSetup from '../e2e/global-setup.js';
 import globalTeardown from '../e2e/global-teardown.js';
+import {
+   HEARTBEAT_FRESH_MS,
+   HEARTBEAT_INTERVAL_MS,
+   isRunAlive,
+   lastSignOfLife,
+   readHeartbeat,
+   startHeartbeat,
+} from '../e2e/heartbeat.js';
 import { e2eLog } from '../e2e/log.js';
-import { finalizeRegistry, finishRun, restorePendingRegistry } from '../e2e/registry.js';
+import { finalizeRegistry, finishRun, refuseLiveRun, restorePendingRegistry } from '../e2e/registry.js';
 import {
    ALLOWED_DOCUMENT_NAMES,
    assertSettled,
@@ -22,6 +30,7 @@ import {
    teardownRecorded,
 } from '../e2e/registryCore.js';
 import { E2E_PREFIX, E2E_SETTING_KEY_PREFIX, TEST_WORLD } from '../e2e/registryShared.js';
+import { claimRunGm } from '../e2e/runGm.js';
 import {
    compareSettings,
    differenceLine,
@@ -55,6 +64,9 @@ const named = vi.hoisted(() => (name, result = () => undefined) => vi.fn((...arg
    return result(...args);
 }));
 
+/** @type {import('vitest').Mock} The heartbeat stop the mocked `beginRun` returns. */
+const stopHeartbeat = vi.hoisted(() => vi.fn());
+
 vi.mock('node:child_process', () => ({ execSync: named('execSync') }));
 vi.mock('../e2e/gates.js', () => ({
    pendingGateSettingKeys: named('pendingGateSettingKeys', () => mocked.gateKeys),
@@ -69,7 +81,9 @@ vi.mock('../e2e/log.js', () => ({ e2eLog: named('e2eLog') }));
 vi.mock('../e2e/registry.js', () => ({
    restorePendingRegistry: named('restorePendingRegistry', async () => {}),
    restorePendingRun: named('restorePendingRun', async () => {}),
-   beginRun: named('beginRun', async () => {}),
+   ensureRunGm: named('ensureRunGm', async () => {}),
+   refuseLiveRun: named('refuseLiveRun'),
+   beginRun: named('beginRun', async () => stopHeartbeat),
    finalizeRegistry: named('finalizeRegistry', async () => {}),
    finishRun: named('finishRun', async () => {}),
 }));
@@ -498,6 +512,7 @@ afterEach(() => {
    delete globalThis.fromUuid;
    delete globalThis.ChatMessage;
    delete globalThis.CONST;
+   delete globalThis.User;
 });
 
 describe('entryProblem and recordProblem', () => {
@@ -1832,6 +1847,19 @@ function writeRun(record) {
 /** @type {string} The run file of the test now running. */
 let runFile;
 
+/** @type {string} The heartbeat file of the test now running; empty, so no heartbeat, until a test writes one. */
+let beatFile;
+
+/**
+ * Write a heartbeat straight to the heartbeat file.
+ * @param {object | string} beat - The heartbeat to write as JSON, or raw text.
+ * @returns {void}
+ */
+function writeBeat(beat) {
+   fs.mkdirSync(SCRATCH, { recursive: true });
+   fs.writeFileSync(beatFile, typeof beat === 'string' ? beat : JSON.stringify(beat));
+}
+
 /**
  * Read the run file of the test now running.
  * @returns {import('../e2e/runRecord.js').RunRecord} The parsed run record.
@@ -1843,6 +1871,8 @@ function readRun() {
 describe('run file and settings snapshot', () => {
    beforeEach(() => {
       runFile = path.join(SCRATCH, `run-${serial}.json`);
+      beatFile = path.join(SCRATCH, `beat-${serial}.json`);
+      writeBeat('');
       writeRun({
          pending: false,
          world: TEST_WORLD,
@@ -2262,7 +2292,7 @@ describe('run file and settings snapshot', () => {
       ]);
    });
 
-   it('restoreCrashedRun restores up to the last settle and leaves removals, untimed and later changes', async () => {
+   it('restoreCrashedRun restores up to the last sign of life and leaves removed, untimed and later ones', async () => {
       const early = addSetting('core.a', '2', null, { modifiedTime: 2000 });
       const untimed = addSetting('core.untimed', '6', null, { modifiedTime: null });
       const late = addSetting('core.late', '2', null, {
@@ -2276,7 +2306,10 @@ describe('run file and settings snapshot', () => {
       });
       users.push(userOf(idOf(950), 'MOCK Person', {}));
       const notPending = fs.readFileSync(runFile, 'utf8');
-      expect(await restoreCrashedRun(page, { file: runFile })).toEqual({
+      expect(await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      })).toEqual({
          restored: [],
          left: [],
       });
@@ -2289,7 +2322,10 @@ describe('run file and settings snapshot', () => {
          ]),
          lastActiveAt: 2000,
       });
-      const { restored, left } = await restoreCrashedRun(page, { file: runFile });
+      const { restored, left } = await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      });
       expect(early.update).toHaveBeenCalledWith({ value: '1' });
       expect(Setting.create).not.toHaveBeenCalled();
       expect(late.update).not.toHaveBeenCalled();
@@ -2328,6 +2364,7 @@ describe('run file and settings snapshot', () => {
       const result = await settleRegistry(page, {
          file,
          runFile,
+         heartbeatFile: beatFile,
          crashedRun: true,
       });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8')).lastActiveAt).toBe(1000);
@@ -2406,8 +2443,7 @@ describe('run file and settings snapshot', () => {
          runStartedAt: 1000,
          lastActiveAt: 2000,
       });
-      // A live run's last settle deleted every message up to its chat sweep, so only a message stamped between that
-      // sweep and its `touchRun` write can still be inside the window.
+      // With no heartbeat the window ends at the run's last settle.
       addMessage('m1', 1999);
       addMessage('m2', 2000);
       addMessage('m3', 2001);
@@ -2415,6 +2451,7 @@ describe('run file and settings snapshot', () => {
       const result = await settleRegistry(page, {
          file,
          runFile,
+         heartbeatFile: beatFile,
          crashedRun: true,
       });
       expect(vi.mocked(ChatMessage.deleteDocuments).mock.calls).toEqual([
@@ -2427,8 +2464,9 @@ describe('run file and settings snapshot', () => {
       ]);
       expect(documents.has('ChatMessage.m3')).toBe(true);
       expect(result.swept).not.toContain('ChatMessage m3 (since run start)');
-      expect(vi.mocked(e2eLog)).toHaveBeenCalledWith(expect.stringMatching(
-         /left 1 chat messages created after the crashed run's last settle: ChatMessage m3 at 1970-01-01T00:00:02.001Z/,
+      expect(vi.mocked(e2eLog)).toHaveBeenCalledWith(expect.stringContaining(
+         'left 1 chat messages created after the crashed run\'s last sign of life: '
+            + 'ChatMessage m3 at 1970-01-01T00:00:02.001Z',
       ));
    });
 
@@ -2615,6 +2653,7 @@ describe('run file and settings snapshot', () => {
       const result = await settleRegistry(page, {
          file,
          runFile,
+         heartbeatFile: beatFile,
          crashedRun: true,
       });
       expect(result.foreign).toEqual([]);
@@ -2672,10 +2711,74 @@ describe('run file and settings snapshot', () => {
          lastModifiedBy: FOREIGN,
       });
       writeRun(pendingRun([snapOf('core.theirs', '1')]));
-      const { restored, left } = await restoreCrashedRun(page, { file: runFile });
+      const { restored, left } = await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      });
       expect(restored).toEqual([]);
       expect(left).toEqual([expect.stringContaining('core.theirs left as it is (changed)')]);
       expect(theirs.update).not.toHaveBeenCalled();
+   });
+
+   it('crash recovery reaches to the last heartbeat and no further', async () => {
+      const EARLY = idOf(920);
+      const LATE = idOf(921);
+      addMessage(EARLY, 40);
+      addMessage(LATE, 51);
+      const inWindow = addSetting('core.a', '2', null, { modifiedTime: 40 });
+      const late = addSetting('core.late', '2', null, { modifiedTime: 51 });
+      writeRun(pendingRun([
+         snapOf('core.a', '1'),
+         snapOf('core.late', '1'),
+      ]));
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 50,
+      });
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+         heartbeatFile: beatFile,
+         crashedRun: true,
+      });
+      expect(result.swept).toEqual([`ChatMessage ${EARLY} (since run start)`]);
+      expect(result.census).toEqual([]);
+      expect(documents.has(`ChatMessage.${LATE}`)).toBe(true);
+      const { restored, left } = await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      });
+      expect(restored).toEqual([expect.stringContaining('core.a restored')]);
+      expect(left).toEqual([expect.stringContaining('core.late left as it is')]);
+      expect(inWindow.update).toHaveBeenCalledWith({ value: '1' });
+      expect(late.update).not.toHaveBeenCalled();
+   });
+
+   it('lastSignOfLife uses only a readable heartbeat of the same run', () => {
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 50,
+      });
+      expect(lastSignOfLife(pendingRun(), beatFile)).toBe(50);
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 15,
+      });
+      expect(lastSignOfLife(pendingRun(), beatFile)).toBe(20);
+      writeBeat({
+         runStartedAt: 11,
+         beatAt: 50,
+      });
+      expect(lastSignOfLife(pendingRun(), beatFile)).toBe(20);
+      for (const unusable of [
+         '',
+         'null',
+         '{"runStartedAt":10}',
+      ]) {
+         writeBeat(unusable);
+         expect(lastSignOfLife(pendingRun(), beatFile), unusable).toBe(20);
+      }
+      expect(lastSignOfLife(pendingRun(), path.join(SCRATCH, 'beat-absent.json'))).toBe(20);
    });
 
    it('listChangedDocuments splits by who changed a document and skips prefixed, older and run GM ones', async () => {
@@ -2736,6 +2839,92 @@ describe('run file and settings snapshot', () => {
    });
 });
 
+describe('the heartbeat timer and the freshness of a run', () => {
+   beforeEach(() => {
+      beatFile = path.join(SCRATCH, `beat-${serial}.json`);
+      writeBeat('');
+      vi.useFakeTimers();
+   });
+
+   afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+   });
+
+   it('beats at once and on the interval, survives a failed write and stops', () => {
+      vi.setSystemTime(1000);
+      const stop = startHeartbeat(10, beatFile);
+      expect(readHeartbeat(beatFile)).toEqual({
+         runStartedAt: 10,
+         beatAt: 1000,
+      });
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+         throw new Error('MOCK EBUSY');
+      });
+      vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+      expect(readHeartbeat(beatFile).beatAt).toBe(1000);
+      vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+      expect(readHeartbeat(beatFile).beatAt).toBe(5000);
+      stop();
+      vi.advanceTimersByTime(10 * HEARTBEAT_INTERVAL_MS);
+      expect(readHeartbeat(beatFile).beatAt).toBe(5000);
+   });
+
+   it('a run is alive only while it is pending and its own beat is fresh', () => {
+      vi.setSystemTime(100_000);
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 99_000,
+      });
+      expect(isRunAlive(pendingRun(), beatFile)).toBe(true);
+      expect(isRunAlive(null, beatFile)).toBe(false);
+      expect(isRunAlive({
+         ...pendingRun(),
+         pending: false,
+      }, beatFile)).toBe(false);
+      expect(isRunAlive({
+         ...pendingRun(),
+         runStartedAt: 11,
+      }, beatFile)).toBe(false);
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 100_000 - HEARTBEAT_FRESH_MS,
+      });
+      expect(isRunAlive(pendingRun(), beatFile)).toBe(false);
+   });
+});
+
+describe('claimRunGm', () => {
+   beforeEach(() => {
+      globalThis.User = { create: vi.fn(async () => {}) };
+   });
+
+   it('creates the user once, as a Gamemaster, only in the test world', async () => {
+      await claimRunGm(page);
+      expect(User.create).toHaveBeenCalledExactlyOnceWith({
+         name: 'Wiretap GM',
+         role: 4,
+      });
+      game.world.id = 'live-campaign';
+      await expect(claimRunGm(page)).rejects.toThrow(/refuses/);
+      expect(User.create).toHaveBeenCalledTimes(1);
+   });
+
+   it('keeps an existing Gamemaster and refuses a lower role', async () => {
+      const existing = {
+         ...userOf(idOf(930), 'Wiretap GM', {}),
+         role: 4,
+      };
+      users.push(existing);
+      await expect(claimRunGm(page)).resolves.toBeUndefined();
+      existing.role = 3;
+      await expect(claimRunGm(page)).rejects.toThrow(
+         'e2e refuses the user \'Wiretap GM\': it exists without the Gamemaster role.',
+      );
+      expect(User.create).not.toHaveBeenCalled();
+   });
+});
+
 describe('settings skip and run order', () => {
    it('settingsSkip holds the keys whose own record is still pending', () => {
       mocked.gateKeys = ['wiretap.backupFolder'];
@@ -2758,9 +2947,11 @@ describe('settings skip and run order', () => {
       async () => {
          await globalSetup({ workers: 1 });
          expect(mocked.calls).toEqual([
+            'refuseLiveRun',
             'execSync',
             'execSync',
             'installFixturePlugin',
+            'ensureRunGm',
             'restorePendingFixtureRecord',
             'restorePendingGateRecord',
             'restorePendingRegistry',
@@ -2784,6 +2975,23 @@ describe('settings skip and run order', () => {
          'finalizeRegistry',
          'finishRun',
       ]);
+   });
+
+   it('the returned teardown stops the heartbeat even when it fails', async () => {
+      stopHeartbeat.mockClear();
+      const teardown = await globalSetup({ workers: 1 });
+      expect(stopHeartbeat).not.toHaveBeenCalled();
+      vi.mocked(finalizeRegistry).mockRejectedValueOnce(new Error('MOCK registry'));
+      await expect(teardown()).rejects.toThrow('MOCK registry');
+      expect(stopHeartbeat).toHaveBeenCalledTimes(1);
+   });
+
+   it('a live run stops the setup before the build', async () => {
+      vi.mocked(refuseLiveRun).mockImplementationOnce(() => {
+         throw new Error('MOCK alive');
+      });
+      await expect(globalSetup({ workers: 1 })).rejects.toThrow('MOCK alive');
+      expect(mocked.calls).toEqual([]);
    });
 
    it('a setup step that throws runs no teardown step', async () => {

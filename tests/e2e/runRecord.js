@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { HEARTBEAT_FILE, lastSignOfLife } from './heartbeat.js';
 import { e2eLog } from './log.js';
 import {
    E2E_PREFIX,
@@ -703,16 +704,20 @@ export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD
 
 /**
  * End a run a crash left pending, restoring only what it can have changed: every changed or added setting one of its
- * users last modified at or before its `lastActiveAt`. A setting modified later or by anyone else, or with no modified
- * time, is left as it is and listed. A removed setting is listed and left too: a missing Setting carries no user and no
- * time, so nothing tells whether the crashed run or someone after it removed it. Then writes the cleared record. A run
- * file that is missing or not pending is left unwritten.
+ * users last modified at or before its last sign of life (`lastSignOfLife`). A setting modified later or by anyone
+ * else, or with no modified time, is left as it is and listed. A removed setting is listed and left too: a missing
+ * Setting carries no user and no time, so nothing tells whether the crashed run or someone after it removed it. Then
+ * writes the cleared record. A run file that is missing or not pending is left unwritten.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {RunOptions} [options] - The run file and world.
+ * @param {RunOptions & { heartbeatFile?: string }} [options] - The run file, world and heartbeat file.
  * @returns {Promise<{ restored: string[], left: string[] }>} The lines of the settings put back and of those left.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
-export async function restoreCrashedRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+export async function restoreCrashedRun(page, {
+   file = DEFAULT_RUN_FILE,
+   world = TEST_WORLD,
+   heartbeatFile = HEARTBEAT_FILE,
+} = {}) {
    await assertTestWorld(page, world);
    /** @type {RunRecord | null} The pending run. */
    const record = readPendingRun(file, world);
@@ -724,12 +729,14 @@ export async function restoreCrashedRun(page, { file = DEFAULT_RUN_FILE, world =
    }
    /** @type {SettingDifference[]} How the live settings differ from the snapshot. */
    const differences = await compareSettings(page, record.settings, new Set());
+   /** @type {number} The last time the crashed run is known to have lived. */
+   const lastAlive = lastSignOfLife(record, heartbeatFile);
    /** @type {SettingDifference[]} The differences the crashed run can have made. */
    const inWindow = splitDifferences(differences, record.runUserIds).own.filter(
       (difference) =>
          difference.kind !== 'removed' &&
          difference.modifiedTime !== null &&
-         difference.modifiedTime <= record.lastActiveAt,
+         difference.modifiedTime <= lastAlive,
    );
    /** @type {string[]} The lines of the settings put back. */
    const restored = await restoreSettings(page, inWindow);

@@ -1,10 +1,16 @@
 import { chromium } from '@playwright/test';
 import config from '../../playwright.config.mjs';
 import { login } from './fixtures.js';
+import { HEARTBEAT_FILE, isRunAlive, readHeartbeat, startHeartbeat } from './heartbeat.js';
 import { e2eLog } from './log.js';
 import { assertSettled, listChangedDocuments, settleRegistry } from './registryCore.js';
 import { TEST_WORLD, listed } from './registryShared.js';
+import { claimRunGm } from './runGm.js';
 import { DEFAULT_RUN_FILE, endRun, readValidRunRecord, restoreCrashedRun, startRun } from './runRecord.js';
+import { DEFAULT_GM, RUN_GM } from './users.js';
+
+/** @type {number} The longest wait for the join page to draw its user list, a part of the login, in milliseconds. */
+const JOIN_LIST_MS = 60_000;
 
 export {
    ALLOWED_DOCUMENT_NAMES,
@@ -18,22 +24,80 @@ export {
 export { E2E_PREFIX, E2E_SETTING_KEY_PREFIX } from './registryShared.js';
 
 /**
+ * Run a step on a page of a headless browser of its own, which no one is logged in on yet.
+ * @template T
+ * @param {(page: import('@playwright/test').Page) => Promise<T>} fn - The step, given the new page.
+ * @returns {Promise<T>} What the step returned.
+ */
+async function onOwnPage(fn) {
+   /** @type {import('@playwright/test').Browser} A headless browser used only for this step. */
+   const browser = await chromium.launch({ headless: true });
+   try {
+      return await fn(await browser.newPage({ baseURL: config.use.baseURL }));
+   } finally {
+      await browser.close();
+   }
+}
+
+/**
  * Run a step from a headless browser of its own, logged in as the GM, for the global setup and the global teardown.
  * @template T
  * @param {(page: import('@playwright/test').Page) => Promise<T>} fn - The step, given the logged-in page.
  * @returns {Promise<T>} What the step returned.
  */
 async function inOwnBrowser(fn) {
-   /** @type {import('@playwright/test').Browser} A headless browser used only for this step. */
-   const browser = await chromium.launch({ headless: true });
-   try {
-      /** @type {import('@playwright/test').Page} The page that logs in as the GM. */
-      const page = await browser.newPage({ baseURL: config.use.baseURL });
+   return onOwnPage(async (page) => {
       await login(page);
-      return await fn(page);
-   } finally {
-      await browser.close();
+      return fn(page);
+   });
+}
+
+/**
+ * Global setup step, before anything is built or changed: refuse to start while another run is alive, because this run
+ * would overwrite its `dist/` and clean up its documents as a crashed run's.
+ * @returns {void}
+ * @throws {Error} When another run is alive, or the run file is corrupt or belongs to another world.
+ */
+export function refuseLiveRun() {
+   if (isRunAlive(readValidRunRecord(DEFAULT_RUN_FILE, TEST_WORLD), HEARTBEAT_FILE)) {
+      throw new Error(
+         'another Wiretap e2e run is alive (last heartbeat '
+            + `${new Date(readHeartbeat(HEARTBEAT_FILE).beatAt).toISOString()}). `
+            + 'Wait for it to end; after a crash, wait 30 s.',
+      );
    }
+}
+
+/**
+ * Global setup step, before the first login as the run's GM: create that user when the world lacks it, else check its
+ * role. It logs in as the run's GM when the join page lists it, else as `DEFAULT_GM`. With FOUNDRY_USER set the specs
+ * log in as that user, so nothing is created.
+ * @returns {Promise<void>} Resolves once the user the specs log in as can be used.
+ * @throws {Error} When a user with the name of the run's GM is not a Gamemaster, or the page is not in the test world.
+ */
+export async function ensureRunGm() {
+   if (process.env.FOUNDRY_USER) {
+      e2eLog(
+         `authorship is not exact: others may log in as FOUNDRY_USER '${process.env.FOUNDRY_USER}' too, and what they `
+            + 'make counts as the run\'s own',
+      );
+      return;
+   }
+   await onOwnPage(async (page) => {
+      await page.goto('/join');
+      // The join page draws its user list after it loads; until then the list holds no named option.
+      await page.waitForFunction(
+         () => [...document.querySelectorAll('select[name="userId"] option')].some(
+            (option) => option.textContent.trim() !== '',
+         ),
+         null,
+         { timeout: JOIN_LIST_MS },
+      );
+      /** @type {string[]} The user names the join page lists. */
+      const names = await page.locator('select[name="userId"] option').allTextContents();
+      await login(page, names.some((name) => name.trim() === RUN_GM) ? RUN_GM : DEFAULT_GM);
+      await claimRunGm(page);
+   });
 }
 
 /**
@@ -67,9 +131,9 @@ export async function restorePendingRegistry() {
 
 /**
  * Global setup step: end a run a crash left pending. Restores the settings its users changed or added up to its last
- * settle and logs them, and logs the settings removed, changed after that or by anyone else, or with no modified time,
- * which are left as they are. A crashed run's settings are a warning, not a failure of this run. Launches nothing when
- * no run is pending.
+ * sign of life and logs them, and logs the settings removed, changed after that or by anyone else, or with no modified
+ * time, which are left as they are. A crashed run's settings are a warning, not a failure of this run. Launches nothing
+ * when no run is pending.
  * @returns {Promise<void>} Resolves once no run is pending.
  * @throws {Error} When the run file is corrupt or belongs to another world.
  */
@@ -91,12 +155,15 @@ export async function restorePendingRun() {
 
 /**
  * Global setup step, after every restore: start the run, stamping its start and snapshotting the clean world's
- * settings.
- * @returns {Promise<void>} Resolves once the pending run file is written.
+ * settings, and start its heartbeat in this process, the runner.
+ * @returns {Promise<() => void>} Stops the heartbeat; resolves once the pending run file and the first beat are
+ * written.
  * @throws {Error} When the run file is corrupt or a run is still pending.
  */
 export async function beginRun() {
-   await inOwnBrowser((page) => startRun(page));
+   /** @type {import('./runRecord.js').RunRecord} The record of the started run. */
+   const { runStartedAt } = await inOwnBrowser((page) => startRun(page));
+   return startHeartbeat(runStartedAt);
 }
 
 /**
