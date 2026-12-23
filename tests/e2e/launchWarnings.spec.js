@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { MARKER_CMD, openTab } from './fixtures.js';
 import { CLAUDE_COMMAND, claudeInstalled } from './launchedClaude.js';
 import { startSidecar, startWiringSidecar, stopSidecar } from './sidecar.js';

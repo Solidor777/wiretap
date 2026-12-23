@@ -1,9 +1,8 @@
 import path from 'node:path';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { login } from './fixtures.js';
 import {
    E2E_PREFIX,
-   assertSettled,
    censusPrefixed,
    recordDocument,
    settleRegistry,
@@ -59,10 +58,6 @@ test.describe('e2e document registry safety nets', () => {
    test.beforeEach(async ({ page }) => {
       await login(page);
       await teardownRecorded(page);
-   });
-
-   test.afterEach(async ({ page }) => {
-      assertSettled(await settleRegistry(page));
    });
 
    test('sweeps an e2e document that no running list recorded and reports it', async ({ page }) => {

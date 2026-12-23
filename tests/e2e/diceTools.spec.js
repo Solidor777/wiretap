@@ -1,11 +1,11 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
 import { recordGateSettings, restoreGateSettings } from './gates.js';
-import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
+import { E2E_PREFIX, recordDocument, teardownRecorded } from './registry.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
@@ -218,10 +218,7 @@ test.describe('wiretap dice tools', () => {
          await client?.close();
          client = undefined;
       } finally {
-         // Anything the flows created and did not record is swept and fails the test, as does any leftover.
-         const settled = await settleRegistry(page);
          await restoreGateSettings(page);
-         assertSettled(settled);
       }
    });
 

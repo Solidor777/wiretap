@@ -1,6 +1,6 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { login } from './fixtures.js';
-import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
+import { E2E_PREFIX, recordDocument, teardownRecorded } from './registry.js';
 
 /** @type {number} The longest wait inside an already-loaded page, in milliseconds. */
 const POLL_MS = 1000;
@@ -81,12 +81,10 @@ test.describe('wiretap sidebar tab is GM-only', () => {
       await teardownRecorded(page);
    });
 
-   test.afterEach(async ({ page }) => {
-      // The player's client closes before the teardown deletes its user.
+   test.afterEach(async () => {
+      // The player's client closes before the settle deletes its user.
       await playerContext?.close();
       playerContext = undefined;
-      // Anything the flow created and did not record is swept and fails the test, as does any leftover.
-      assertSettled(await settleRegistry(page));
    });
 
    test('a player sees no Wiretap tab and has no tab class', async ({ page, browser }) => {
