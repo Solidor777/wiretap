@@ -104,17 +104,17 @@ and stay checked.
 
 ### Node version
 
-- `package.json` gains `"engines": { "node": "^22.12.0 || >=24.0.0" }`. 22.12.0 is the lowest version every
-  installed package accepts (the floor of vite, vite-plugin-svelte and rolldown), and Node 22 is still supported until
-  2027-04-30. Node 23 is left out because vitest and vite-plugin-svelte refuse it (and it has ended). Wiretap claims
-  no version it cannot run on.
-- CI runs on exactly `22.12.0`, the floor, so a use of a newer Node API in the sidecar or tests fails in CI instead of
+- `package.json` gains `"engines": { "node": "^22.18.0 || >=24.0.0" }`. 22.18.0 is the lowest Node 22 version that runs
+  the sidecar's TypeScript files with plain `node`, without a flag or a warning (the release design runs it that way).
+  Every installed package accepts it (vite, vite-plugin-svelte and rolldown need 22.12), and Node 22 is still supported
+  until 2027-04-30. Node 23 is left out because vitest and vite-plugin-svelte refuse it (and it has ended). Wiretap
+  claims no version it cannot run on.
+- CI runs on exactly `22.18.0`, the floor, so a use of a newer Node API in the sidecar or tests fails in CI instead of
   on a user's machine. The owner's machine runs Node 26 (read: `node --version` gives v26.11.1).
 - Rule: the `engines` floor and the CI `node-version` are the same version and change together, in one commit, never
   one without the other. When Node 22 reaches its end of life, both move to the next supported LTS. A search of
-  `server/`, `shared/` and `scripts/` for APIs newer than 22.12 (`RegExp.escape`, `registerHooks`, `styleText`,
-  `matchesGlob`, `fs.glob`, `getBuiltinModule`, `Error.isError`, `Float16Array`, `using`, `Promise.try`, the new
-  `Set` methods) found none.
+  `server/`, `shared/` and `scripts/` for language features and APIs that 22.18.0 lacks (`RegExp.escape`,
+  `Error.isError`, `Float16Array`, `using`, `Promise.try`) found none.
 
 ### The workflow file
 
@@ -144,7 +144,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.12.0
+          node-version: 22.18.0
           cache: npm
       - name: Runner facts
         run: |
@@ -264,7 +264,7 @@ Each failure is classed before anything is changed:
    limit in `tests/unit/SuperviseServer.test.js`). No CI-only timeout, no `retry`.
 4. **Install or network** (`npm ci` cannot reach the registry, a node-gyp toolchain missing): rerun once for a network
    error; a missing toolchain is fixed in the workflow (an `apt-get install` step for the missing package).
-5. **The floor is too low** (a Node API or behaviour missing in 22.12.0): the code is rewritten to the floor's API
+5. **The floor is too low** (a Node API or behaviour missing in 22.18.0): the code is rewritten to the floor's API
    when that is reasonable. Otherwise `engines` and the CI `node-version` move up together to the lowest version that
    has it, with the reason in the commit. Never move only one of the two.
 6. **A restrictive umask**: if "Runner facts" shows a umask that strips group or other bits (for example `077`), a
@@ -291,7 +291,7 @@ the rules above forbid.
 - `docs/TODO.md`: the "POSIX mode assertions" entry is deleted, and the eslint half of the "Two style misses" entry
   is removed (its README half stays).
 - `README.md`: a short "Continuous integration" line in the development section: what the workflow runs, that it runs
-  on the Node floor, and that e2e runs only locally. The Node requirement (`^22.12.0 || >=24.0.0`) is stated next to
+  on the Node floor, and that e2e runs only locally. The Node requirement (`^22.18.0 || >=24.0.0`) is stated next to
   the sidecar start paragraph, the closest place the README has to an install section.
 - `docs/POST_WORK_FINDINGS.md`: the "A recycled link keeps its target, measured on Windows only" entry stays open with
   one added line: CI does not close it, because every test injects a fake recycle bin and the real `trash` never runs

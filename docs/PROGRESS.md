@@ -463,6 +463,30 @@ separate e2e world for now. No shipping code changed. The design is PLAN.md sect
     scrollback" on a marker missing after 15 s. Inferred: slow process starts on a loaded machine.
 - **Bugs this work closed** (`CLOSED_BUGS.md`): the cleanup after a failed setup, and the Restart test.
 
+## Release: measurements
+
+Taken 2026-12-23, on branch `e2e-followups`, for the release design
+(`specs/2026-12-20-wiretap-release-design.md`, "Measurements before building"). Each ran on a copy under `test/tmp/`
+with a portable Node 22.18.0 (npm 10.9.3) on Windows x64, on sidecar ports 31516 and 31517.
+
+- **Plain `node` runs the sidecar on 22.18.0** (MEASURED, `npm ci`, `npm run typecheck`, `node server/index.ts` and the
+  same with `--mcp-only`, `debug/dumps/release-m1-20261223T142248Z.txt`): both starts reached `Wiretap MCP | ready on`,
+  nothing was printed to stderr, no line held `Warning`, and the type check exited 0 with `erasableSyntaxOnly` and
+  `verbatimModuleSyntax` on. No source file needed a change.
+- **A user install needs no build tools on Windows x64** (MEASURED, `npm ci --omit=dev`, then `node server/index.ts`,
+  `debug/dumps/release-m2-20261223T142619Z.txt`): the sidecar reached its ready line without `tsx` installed. The log
+  does not mention `node-gyp`; npm hides the output of install scripts, so the proof is the folder: node-pty's
+  `build/Release` holds no compiled `.node` file, only the copied `conpty` files.
+- **npm's hidden lockfile matches the lock** (MEASURED, a one-off `node` script over both files, same dump):
+  `node_modules/.package-lock.json` exists, and of the 179 required entries of `package-lock.json` none is missing from
+  it or listed at another version.
+- **An interrupted install leaves no hidden lockfile** (MEASURED, `npm ci --omit=dev` with its process tree ended):
+  after 3 seconds neither it nor `node_modules` existed (`debug/dumps/release-m4-20261223T142822Z.txt`). A second run,
+  ended once npm had filled `node_modules` (433 entries), left no hidden lockfile either
+  (`debug/dumps/release-m4b-20261223T143033Z.txt`).
+- **Outcome:** the Node floor is `^22.18.0 || >=24.0.0`, and the sidecar can run without `tsx`. The measurement of the
+  `tsx` fallback was not needed.
+
 ## M12 status
 
 Done 2026-12-13, on branch `m12-live-matrix`. It added tests, measurements and documentation; no shipping code changed,

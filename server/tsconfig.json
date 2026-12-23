@@ -8,6 +8,8 @@
       "checkJs": false,
       "allowImportingTsExtensions": true,
       "noEmit": true,
+      "erasableSyntaxOnly": true,
+      "verbatimModuleSyntax": true,
       "skipLibCheck": true,
       "types": ["node"]
    },
