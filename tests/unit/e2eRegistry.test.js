@@ -13,6 +13,7 @@ import {
    censusPrefixed,
    entryKind,
    entryProblem,
+   listChangedDocuments,
    recordDocument,
    recordProblem,
    settingsSkip,
@@ -29,6 +30,7 @@ import {
    readValidRunRecord,
    restoreCrashedRun,
    restoreSettings,
+   runGmId,
    runRecordProblem,
    startRun,
    touchRun,
@@ -381,18 +383,21 @@ function userOf(id, name, hotbar) {
 }
 
 /**
- * Add a mock chat message with no flavor, written by a user named `MOCK Author`.
+ * Add a mock chat message with no flavor. Its `author` is null when no mock user has the id, as Foundry gives for a
+ * deleted user.
  * @param {string} id - The id the sweep passes to `ChatMessage.deleteDocuments`.
  * @param {number} timestamp - The page-clock stamp, in ms since the epoch.
+ * @param {string} [authorId] - The stored author id.
  * @returns {Record<string, any>} The mock message.
  */
-function addMessage(id, timestamp) {
+function addMessage(id, timestamp, authorId = U) {
    return addDocument('ChatMessage', 0, {
       id,
       uuid: `ChatMessage.${id}`,
       name: undefined,
       timestamp,
-      author: { name: 'MOCK Author' },
+      author: users.find((user) => user.id === authorId) ?? null,
+      _source: { author: authorId },
    });
 }
 
@@ -405,11 +410,15 @@ function absentRunFile() {
 }
 
 /**
- * Name the running list of a teardown or sweep in the test now running, so the suite's real running list is never read.
- * @returns {{ file: string }} The running-list file.
+ * Name the running list and an absent run file for a teardown or sweep in the test now running, so the suite's real
+ * files are never read.
+ * @returns {{ file: string, runFile: string }} The running-list file and the run file.
  */
 function ownFiles() {
-   return { file };
+   return {
+      file,
+      runFile: absentRunFile(),
+   };
 }
 
 /** @type {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} A page whose evaluate runs in place. */
@@ -856,7 +865,10 @@ describe('teardownRecorded', () => {
    it('does nothing when nothing is pending or no file exists', async () => {
       addDocument('Actor', 1);
       await teardownRecorded(page, ownFiles());
-      await teardownRecorded(page, { file: path.join(SCRATCH, 'never-written.json') });
+      await teardownRecorded(page, {
+         ...ownFiles(),
+         file: path.join(SCRATCH, 'never-written.json'),
+      });
       expect(deleted).toEqual([]);
    });
 
@@ -1353,8 +1365,10 @@ describe('settleRegistry and assertSettled', () => {
       });
       expect(result).toEqual({
          swept: [],
+         hotbar: [],
          census: [],
          settings: [],
+         foreign: [],
       });
       expect(() => assertSettled(result)).not.toThrow();
    });
@@ -1382,8 +1396,10 @@ describe('settleRegistry and assertSettled', () => {
       const swept = Array.from({ length: 50 }, (_, index) => `Actor ${E2E_PREFIX}${index}`);
       expect(() => assertSettled({
          swept,
+         hotbar: [],
          census: [],
          settings: [],
+         foreign: [],
       })).toThrow(/and 40 more/);
    });
 });
@@ -1560,15 +1576,17 @@ describe('compendium packs', () => {
          packEntryOf('recorded'),
          entryOf('Actor', 1),
       ]));
-      /** @type {{ swept: string[], census: string[], settings: string[] }} The settle outcome. */
+      /** @type {import('../e2e/registryCore.js').SettleResult} The settle outcome. */
       const result = await settleRegistry(page, {
          file,
          runFile: absentRunFile(),
       });
       expect(result).toEqual({
          swept: [`Compendium ${E2E_PREFIX}pack unrecorded`],
+         hotbar: [],
          census: [],
          settings: [],
+         foreign: [],
       });
       expect(deleted).toEqual([
          `Actor.${idOf(1)}`,
@@ -1688,6 +1706,15 @@ const U2 = 'MOCKUSER00000002';
 /** @type {string} A mock user id no mock user has. */
 const GONE_USER = 'MOCKGONEUSER0001';
 
+/** @type {string} The id of a user outside the run, whom no mock user has. */
+const FOREIGN = 'MOCKFOREIGN00001';
+
+/** @type {string} The id of a chat message a user of the run wrote. */
+const MINE = 'MOCKMSGMINE00001';
+
+/** @type {string} The id of a chat message a user outside the run wrote. */
+const THEIRS = 'MOCKMSGTHEIRS001';
+
 /**
  * A `Map` of mock Setting documents by key and user that iterates its values, as the world setting collection does.
  * @extends {Map<string, object>}
@@ -1778,7 +1805,7 @@ function snap(number) {
 /**
  * Build a pending run record of the test world.
  * @param {object[]} [settings] - The setting snapshot.
- * @returns {object} The run record, started at 10 and last active at 20.
+ * @returns {object} The run record, started at 10, last active at 20 and with `U` as its only user.
  */
 function pendingRun(settings = []) {
    return {
@@ -1787,6 +1814,8 @@ function pendingRun(settings = []) {
       runStartedAt: 10,
       lastActiveAt: 20,
       settings,
+      runUserIds: [U],
+      acceptedMessageIds: [],
    };
 }
 
@@ -1802,6 +1831,14 @@ function writeRun(record) {
 
 /** @type {string} The run file of the test now running. */
 let runFile;
+
+/**
+ * Read the run file of the test now running.
+ * @returns {import('../e2e/runRecord.js').RunRecord} The parsed run record.
+ */
+function readRun() {
+   return JSON.parse(fs.readFileSync(runFile, 'utf8'));
+}
 
 describe('run file and settings snapshot', () => {
    beforeEach(() => {
@@ -1901,6 +1938,8 @@ describe('run file and settings snapshot', () => {
             snapOf('core.a', '1'),
             snapOf('core.b', '"x"', U),
          ],
+         runUserIds: [game.user.id],
+         acceptedMessageIds: [],
       };
       expect(record).toEqual(expected);
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual(expected);
@@ -1932,6 +1971,8 @@ describe('run file and settings snapshot', () => {
             value: '1',
             modifiedTime: 5000,
             modifiedBy: 'E2E GM 1',
+            modifiedById: U,
+            liveValue: '3',
          },
          {
             key: 'core.b',
@@ -1940,6 +1981,8 @@ describe('run file and settings snapshot', () => {
             value: '"y"',
             modifiedTime: 5000,
             modifiedBy: 'E2E GM 1',
+            modifiedById: U,
+            liveValue: '"z"',
          },
          {
             key: 'core.gone',
@@ -1948,6 +1991,8 @@ describe('run file and settings snapshot', () => {
             value: '2',
             modifiedTime: null,
             modifiedBy: null,
+            modifiedById: null,
+            liveValue: null,
          },
          {
             key: 'core.new',
@@ -1956,6 +2001,8 @@ describe('run file and settings snapshot', () => {
             value: null,
             modifiedTime: 5000,
             modifiedBy: 'E2E GM 1',
+            modifiedById: U,
+            liveValue: '4',
          },
       ]);
    });
@@ -2057,13 +2104,18 @@ describe('run file and settings snapshot', () => {
    it('endRun writes the cleared record and returns nothing when nothing differs', async () => {
       addSetting('core.a', '1');
       writeRun(pendingRun([snapOf('core.a', '1')]));
-      expect(await endRun(page, { file: runFile })).toEqual([]);
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: [],
+         foreign: [],
+      });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
          pending: false,
          world: TEST_WORLD,
          runStartedAt: null,
          lastActiveAt: null,
          settings: [],
+         runUserIds: [],
+         acceptedMessageIds: [],
       });
    });
 
@@ -2132,9 +2184,10 @@ describe('run file and settings snapshot', () => {
    it('endRun restores what differs, clears the record and returns the lines', async () => {
       const setting = addSetting('core.a', '2');
       writeRun(pendingRun([snapOf('core.a', '1')]));
-      expect(await endRun(page, { file: runFile })).toEqual([
-         'Setting core.a restored (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
-      ]);
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: ['Setting core.a restored (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1'],
+         foreign: [],
+      });
       expect(setting.update).toHaveBeenCalledWith({ value: '1' });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
          pending: false,
@@ -2142,9 +2195,14 @@ describe('run file and settings snapshot', () => {
          runStartedAt: null,
          lastActiveAt: null,
          settings: [],
+         runUserIds: [],
+         acceptedMessageIds: [],
       });
       const cleared = fs.readFileSync(runFile, 'utf8');
-      expect(await endRun(page, { file: runFile })).toEqual([]);
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: [],
+         foreign: [],
+      });
       expect(fs.readFileSync(runFile, 'utf8')).toBe(cleared);
    });
 
@@ -2254,6 +2312,8 @@ describe('run file and settings snapshot', () => {
          runStartedAt: null,
          lastActiveAt: null,
          settings: [],
+         runUserIds: [],
+         acceptedMessageIds: [],
       });
    });
 
@@ -2372,30 +2432,47 @@ describe('run file and settings snapshot', () => {
       ));
    });
 
-   it('counts and clears a broken hotbar slot of a prefixed user and of the signed-in user', async () => {
+   it('counts and clears a broken hotbar slot of every run user and reports it on its own', async () => {
       const player = userOf(idOf(901), 'Wiretap E2E Player', { 3: 'MOCKMACROGONE001' });
-      users.push(player);
       game.user = userOf(idOf(902), 'E2E GM 1', { 7: 'MOCKMACROGONE002' });
-      const census = await censusPrefixed(page, { runFile });
-      expect(census).toContain('Hotbar Wiretap E2E Player slot 3');
-      expect(census).toContain('Hotbar E2E GM 1 slot 7');
+      users.push(player, game.user);
+      writeRun({
+         ...pendingRun(),
+         runUserIds: [
+            game.user.id,
+            player.id,
+         ],
+      });
+      const lines = [
+         'Hotbar Wiretap E2E Player slot 3',
+         'Hotbar E2E GM 1 slot 7',
+      ];
+      expect(await censusPrefixed(page, { runFile })).toEqual(lines);
       const result = await settleRegistry(page, {
          file,
          runFile,
       });
       expect(player.assignHotbarMacro).toHaveBeenCalledWith(null, 3);
       expect(game.user.assignHotbarMacro).toHaveBeenCalledWith(null, 7);
-      expect(result.swept).toContain('Hotbar Wiretap E2E Player slot 3');
-      expect(result.swept).toContain('Hotbar E2E GM 1 slot 7');
+      expect(result.hotbar).toEqual(lines);
+      expect(result.swept).toEqual([]);
+      expect(() => assertSettled({
+         ...result,
+         census: [],
+      })).toThrow(/^e2e registry: the settle emptied 2 hotbar slots whose macro is gone: Hotbar Wiretap E2E Player/);
    });
 
-   it('leaves a slot whose macro exists and every user outside the set', async () => {
+   it('leaves a slot whose macro exists and every user outside the run', async () => {
       addDocument('Macro', 5, { name: 'MOCK macro' });
       const outsider = userOf(idOf(903), 'Someone Else', { 2: 'MOCKMACROGONE003' });
-      users.push(outsider);
       game.user = userOf(idOf(902), 'E2E GM 1', {
          4: idOf(5),
          6: 'MOCKMACROGONE004',
+      });
+      users.push(outsider, game.user);
+      writeRun({
+         ...pendingRun(),
+         runUserIds: [game.user.id],
       });
       const census = await censusPrefixed(page, { runFile });
       const result = await settleRegistry(page, {
@@ -2403,15 +2480,259 @@ describe('run file and settings snapshot', () => {
          runFile,
       });
       expect(outsider.assignHotbarMacro).not.toHaveBeenCalled();
-      // Control: the broken slot of the same user is the only one cleared and reported.
+      // Control: the broken slot of the run user is the only one cleared and reported.
       expect(vi.mocked(game.user.assignHotbarMacro).mock.calls).toEqual([
          [
             null,
             6,
          ],
       ]);
-      expect(census.filter((line) => line.startsWith('Hotbar '))).toEqual(['Hotbar E2E GM 1 slot 6']);
-      expect(result.swept.filter((line) => line.startsWith('Hotbar '))).toEqual(['Hotbar E2E GM 1 slot 6']);
+      expect(census).toEqual(['Hotbar E2E GM 1 slot 6']);
+      expect(result.hotbar).toEqual(['Hotbar E2E GM 1 slot 6']);
+   });
+
+   it('empties no hotbar slot when no run is pending', async () => {
+      game.user = userOf(idOf(902), 'E2E GM 1', { 6: 'MOCKMACROGONE004' });
+      users.push(game.user);
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(game.user.assignHotbarMacro).not.toHaveBeenCalled();
+      expect(result.hotbar).toEqual([]);
+      expect(result.census).toEqual([]);
+   });
+
+   it('a run file that is not pending needs no run users, and a pending one does', () => {
+      const idle = {
+         pending: false,
+         world: TEST_WORLD,
+         runStartedAt: null,
+         lastActiveAt: null,
+         settings: [],
+      };
+      expect(runRecordProblem(idle, TEST_WORLD)).toBeNull();
+      for (const runUserIds of [
+         undefined,
+         [],
+         ['short'],
+         Array.from({ length: 1001 }, (_, number) => idOf(number)),
+      ]) {
+         expect(runRecordProblem({
+            ...pendingRun(),
+            runUserIds,
+         }, TEST_WORLD)).toBe('runUserIds is not a list of 1 to 1000 user ids');
+      }
+      for (const acceptedMessageIds of [
+         undefined,
+         ['short'],
+         Array.from({ length: 5001 }, (_, number) => idOf(number)),
+      ]) {
+         expect(runRecordProblem({
+            ...pendingRun(),
+            acceptedMessageIds,
+         }, TEST_WORLD)).toBe('acceptedMessageIds is not a list of at most 5000 message ids');
+      }
+   });
+
+   it('runGmId names the first run user of a pending run only', () => {
+      expect(runGmId({ file: runFile })).toBeNull();
+      writeRun({
+         ...pendingRun(),
+         runUserIds: [
+            U2,
+            U,
+         ],
+      });
+      expect(runGmId({ file: runFile })).toBe(U2);
+   });
+
+   it('a teardown lists prefixed and recorded users as run users before it deletes them', async () => {
+      const P = idOf(910);
+      const G = idOf(911);
+      const own = {
+         file,
+         runFile,
+      };
+      users.push(userOf(P, `${E2E_PREFIX}Player`, {}));
+      addDocument('User', 910, {
+         isGM: false,
+         role: 1,
+      });
+      writeRaw(pendingOf([
+         entryOf('User', 910),
+         entryOf('User', 911),
+      ]));
+      writeRun(pendingRun());
+      await teardownRecorded(page, own);
+      expect(deleted).toEqual([`User.${P}`]);
+      expect(readRun().runUserIds).toEqual([
+         U,
+         P,
+         G,
+      ]);
+      // A message the deleted user wrote is still the run's.
+      users = users.filter((user) => user.id !== P);
+      addMessage(MINE, 1500, P);
+      expect((await settleRegistry(page, own)).swept).toEqual([`ChatMessage ${MINE} (since run start)`]);
+   });
+
+   it('a teardown with no pending running list still lists a live prefixed user', async () => {
+      users.push(userOf(idOf(912), `${E2E_PREFIX}Unrecorded`, {}));
+      writeRun(pendingRun());
+      await teardownRecorded(page, {
+         file,
+         runFile,
+      });
+      expect(readRun().runUserIds).toEqual([
+         U,
+         idOf(912),
+      ]);
+   });
+
+   it('a settle deletes a run user message and reports a foreign one once', async () => {
+      const own = {
+         file,
+         runFile,
+      };
+      addMessage(MINE, 15);
+      addMessage(THEIRS, 15, FOREIGN);
+      writeRun(pendingRun());
+      const first = await settleRegistry(page, own);
+      expect(ChatMessage.deleteDocuments).toHaveBeenCalledExactlyOnceWith([MINE]);
+      expect(first.foreign).toEqual([`ChatMessage ${THEIRS} at 1970-01-01T00:00:00.015Z by ${FOREIGN}`]);
+      expect(first.census).toEqual([]);
+      expect(() => assertSettled(first)).toThrow(/1 items no run user made or changed were left as they are: Chat/);
+      expect(readRun().acceptedMessageIds).toEqual([THEIRS]);
+      expect((await settleRegistry(page, own)).foreign).toEqual([]);
+      expect(documents.has(`ChatMessage.${THEIRS}`)).toBe(true);
+   });
+
+   it('a crashed-run settle only warns about a foreign message', async () => {
+      addMessage(THEIRS, 15, FOREIGN);
+      writeRun(pendingRun());
+      vi.mocked(e2eLog).mockClear();
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+         crashedRun: true,
+      });
+      expect(result.foreign).toEqual([]);
+      expect(result.census).toEqual([]);
+      expect(ChatMessage.deleteDocuments).not.toHaveBeenCalled();
+      expect(vi.mocked(e2eLog).mock.calls).toEqual([[expect.stringContaining(THEIRS)]]);
+   });
+
+   it('a settle restores a run user setting, accepts a foreign one and restores a removed one', async () => {
+      const own = {
+         file,
+         runFile,
+      };
+      const mine = addSetting('core.mine', '2');
+      const theirs = addSetting('core.theirs', '2', null, { lastModifiedBy: FOREIGN });
+      const added = addSetting('core.new', '4', null, { lastModifiedBy: FOREIGN });
+      writeRun(pendingRun([
+         snapOf('core.mine', '1'),
+         snapOf('core.theirs', '1'),
+         snapOf('core.gone', '3'),
+      ]));
+      const first = await settleRegistry(page, own);
+      expect(mine.update).toHaveBeenCalledWith({ value: '1' });
+      expect(theirs.update).not.toHaveBeenCalled();
+      expect(added.delete).not.toHaveBeenCalled();
+      expect(Setting.create).toHaveBeenCalledTimes(1);
+      expect(first.settings).toHaveLength(2);
+      expect(first.foreign).toEqual([
+         expect.stringContaining('Setting core.new left as it is (added)'),
+         expect.stringContaining('Setting core.theirs left as it is (changed)'),
+      ]);
+      expect(readRun().settings).toEqual([
+         snapOf('core.mine', '1'),
+         snapOf('core.theirs', '2'),
+         snapOf('core.gone', '3'),
+         snapOf('core.new', '4'),
+      ]);
+      expect((await settleRegistry(page, own)).foreign).toEqual([]);
+   });
+
+   it('endRun leaves and names a foreign change', async () => {
+      const theirs = addSetting('core.theirs', '2', null, { lastModifiedBy: FOREIGN });
+      writeRun(pendingRun([snapOf('core.theirs', '1')]));
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: [],
+         foreign: [expect.stringContaining('core.theirs left as it is (changed)')],
+      });
+      expect(theirs.update).not.toHaveBeenCalled();
+      expect(readRun().pending).toBe(false);
+   });
+
+   it('restoreCrashedRun leaves a setting someone else changed inside the window', async () => {
+      const theirs = addSetting('core.theirs', '2', null, {
+         modifiedTime: 15,
+         lastModifiedBy: FOREIGN,
+      });
+      writeRun(pendingRun([snapOf('core.theirs', '1')]));
+      const { restored, left } = await restoreCrashedRun(page, { file: runFile });
+      expect(restored).toEqual([]);
+      expect(left).toEqual([expect.stringContaining('core.theirs left as it is (changed)')]);
+      expect(theirs.update).not.toHaveBeenCalled();
+   });
+
+   it('listChangedDocuments splits by who changed a document and skips prefixed, older and run GM ones', async () => {
+      const byU = {
+         modifiedTime: 10,
+         lastModifiedBy: U,
+      };
+      const ours = addDocument('Actor', 1, {
+         name: 'MOCK ours',
+         _stats: byU,
+      });
+      const other = addDocument('Item', 2, {
+         name: 'MOCK theirs',
+         _stats: {
+            modifiedTime: 10,
+            lastModifiedBy: FOREIGN,
+         },
+      });
+      addDocument('Actor', 3, { _stats: byU });
+      addDocument('Actor', 4, {
+         name: 'MOCK older',
+         _stats: {
+            ...byU,
+            modifiedTime: 9,
+         },
+      });
+      addDocument('Scene', 5, {
+         name: 'MOCK untimed',
+         _stats: {
+            ...byU,
+            modifiedTime: null,
+         },
+      });
+      addDocument('User', 6, {
+         id: U,
+         name: 'E2E GM 1',
+         _stats: byU,
+      });
+      for (const documentName of [
+         'ChatMessage',
+         'Setting',
+      ]) {
+         addDocument(documentName, 7, {
+            name: 'MOCK netted elsewhere',
+            _stats: byU,
+         });
+      }
+      expect(await listChangedDocuments(page, { runFile })).toEqual({
+         byRun: [],
+         byOthers: [],
+      });
+      writeRun(pendingRun());
+      expect(await listChangedDocuments(page, { runFile })).toEqual({
+         byRun: [`Actor "MOCK ours" (${ours.uuid})`],
+         byOthers: [`Item "MOCK theirs" (${other.uuid})`],
+      });
+      expect(deleted).toEqual([]);
    });
 });
 

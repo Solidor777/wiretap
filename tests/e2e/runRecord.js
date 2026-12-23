@@ -2,7 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { e2eLog } from './log.js';
-import { E2E_SETTING_KEY_PREFIX, ID_PATTERN, TEST_WORLD, assertTestWorld, listed } from './registryShared.js';
+import {
+   E2E_PREFIX,
+   E2E_SETTING_KEY_PREFIX,
+   ID_PATTERN,
+   TEST_WORLD,
+   assertTestWorld,
+   listed,
+} from './registryShared.js';
 
 /** @type {string} The repo root, derived from this file's location. */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -12,6 +19,12 @@ export const DEFAULT_RUN_FILE = path.join(repoRoot, 'test', 'state', 'run.json')
 
 /** @type {number} The most setting snapshots a run file may hold; a longer one is corrupt. */
 export const SETTINGS_MAX = 5000;
+
+/** @type {number} The most user ids a pending run file may hold; a longer list is corrupt. */
+const RUN_USERS_MAX = 1000;
+
+/** @type {number} The most accepted message ids a pending run file may hold; a longer list is corrupt. */
+const ACCEPTED_MESSAGES_MAX = 5000;
 
 /**
  * World-collection settings the snapshot and compare leave out, each with the reason it changes on its own during a
@@ -28,7 +41,13 @@ export const SETTINGS_IGNORED = Object.freeze([]);
  * when not pending. The e2e suite runs on one machine, so the page clock is the clock that stamps documents.
  * @property {number | null} lastActiveAt - The page clock, in ms, of the run start or the last settle, whichever is
  * later; null when not pending.
- * @property {SettingSnapshot[]} settings - The settings at the run start; empty when not pending.
+ * @property {SettingSnapshot[]} settings - The settings at the run start, with the live value of each setting someone
+ * outside the run changed and a settle accepted; empty when not pending.
+ * @property {string[]} runUserIds - The ids of the users of the run, its GM first; empty when not pending. A chat
+ * message, setting or hotbar slot is cleaned up only when one of them made it. The ids stay after their users are
+ * deleted, so what a deleted test user made is still the run's.
+ * @property {string[]} acceptedMessageIds - The ids of the chat messages of other users that a settle reported once and
+ * left; empty when not pending.
  */
 
 /** @typedef {{ key: string, user: string | null, value: string | null }} SettingSnapshot */
@@ -42,16 +61,34 @@ export const SETTINGS_IGNORED = Object.freeze([]);
  * @property {number | null} modifiedTime - The live `_stats.modifiedTime`; null for `removed`.
  * @property {string | null} modifiedBy - The name of the user `_stats.lastModifiedBy` names, its id when that user
  * is gone; null for `removed`.
+ * @property {string | null} modifiedById - The live `_stats.lastModifiedBy`, a user id; null for `removed` and for a
+ * change the server made without naming a user.
+ * @property {string | null} liveValue - The live value; null for `removed`.
  */
 
 /**
- * @typedef {SettingSnapshot & { modifiedTime: number | null, modifiedBy: string | null }} LiveSetting
+ * @typedef {SettingSnapshot & { modifiedTime: number | null, modifiedBy: string | null, modifiedById: string | null }}
+ * LiveSetting
  * A setting as the page reads it: its snapshot fields and who last changed it when.
  */
 
 /** @typedef {{ file?: string, world?: string }} RunOptions */
 
 /** @typedef {import('./registryShared.js').EvaluatePage} EvaluatePage */
+
+/**
+ * Tell whether a value is a list of document ids of an allowed length.
+ * @param {unknown} value - The candidate list.
+ * @param {number} min - The fewest ids allowed.
+ * @param {number} max - The most ids allowed.
+ * @returns {boolean} True when it is such a list.
+ */
+function isIdList(value, min, max) {
+   return Array.isArray(value) &&
+      value.length >= min &&
+      value.length <= max &&
+      value.every((id) => typeof id === 'string' && ID_PATTERN.test(id));
+}
 
 /**
  * Tell why a run record must not be used.
@@ -80,6 +117,12 @@ export function runRecordProblem(record, world) {
       }
       if (fields.runStartedAt > fields.lastActiveAt) {
          return 'lastActiveAt is before runStartedAt';
+      }
+      if (!isIdList(fields.runUserIds, 1, RUN_USERS_MAX)) {
+         return `runUserIds is not a list of 1 to ${RUN_USERS_MAX} user ids`;
+      }
+      if (!isIdList(fields.acceptedMessageIds, 0, ACCEPTED_MESSAGES_MAX)) {
+         return `acceptedMessageIds is not a list of at most ${ACCEPTED_MESSAGES_MAX} message ids`;
       }
    }
    if (!Array.isArray(fields.settings) || fields.settings.length > SETTINGS_MAX) {
@@ -168,6 +211,7 @@ function readLiveSettings({ prefix, ignored }) {
          value: source.value ?? null,
          modifiedTime: setting._stats?.modifiedTime ?? null,
          modifiedBy: modifierId === null ? null : (game.users.get(modifierId)?.name ?? modifierId),
+         modifiedById: modifierId,
       });
    }
    return live;
@@ -234,7 +278,8 @@ function settingId(setting) {
 }
 
 /**
- * Start a run: stamp its start with the page clock and snapshot every world-collection setting but the e2e ones.
+ * Start a run: stamp its start with the page clock, name the signed-in GM as its first user and snapshot every
+ * world-collection setting but the e2e ones.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
  * @returns {Promise<RunRecord>} The record written.
@@ -256,6 +301,8 @@ export async function startRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
       user,
       value,
    }));
+   /** @type {string} The id of the run's GM. */
+   const gmId = await page.evaluate(() => game.user.id);
    /** @type {RunRecord} The pending record. */
    const record = {
       pending: true,
@@ -263,6 +310,8 @@ export async function startRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
       runStartedAt,
       lastActiveAt: runStartedAt,
       settings,
+      runUserIds: [gmId],
+      acceptedMessageIds: [],
    };
    writeRunRecord(file, record);
    return record;
@@ -315,6 +364,8 @@ export async function compareSettings(page, snapshot, skip) {
             value: before.value,
             modifiedTime: null,
             modifiedBy: null,
+            modifiedById: null,
+            liveValue: null,
          });
       } else if (now.value !== before.value) {
          differences.push({
@@ -324,6 +375,8 @@ export async function compareSettings(page, snapshot, skip) {
             value: before.value,
             modifiedTime: now.modifiedTime,
             modifiedBy: now.modifiedBy,
+            modifiedById: now.modifiedById,
+            liveValue: now.value,
          });
       }
    }
@@ -338,6 +391,8 @@ export async function compareSettings(page, snapshot, skip) {
          value: null,
          modifiedTime: now.modifiedTime,
          modifiedBy: now.modifiedBy,
+         modifiedById: now.modifiedById,
+         liveValue: now.value,
       });
    }
    return differences.sort((left, right) => {
@@ -456,7 +511,7 @@ export async function restoreSettings(page, differences) {
 }
 
 /**
- * Write the cleared run record: not pending, no stamps, no snapshot.
+ * Write the cleared run record: not pending, no stamps, no snapshot, no users and no accepted messages.
  * @param {string} file - The path of the JSON file that holds the run record.
  * @param {string} world - The id of the test world.
  * @returns {void}
@@ -468,6 +523,128 @@ function clearRunRecord(file, world) {
       runStartedAt: null,
       lastActiveAt: null,
       settings: [],
+      runUserIds: [],
+      acceptedMessageIds: [],
+   });
+}
+
+/**
+ * Read the run file as `readValidRunRecord` does, taking a record that is not pending as none.
+ * @param {string} file - The path of the JSON file that holds the run record.
+ * @param {string} world - The id of the test world.
+ * @returns {RunRecord | null} The validated record, or null when no run is pending.
+ * @throws {Error} When the run file is corrupt or belongs to another world.
+ */
+function readPendingRun(file, world) {
+   /** @type {RunRecord | null} The record, validated. */
+   const record = readValidRunRecord(file, world);
+   return record !== null && record.pending ? record : null;
+}
+
+/**
+ * Read the id of the run's GM.
+ * @param {RunOptions} [options] - The run file and world.
+ * @returns {string | null} The first run user, or null when no run is pending.
+ * @throws {Error} When the run file is corrupt or belongs to another world.
+ */
+export function runGmId({ file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   return readPendingRun(file, world)?.runUserIds[0] ?? null;
+}
+
+/**
+ * Add users to a pending run: every live user named with the e2e prefix and the given ones. Call it before such users
+ * are deleted, because the messages and settings they leave behind name them by id only. The file is written only when
+ * an id is new; nothing happens when no run is pending.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {string[]} recordedIds - The ids of the users the running list records; they may already be deleted.
+ * @param {RunOptions} [options] - The run file and world.
+ * @returns {Promise<void>} Resolves once the file is written or left.
+ * @throws {Error} When the page is not in the test world, the run file is corrupt or the run has too many users.
+ */
+export async function addRunUsers(page, recordedIds, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   /** @type {RunRecord | null} The pending run. */
+   const record = readPendingRun(file, world);
+   if (record === null) {
+      return;
+   }
+   await assertTestWorld(page, world);
+   /** @type {string[]} The ids of the live users named with the e2e prefix. */
+   const liveIds = await page.evaluate(
+      (prefix) => [...game.users]
+         .filter((user) => typeof user.name === 'string' && user.name.startsWith(prefix))
+         .map((user) => user.id),
+      E2E_PREFIX,
+   );
+   /** @type {string[]} The known and new ids, each once, the run's GM still first. */
+   const runUserIds = [
+      ...new Set([
+         ...record.runUserIds,
+         ...liveIds,
+         ...recordedIds,
+      ]),
+   ];
+   if (runUserIds.length > record.runUserIds.length) {
+      writeRunRecord(file, {
+         ...record,
+         runUserIds,
+      });
+   }
+}
+
+/**
+ * Split setting differences by who made them. A removed setting counts as the run's own, since no document is left to
+ * name who removed it.
+ * @param {SettingDifference[]} differences - The differences, from `compareSettings`.
+ * @param {string[]} runUserIds - The ids of the users of the run.
+ * @returns {{ own: SettingDifference[], foreign: SettingDifference[] }} The differences a run user made and the others.
+ */
+export function splitDifferences(differences, runUserIds) {
+   /** @type {SettingDifference[]} The removed settings and those a run user changed or added. */
+   const own = differences.filter(
+      (difference) => difference.kind === 'removed' || runUserIds.includes(difference.modifiedById),
+   );
+   return {
+      own,
+      foreign: differences.filter((difference) => !own.includes(difference)),
+   };
+}
+
+/**
+ * Accept what someone outside a pending run made, so later settles no longer report it: the message ids join the
+ * accepted ones and each setting's live value becomes its snapshot value. Does nothing when no run is pending.
+ * @param {{ messageIds: string[], settings: SettingDifference[] }} foreign - The ids of the messages and the setting
+ * differences left as they are.
+ * @param {RunOptions} [options] - The run file and world.
+ * @returns {void}
+ * @throws {Error} When the run file is corrupt or a list would grow past its limit; the file is then not written.
+ */
+export function acceptForeign({ messageIds, settings }, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+   /** @type {RunRecord | null} The pending run. */
+   const record = readPendingRun(file, world);
+   if (record === null) {
+      return;
+   }
+   /** @type {Map<string, SettingSnapshot>} The snapshot by match key. */
+   const snapshot = new Map(record.settings.map((setting) => [
+      settingId(setting),
+      setting,
+   ]));
+   for (const difference of settings) {
+      snapshot.set(settingId(difference), {
+         key: difference.key,
+         user: difference.user,
+         value: difference.liveValue,
+      });
+   }
+   writeRunRecord(file, {
+      ...record,
+      settings: [...snapshot.values()],
+      acceptedMessageIds: [
+         ...new Set([
+            ...record.acceptedMessageIds,
+            ...messageIds,
+         ]),
+      ],
    });
 }
 
@@ -480,9 +657,9 @@ function clearRunRecord(file, world) {
  */
 export async function touchRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
    await assertTestWorld(page, world);
-   /** @type {RunRecord | null} The record, validated. */
-   const record = readValidRunRecord(file, world);
-   if (record === null || !record.pending) {
+   /** @type {RunRecord | null} The pending run. */
+   const record = readPendingRun(file, world);
+   if (record === null) {
       return;
    }
    writeRunRecord(file, {
@@ -492,32 +669,42 @@ export async function touchRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
 }
 
 /**
- * End a pending run: put every setting that differs from its snapshot back and write the cleared record. A run file
- * that is missing or not pending is left unwritten.
+ * End a pending run: put back every setting a run user changed or added and every removed one, name those someone else
+ * changed or added, which are left as they are, and write the cleared record. A run file that is missing or not pending
+ * is left unwritten.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
- * @returns {Promise<string[]>} One line per setting restored; empty when none differed.
+ * @returns {Promise<{ restored: string[], foreign: string[] }>} One line per setting restored and one per setting left.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
 export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
    await assertTestWorld(page, world);
-   /** @type {RunRecord | null} The record, validated. */
-   const record = readValidRunRecord(file, world);
-   if (record === null || !record.pending) {
-      return [];
+   /** @type {RunRecord | null} The pending run. */
+   const record = readPendingRun(file, world);
+   if (record === null) {
+      return {
+         restored: [],
+         foreign: [],
+      };
    }
-   /** @type {SettingDifference[]} How the live settings differ from the snapshot. */
-   const differences = await compareSettings(page, record.settings, new Set());
+   /** @type {{ own: SettingDifference[], foreign: SettingDifference[] }} The differences by who made them. */
+   const { own, foreign } = splitDifferences(
+      await compareSettings(page, record.settings, new Set()),
+      record.runUserIds,
+   );
    /** @type {string[]} The lines of the settings put back. */
-   const lines = await restoreSettings(page, differences);
+   const restored = await restoreSettings(page, own);
    clearRunRecord(file, world);
-   return lines;
+   return {
+      restored,
+      foreign: foreign.map((difference) => differenceLine(difference, 'left as it is')),
+   };
 }
 
 /**
- * End a run a crash left pending, restoring only what it can have changed: every changed or added setting last
- * modified at or before its `lastActiveAt`. A setting modified later, by another suite or a person, or with no
- * modified time, is left as it is and listed. A removed setting is listed and left too: a missing Setting carries no
+ * End a run a crash left pending, restoring only what it can have changed: every changed or added setting one of its
+ * users last modified at or before its `lastActiveAt`. A setting modified later or by anyone else, or with no modified
+ * time, is left as it is and listed. A removed setting is listed and left too: a missing Setting carries no user and no
  * time, so nothing tells whether the crashed run or someone after it removed it. Then writes the cleared record. A run
  * file that is missing or not pending is left unwritten.
  * @param {EvaluatePage} page - The logged-in GM page.
@@ -527,9 +714,9 @@ export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD
  */
 export async function restoreCrashedRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
    await assertTestWorld(page, world);
-   /** @type {RunRecord | null} The record, validated. */
-   const record = readValidRunRecord(file, world);
-   if (record === null || !record.pending) {
+   /** @type {RunRecord | null} The pending run. */
+   const record = readPendingRun(file, world);
+   if (record === null) {
       return {
          restored: [],
          left: [],
@@ -538,7 +725,7 @@ export async function restoreCrashedRun(page, { file = DEFAULT_RUN_FILE, world =
    /** @type {SettingDifference[]} How the live settings differ from the snapshot. */
    const differences = await compareSettings(page, record.settings, new Set());
    /** @type {SettingDifference[]} The differences the crashed run can have made. */
-   const inWindow = differences.filter(
+   const inWindow = splitDifferences(differences, record.runUserIds).own.filter(
       (difference) =>
          difference.kind !== 'removed' &&
          difference.modifiedTime !== null &&
