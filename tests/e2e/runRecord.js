@@ -386,10 +386,10 @@ export function differenceLine(difference, verb) {
 
 /**
  * Put settings back to their snapshot values, in the page. An added setting with a registered JSON default is written
- * that default through its live document, so its `onChange` runs on every client; one with none is deleted, since no
- * `onChange` can exist for it. A user-scope setting of a user who no longer exists is left alone and named in the
- * returned list, since a Setting cannot belong to a missing user and no user is recreated. Runs in the browser: it
- * reads only its argument and the Foundry globals.
+ * that default through its live document, so its `onChange` runs on every client; a key with no registered config, or
+ * with a default that does not serialize to JSON, is deleted, and no `onChange` runs for it. A user-scope setting of a
+ * user who no longer exists is left alone and named in the returned list, since a Setting cannot belong to a missing
+ * user and no user is recreated. Runs in the browser: it reads only its argument and the Foundry globals.
  * @param {{ differences: SettingDifference[], defaults: Record<string, string> }} input - The differences to undo and
  * the registered defaults of the added keys, from `readSettingDefaults`.
  * @returns {Promise<number[]>} The indexes of the differences left because their user no longer exists.

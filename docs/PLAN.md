@@ -583,7 +583,7 @@ widens it:
   equal to the setting's registered default counts as no stored Setting, in both directions, so the registry empties a
   setting by writing its default, never by deleting it: a deleted Setting calls no `onChange`, and
   `core.compendiumConfiguration`'s `onChange` refreshes the pack configuration Foundry caches. Only an added key with no
-  registered JSON default, which can have no `onChange`, is deleted. The settle skips the keys whose own record is still
+  registered config, or with a default that does not serialize to JSON, is deleted. The settle skips the keys whose own record is still
   pending and puts them back later: the gate record's keys, the fixture record's `core.moduleConfiguration`, and
   `core.compendiumConfiguration` while the running list holds a world pack. A user-scope setting of a user who no longer
   exists is left and logged; no user is recreated. Client-scope settings are not restored.
