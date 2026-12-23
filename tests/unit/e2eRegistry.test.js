@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import config from '../../playwright.config.mjs';
+import { checkDataFolderListing } from '../e2e/dataFolderGuard.js';
 import globalSetup from '../e2e/global-setup.js';
 import globalTeardown from '../e2e/global-teardown.js';
 import {
@@ -77,6 +78,12 @@ vi.mock('../e2e/pluginFixture.js', () => ({
    restorePendingFixtureRecord: named('restorePendingFixtureRecord', async () => {}),
 }));
 vi.mock('../e2e/pluginFixtureInstall.js', () => ({ installFixturePlugin: named('installFixturePlugin') }));
+vi.mock('../e2e/dataFolderGuard.js', () => ({
+   recordDataFolderListing: named('recordDataFolderListing'),
+   checkDataFolderListing: named('checkDataFolderListing'),
+   E2E_USER_DATA: 'MOCK_USER_DATA',
+   DATA_LISTING_FILE: 'MOCK_LISTING_FILE',
+}));
 vi.mock('../e2e/log.js', () => ({ e2eLog: named('e2eLog') }));
 vi.mock('../e2e/registry.js', () => ({
    restorePendingRegistry: named('restorePendingRegistry', async () => {}),
@@ -3037,6 +3044,7 @@ describe('settings skip and run order', () => {
          await globalSetup({ workers: 1 });
          expect(mocked.calls).toEqual([
             'refuseLiveRun',
+            'recordDataFolderListing',
             'execSync',
             'execSync',
             'installFixturePlugin',
@@ -3062,9 +3070,10 @@ describe('settings skip and run order', () => {
       expect(config.globalTeardown).toBeUndefined();
       expect(mocked.calls).not.toContain('finalizeRegistry');
       await teardown();
-      expect(mocked.calls.slice(-2)).toEqual([
+      expect(mocked.calls.slice(-3)).toEqual([
          'finalizeRegistry',
          'finishRun',
+         'checkDataFolderListing',
       ]);
    });
 
@@ -3107,5 +3116,12 @@ describe('settings skip and run order', () => {
       });
       const failure = await globalTeardown().catch((error) => error);
       expect(failure.message).toBe('MOCK registry\nMOCK settings');
+      vi.mocked(finishRun).mockImplementationOnce(async () => {
+         throw new Error('MOCK settings');
+      });
+      vi.mocked(checkDataFolderListing).mockImplementationOnce(() => {
+         throw new Error('MOCK listing');
+      });
+      await expect(globalTeardown()).rejects.toThrow(new Error('MOCK settings\nMOCK listing'));
    });
 });

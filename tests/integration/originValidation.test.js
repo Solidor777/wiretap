@@ -26,13 +26,14 @@ describe('origin validation', () => {
 
    /**
     * Start a server in mcp-only mode and record both ports.
+    * @param {string[]} [allowedOrigins] - The page origins the server accepts.
     * @returns {Promise<void>} Resolves once both ports are bound.
     */
-   async function start() {
+   async function start(allowedOrigins = TEST_ALLOWED_ORIGINS) {
       mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
          dataFolder: scratchRoot('originValidation'),
-         allowedOrigins: TEST_ALLOWED_ORIGINS,
+         allowedOrigins,
       });
       await server.ready;
       socketPort = server.io.httpServer.address().port;
@@ -95,6 +96,14 @@ describe('origin validation', () => {
          expect((await tryConnect(origin)).connected, origin).toBe(true);
          expect(await mcpPost({ Origin: origin }), origin).not.toBe(403);
       }
+   });
+
+   it('accepts only the origins the server was given', async () => {
+      await start(['http://localhost:31000']);
+      expect((await tryConnect('http://localhost:31000')).connected).toBe(true);
+      expect(await mcpPost({ Origin: 'http://localhost:31000' })).not.toBe(403);
+      expect((await tryConnect('http://localhost:30000')).connected).toBe(false);
+      expect(await mcpPost({ Origin: 'http://localhost:30000' })).toBe(403);
    });
 
    it('refuses a Socket.IO handshake carrying a hostile Origin', async () => {
