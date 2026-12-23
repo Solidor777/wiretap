@@ -60,12 +60,12 @@ start section.
 - Project rules: no permanent deletion (nothing in the workflow or scripts deletes; the runner is thrown away), no
   test code in the shipping build, `check:release` (`dist/` holds only `index.js`, `index.js.map`, `style.css`),
   loopback only, no dynamic imports, no third-party code in Wiretap's sources.
-- The Linux CI design fixes the Node range (`"engines": { "node": "^22.12.0 || >=24.0.0" }`), the CI Node version (the
-  floor, `22.12.0`), the runner image (`ubuntu-26.04`), the action majors (`actions/checkout@v7`,
+- The Linux CI design fixes the Node range (`"engines": { "node": "^22.18.0 || >=24.0.0" }`), the CI Node version (the
+  floor, `22.18.0`), the runner image (`ubuntu-26.04`), the action majors (`actions/checkout@v7`,
   `actions/setup-node@v7`, pinned to major tags by its own decision, which leaves the release workflow's pinning to this
   design) and the check list (`npm ci`, type check, eslint with `--max-warnings 0`, stylelint, `npm test`, build,
-  `check:release`). This design reuses all of them, except the Node floor: the two designs share one value, and when the
-  type-stripping measurement (below) confirms, it becomes `^22.18.0 || >=24.0.0` in both, with CI on `22.18.0`.
+  `check:release`). This design reuses all of them. The two designs share one Node floor, which rests on the
+  type-stripping measurement (below).
 - Read in `.git/config` of each repository: the remotes are `https://github.com/Solidor777/wiretap.git`,
   `.../wiretap-markup.git` and `.../wiretap-lumen.git`. The CI design read with `gh api` that the Wiretap repository
   is public.
