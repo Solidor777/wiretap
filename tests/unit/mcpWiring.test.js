@@ -100,7 +100,7 @@ describe('planMcpWiring', () => {
 
 describe('wireMcpConfig', () => {
    // A Windows path containing real backslashes and a space.
-   const cfg = String.raw`C:\Users\Some User\wiretap\.wiretap\mcp-31417.json`;
+   const cfg = String.raw`D:\Games\Some User\wiretap\.wiretap\mcp-31417.json`;
 
    it('appends a double-quoted --mcp-config to the bare claude command, keeping backslashes and spaces', () => {
       expect(wireMcpConfig('claude', cfg)).toBe(`claude --mcp-config "${cfg}"`);
@@ -114,7 +114,7 @@ describe('wireMcpConfig', () => {
 
    describe('with an add-dir path', () => {
       // A Windows skill folder path containing real backslashes and a space.
-      const dir = String.raw`C:\Users\Some User\wiretap\.wiretap\skills-31417`;
+      const dir = String.raw`D:\Games\Some User\wiretap\.wiretap\skills-31417`;
 
       it('appends a double-quoted --add-dir after the --mcp-config', () => {
          expect(wireMcpConfig('claude', cfg, dir)).toBe(`claude --mcp-config "${cfg}" --add-dir "${dir}"`);
