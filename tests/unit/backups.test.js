@@ -250,7 +250,7 @@ describe('checkFolder', () => {
 });
 
 describe('createFile', () => {
-   it('creates the file exclusively at 0o600 with a blank header, then writes the header in place', async () => {
+   it('creates the file exclusively with a blank header, then writes the header in place', async () => {
       /** @type {Date} The fixed creation time. */
       const created = new Date(Date.UTC(2026, 10, 21, 1, 2, 3, 4));
       /** @type {Fixture} A store over a fresh scratch root. */
@@ -285,9 +285,18 @@ describe('createFile', () => {
       expect(text.slice(0, HEADER_LINE_BYTES)).toBe(formatHeaderLine(header));
       expect(parseHeaderLine(text.slice(0, HEADER_LINE_BYTES))).toEqual(header);
       expect(text.slice(HEADER_LINE_BYTES)).toBe(LINE);
-      if (!isWindows) {
-         expect(fs.statSync(writer.filePath).mode & 0o777).toBe(0o600);
-      }
+   });
+
+   it.skipIf(isWindows)('creates the backup file at 0o600', async () => {
+      /** @type {Fixture} A store over a fresh scratch root. */
+      const fixture = setup();
+      /** @type {ResolvedFolder} The default folder. */
+      const folder = fixture.store.resolveFolder(undefined, '');
+      fixture.store.checkFolder(folder, true);
+      /** @type {import('../../server/backups.ts').BackupFileWriter} A new backup file being written. */
+      const writer = await fixture.store.createFile(folder);
+      writer.close();
+      expect(fs.statSync(writer.filePath).mode & 0o777).toBe(0o600);
    });
 
    it('never overwrites an existing file, and logs the failure through the given logger', async () => {

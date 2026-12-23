@@ -233,9 +233,11 @@ describe('createAgentScriptStore', () => {
       expect(store.listed().map((listing) => listing.tool.name)).toEqual(['agent__double']);
       expect(store.find('agent__double').definition.version).toBe('1.0.0');
       expect(lines).toEqual(['Wiretap sidecar | agent script agent__double version 1 saved']);
-      if (process.platform !== 'win32') {
-         expect(fs.statSync(store.file).mode & 0o777).toBe(0o600);
-      }
+   });
+
+   it.skipIf(process.platform === 'win32')('writes the store file at 0o600', () => {
+      expect(store.save(input()).ok).toBe(true);
+      expect(fs.statSync(store.file).mode & 0o777).toBe(0o600);
    });
 
    it('writes the file as formatAgentScriptsFile of its content', () => {
