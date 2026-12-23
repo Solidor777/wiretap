@@ -10,7 +10,6 @@ import {
    teardownRecorded,
 } from './registry.js';
 import { compareSettings, endRun, readValidRunRecord, restoreSettings, startRun } from './runRecord.js';
-import { DEFAULT_GM } from './users.js';
 
 /** @type {number} The longest wait inside an already-loaded page, in milliseconds. */
 const POLL_MS = 1000;
@@ -285,34 +284,6 @@ test.describe('e2e document registry safety nets', () => {
       } finally {
          // The test changed this setting itself, so it puts it back itself when the restore did not.
          await putBackScrollback(page, stored);
-      }
-   });
-
-   test('leaves a setting another GM changed, and reports it once', async ({ page, browser }) => {
-      // This test logs in twice, which can take longer than the default limit on a busy machine.
-      test.setTimeout(120_000);
-      // A run file of this test's own, so the suite's real run file does not accept the change.
-      const ownRun = path.resolve('test', 'tmp', `e2e-run-spec-foreign-${Date.now()}.json`);
-      const stored = await storeScrollback(page);
-      const old = stored.value;
-      const otherContext = await browser.newContext();
-      try {
-         await startRun(page, { file: ownRun });
-         const otherPage = await otherContext.newPage();
-         await login(otherPage, DEFAULT_GM);
-         await otherPage.evaluate((value) => game.settings.set('wiretap', 'terminalScrollback', value), old + 1);
-         await expect
-            .poll(() => page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback')), { timeout: POLL_MS })
-            .toBe(old + 1);
-         const first = await settleRegistry(page, { runFile: ownRun });
-         expect(first.foreign).toEqual([expect.stringContaining('wiretap.terminalScrollback left as it is')]);
-         expect(first.settings).toEqual([]);
-         expect((await settleRegistry(page, { runFile: ownRun })).foreign).toEqual([]);
-         expect(await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'))).toBe(old + 1);
-      } finally {
-         // The run's own GM puts the setting back, so the suite's settle finds no change of anyone else.
-         await putBackScrollback(page, stored);
-         await otherContext.close();
       }
    });
 

@@ -1,7 +1,7 @@
 import { chromium } from '@playwright/test';
 import config from '../../playwright.config.mjs';
 import { login } from './fixtures.js';
-import { HEARTBEAT_FILE, isRunAlive, readHeartbeat, startHeartbeat } from './heartbeat.js';
+import { HEARTBEAT_FILE, HEARTBEAT_FRESH_MS, isRunAlive, readHeartbeat, startHeartbeat } from './heartbeat.js';
 import { e2eLog } from './log.js';
 import { assertSettled, listChangedDocuments, settleRegistry } from './registryCore.js';
 import { TEST_WORLD, listed } from './registryShared.js';
@@ -53,8 +53,8 @@ async function inOwnBrowser(fn) {
 }
 
 /**
- * Global setup step, before anything is built or changed: refuse to start while another run is alive, because this run
- * would overwrite its `dist/` and clean up its documents as a crashed run's.
+ * Global setup step, before the build and again before the restores: refuse to go on while another run is alive,
+ * because this run would overwrite its `dist/` and clean up its documents as a crashed run's.
  * @returns {void}
  * @throws {Error} When another run is alive, or the run file is corrupt or belongs to another world.
  */
@@ -63,7 +63,7 @@ export function refuseLiveRun() {
       throw new Error(
          'another Wiretap e2e run is alive (last heartbeat '
             + `${new Date(readHeartbeat(HEARTBEAT_FILE).beatAt).toISOString()}). `
-            + 'Wait for it to end; after a crash, wait 30 s.',
+            + `Wait for it to end; after a crash, wait ${HEARTBEAT_FRESH_MS / 1000} s.`,
       );
    }
 }
@@ -155,15 +155,18 @@ export async function restorePendingRun() {
 
 /**
  * Global setup step, after every restore: start the run, stamping its start and snapshotting the clean world's
- * settings, and start its heartbeat in this process, the runner.
+ * settings, and start its heartbeat in this process, the runner. The first beat comes before the browser closes,
+ * because until then a second run takes the pending run for a crashed one.
  * @returns {Promise<() => void>} Stops the heartbeat; resolves once the pending run file and the first beat are
  * written.
- * @throws {Error} When the run file is corrupt or a run is still pending.
+ * @throws {Error} When the run file is corrupt, a run is still pending or the first beat cannot be written.
  */
 export async function beginRun() {
-   /** @type {import('./runRecord.js').RunRecord} The record of the started run. */
-   const { runStartedAt } = await inOwnBrowser((page) => startRun(page));
-   return startHeartbeat(runStartedAt);
+   return inOwnBrowser(async (page) => {
+      /** @type {import('./runRecord.js').RunRecord} The record of the started run. */
+      const { runStartedAt } = await startRun(page);
+      return startHeartbeat(runStartedAt);
+   });
 }
 
 /**

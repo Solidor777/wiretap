@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
+import { runEveryStep } from './teardownSteps.js';
 import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { firstSubtype, idOf } from './writeHelpers.js';
@@ -173,26 +174,12 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
-   /** @type {unknown[]} The errors of the steps that failed; every later step still runs. */
-   const failures = [];
-   for (const step of [
+   await runEveryStep([
       () => restoreGateSettings(page),
       async () => assertSettled(await settleRegistry(page)),
       () => page.context().close(),
       () => stopSidecar(sidecar),
-   ]) {
-      try {
-         await step();
-      } catch (error) {
-         failures.push(error);
-      }
-   }
-   if (failures.length > 1) {
-      throw new AggregateError(failures, `search matching spec teardown: ${failures.map(String).join('; ')}`);
-   }
-   if (failures.length === 1) {
-      throw failures[0];
-   }
+   ], 'search matching spec teardown');
 });
 
 test.describe('wiretap range search and update_matching', () => {

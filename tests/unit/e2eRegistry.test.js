@@ -1335,13 +1335,20 @@ describe('sweepUnrecorded', () => {
 });
 
 describe('censusPrefixed', () => {
-   it('counts prefixed documents, every combat and every token whose actor does not resolve', async () => {
+   it('counts prefixed documents and the signed-in user\'s combats and tokens without an actor', async () => {
       addDocument('Actor', 1);
       addDocument('Actor', 2, { name: 'MOCK_kept' });
-      world.combats = [{ id: 'combat1' }];
+      const byGm = { lastModifiedBy: game.user.id };
+      world.combats = [
+         {
+            id: 'combat1',
+            _stats: byGm,
+         },
+      ];
       world.scenes = [
          {
             id: 'scene1',
+            _stats: byGm,
             tokens: [
                {
                   id: 'tokenA',
@@ -1399,7 +1406,12 @@ describe('settleRegistry and assertSettled', () => {
    });
 
    it('fails the run when the census is not empty', async () => {
-      world.combats = [{ id: 'combat1' }];
+      world.combats = [
+         {
+            id: 'combat1',
+            _stats: { lastModifiedBy: game.user.id },
+         },
+      ];
       const result = await settleRegistry(page, {
          file,
          runFile: absentRunFile(),
@@ -1830,7 +1842,7 @@ function pendingRun(settings = []) {
       lastActiveAt: 20,
       settings,
       runUserIds: [U],
-      acceptedMessageIds: [],
+      acceptedIds: [],
    };
 }
 
@@ -1969,7 +1981,7 @@ describe('run file and settings snapshot', () => {
             snapOf('core.b', '"x"', U),
          ],
          runUserIds: [game.user.id],
-         acceptedMessageIds: [],
+         acceptedIds: [],
       };
       expect(record).toEqual(expected);
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual(expected);
@@ -2145,7 +2157,7 @@ describe('run file and settings snapshot', () => {
          lastActiveAt: null,
          settings: [],
          runUserIds: [],
-         acceptedMessageIds: [],
+         acceptedIds: [],
       });
    });
 
@@ -2226,7 +2238,7 @@ describe('run file and settings snapshot', () => {
          lastActiveAt: null,
          settings: [],
          runUserIds: [],
-         acceptedMessageIds: [],
+         acceptedIds: [],
       });
       const cleared = fs.readFileSync(runFile, 'utf8');
       expect(await endRun(page, { file: runFile })).toEqual({
@@ -2349,7 +2361,7 @@ describe('run file and settings snapshot', () => {
          lastActiveAt: null,
          settings: [],
          runUserIds: [],
-         acceptedMessageIds: [],
+         acceptedIds: [],
       });
    });
 
@@ -2561,15 +2573,15 @@ describe('run file and settings snapshot', () => {
             runUserIds,
          }, TEST_WORLD)).toBe('runUserIds is not a list of 1 to 1000 user ids');
       }
-      for (const acceptedMessageIds of [
+      for (const acceptedIds of [
          undefined,
          ['short'],
          Array.from({ length: 5001 }, (_, number) => idOf(number)),
       ]) {
          expect(runRecordProblem({
             ...pendingRun(),
-            acceptedMessageIds,
-         }, TEST_WORLD)).toBe('acceptedMessageIds is not a list of at most 5000 message ids');
+            acceptedIds,
+         }, TEST_WORLD)).toBe('acceptedIds is not a list of at most 5000 document ids');
       }
    });
 
@@ -2641,13 +2653,64 @@ describe('run file and settings snapshot', () => {
       expect(first.foreign).toEqual([`ChatMessage ${THEIRS} at 1970-01-01T00:00:00.015Z by ${FOREIGN}`]);
       expect(first.census).toEqual([]);
       expect(() => assertSettled(first)).toThrow(/1 items no run user made or changed were left as they are: Chat/);
-      expect(readRun().acceptedMessageIds).toEqual([THEIRS]);
+      expect(readRun().acceptedIds).toEqual([THEIRS]);
       expect((await settleRegistry(page, own)).foreign).toEqual([]);
       expect(documents.has(`ChatMessage.${THEIRS}`)).toBe(true);
    });
 
-   it('a crashed-run settle only warns about a foreign message', async () => {
+   it('a settle reports a foreign combat and a token without an actor in a foreign scene once', async () => {
+      const own = {
+         file,
+         runFile,
+      };
+      const remove = vi.fn();
+      const byForeign = { lastModifiedBy: FOREIGN };
+      world.combats = [
+         {
+            id: idOf(1),
+            _stats: { lastModifiedBy: U },
+            delete: remove,
+         },
+         {
+            id: idOf(2),
+            _stats: byForeign,
+            delete: remove,
+         },
+      ];
+      world.scenes = [
+         {
+            id: idOf(3),
+            _stats: byForeign,
+            tokens: [
+               {
+                  id: idOf(4),
+                  actorId: idOf(99),
+                  delete: remove,
+               },
+            ],
+         },
+      ];
+      writeRun(pendingRun());
+      const first = await settleRegistry(page, own);
+      expect(first.census).toEqual([`Combat ${idOf(1)}`]);
+      expect(first.foreign).toEqual([
+         `Combat ${idOf(2)} last changed by ${FOREIGN}`,
+         `Token ${idOf(3)}.${idOf(4)} (orphan) in a scene last changed by ${FOREIGN}`,
+      ]);
+      const second = await settleRegistry(page, own);
+      expect(second.census).toEqual(first.census);
+      expect(second.foreign).toEqual([]);
+      expect(remove).not.toHaveBeenCalled();
+   });
+
+   it('a crashed-run settle only warns about a foreign message and combat', async () => {
       addMessage(THEIRS, 15, FOREIGN);
+      world.combats = [
+         {
+            id: idOf(2),
+            _stats: { lastModifiedBy: FOREIGN },
+         },
+      ];
       writeRun(pendingRun());
       vi.mocked(e2eLog).mockClear();
       const result = await settleRegistry(page, {
@@ -2659,7 +2722,9 @@ describe('run file and settings snapshot', () => {
       expect(result.foreign).toEqual([]);
       expect(result.census).toEqual([]);
       expect(ChatMessage.deleteDocuments).not.toHaveBeenCalled();
-      expect(vi.mocked(e2eLog).mock.calls).toEqual([[expect.stringContaining(THEIRS)]]);
+      expect(vi.mocked(e2eLog).mock.calls).toEqual([
+         [expect.stringMatching(new RegExp(`^left 2 .*${THEIRS}.*Combat ${idOf(2)}`))],
+      ]);
    });
 
    it('a settle restores a run user setting, accepts a foreign one and restores a removed one', async () => {
@@ -2851,7 +2916,7 @@ describe('the heartbeat timer and the freshness of a run', () => {
       vi.restoreAllMocks();
    });
 
-   it('beats at once and on the interval, survives a failed write and stops', () => {
+   it('beats at once and on the interval, skips a later beat that fails and stops', () => {
       vi.setSystemTime(1000);
       const stop = startHeartbeat(10, beatFile);
       expect(readHeartbeat(beatFile)).toEqual({
@@ -2868,6 +2933,14 @@ describe('the heartbeat timer and the freshness of a run', () => {
       stop();
       vi.advanceTimersByTime(10 * HEARTBEAT_INTERVAL_MS);
       expect(readHeartbeat(beatFile).beatAt).toBe(5000);
+   });
+
+   it('throws when the first beat cannot be written', () => {
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+         throw new Error('MOCK EACCES');
+      });
+      expect(() => startHeartbeat(10, beatFile)).toThrow('MOCK EACCES');
+      expect(vi.getTimerCount()).toBe(0);
    });
 
    it('a beat cut off half way leaves the last whole beat to read', () => {
@@ -2959,7 +3032,7 @@ describe('settings skip and run order', () => {
    });
 
    it(
-      'global setup restores the fixture, the gates, the documents and a crashed run before it starts the run',
+      'global setup restores in order before it starts the run, and looks for a live run again before the restores',
       async () => {
          await globalSetup({ workers: 1 });
          expect(mocked.calls).toEqual([
@@ -2968,9 +3041,11 @@ describe('settings skip and run order', () => {
             'execSync',
             'installFixturePlugin',
             'ensureRunGm',
+            'refuseLiveRun',
             'restorePendingFixtureRecord',
             'restorePendingGateRecord',
             'restorePendingRegistry',
+            'refuseLiveRun',
             'restorePendingRun',
             'beginRun',
          ]);

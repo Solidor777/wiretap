@@ -24,8 +24,8 @@ export const SETTINGS_MAX = 5000;
 /** @type {number} The most user ids a pending run file may hold; a longer list is corrupt. */
 const RUN_USERS_MAX = 1000;
 
-/** @type {number} The most accepted message ids a pending run file may hold; a longer list is corrupt. */
-const ACCEPTED_MESSAGES_MAX = 5000;
+/** @type {number} The most accepted document ids a pending run file may hold; a longer list is corrupt. */
+const ACCEPTED_MAX = 5000;
 
 /**
  * World-collection settings the snapshot and compare leave out, each with the reason it changes on its own during a
@@ -47,8 +47,8 @@ export const SETTINGS_IGNORED = Object.freeze([]);
  * @property {string[]} runUserIds - The ids of the users of the run, its GM first; empty when not pending. A chat
  * message, setting or hotbar slot is cleaned up only when one of them made it. The ids stay after their users are
  * deleted, so what a deleted test user made is still the run's.
- * @property {string[]} acceptedMessageIds - The ids of the chat messages of other users that a settle reported once and
- * left; empty when not pending.
+ * @property {string[]} acceptedIds - The ids of the chat messages, combats and tokens of other users that a settle
+ * reported once and left; empty when not pending.
  */
 
 /** @typedef {{ key: string, user: string | null, value: string | null }} SettingSnapshot */
@@ -122,8 +122,8 @@ export function runRecordProblem(record, world) {
       if (!isIdList(fields.runUserIds, 1, RUN_USERS_MAX)) {
          return `runUserIds is not a list of 1 to ${RUN_USERS_MAX} user ids`;
       }
-      if (!isIdList(fields.acceptedMessageIds, 0, ACCEPTED_MESSAGES_MAX)) {
-         return `acceptedMessageIds is not a list of at most ${ACCEPTED_MESSAGES_MAX} message ids`;
+      if (!isIdList(fields.acceptedIds, 0, ACCEPTED_MAX)) {
+         return `acceptedIds is not a list of at most ${ACCEPTED_MAX} document ids`;
       }
    }
    if (!Array.isArray(fields.settings) || fields.settings.length > SETTINGS_MAX) {
@@ -312,7 +312,7 @@ export async function startRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
       lastActiveAt: runStartedAt,
       settings,
       runUserIds: [gmId],
-      acceptedMessageIds: [],
+      acceptedIds: [],
    };
    writeRunRecord(file, record);
    return record;
@@ -512,7 +512,7 @@ export async function restoreSettings(page, differences) {
 }
 
 /**
- * Write the cleared run record: not pending, no stamps, no snapshot, no users and no accepted messages.
+ * Write the cleared run record: not pending, no stamps, no snapshot, no users and no accepted documents.
  * @param {string} file - The path of the JSON file that holds the run record.
  * @param {string} world - The id of the test world.
  * @returns {void}
@@ -525,7 +525,7 @@ function clearRunRecord(file, world) {
       lastActiveAt: null,
       settings: [],
       runUserIds: [],
-      acceptedMessageIds: [],
+      acceptedIds: [],
    });
 }
 
@@ -611,15 +611,15 @@ export function splitDifferences(differences, runUserIds) {
 }
 
 /**
- * Accept what someone outside a pending run made, so later settles no longer report it: the message ids join the
+ * Accept what someone outside a pending run made, so later settles no longer report it: the document ids join the
  * accepted ones and each setting's live value becomes its snapshot value. Does nothing when no run is pending.
- * @param {{ messageIds: string[], settings: SettingDifference[] }} foreign - The ids of the messages and the setting
- * differences left as they are.
+ * @param {{ documentIds: string[], settings: SettingDifference[] }} foreign - The ids of the messages, combats
+ * and tokens and the setting differences left as they are.
  * @param {RunOptions} [options] - The run file and world.
  * @returns {void}
  * @throws {Error} When the run file is corrupt or a list would grow past its limit; the file is then not written.
  */
-export function acceptForeign({ messageIds, settings }, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
+export function acceptForeign({ documentIds, settings }, { file = DEFAULT_RUN_FILE, world = TEST_WORLD } = {}) {
    /** @type {RunRecord | null} The pending run. */
    const record = readPendingRun(file, world);
    if (record === null) {
@@ -640,10 +640,10 @@ export function acceptForeign({ messageIds, settings }, { file = DEFAULT_RUN_FIL
    writeRunRecord(file, {
       ...record,
       settings: [...snapshot.values()],
-      acceptedMessageIds: [
+      acceptedIds: [
          ...new Set([
-            ...record.acceptedMessageIds,
-            ...messageIds,
+            ...record.acceptedIds,
+            ...documentIds,
          ]),
       ],
    });
