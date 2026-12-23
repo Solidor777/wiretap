@@ -5,7 +5,7 @@ import { login } from '../e2e/fixtures.js';
 import { isRunAlive, readHeartbeat, startHeartbeat } from '../e2e/heartbeat.js';
 import { e2eLog } from '../e2e/log.js';
 import { beginRun, ensureRunGm, finishRun, refuseLiveRun } from '../e2e/registry.js';
-import { listChangedDocuments } from '../e2e/registryCore.js';
+import { listChangedDocuments, settleRegistry } from '../e2e/registryCore.js';
 import { claimRunGm } from '../e2e/runGm.js';
 import { endRun, startRun } from '../e2e/runRecord.js';
 
@@ -46,6 +46,7 @@ vi.mock('../e2e/registryCore.js', () => ({
       byRun: [],
       byOthers: [],
    })),
+   settleRegistry: vi.fn(async () => ({ foreign: [] })),
 }));
 vi.mock('../e2e/runRecord.js', () => ({
    DEFAULT_RUN_FILE: 'MOCK run file',
@@ -71,6 +72,16 @@ describe('finishRun', () => {
       await expect(finishRun()).resolves.toBeUndefined();
       expect(e2eLog).not.toHaveBeenCalled();
       expect(browser.close).toHaveBeenCalledTimes(1);
+   });
+
+   it('fails when only one kind of setting was changed', async () => {
+      vi.mocked(endRun).mockResolvedValueOnce({
+         restored: ['MOCK setting a'],
+         foreign: [],
+      });
+      await expect(finishRun()).rejects.toThrow(
+         /^e2e settings: 1 settings changed by the run were restored: MOCK setting a\.$/,
+      );
    });
 
    it('names both kinds of setting in one failure', async () => {
@@ -162,5 +173,17 @@ describe('setup steps', () => {
       expect(await beginRun()).toBe(stop);
       expect(startRun).toHaveBeenCalledTimes(1);
       expect(startHeartbeat).toHaveBeenCalledExactlyOnceWith(10);
+   });
+
+   it('beginRun accepts what other users left before the run and logs it', async () => {
+      vi.mocked(settleRegistry).mockImplementationOnce(async () => {
+         // A settle accepts only while the run is pending.
+         expect(startRun).toHaveBeenCalledTimes(1);
+         return { foreign: ['Combat MOCK theirs'] };
+      });
+      await beginRun();
+      expect(e2eLog).toHaveBeenCalledExactlyOnceWith(
+         'left 1 items other users made before the run: Combat MOCK theirs',
+      );
    });
 });
