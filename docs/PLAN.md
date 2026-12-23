@@ -579,14 +579,14 @@ widens it:
   except the `wiretap-e2e.` keys and `SETTINGS_IGNORED` (keys that Foundry, the system or a module write on their own,
   each with a one-line reason; empty while no such key is found). Every settle compares the live settings with the
   snapshot by key and user, puts back what differs (a changed value is set back, a removed Setting created again, an
-  added one deleted so the setting reads its default), fails the spec on any restore and moves `lastActiveAt`. A
-  stored value equal to the setting's registered default counts as no stored Setting, in both directions, so the
-  registry empties a setting by writing its default, never by deleting it: a deleted Setting calls no `onChange`, and
-  `core.compendiumConfiguration`'s `onChange` refreshes the pack configuration Foundry caches. The
-  settle skips the keys whose own record is still pending and puts them back later: the gate record's keys, the
-  fixture record's `core.moduleConfiguration`, and `core.compendiumConfiguration` while the running list holds a world
-  pack. A user-scope setting of a user who no longer exists is left and logged; no user is recreated. Client-scope
-  settings are not restored.
+  added one written its registered default), fails the spec on any restore and moves `lastActiveAt`. A stored value
+  equal to the setting's registered default counts as no stored Setting, in both directions, so the registry empties a
+  setting by writing its default, never by deleting it: a deleted Setting calls no `onChange`, and
+  `core.compendiumConfiguration`'s `onChange` refreshes the pack configuration Foundry caches. Only an added key with no
+  registered JSON default, which can have no `onChange`, is deleted. The settle skips the keys whose own record is still
+  pending and puts them back later: the gate record's keys, the fixture record's `core.moduleConfiguration`, and
+  `core.compendiumConfiguration` while the running list holds a world pack. A user-scope setting of a user who no longer
+  exists is left and logged; no user is recreated. Client-scope settings are not restored.
 - **End-of-run backstop.** The global teardown restores the fixture and gate records, settles the running list, then
   ends the run even when the settle failed: it compares with no skip, puts back every difference, clears the run file
   and fails the run when it restored any setting.

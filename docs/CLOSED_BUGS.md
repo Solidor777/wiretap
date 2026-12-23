@@ -27,12 +27,14 @@
   (`client/game.mjs`), the client `Setting` calls `onChange` only in `_onCreate` and `_onUpdate`
   (`client/documents/setting.mjs`), and `configure()` writes a deep clone of the cached `#config`
   (`client/documents/collections/compendium-collection.mjs`); a delete never refreshes that cache.
-- **Fixed:** the teardown and the sweep remove the keys through one page function, `removePackKeys`, which always
-  writes the emptied value with `game.settings.set`. `compareSettings` (`tests/e2e/runRecord.js`) counts a stored
-  value equal to the setting's registered default as no stored Setting, so the written `{}` on a world that never
-  stored the setting is not an `added` difference. `packConfigStored` is gone. Unit tests: "compareSettings counts a
-  stored value equal to the registered default as no stored Setting" and "the sweep and the teardown write the emptied
-  setting and delete no Setting" (`tests/unit/e2eRegistry.test.js`).
+- **Fixed:** the teardown and the sweep remove the keys through one page function, `removePackKeys`, which always writes
+  the emptied value with `game.settings.set`. `compareSettings` (`tests/e2e/runRecord.js`) counts a stored value equal
+  to the setting's registered default as no stored Setting, so the written `{}` on a world that never stored the setting
+  is not an `added` difference. `restoreSettings` undoes an `added` setting by updating it to its registered default,
+  which fires its `onChange`, and deletes only a key with no registered JSON default. `packConfigStored` is gone. Unit
+  tests: "compareSettings counts a stored value equal to the registered default as no stored Setting", "the sweep and
+  the teardown write the emptied setting while the pending run's snapshot lacks it" and "restoreSettings writes an added
+  setting's registered default, deleting it only without one" (`tests/unit/e2eRegistry.test.js`).
 
 ## The answer buttons e2e waited 30 s for a claude start that can take 43 s
 
