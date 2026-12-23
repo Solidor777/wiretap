@@ -156,7 +156,8 @@ export async function restorePendingRun() {
 /**
  * Global setup step, after every restore: start the run, stamping its start and snapshotting the clean world's
  * settings, and start its heartbeat in this process, the runner. The first beat comes before the browser closes,
- * because until then a second run takes the pending run for a crashed one.
+ * because until then a second run takes the pending run for a crashed one. One settle follows, which accepts the combats
+ * and tokens other users left before the run, so they do not fail its first test; it logs them.
  * @returns {Promise<() => void>} Stops the heartbeat; resolves once the pending run file and the first beat are
  * written.
  * @throws {Error} When the run file is corrupt, a run is still pending or the first beat cannot be written.
@@ -165,7 +166,14 @@ export async function beginRun() {
    return inOwnBrowser(async (page) => {
       /** @type {import('./runRecord.js').RunRecord} The record of the started run. */
       const { runStartedAt } = await startRun(page);
-      return startHeartbeat(runStartedAt);
+      /** @type {() => void} Stops the heartbeat. */
+      const stop = startHeartbeat(runStartedAt);
+      /** @type {import('./registryCore.js').SettleResult} What other users left in the world before the run. */
+      const { foreign } = await settleRegistry(page);
+      if (foreign.length > 0) {
+         e2eLog(`left ${foreign.length} items other users made before the run: ${listed(foreign)}`);
+      }
+      return stop;
    });
 }
 
