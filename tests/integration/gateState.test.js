@@ -15,7 +15,7 @@ import {
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Build an identify payload.
@@ -56,8 +56,8 @@ describe('gate state over Socket.IO', () => {
    async function start() {
       mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('gateState'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       return server.io.httpServer.address().port;

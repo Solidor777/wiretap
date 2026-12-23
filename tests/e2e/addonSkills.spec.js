@@ -1,12 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
 import { SIDECAR_MCP_PORT } from './ports.js';
-import { startSidecar, stopSidecar } from './sidecar.js';
+import { e2eDataFolder, startSidecar, stopSidecar } from './sidecar.js';
 import { recordGateSettings, restoreGateSettings } from './gates.js';
 import { teardownRecorded } from './registry.js';
 import { enableFixturePlugin, restoreFixturePlugin } from './pluginFixture.js';
@@ -19,11 +18,8 @@ import { FIXTURE_MODULE_ID, fixtureInstallDir, installFixturePlugin } from './pl
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
 
-/** @type {string} The directory of this file (tests/e2e). */
-const here = path.dirname(fileURLToPath(import.meta.url));
-
-/** @type {string} The skills directory of the full-mode sidecar's skill folder. */
-const skillsDir = path.resolve(here, '..', '..', '.wiretap', `skills-${SIDECAR_MCP_PORT}`, '.claude', 'skills');
+/** @type {string} The skills directory of the full-mode sidecar's skill folder, set before the sidecar starts. */
+let skillsDir;
 
 /** @type {string} The registered name of the fixture's plain skill. */
 const GUIDE_NAME = `${FIXTURE_MODULE_ID}__guide`;
@@ -34,6 +30,7 @@ const RISKY_NAME = `${FIXTURE_MODULE_ID}__risky`;
 /** @type {import('node:child_process').ChildProcess | undefined} The full-mode sidecar of this spec file. */
 let sidecar;
 test.beforeAll(async () => {
+   skillsDir = path.join(e2eDataFolder(), `skills-${SIDECAR_MCP_PORT}`, '.claude', 'skills');
    sidecar = await startSidecar();
 });
 test.afterAll(async () => {

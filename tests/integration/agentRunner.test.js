@@ -1,7 +1,7 @@
 // @vitest-environment node
 /**
- * The agent runner inside the real sidecar: `createWiretapServer` with the agent option reads the agent file of a
- * scratch root, starts the runner once both ports are bound and stops it first on `dispose()`. The fake launcher's
+ * The agent runner inside the real sidecar: `createWiretapServer` with the agent option reads the agent file of its
+ * data folder, starts the runner once both ports are bound and stops it first on `dispose()`. The fake launcher's
  * login connects a Socket.IO client to the address it is given and identifies as an agent endpoint.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +14,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createWiretapServer } from '../../server/server.ts';
 import { BRIDGE_IDENTIFY, PROTOCOL_VERSION } from '../../shared/protocol.js';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 // The start of every runner log line.
 const AGENT_PREFIX = 'Wiretap agent | ';
@@ -40,18 +40,17 @@ function isListening(port) {
 }
 
 /**
- * Create a scratch root, with an agent file for user `MOCK_AGENT` when asked.
+ * Create a data folder, with an agent file for user `MOCK_AGENT` when asked.
  * @param {boolean} withFile - Whether to write the agent file.
- * @returns {string} The scratch root.
+ * @returns {string} The absolute path of the new folder.
  */
-function agentRoot(withFile) {
-   /** @type {string} The new scratch root. */
-   const root = scratchRoot('agentRunner-sidecar');
+function agentDataFolder(withFile) {
+   /** @type {string} The new data folder. */
+   const dataFolder = scratchRoot('agentRunner');
    if (withFile) {
-      fs.mkdirSync(path.join(root, '.wiretap'));
-      fs.writeFileSync(path.join(root, '.wiretap', 'agent.json'), JSON.stringify({ user: 'MOCK_AGENT' }));
+      fs.writeFileSync(path.join(dataFolder, 'agent.json'), JSON.stringify({ user: 'MOCK_AGENT' }));
    }
-   return root;
+   return dataFolder;
 }
 
 /**
@@ -128,16 +127,17 @@ describe('the sidecar with the agent option', () => {
 
    /**
     * Start a sidecar in MCP-only mode on a reserved MCP port.
+    * @param {string} dataFolder - The data folder of the sidecar.
     * @param {object} [agent] - The agent option, or undefined for none.
     * @returns {Promise<{ socketPort: number, mcpPort: number }>} Both bound ports.
     */
-   async function startServer(agent) {
+   async function startServer(dataFolder, agent) {
       disposed = false;
       /** @type {number} The reserved MCP port. */
       const mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder,
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
          ...(agent === undefined ? {} : { agent }),
       });
       await server.ready;
@@ -151,8 +151,7 @@ describe('the sidecar with the agent option', () => {
       fake = makeLauncher();
       /** @type {string[]} The runner's log lines. */
       const lines = [];
-      const { socketPort } = await startServer({
-         root: agentRoot(true),
+      const { socketPort } = await startServer(agentDataFolder(true), {
          launcher: fake.launcher,
          log: (line) => lines.push(line),
       });
@@ -165,8 +164,7 @@ describe('the sidecar with the agent option', () => {
       fake = makeLauncher();
       /** @type {string[]} The runner's log lines. */
       const lines = [];
-      const { socketPort, mcpPort } = await startServer({
-         root: agentRoot(true),
+      const { socketPort, mcpPort } = await startServer(agentDataFolder(true), {
          launcher: fake.launcher,
          log: (line) => lines.push(line),
       });
@@ -197,17 +195,16 @@ describe('the sidecar with the agent option', () => {
 
    it('runs without an agent when the file is missing', async () => {
       fake = makeLauncher();
-      /** @type {string} A root with no agent file. */
-      const root = agentRoot(false);
+      /** @type {string} A data folder with no agent file. */
+      const dataFolder = agentDataFolder(false);
       /** @type {string[]} The runner's log lines. */
       const lines = [];
-      const { mcpPort } = await startServer({
-         root,
+      const { mcpPort } = await startServer(dataFolder, {
          launcher: fake.launcher,
          log: (line) => lines.push(line),
       });
       await vi.waitFor(() => expect(lines).toEqual([
-         `${AGENT_PREFIX}no agent file: create ${path.join(root, '.wiretap', 'agent.json')} with { "user": `
+         `${AGENT_PREFIX}no agent file: create ${path.join(dataFolder, 'agent.json')} with { "user": `
             + '"<Foundry user name>" } to run the agent',
       ]));
       expect(fake.launcher.launch).not.toHaveBeenCalled();
@@ -225,7 +222,7 @@ describe('the sidecar with the agent option', () => {
    it('reads nothing without the agent option', async () => {
       /** @type {import('vitest').MockInstance} The console spy that sees every sidecar line. */
       const consoleLog = vi.spyOn(console, 'log').mockImplementation(() => undefined);
-      await startServer(undefined);
+      await startServer(agentDataFolder(true));
       server.dispose();
       disposed = true;
       expect(consoleLog.mock.calls.filter(([line]) => String(line).startsWith(AGENT_PREFIX))).toEqual([]);

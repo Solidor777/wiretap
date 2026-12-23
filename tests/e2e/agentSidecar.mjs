@@ -1,35 +1,42 @@
 // E2E-only sidecar launcher for the agent runner spec: the gate sidecar's composition (Socket.IO, bridge, MCP on
-// `E2E_MCP_PORT`, `mcp-only`, a scratch agent script store) plus the agent runner. Before the server starts it writes
-// `<root>/.wiretap/agent.json` under a new scratch root naming `AGENT_USER` and the e2e Foundry, with no password
-// because the test world's users have none, so the module's own `.wiretap/agent.json` is never read. The loopback
-// observer on `GATE_OBSERVER_PORT` reports, for the user ids a request names, which have an agent or a human endpoint,
-// plus the gate snapshot and the connected socket ids. Started only by tests/e2e/sidecar.js; never part of the
-// shipping build.
+// `E2E_MCP_PORT`, `mcp-only`, the e2e run's data folder) plus the agent runner. Before the server starts it writes
+// `agent.json` in that folder, naming `AGENT_USER` and the e2e Foundry, with no password because the test world's
+// users have none, so the owner's own agent file is never read. The loopback observer on `GATE_OBSERVER_PORT` reports,
+// for the user ids a request names, which have an agent or a human endpoint, plus the gate snapshot and the connected
+// socket ids. Started only by tests/e2e/sidecar.js; never part of the shipping build.
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createWiretapServer } from '../../server/server.ts';
 import { isMcpHostAllowed } from '../../server/origins.ts';
 import { scratchRoot } from '../unit/backupTestHelpers.js';
-import { E2E_MCP_PORT, GATE_OBSERVER_PORT, SIDECAR_PORT } from './ports.js';
+import {
+   E2E_FOUNDRY_ORIGINS,
+   E2E_MCP_PORT,
+   GATE_OBSERVER_PORT,
+   SIDECAR_PORT,
+} from './ports.js';
 import { AGENT_USER } from './users.js';
 
-/** @type {string} The scratch directory that holds this run's `.wiretap/agent.json`. */
-const root = scratchRoot('agent-runner-e2e');
-fs.mkdirSync(path.join(root, '.wiretap'), { recursive: true });
+/**
+ * The data folder of the sidecar: the run's own, which the global setup names, or a new scratch folder for an add-on
+ * repository's e2e run, which starts this launcher without that setup.
+ * @type {string}
+ */
+const dataFolder = process.env.WIRETAP_E2E_DATA_FOLDER || scratchRoot('e2e-data');
 fs.writeFileSync(
-   path.join(root, '.wiretap', 'agent.json'),
+   path.join(dataFolder, 'agent.json'),
    JSON.stringify({
       user: AGENT_USER,
-      foundryUrl: 'http://localhost:30000',
+      foundryUrl: E2E_FOUNDRY_ORIGINS[0],
    }),
 );
 
 /** @type {ReturnType<typeof createWiretapServer>} The started sidecar: Socket.IO server, bridge, MCP and agent. */
 const server = createWiretapServer(SIDECAR_PORT, E2E_MCP_PORT, 'mcp-only', {
-   agentScripts: { root: scratchRoot('agent-scripts-agent-sidecar') },
-   writeLog: { root: scratchRoot('write-log-agent-sidecar') },
-   agent: { root },
+   dataFolder,
+   allowedOrigins: E2E_FOUNDRY_ORIGINS,
+   agent: {},
 });
 await server.ready;
 

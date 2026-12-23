@@ -11,7 +11,7 @@ import { createWiretapServer } from '../../server/server.ts';
 import { createHandleStore } from '../../server/handles.ts';
 import { startMcpServer } from '../../server/mcp.ts';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 import { registryPayload, script } from '../unit/scriptFixtures.js';
 import {
    BRIDGE_GATE_STATE,
@@ -75,7 +75,7 @@ export function rawSocket(port, text, waitMs) {
 /**
  * Create a harness. Call `harness.cleanup()` after each test.
  * @returns {object} The harness: `start`, `connectGm`, `connectClient`, `toolNames`, `cleanup` and the live state
- * readers `server()`, `mcp()`, `store()`, `logs()`, `sidecarMcpPort()` and `agentScriptsRoot()`.
+ * readers `server()`, `mcp()`, `store()`, `logs()`, `sidecarMcpPort()` and `dataFolder()`.
  */
 export function createHarness() {
    /** @type {ReturnType<typeof createWiretapServer> | undefined} The sidecar providing the Socket.IO bridge. */
@@ -92,8 +92,8 @@ export function createHarness() {
    let store;
    /** @type {number | undefined} The reserved MCP port passed to the sidecar, which names its skill folder. */
    let sidecarMcpPort;
-   /** @type {string | undefined} The root of the agent script store of the MCP server under test. */
-   let agentScriptsRoot;
+   /** @type {string | undefined} The data folder of the MCP server under test. */
+   let mcpDataFolder;
 
    return {
       server: () => server,
@@ -101,7 +101,7 @@ export function createHarness() {
       store: () => store,
       logs: () => logs,
       sidecarMcpPort: () => sidecarMcpPort,
-      agentScriptsRoot: () => agentScriptsRoot,
+      dataFolder: () => mcpDataFolder,
 
       /**
        * Start the sidecar bridge and an MCP server.
@@ -111,10 +111,10 @@ export function createHarness() {
        * @param {object[]} [options.tools] - Extra test-local tools.
        * @param {object} [options.bridge] - A bridge replacing the sidecar's.
        * @param {'full' | 'mcp-only'} [options.mode] - The sidecar's mode.
-       * @param {object} [options.serverOptions] - The sidecar's backup, skill folder, agent script store and write log
-       * options; its agent script store and its write log each get a new scratch root unless they name one.
-       * @param {object} [options.agentScripts] - The agent script store options of the MCP server under test
-       * (default: a new scratch root).
+       * @param {object} [options.serverOptions] - The sidecar's options, which replace its defaults: a new scratch data
+       * folder and `TEST_ALLOWED_ORIGINS`.
+       * @param {string} [options.dataFolder] - The data folder of the MCP server under test (default: a new scratch
+       * folder).
        * @param {object} [options.backups] - The backup store options of the MCP server under test (default: the
        * store's own defaults).
        * @returns {Promise<void>}
@@ -126,14 +126,14 @@ export function createHarness() {
          bridge,
          mode = 'mcp-only',
          serverOptions = {},
-         agentScripts = { root: scratchRoot('agent-scripts-harness') },
+         dataFolder = scratchRoot('mcpHarness-mcp'),
          backups,
       } = {}) {
          sidecarMcpPort = await reservePort();
-         agentScriptsRoot = agentScripts.root;
+         mcpDataFolder = dataFolder;
          server = createWiretapServer(0, sidecarMcpPort, mode, {
-            agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-            writeLog: { root: scratchRoot('write-log-sidecar') },
+            dataFolder: scratchRoot('mcpHarness-sidecar'),
+            allowedOrigins: TEST_ALLOWED_ORIGINS,
             ...serverOptions,
          });
          await server.ready;
@@ -142,7 +142,8 @@ export function createHarness() {
             tools,
             limits,
             handleStore: store,
-            agentScripts,
+            dataFolder,
+            allowedOrigins: TEST_ALLOWED_ORIGINS,
             ...(backups === undefined ? {} : { backups }),
             sessions: {
                listChangedQuietMs: 20,

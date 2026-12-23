@@ -13,3 +13,9 @@ export const E2E_MCP_PORT = 31419;
 
 /** @type {number} The loopback port of the e2e gate observer served by `gateSidecar.mjs`. */
 export const GATE_OBSERVER_PORT = 31418;
+
+/** @type {string[]} The addresses the e2e Foundry page is opened at, the only page origins an e2e sidecar accepts. */
+export const E2E_FOUNDRY_ORIGINS = [
+   'http://localhost:30000',
+   'http://127.0.0.1:30000',
+];

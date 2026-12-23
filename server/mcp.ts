@@ -188,6 +188,8 @@ export interface McpHttpLimits {
 export interface McpServerOptions {
    /** The data folder, which holds the default backup folder and the agent script store's file. */
    dataFolder: string;
+   /** The page origins `/mcp` and the Claude hook route accept; a request of any other origin is refused with 403. */
+   allowedOrigins: readonly string[];
    /** Tools registered after the built-in ones in every session; each is wrapped by the result enforcer. */
    tools?: ToolRegistration[];
    /**
@@ -971,8 +973,9 @@ function sessionIdOf(req: http.IncomingMessage): string | undefined {
  * 404.
  * @param {FoundryBridge} bridge - The Foundry bridge the tools execute against.
  * @param {number} port - The TCP port to listen on.
- * @param {McpServerOptions} options - The data folder, and optionally extra tools, the server instructions, a handle
- *        store, session settings, HTTP limits and the options of the backup and agent script stores.
+ * @param {McpServerOptions} options - The data folder and the allowed page origins, and optionally extra tools, the
+ *        server instructions, a handle store, session settings, HTTP limits and the options of the backup and agent
+ *        script stores.
  * @returns {{ close: () => void; ready: Promise<void>; port: () => number; sessions: () => number }} A handle with a
  *          `close` method that ends every session and stops the HTTP server, a promise that resolves once the port is
  *          bound or rejects (for example EADDRINUSE) when binding fails, `port()`, the port actually bound (the
@@ -1597,7 +1600,10 @@ export function startMcpServer(
          });
          // Origin and Host are checked before the method and path so no response differs for a hostile caller: a
          // browser page of another origin, or a DNS-rebinding page addressing this port under another name, gets 403.
-         if (!isOriginAllowed(req.headers.origin) || !isMcpHostAllowed(req.headers.host, boundPort)) {
+         if (
+            !isOriginAllowed(req.headers.origin, options.allowedOrigins)
+            || !isMcpHostAllowed(req.headers.host, boundPort)
+         ) {
             rejectRequest(req, res, 403);
             return;
          }

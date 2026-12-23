@@ -4,9 +4,8 @@ import http from 'node:http';
 import net from 'node:net';
 import { io as ioClient } from 'socket.io-client';
 import { createWiretapServer } from '../../server/server.ts';
-import { ALLOWED_ORIGINS } from '../../server/origins.ts';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 describe('origin validation', () => {
    /** @type {ReturnType<typeof createWiretapServer> | undefined} The server under test. */
@@ -32,8 +31,8 @@ describe('origin validation', () => {
    async function start() {
       mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('originValidation'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       socketPort = server.io.httpServer.address().port;
@@ -90,13 +89,12 @@ describe('origin validation', () => {
       });
    }
 
-   it('exports the Foundry page origins as the one allowed-origin list', () => {
-      expect(ALLOWED_ORIGINS).toEqual([
-         'http://localhost:30000',
-         'http://127.0.0.1:30000',
-         'http://localhost:30001',
-         'http://127.0.0.1:30001',
-      ]);
+   it('accepts every origin the server was given on both ports', async () => {
+      await start();
+      for (const origin of TEST_ALLOWED_ORIGINS) {
+         expect((await tryConnect(origin)).connected, origin).toBe(true);
+         expect(await mcpPost({ Origin: origin }), origin).not.toBe(403);
+      }
    });
 
    it('refuses a Socket.IO handshake carrying a hostile Origin', async () => {
@@ -166,10 +164,5 @@ describe('origin validation', () => {
    it.each(['127.0.0.1', 'localhost'])('does not refuse an /mcp request with Host %s:<mcpPort>', async (host) => {
       await start();
       expect(await mcpPost({ Host: `${host}:${mcpPort}` })).not.toBe(403);
-   });
-
-   it('does not refuse an /mcp request with an allowed Origin', async () => {
-      await start();
-      expect(await mcpPost({ Origin: ALLOWED_ORIGINS[0] })).not.toBe(403);
    });
 });

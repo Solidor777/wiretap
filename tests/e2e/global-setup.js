@@ -1,6 +1,7 @@
 import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { scratchRoot } from '../unit/backupTestHelpers.js';
 import { restorePendingGateRecord } from './gates.js';
 import globalTeardown from './global-teardown.js';
 import { restorePendingFixtureRecord } from './pluginFixture.js';
@@ -11,18 +12,19 @@ import { beginRun, ensureRunGm, refuseLiveRun, restorePendingRegistry, restorePe
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /**
- * Playwright global setup: refuse more than one worker and a second run beside a live one, build the e2e bundle
- * (probe-enabled) into dist/ once before the suite, check that the files module.json names exist, install the fixture
- * plugin module, make sure the run's GM exists, restore the fixture's module configuration entry and any gate setting
- * values, delete any e2e documents a crashed earlier run left (recorded or not), end a run a crash left pending, then
- * start this run and its heartbeat. A live run is refused before the build, which would overwrite the live run's dist/,
- * and again before the first restore and before the pending run is ended, because another run can begin meanwhile.
- * The run's GM comes before the restores, which log in as it. Documents go before settings, so a crashed run's e2e
- * packs are gone before `core.compendiumConfiguration` is compared; the run starts last, so its settings snapshot holds
- * the clean world. Each spec file manages its own fresh sidecar (see tests/e2e/sidecar.js), so the sidecar is not
- * started here. The teardown is returned instead of named in the Playwright config, because Playwright runs a
- * configured teardown even when the setup threw, and the teardown treats a crashed run's pending run file as this
- * run's.
+ * Playwright global setup: create the data folder every sidecar of the run keeps its files in and name it in
+ * `WIRETAP_E2E_DATA_FOLDER`, which the test workers and the sidecars they start inherit; then refuse more than one
+ * worker and a second run beside a live one, build the e2e bundle (probe-enabled) into dist/ once before the suite,
+ * check that the files module.json names exist, install the fixture plugin module, make sure the run's GM exists,
+ * restore the fixture's module configuration entry and any gate setting values, delete any e2e documents a crashed
+ * earlier run left (recorded or not), end a run a crash left pending, then start this run and its heartbeat. A live run
+ * is refused before the build, which would overwrite the live run's dist/, and again before the first restore and
+ * before the pending run is ended, because another run can begin meanwhile. The run's GM comes before the restores,
+ * which log in as it. Documents go before settings, so a crashed run's e2e packs are gone before
+ * `core.compendiumConfiguration` is compared; the run starts last, so its settings snapshot holds the clean world. Each
+ * spec file manages its own fresh sidecar (see tests/e2e/sidecar.js), so the sidecar is not started here. The teardown
+ * is returned instead of named in the Playwright config, because Playwright runs a configured teardown even when the
+ * setup threw, and the teardown treats a crashed run's pending run file as this run's.
  * @param {import('@playwright/test').FullConfig} config - The resolved Playwright config; `workers` must be 1.
  * @returns {Promise<() => Promise<void>>} The teardown, which Playwright runs after the suite and which stops the
  * heartbeat last, once the e2e bundle is built, the fixture plugin module is installed, its module configuration entry
@@ -32,6 +34,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../
  * fails.
  */
 export default async function globalSetup(config) {
+   process.env.WIRETAP_E2E_DATA_FOLDER = scratchRoot('e2e-data');
    if (config.workers !== 1) {
       throw new Error(`The e2e suite runs with one worker, not ${config.workers}: every spec shares one Foundry world `
          + 'and one set of ports. Run it without --workers.');

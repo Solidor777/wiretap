@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import { moduleRoot, resolveDataFolder, type DataFolder } from './dataFolder.ts';
+import { resolveFoundryOrigins, type FoundryOrigins } from './foundryOrigins.ts';
 import { createWiretapServer } from './server.ts';
 import { resolveAgent, resolveMode, type ServerMode } from './serverMode.ts';
 import { awaitStartup, shutdown } from './shutdown.ts';
@@ -33,6 +34,20 @@ try {
    process.exit(1);
 }
 
+// The page origins the sidecar accepts: WIRETAP_FOUNDRY_ORIGIN, else the address in Foundry's options file, else
+// Foundry's default address; an unusable WIRETAP_FOUNDRY_ORIGIN exits before listening.
+let foundry: FoundryOrigins;
+try {
+   foundry = resolveFoundryOrigins({
+      userData: dataFolder.userData,
+      env: process.env,
+      readOptions: (file) => fs.readFileSync(file, 'utf8'),
+   });
+} catch (error) {
+   console.error(`Wiretap sidecar | cannot use WIRETAP_FOUNDRY_ORIGIN: ${(error as Error).message}`);
+   process.exit(1);
+}
+
 // The started sidecar: its ports bind asynchronously, so `ready` settles once both are bound or one fails. With
 // `--agent` it also reads the agent file and starts the agent browser once both ports are bound.
 const server: { ready: Promise<void>; dispose: () => void } = createWiretapServer(
@@ -41,6 +56,7 @@ const server: { ready: Promise<void>; dispose: () => void } = createWiretapServe
    mode,
    {
       dataFolder: dataFolder.folder,
+      allowedOrigins: foundry.origins,
       ...(resolveAgent(process.argv.slice(2)) ? { agent: {} } : {}),
    },
 );
@@ -53,6 +69,10 @@ await awaitStartup(
    () => {
       console.log(`Wiretap sidecar | mode: ${mode}`);
       console.log(`Wiretap sidecar | data folder: ${dataFolder.folder}`);
+      console.log(`Wiretap sidecar | Foundry page: ${foundry.origins.join(', ')} (from ${foundry.source})`);
+      if (foundry.note !== undefined) {
+         console.log(`Wiretap sidecar | Foundry options: ${foundry.note}; using the default address`);
+      }
       console.log(`Wiretap sidecar | listening on http://127.0.0.1:${port}`);
       console.log(`Wiretap MCP | ready on http://127.0.0.1:${mcpPort}/mcp`);
       console.log(

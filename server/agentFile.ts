@@ -1,13 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { ALLOWED_ORIGINS } from './origins.ts';
 import { cleanForLog } from './logText.ts';
 
 // File name of the agent file inside the data folder.
 export const AGENT_FILE_NAME: string = 'agent.json';
-
-// The Foundry address the agent browser opens when the file names none.
-export const DEFAULT_FOUNDRY_URL: string = 'http://localhost:30000';
 
 // Byte bound of a key name or an origin quoted in a problem text.
 const QUOTED_VALUE_BYTES: number = 64;
@@ -22,7 +18,7 @@ const AGENT_KEYS: readonly string[] = [
 
 /**
  * The checked content of the agent file. `password` is absent when the file has none or an empty one; `foundryUrl` is
- * the origin of the file's address (or of the default).
+ * the origin of the file's address, or the first allowed Foundry origin when the file names none.
  */
 export interface AgentConfig {
    user: string;
@@ -54,9 +50,11 @@ export function agentFilePath(dataFolder: string): string {
  * Foundry origin, each cleaned and cut to 64 bytes: the parser's own message is never used because V8 quotes the source
  * text in it, which can hold the password.
  * @param {string} text - The file text.
+ * @param {readonly string[]} foundryOrigins - The page origins the sidecar accepts; the file's address must be one of
+ *        them, and the first is used when the file names none.
  * @returns {AgentConfigParse} The config, or the first problem found.
  */
-export function parseAgentConfig(text: string): AgentConfigParse {
+export function parseAgentConfig(text: string, foundryOrigins: readonly string[]): AgentConfigParse {
    // The parsed file.
    let value: unknown;
    try {
@@ -98,7 +96,7 @@ export function parseAgentConfig(text: string): AgentConfigParse {
    // The Foundry origin, or null when `foundryUrl` is not an http or https address. Only an absent key takes the
    // default: a present null is a wrong type and is refused like any other non-string.
    const origin: string | null = foundryOrigin(
-      record.foundryUrl === undefined ? DEFAULT_FOUNDRY_URL : record.foundryUrl,
+      record.foundryUrl === undefined ? foundryOrigins[0] : record.foundryUrl,
    );
    if (origin === null) {
       return {
@@ -106,11 +104,11 @@ export function parseAgentConfig(text: string): AgentConfigParse {
          problem: '"foundryUrl" must be an http address',
       };
    }
-   if (!ALLOWED_ORIGINS.includes(origin)) {
+   if (!foundryOrigins.includes(origin)) {
       return {
          ok: false,
          problem: `the Foundry address ${cleanForLog(origin, QUOTED_VALUE_BYTES)} is not an allowed origin (${
-            ALLOWED_ORIGINS.join(', ')})`,
+            foundryOrigins.join(', ')})`,
       };
    }
    if (record.browserPath !== undefined && (typeof record.browserPath !== 'string' || record.browserPath === '')) {
@@ -195,10 +193,11 @@ function classifyReadError(error: unknown): 'missing' | { problem: string } {
  * folder and then the file are checked with `lstat` and a symbolic link at either is refused. Residual risk: the
  * check and the read are separate calls, so a link swapped in between is not caught.
  * @param {string} dataFolder - The data folder.
+ * @param {readonly string[]} foundryOrigins - The page origins the sidecar accepts, passed to `parseAgentConfig`.
  * @returns {AgentFileRead} `missing` when the folder or the file does not exist, `invalid` with one problem text, or
  *          `ok` with the config.
  */
-export function readAgentFile(dataFolder: string): AgentFileRead {
+export function readAgentFile(dataFolder: string, foundryOrigins: readonly string[]): AgentFileRead {
    // The agent file path.
    const file: string = agentFilePath(dataFolder);
    for (const target of [
@@ -241,7 +240,7 @@ export function readAgentFile(dataFolder: string): AgentFileRead {
       };
    }
    // The checked content.
-   const parsed: AgentConfigParse = parseAgentConfig(text);
+   const parsed: AgentConfigParse = parseAgentConfig(text, foundryOrigins);
    if (!parsed.ok) {
       return {
          kind: 'invalid',

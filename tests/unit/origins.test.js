@@ -1,25 +1,15 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { ALLOWED_ORIGINS, isMcpHostAllowed, isOriginAllowed } from '../../server/origins.ts';
-
-describe('ALLOWED_ORIGINS', () => {
-   it('lists the Foundry page origins and the Vite dev-server page origins', () => {
-      expect(ALLOWED_ORIGINS).toEqual([
-         'http://localhost:30000',
-         'http://127.0.0.1:30000',
-         'http://localhost:30001',
-         'http://127.0.0.1:30001',
-      ]);
-   });
-});
+import { isMcpHostAllowed, isOriginAllowed } from '../../server/origins.ts';
+import { TEST_ALLOWED_ORIGINS } from './backupTestHelpers.js';
 
 describe('isOriginAllowed', () => {
    it('allows a request with no Origin header', () => {
-      expect(isOriginAllowed(undefined)).toBe(true);
+      expect(isOriginAllowed(undefined, TEST_ALLOWED_ORIGINS)).toBe(true);
    });
 
-   it.each(ALLOWED_ORIGINS)('allows the listed origin %s', (origin) => {
-      expect(isOriginAllowed(origin)).toBe(true);
+   it.each(TEST_ALLOWED_ORIGINS)('allows the listed origin %s', (origin) => {
+      expect(isOriginAllowed(origin, TEST_ALLOWED_ORIGINS)).toBe(true);
    });
 
    it.each([
@@ -32,7 +22,7 @@ describe('isOriginAllowed', () => {
       '',
       'http://localhost:30000, http://evil.example',
    ])('refuses the origin %j', (origin) => {
-      expect(isOriginAllowed(origin)).toBe(false);
+      expect(isOriginAllowed(origin, TEST_ALLOWED_ORIGINS)).toBe(false);
    });
 });
 

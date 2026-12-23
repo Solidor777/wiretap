@@ -45,7 +45,7 @@ function launchScripts() {
    return scripts;
 }
 
-describe('the e2e sidecars use a scratch agent script store', () => {
+describe('the e2e sidecars keep their files in the e2e data folder', () => {
    it('starts every e2e sidecar through e2e launchers, never through the shipping entry', () => {
       /** @type {Map<string, string>} The script path of each starter. */
       const scripts = launchScripts();
@@ -61,26 +61,18 @@ describe('the e2e sidecars use a scratch agent script store', () => {
       }
    });
 
-   it('gives every e2e launcher\'s sidecar a new scratch agent script root', () => {
+   it('gives every e2e launcher\'s sidecar the e2e data folder and the e2e Foundry origins', () => {
       for (const [starter, script] of launchScripts()) {
          /** @type {string} The source that holds the launcher's composition. */
          const launcher = compositionSourceOf(script);
          /** @type {RegExpMatchArray[]} The sidecar compositions the launcher starts. */
          const compositions = [...launcher.matchAll(/createWiretapServer\(([^;]*?)\);/gs)];
          expect(compositions, starter).toHaveLength(1);
-         expect(compositions[0][1], starter).toMatch(/agentScripts: \{ root: scratchRoot\('[\w-]+'\) \}/);
-         expect(launcher, starter).toContain("import { scratchRoot } from '../unit/backupTestHelpers.js';");
-      }
-   });
-
-   it('each e2e launcher passes writeLog with a scratch root', () => {
-      for (const [starter, script] of launchScripts()) {
-         /** @type {string} The source that holds the launcher's composition. */
-         const launcher = compositionSourceOf(script);
-         /** @type {RegExpMatchArray[]} The sidecar compositions the launcher starts. */
-         const compositions = [...launcher.matchAll(/createWiretapServer\(([^;]*?)\);/gs)];
-         expect(compositions, starter).toHaveLength(1);
-         expect(compositions[0][1], starter).toMatch(/writeLog: \{ root: scratchRoot\('[\w-]+'\) \}/);
+         expect(launcher, starter).toMatch(
+            /const dataFolder = process\.env\.WIRETAP_E2E_DATA_FOLDER \|\| scratchRoot\('e2e-data'\);/,
+         );
+         expect(compositions[0][1], starter).toMatch(/^ {3}dataFolder,$/m);
+         expect(compositions[0][1], starter).toMatch(/^ {3}allowedOrigins: E2E_FOUNDRY_ORIGINS,$/m);
       }
    });
 });

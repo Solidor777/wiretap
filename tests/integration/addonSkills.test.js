@@ -22,7 +22,7 @@ import { inspectSkill } from '../../shared/skills.js';
 
 /**
  * @typedef {object} FullSidecar A started full-mode sidecar and its skill folder.
- * @property {string} root - The scratch root that holds `.wiretap/`.
+ * @property {string} root - The data folder of the sidecar, which also holds the recycle bin.
  * @property {ReturnType<typeof fakeTrash>} trash - The recycle bin stand-in.
  * @property {string} skillsDir - The directory holding one folder per skill.
  */
@@ -57,11 +57,11 @@ const shipped = {
 const POLL = { timeout: 1000 };
 
 /**
- * Start a full-mode sidecar whose skill folder lives under a fresh scratch root, with a fake recycle bin.
- * @returns {Promise<FullSidecar>} The scratch root, the recycle bin and the directory holding one folder per skill.
+ * Start a full-mode sidecar whose skill folder lives in a fresh data folder, with a fake recycle bin.
+ * @returns {Promise<FullSidecar>} The data folder, the recycle bin and the directory holding one folder per skill.
  */
 async function startFull() {
-   /** @type {string} The scratch root that holds `.wiretap/`. */
+   /** @type {string} The data folder of the sidecar, which also holds the recycle bin. */
    const root = scratchRoot('addonSkills');
    /** @type {ReturnType<typeof fakeTrash>} The recycle bin stand-in. */
    const trash = fakeTrash(path.join(root, 'bin'));
@@ -69,14 +69,12 @@ async function startFull() {
    await harness.start({
       mode: 'full',
       serverOptions: {
-         skills: {
-            root,
-            trash,
-         },
+         dataFolder: root,
+         skills: { trash },
       },
    });
    /** @type {string} The directory holding one folder per skill. */
-   const skillsDir = path.join(root, '.wiretap', `skills-${harness.sidecarMcpPort()}`, '.claude', 'skills');
+   const skillsDir = path.join(root, `skills-${harness.sidecarMcpPort()}`, '.claude', 'skills');
    return {
       root,
       trash,
@@ -86,7 +84,7 @@ async function startFull() {
 
 /**
  * List what each recycle bin call took: the entries of each held directory the fake bin moved into `<root>/bin`.
- * @param {string} root - The scratch root.
+ * @param {string} root - The data folder of the sidecar.
  * @param {ReturnType<typeof fakeTrash>} trash - The recycle bin stand-in.
  * @returns {string[][]} The entry names of each held directory, in call order.
  */
@@ -176,14 +174,14 @@ afterEach(async () => {
 
 describe('add-on skills over real sockets', () => {
    it('creates the empty skills folder at start', async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { skillsDir } = await startFull();
       expect(fs.statSync(skillsDir).isDirectory()).toBe(true);
       expect(entries(skillsDir)).toEqual([]);
    });
 
    it('delivers an allowed plugin skill to the folder and to read_skill', async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { skillsDir } = await startFull();
       /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
@@ -222,7 +220,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('keeps a plugin skill out while its module is not allowed, and recycles it when the gate closes', async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
       /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
@@ -254,7 +252,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('keeps the folder when the GM endpoint leaves, and the next endpoint brings it up to date', async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
       /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
@@ -294,7 +292,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('keeps the folder while a new GM endpoint has pushed no registry, and syncs its first push', async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
       /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
@@ -334,7 +332,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('empties the folder when a new GM endpoint\'s first push lists no skills', async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
       /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
@@ -353,7 +351,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it('does not write a skill the sidecar refuses', async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { skillsDir } = await startFull();
       /** @type {FakeGm} The fake GM client. */
       const gm = await harness.connectGm();
@@ -385,7 +383,7 @@ describe('add-on skills over real sockets', () => {
    });
 
    it("holds a risky skill until the endpoint's decisions allow its exact version", async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
       /** @type {string} A SKILL.md whose frontmatter grants a tool, which makes the skill risky. */
       const riskyText = '---\nname: risky\ndescription: A risky guide.\nallowed-tools: Read\n---\nBody.\n';
@@ -483,10 +481,10 @@ describe('add-on skills over real sockets', () => {
    });
 
    it("leaves another port's folder alone and recycles a stale skill of its own port", async () => {
-      /** @type {FullSidecar} The sidecar's scratch root, recycle bin and skills directory. */
+      /** @type {FullSidecar} The sidecar's data folder, recycle bin and skills directory. */
       const { root, skillsDir, trash } = await startFull();
       /** @type {string} A skill file in the folder of another port. */
-      const otherPort = path.join(root, '.wiretap', 'skills-1', '.claude', 'skills', 'x__s', 'SKILL.md');
+      const otherPort = path.join(root, 'skills-1', '.claude', 'skills', 'x__s', 'SKILL.md');
       fs.mkdirSync(path.dirname(otherPort), { recursive: true });
       fs.writeFileSync(otherPort, skillText('x__s'));
       fs.mkdirSync(path.join(skillsDir, 'stale__s'));
