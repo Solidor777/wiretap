@@ -1,5 +1,10 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect } from '@playwright/test';
 import { RUN_GM } from './users.js';
+
+/** @type {string} The repo root, derived from this file's location. */
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /**
  * Authenticate against the live Foundry v14 `/join` screen and wait for the world to become ready.
@@ -24,24 +29,34 @@ export async function login(page, user = process.env.FOUNDRY_USER || RUN_GM) {
 }
 
 // A deterministic, long-lived command: prints a marker then ticks, so output persists for assertions. Runs a
-// committed script (not inline `node -e "..."`) because node-pty's Windows arg-escaping mangles nested quotes.
+// committed script (not inline `node -e "..."`) because node-pty's Windows arg-escaping mangles nested quotes. Its path
+// is relative to the repo root, the terminal folder `openTab` sets.
 export const MARKER_CMD = 'node tests/e2e/marker.js';
 
 /**
- * Log in, set the terminal command, open the Wiretap tab, and wait for the toggle to be enabled in a clean
- * (idle) state — closing any session a reused sidecar may have left running.
+ * Log in, set the terminal command and folder, open the Wiretap tab, and wait for the toggle to be enabled in a clean
+ * (idle) state — closing any session a reused sidecar may have left running. Both settings are client-scope: they live
+ * in the browser storage of the page's own context and end with it, so no spec restores them.
  * @param {import('@playwright/test').Page} page - The Playwright page.
  * @param {string} command - The deterministic command to launch.
+ * @param {string} [folder] - The terminal folder setting. Defaults to the repo root, where a relative path in a command
+ * finds the e2e files and claude asks no trust question; empty sets no folder.
  * @returns {Promise<void>} Resolves with the tab open and the toggle showing Launch.
  */
-export async function openTab(page, command) {
+export async function openTab(page, command, folder = REPO_ROOT) {
    await login(page);
    // Foundry's permanent "no hardware acceleration" toast (headless Chromium has no GPU) overlays the sidebar
    // and intercepts pointer events; make the whole notifications layer non-interactive (the `*` is needed —
    // the `<li>` toasts carry their own pointer-events) and clear any already-shown toasts so clicks land.
    await page.addStyleTag({ content: '#notifications, #notifications * { pointer-events: none !important; }' });
    await page.evaluate(() => globalThis.ui?.notifications?.clear?.());
-   await page.evaluate((cmd) => game.settings.set('wiretap', 'terminalCommand', cmd), command);
+   await page.evaluate(async (values) => {
+      await game.settings.set('wiretap', 'terminalCommand', values.command);
+      await game.settings.set('wiretap', 'terminalCwd', values.folder);
+   }, {
+      command,
+      folder,
+   });
    await page.locator('#sidebar nav.tabs [data-tab="wiretap"]').click();
    const toggle = page.locator('#sidebar section.wiretap button.wiretap__toggle');
    await expect(toggle).toBeEnabled();

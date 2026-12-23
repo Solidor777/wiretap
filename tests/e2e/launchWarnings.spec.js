@@ -20,8 +20,8 @@ const CWD_MISSING_TEXT = WARNINGS['cwd-missing'];
 
 /**
  * @type {string} A claude command line Wiretap does not add its tools to: the quote marks make the sidecar skip the
- * wiring. The settings file (relative to the repo root, the sidecar's working directory) turns Remote Control off, so a
- * run leaves no session in the claude.ai session list.
+ * wiring. The settings file (relative to the repo root, the terminal folder `openTab` sets) turns Remote Control off,
+ * so a run leaves no session in the claude.ai session list.
  */
 const UNWIRED_COMMAND = `${CLAUDE_COMMAND} --settings tests/e2e/claudeSettings.json --model "sonnet"`;
 
@@ -122,9 +122,9 @@ test.describe('launch warnings of a command that is not claude', () => {
    test('a terminal folder that does not exist shows one warning and the terminal still runs', async ({ page }) => {
       const missing = path.join(repoRoot, 'test', 'tmp', `launchWarnings-missing-${Date.now()}-${process.pid}`);
       expect(existsSync(missing)).toBe(false);
-      await openTab(page, MARKER_CMD);
+      // The terminal starts in the workspace instead, so the marker script is named by its absolute path.
+      await openTab(page, `node "${path.join(repoRoot, 'tests', 'e2e', 'marker.js')}"`, missing);
       try {
-         await page.evaluate((folder) => game.settings.set('wiretap', 'terminalCwd', folder), missing);
          await page.locator(TOGGLE).click();
          await expect(popups(page, CWD_MISSING_TEXT)).toBeVisible({ timeout: POLL_MS });
          await expect(popups(page, CWD_MISSING_TEXT)).toHaveCount(1, { timeout: POLL_MS });

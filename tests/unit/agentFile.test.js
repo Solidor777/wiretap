@@ -8,6 +8,7 @@ import {
    parseAgentConfig,
    readAgentFile,
 } from '../../server/agentFile.ts';
+import { DEV_SERVER_ORIGINS } from '../../server/foundryOrigins.ts';
 import { TEST_ALLOWED_ORIGINS, scratchRoot } from './backupTestHelpers.js';
 
 /** @type {string} The synthetic password every test file carries. */
@@ -187,6 +188,29 @@ describe('parseAgentConfig', () => {
       expect(problem).toBe(`the Foundry address https://foundry.example.com is not an allowed origin (${
          TEST_ALLOWED_ORIGINS.join(', ')})`);
       expect(Buffer.byteLength(problem)).toBeLessThanOrEqual(256);
+   });
+
+   it('uses the first allowed origin when the file names no foundryUrl', () => {
+      expect(parseAgentConfig('{"user":"MOCK_AGENT"}', [
+         'http://localhost:31000',
+         ...DEV_SERVER_ORIGINS,
+      ])).toEqual({
+         ok: true,
+         config: {
+            user: 'MOCK_AGENT',
+            foundryUrl: 'http://localhost:31000',
+         },
+      });
+   });
+
+   it('refuses a foundryUrl outside the allowed origins', () => {
+      expect(parseAgentConfig(JSON.stringify({
+         user: 'MOCK_AGENT',
+         foundryUrl: 'http://localhost:30000',
+      }), ['http://localhost:31000'])).toEqual({
+         ok: false,
+         problem: 'the Foundry address http://localhost:30000 is not an allowed origin (http://localhost:31000)',
+      });
    });
 
    it('refuses an empty browserPath', () => {
