@@ -15,7 +15,8 @@ that holds `Config`, `Data` and `Logs`.
   for (30000 unless you changed it; `https` when Foundry has a certificate). The sidecar reads the port from
   `<user data>/Config/options.json` at each start. For any other address (a `--port` launch, a reverse proxy, a LAN
   name) set `WIRETAP_FOUNDRY_ORIGIN` to the address in the browser bar without its path, for example
-  `http://localhost:31000` (see [Environment variables](#environment-variables)).
+  `http://localhost:31000` (see [Environment variables](#environment-variables)). Chrome does not let a plain `http`
+  page on a public address reach the sidecar, whatever this variable says.
 - **Node.js** `^22.18.0 || >=24.0.0` (22.18 or a later 22, or 24 and up), with npm.
 - **Claude Code**, installed and signed in, for the terminal. Other MCP clients can connect without it (see
   [MCP modes](#mcp-modes)).
@@ -92,7 +93,8 @@ The sidecar reads these when it starts:
 
 - `WIRETAP_DATA_DIR`: Wiretap's data folder; default `<user data>/Wiretap`. An absolute path outside
   `<user data>/Data`; any other value stops the start with an error. Needed when the module folder is a link to a clone
-  outside `<user data>/Data/modules`.
+  outside `<user data>/Data/modules`. Such an install cannot find Foundry's configuration, so it also needs
+  `WIRETAP_FOUNDRY_ORIGIN` when Foundry is not on `http` port 30000.
 - `WIRETAP_FOUNDRY_ORIGIN`: the one address the Foundry page is opened at, in place of the two from Foundry's
   configuration (see [Origin validation](#origin-validation)). Scheme, host and port, with no path and no slash at the
   end; any other value stops the start with an error.
@@ -347,8 +349,8 @@ machine (for example one you drive through remote control) reaches it over loopb
    The optional keys:
 
    - `password`: the agent user's password. Leave it out for a user with no password.
-   - `foundryUrl`: the Foundry address, default `http://localhost:30000`. Its origin must be one of the allowed
-     origins (see [Origin validation](#origin-validation)), or the agent does not start.
+   - `foundryUrl`: the Foundry address; default: the first Foundry address the sidecar accepts. Its origin must be one
+     of the allowed origins (see [Origin validation](#origin-validation)), or the agent does not start.
    - `browserPath`: the path of a browser executable to use instead of the installed Chrome or Edge.
 
    The sidecar only reads this file; it never writes it. Unknown keys, a wrong type, a missing `user` or a file that is

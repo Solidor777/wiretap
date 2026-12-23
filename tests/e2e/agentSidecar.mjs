@@ -9,7 +9,6 @@ import http from 'node:http';
 import path from 'node:path';
 import { createWiretapServer } from '../../server/server.ts';
 import { isMcpHostAllowed } from '../../server/origins.ts';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
 import {
    E2E_FOUNDRY_ORIGINS,
    E2E_MCP_PORT,
@@ -18,12 +17,8 @@ import {
 } from './ports.js';
 import { AGENT_USER } from './users.js';
 
-/**
- * The data folder of the sidecar: the run's own, which the global setup names, or a new scratch folder for an add-on
- * repository's e2e run, which starts this launcher without that setup.
- * @type {string}
- */
-const dataFolder = process.env.WIRETAP_E2E_DATA_FOLDER || scratchRoot('e2e-data');
+/** @type {string} The data folder of the sidecar: the e2e run's own, which the global setup names. */
+const dataFolder = process.env.WIRETAP_E2E_DATA_FOLDER;
 fs.writeFileSync(
    path.join(dataFolder, 'agent.json'),
    JSON.stringify({

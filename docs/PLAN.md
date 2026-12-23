@@ -1172,7 +1172,7 @@ covers the same module's later questions of that area and action, never a docume
 and a document grant does not cover it. The call writes nothing; the caller makes its own write after it and calls
 `ctx.core.stopIfCancelled()` right before that write, so a call cancelled after the answer writes nothing. Each item is
 owned by the calling tool's module id, never a parameter. A dry run asks nothing and still meets Always deny. Wiretap's
-version becomes 0.0.2, which lumen requires.
+version becomes 1.0.0, which lumen requires.
 
 **In (lumen):** `place_lights`, `find_lights`, `edit_lights`, `set_mood` and `save_preset`; nine light presets and five
 moods in a world setting with a GM editor; the guide skill. Lights and the mood are written through `ctx.core` (creates

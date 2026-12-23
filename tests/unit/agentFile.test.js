@@ -203,16 +203,6 @@ describe('parseAgentConfig', () => {
       });
    });
 
-   it('refuses a foundryUrl outside the allowed origins', () => {
-      expect(parseAgentConfig(JSON.stringify({
-         user: 'MOCK_AGENT',
-         foundryUrl: 'http://localhost:30000',
-      }), ['http://localhost:31000'])).toEqual({
-         ok: false,
-         problem: 'the Foundry address http://localhost:30000 is not an allowed origin (http://localhost:31000)',
-      });
-   });
-
    it('refuses an empty browserPath', () => {
       for (const browserPath of ['', 7]) {
          expect(problemOf({

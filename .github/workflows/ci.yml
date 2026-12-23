@@ -35,6 +35,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run eslint
       - run: npm run stylelint
-      - run: npm test -- --reporter=verbose
       - run: npm run build
       - run: npm run check:release
+      # The tests read the build's source map, so they run after the build.
+      - run: npm test -- --reporter=verbose
