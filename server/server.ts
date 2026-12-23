@@ -7,7 +7,7 @@ import { startMcpServer } from './mcp.ts';
 import { createClaudeRequests, type ClaudeRequests } from './claudeRequests.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
-import { isOriginAllowed } from './origins.ts';
+import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
 import type { AgentScriptStoreOptions } from './agentScripts.ts';
 import { startAgent, type AgentOptions } from './agentRunner.ts';
 import type { BackupStoreOptions } from './backups.ts';
@@ -22,14 +22,59 @@ import { describeCause } from './logText.ts';
 import type { ServerMode } from './serverMode.ts';
 import { createWriteLog, type WriteLog, type WriteLogOptions } from './writeLog.ts';
 
-// Length in milliseconds of the window that bounds refused-origin log lines.
-const ORIGIN_REFUSAL_LOG_WINDOW_MS: number = 60_000;
+// Length in milliseconds of the window that bounds refused-handshake log lines.
+const HANDSHAKE_REFUSAL_LOG_WINDOW_MS: number = 60_000;
 
-// Maximum refused-origin log lines inside one window.
-const ORIGIN_REFUSAL_LOG_LIMIT: number = 10;
+// Maximum refused-handshake log lines inside one window.
+const HANDSHAKE_REFUSAL_LOG_LIMIT: number = 10;
 
-// Maximum UTF-8 bytes of a refused Origin header value written to the log.
-const MAX_LOGGED_ORIGIN_BYTES: number = 64;
+// Maximum UTF-8 bytes of a refused request value written to the log.
+const MAX_LOGGED_VALUE_BYTES: number = 64;
+
+/** Why a Socket.IO handshake is refused. */
+interface HandshakeRefusal {
+   /** What is wrong with the request, as the answer and the log line name it. */
+   what: 'Origin' | 'Host' | 'JSONP';
+   /** The request value that was refused; the log line shows its start. */
+   value: string | undefined;
+}
+
+/**
+ * Judge a Socket.IO handshake so that no page of another site gets a session. An `Origin` that is not allowed is
+ * refused (cross-site WebSocket hijack). A browser sends no `Origin` in two cases, which are refused by what they do
+ * send: a page whose name was pointed at 127.0.0.1 (DNS rebinding) sends that name as `Host`, and a script tag can
+ * read an answer only as JSONP, which Engine.IO sends when the query has a `j`. Engine.IO asks once per session, so
+ * the later requests of a session need its id, which only an accepted handshake gives.
+ * @param {http.IncomingMessage} req - The handshake request.
+ * @param {readonly string[]} allowedOrigins - The page origins the sidecar accepts.
+ * @param {number} boundPort - The port the Socket.IO server is bound to.
+ * @returns {HandshakeRefusal | null} Why the handshake is refused, or null when it is accepted.
+ */
+function handshakeRefusal(
+   req: http.IncomingMessage,
+   allowedOrigins: readonly string[],
+   boundPort: number,
+): HandshakeRefusal | null {
+   if (!isOriginAllowed(req.headers.origin, allowedOrigins)) {
+      return {
+         what: 'Origin',
+         value: req.headers.origin,
+      };
+   }
+   if (!isMcpHostAllowed(req.headers.host, boundPort)) {
+      return {
+         what: 'Host',
+         value: req.headers.host,
+      };
+   }
+   if (new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.has('j')) {
+      return {
+         what: 'JSONP',
+         value: req.url,
+      };
+   }
+   return null;
+}
 
 /**
  * Create and start a Wiretap sidecar Socket.IO server with the MCP bridge attached and, in `full` mode, the terminal
@@ -88,41 +133,46 @@ export function createWiretapServer(
    // The HTTP server Socket.IO attaches to; bound to loopback only, because the terminal launch and GM-bridge
    // identify events are unauthenticated and the `cors` option constrains browsers, not other network hosts.
    const httpServer: http.Server = http.createServer();
+   // The port the server is bound to; differs from `port` when 0 requested an ephemeral port. The Host check reads it.
+   let boundPort: number = port;
    // Resolves once the HTTP server is bound (`address()` is null before that); rejects when the bind fails.
    const socketReady: Promise<void> = new Promise((resolve, reject) => {
       httpServer.once('error', reject);
       httpServer.listen(port, '127.0.0.1', () => {
          httpServer.off('error', reject);
+         boundPort = (httpServer.address() as AddressInfo).port;
          resolve();
       });
    });
    // Writes a refused-handshake log line subject to the per-window limit, with one summary line per window.
-   const logOriginRefusal: (line: string) => void = createLogThrottle({
+   const logRefusal: (line: string) => void = createLogThrottle({
       log: (line) => console.log(line),
       now: Date.now,
-      limit: ORIGIN_REFUSAL_LOG_LIMIT,
-      windowMs: ORIGIN_REFUSAL_LOG_WINDOW_MS,
-      noun: 'origin refusals',
+      limit: HANDSHAKE_REFUSAL_LOG_LIMIT,
+      windowMs: HANDSHAKE_REFUSAL_LOG_WINDOW_MS,
+      noun: 'handshake refusals',
    });
    // The Socket.IO server carrying terminal and bridge events; `io.close()` also closes `httpServer`.
    const io: Server = new Server(httpServer, {
       cors: {
          origin: [...options.allowedOrigins],
       },
-      // `cors` only shapes browser responses; this refuses a WebSocket or polling handshake from a page of any other
-      // origin (cross-site WebSocket hijack). A handshake with no Origin (a local non-browser process) is allowed.
-      // A refusal is logged through a throttle with the origin bounded to 64 bytes: an unauthenticated page could
-      // otherwise write unbounded log output.
+      // `cors` only shapes browser responses; this refuses the WebSocket or polling handshake of a page of any other
+      // site. A handshake with no Origin (a local non-browser process) is allowed. A refusal is logged through a
+      // throttle with the refused value bounded to 64 bytes: an unauthenticated page could otherwise write unbounded
+      // log output.
       allowRequest: (req, callback) => {
-         if (isOriginAllowed(req.headers.origin, options.allowedOrigins)) {
+         // Why the handshake is refused, if it is.
+         const refusal: HandshakeRefusal | null = handshakeRefusal(req, options.allowedOrigins, boundPort);
+         if (refusal === null) {
             callback(null, true);
          } else {
-            logOriginRefusal(
-               `Wiretap sidecar | refused origin ${JSON.stringify(
-                  truncateUtf8(String(req.headers.origin), MAX_LOGGED_ORIGIN_BYTES),
+            logRefusal(
+               `Wiretap sidecar | refused ${refusal.what} ${JSON.stringify(
+                  truncateUtf8(String(refusal.value), MAX_LOGGED_VALUE_BYTES),
                )}`,
             );
-            callback('Origin not allowed', false);
+            callback(`${refusal.what} not allowed`, false);
          }
       },
    });

@@ -31,6 +31,7 @@ import {
 import { getBudget } from '../shared/budgets.js';
 import { describeCause } from '../shared/logText.js';
 import { utf8Bytes } from '../shared/utf8.js';
+import { isInsideFoundryData } from './dataFolder.ts';
 import { BridgeError } from './endpoints.ts';
 import { ensureDataFolder, refuseSymbolicLink } from './mcpConfigFile.ts';
 import { truncateUtf8 } from './utf8.ts';
@@ -42,13 +43,18 @@ export type TrashFunction = (paths: string[], options: { glob: false }) => Promi
 export interface BackupStoreOptions {
    /** The data folder, which holds the default backup folder. */
    dataFolder: string;
+   /**
+    * The Foundry user data folder, whose `Data` folder holds no backup folder; left out or null when the module is not
+    * installed in one.
+    */
+   userData?: string | null;
    /** The recycle bin; default the `trash` package. */
    trash?: TrashFunction;
    /** The clock; default `() => new Date()`. */
    now?: () => Date;
    /** Eight file-name characters of `[A-Za-z0-9_-]`; default six random bytes in base64url. */
    randomSuffix?: () => string;
-   /** The platform whose path rules apply to folder equality; default `process.platform`. */
+   /** The platform whose path rules apply to folder comparisons; default `process.platform`. */
    platform?: NodeJS.Platform;
    /** Receives one sidecar log line; default `console.log`. */
    log?: (line: string) => void;
@@ -245,6 +251,8 @@ export function namePartialFile(error: BridgeError, file: string): BridgeError {
 export function createBackupStore(options: BackupStoreOptions): BackupStore {
    // The data folder.
    const dataFolder: string = options.dataFolder;
+   // The Foundry user data folder, or null when unknown.
+   const userData: string | null = options.userData ?? null;
    // The recycle bin.
    const moveToTrash: TrashFunction = options.trash ?? trash;
    // The clock.
@@ -327,11 +335,13 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
    }
 
    /**
-    * Check a folder: no symbolic link, a directory, and present unless it is the default folder.
+    * Check a folder: not one Foundry serves, no symbolic link, a directory, and present unless it is the default
+    * folder. The data folder, which holds the default one, is kept out of Foundry's `Data` folder when it is chosen.
     * @param {ResolvedFolder} folder - The folder.
     * @param {boolean} create - Whether to create the default folder when it is missing.
     * @returns {boolean} Whether the folder exists.
-    * @throws {BridgeError} `BACKUP_FOLDER_INVALID` for a link, a missing setting or named folder, or a non-directory.
+    * @throws {BridgeError} `BACKUP_FOLDER_INVALID` for a setting or named folder inside Foundry's `Data` folder, a
+    *         link, a missing setting or named folder, or a non-directory.
     */
    function checkFolder(folder: ResolvedFolder, create: boolean): boolean {
       if (folder.kind === 'default') {
@@ -346,6 +356,13 @@ export function createBackupStore(options: BackupStoreOptions): BackupStore {
                fs.mkdirSync(folder.path, { mode: 0o700 });
             }
          }
+      } else if (userData !== null && isInsideFoundryData(folder.path, userData, platform)) {
+         // What the refusal calls the folder.
+         const name: string = folder.kind === 'setting' ? 'The Backup folder setting' : 'The folder';
+         throw folderInvalid(
+            `${name} is inside Foundry's Data folder, `
+               + 'which Foundry serves to every visitor. Choose a folder outside Data and move the backups there.',
+         );
       }
       // What is at the folder path.
       const state: PathState = inspectFolder(folder.path);

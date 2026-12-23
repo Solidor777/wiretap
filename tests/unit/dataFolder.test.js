@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
 import { resolveDataFolder } from '../../server/dataFolder.ts';
+import { scratchRoot } from './backupTestHelpers.js';
 
 /** @type {string} The repository root, two levels above this test file. */
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -99,6 +100,15 @@ describe('resolveDataFolder', () => {
       ],
    ])('refuses %s', (label, named) => {
       expect(() => resolve(MODULE, named)).toThrow(new Error(INSIDE_DATA));
+   });
+
+   it('refuses a folder that reaches Data through a linked parent folder', () => {
+      const root = scratchRoot('dataFolder');
+      const module = path.join(root, 'ud', 'Data', 'modules', 'wiretap');
+      fs.mkdirSync(module, { recursive: true });
+      fs.symlinkSync(path.join(root, 'ud'), path.join(root, 'link'), 'junction');
+      expect(() => resolve(module, path.join(root, 'link', 'Data', 'x'), process.platform))
+         .toThrow(/must not be inside Foundry's Data folder/);
    });
 
    it('accepts a folder inside Data when the layout does not match', () => {

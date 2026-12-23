@@ -82,6 +82,8 @@ describe('checkReason', () => {
    it('accepts a reason of 500 characters and refuses 501 or a non-string', () => {
       expect(checkReason(undefined)).toBeUndefined();
       expect(checkReason('x'.repeat(500))).toBe('x'.repeat(500));
+      // An emoji is one character of two UTF-16 units.
+      expect(checkReason(`${'x'.repeat(499)}😀`)).toBe(`${'x'.repeat(499)}😀`);
       for (const bad of ['x'.repeat(501), 5]) {
          expect(() => checkReason(bad)).toThrow(
             expect.objectContaining({

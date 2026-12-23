@@ -227,6 +227,36 @@ describe('checkFolder', () => {
       expect(fs.statSync(fixture.store.defaultFolder).mode & 0o777).toBe(0o700);
    });
 
+   it('refuses a setting or named folder that Foundry serves, reached directly or through a link', () => {
+      /** @type {Fixture} A store that knows the Foundry user data folder. */
+      const fixture = setup();
+      /** @type {string} The Foundry user data folder. */
+      const userData = path.join(fixture.root, 'ud');
+      /** @type {string} An existing folder that Foundry serves. */
+      const served = path.join(userData, 'Data', 'backups');
+      fs.mkdirSync(served, { recursive: true });
+      fs.symlinkSync(userData, path.join(fixture.root, 'link'), DIR_LINK);
+      /** @type {BackupStore} The store under test. */
+      const store = createBackupStore({
+         dataFolder: fixture.dataFolder,
+         trash: fixture.trash,
+         userData,
+      });
+      /** @type {string} The refusal after the words that name the folder. */
+      const why = ' is inside Foundry\'s Data folder, which Foundry serves to every visitor. Choose a folder outside '
+         + 'Data and move the backups there.';
+      expect(thrown(() => store.checkFolder(store.resolveFolder(undefined, served), true))).toMatchObject({
+         code: 'BACKUP_FOLDER_INVALID',
+         message: `The Backup folder setting${why}`,
+      });
+      /** @type {ResolvedFolder} The same folder, named by the caller through a linked parent. */
+      const linked = store.resolveFolder(path.join(fixture.root, 'link', 'Data', 'backups'), '');
+      expect(thrown(() => store.checkFolder(linked, false))).toMatchObject({
+         code: 'BACKUP_FOLDER_INVALID',
+         message: `The folder${why}`,
+      });
+   });
+
    it('refuses a folder that is a symbolic link, and a data folder that is one', () => {
       /** @type {Fixture} A store over a fresh scratch root. */
       const fixture = setup();

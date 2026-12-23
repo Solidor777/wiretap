@@ -434,7 +434,7 @@ function visit(state, path) {
  * @param {string} text - The string.
  * @returns {number} The number of code points.
  */
-function codePointLength(text) {
+export function codePointLength(text) {
    /** @type {number} The code points counted so far. */
    let count = 0;
    for (const _ of text) {

@@ -36,6 +36,10 @@ describe('isMcpHostAllowed', () => {
       expect(isMcpHostAllowed(host, 31417)).toBe(true);
    });
 
+   it('allows a Host with no port on port 80, which a browser leaves out', () => {
+      expect(isMcpHostAllowed('localhost', 80)).toBe(true);
+   });
+
    it.each([
       undefined,
       '',

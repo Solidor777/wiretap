@@ -57,6 +57,7 @@ const server: { ready: Promise<void>; dispose: () => Promise<void> } = createWir
    {
       dataFolder: dataFolder.folder,
       allowedOrigins: foundry.origins,
+      backups: { userData: dataFolder.userData },
       ...(resolveAgent(process.argv.slice(2)) ? { agent: {} } : {}),
    },
 );
