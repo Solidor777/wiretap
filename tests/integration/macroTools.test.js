@@ -109,7 +109,7 @@ describe('execute_macro over the bridge', () => {
          })
          .catch((error) => error);
       expect(refused.isError).toBe(true);
-      expect(textOf(refused)).toMatch(/"code": "unrecognized_keys",\s*"keys": \[\s*"actor"\s*\]/);
+      expect(textOf(refused)).toMatch(/: Unrecognized key: "actor"$/);
       expect(gm.invokes).toHaveLength(0);
       const forwarded = await client.callTool({
          name: 'execute_macro',
