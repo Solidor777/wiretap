@@ -6,6 +6,7 @@ import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { isInitializeRequest, type CallToolResult, type RequestId } from '@modelcontextprotocol/sdk/types.js';
 import { z, type ZodRawShape } from 'zod';
+import packageJson from '../package.json' with { type: 'json' };
 import { getBudget } from '../shared/budgets.js';
 import { ENDPOINT_KINDS, OP_FAILED } from '../shared/protocol.js';
 import { RESERVED_SCRIPT_NAMES, USER_INTERACTION_META_KEY } from '../shared/scripts.js';
@@ -690,7 +691,7 @@ function buildServer(
    const server: SessionMcpServer = new SessionMcpServer(
       {
          name: 'wiretap',
-         version: '0.0.2',
+         version: packageJson.version,
       },
       { instructions },
    );

@@ -2,7 +2,7 @@
    "id": "wiretap",
    "title": "Wiretap",
    "description": "Adds a tab and bridge for AI agents inside Foundry VTT.",
-   "version": "0.0.2",
+   "version": "1.0.0",
    "compatibility": {
       "minimum": "14.370",
       "verified": "14.370",
