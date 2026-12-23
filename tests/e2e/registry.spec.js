@@ -11,9 +11,49 @@ import {
    teardownRecorded,
 } from './registry.js';
 import { compareSettings, endRun, readValidRunRecord, restoreSettings, startRun } from './runRecord.js';
+import { DEFAULT_GM } from './users.js';
 
 /** @type {number} The longest wait inside an already-loaded page, in milliseconds. */
 const POLL_MS = 1000;
+
+/**
+ * Make sure the world stores a Setting for `wiretap.terminalScrollback`, creating one at the current value when it has
+ * none, so a later change of it is a changed setting on every world and not an added one.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @returns {Promise<{ value: number, created: boolean }>} The current value and whether the Setting was created here.
+ */
+async function storeScrollback(page) {
+   return page.evaluate(async () => {
+      /** @type {number} The value to keep. */
+      const value = game.settings.get('wiretap', 'terminalScrollback');
+      /** @type {boolean} True when the world stores no Setting for the key. */
+      const created = game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') === undefined;
+      if (created) {
+         await game.settings.set('wiretap', 'terminalScrollback', value);
+      }
+      return {
+         value,
+         created,
+      };
+   });
+}
+
+/**
+ * Undo what a test did to `wiretap.terminalScrollback`: delete the stored Setting `storeScrollback` created, or write
+ * the value it found when another one is live.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @param {{ value: number, created: boolean }} stored - What `storeScrollback` returned.
+ * @returns {Promise<void>} Resolves once the setting is as `storeScrollback` found it.
+ */
+async function putBackScrollback(page, stored) {
+   await page.evaluate(async ({ value, created }) => {
+      if (created) {
+         await game.settings.storage.get('world').getSetting('wiretap.terminalScrollback')?.delete();
+      } else if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
+         await game.settings.set('wiretap', 'terminalScrollback', value);
+      }
+   }, stored);
+}
 
 test.describe('e2e document registry safety nets', () => {
    test.beforeEach(async ({ page }) => {
@@ -228,16 +268,8 @@ test.describe('e2e document registry safety nets', () => {
    test('restores a world setting changed against its own snapshot', async ({ page }) => {
       // A run file of this test's own, so the suite's real run file is neither read nor written.
       const file = path.resolve('test', 'tmp', `e2e-run-spec-${Date.now()}.json`);
-      const old = await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'));
-      // A world with no stored Setting for the key gets one at the current value first, so the change below is a
-      // changed setting on every world and not an added one.
-      const created = await page.evaluate(async (value) => {
-         if (game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined) {
-            return false;
-         }
-         await game.settings.set('wiretap', 'terminalScrollback', value);
-         return true;
-      }, old);
+      const stored = await storeScrollback(page);
+      const old = stored.value;
       try {
          expect(await page.evaluate(
             () => game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined,
@@ -256,18 +288,36 @@ test.describe('e2e document registry safety nets', () => {
             foreign: [],
          });
       } finally {
-         // The test changed this setting itself, so it puts it back itself: it deletes the stored Setting it created,
-         // or sets the value it found when the restore did not.
-         await page.evaluate(async ({ value, made }) => {
-            if (made) {
-               await game.settings.storage.get('world').getSetting('wiretap.terminalScrollback')?.delete();
-            } else if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
-               await game.settings.set('wiretap', 'terminalScrollback', value);
-            }
-         }, {
-            value: old,
-            made: created,
-         });
+         // The test changed this setting itself, so it puts it back itself when the restore did not.
+         await putBackScrollback(page, stored);
+      }
+   });
+
+   test('leaves a setting another GM changed, and reports it once', async ({ page, browser }) => {
+      // This test logs in twice, which can take longer than the default limit on a busy machine.
+      test.setTimeout(120_000);
+      // A run file of this test's own, so the suite's real run file does not accept the change.
+      const ownRun = path.resolve('test', 'tmp', `e2e-run-spec-foreign-${Date.now()}.json`);
+      const stored = await storeScrollback(page);
+      const old = stored.value;
+      const otherContext = await browser.newContext();
+      try {
+         await startRun(page, { file: ownRun });
+         const otherPage = await otherContext.newPage();
+         await login(otherPage, DEFAULT_GM);
+         await otherPage.evaluate((value) => game.settings.set('wiretap', 'terminalScrollback', value), old + 1);
+         await expect
+            .poll(() => page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback')), { timeout: POLL_MS })
+            .toBe(old + 1);
+         const first = await settleRegistry(page, { runFile: ownRun });
+         expect(first.foreign).toEqual([expect.stringContaining('wiretap.terminalScrollback left as it is')]);
+         expect(first.settings).toEqual([]);
+         expect((await settleRegistry(page, { runFile: ownRun })).foreign).toEqual([]);
+         expect(await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'))).toBe(old + 1);
+      } finally {
+         // The run's own GM puts the setting back, so the suite's settle finds no change of anyone else.
+         await putBackScrollback(page, stored);
+         await otherContext.close();
       }
    });
 

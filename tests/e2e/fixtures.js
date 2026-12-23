@@ -1,13 +1,13 @@
 import { expect } from '@playwright/test';
-import { DEFAULT_GM } from './users.js';
+import { RUN_GM } from './users.js';
 
 /**
  * Authenticate against the live Foundry v14 `/join` screen and wait for the world to become ready.
  * @param {import('@playwright/test').Page} page - The Playwright page to drive.
- * @param {string} [user] - Display name of the user to log in as. Defaults to FOUNDRY_USER or DEFAULT_GM.
+ * @param {string} [user] - Display name of the user to log in as. Defaults to FOUNDRY_USER or RUN_GM.
  * @returns {Promise<void>} Resolves once `game.ready === true`.
  */
-export async function login(page, user = process.env.FOUNDRY_USER || DEFAULT_GM) {
+export async function login(page, user = process.env.FOUNDRY_USER || RUN_GM) {
    // Navigate to the join screen and select the configured user.
    await page.goto('/join');
    await page.selectOption('select[name="userId"]', { label: user });

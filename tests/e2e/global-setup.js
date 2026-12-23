@@ -5,39 +5,52 @@ import { restorePendingGateRecord } from './gates.js';
 import globalTeardown from './global-teardown.js';
 import { restorePendingFixtureRecord } from './pluginFixture.js';
 import { installFixturePlugin } from './pluginFixtureInstall.js';
-import { beginRun, restorePendingRegistry, restorePendingRun } from './registry.js';
+import { beginRun, ensureRunGm, refuseLiveRun, restorePendingRegistry, restorePendingRun } from './registry.js';
 
 // The repo root, derived from this file's location (tests/e2e/global-setup.js).
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /**
- * Playwright global setup: refuse more than one worker, build the e2e bundle (probe-enabled) into dist/ once before the
- * suite, check that the files module.json names exist, install the fixture plugin module, restore the fixture's module
- * configuration entry and any gate setting values, delete any e2e documents a crashed earlier run left (recorded or
- * not), end a run a crash left pending, then start this run. Documents go before settings, so a crashed run's e2e packs
- * are gone before `core.compendiumConfiguration` is compared; the run starts last, so its settings snapshot holds the
- * clean world. Each spec file manages its own fresh sidecar (see tests/e2e/sidecar.js), so the sidecar is not started
- * here. The teardown is returned instead of named in the Playwright config, because Playwright runs a configured
- * teardown even when the setup threw, and the teardown treats a crashed run's pending run file as this run's.
+ * Playwright global setup: refuse more than one worker and a second run beside a live one, build the e2e bundle
+ * (probe-enabled) into dist/ once before the suite, check that the files module.json names exist, install the fixture
+ * plugin module, make sure the run's GM exists, restore the fixture's module configuration entry and any gate setting
+ * values, delete any e2e documents a crashed earlier run left (recorded or not), end a run a crash left pending, then
+ * start this run and its heartbeat. A live run is refused before the build, which would overwrite the live run's dist/.
+ * The run's GM comes before the restores, which log in as it. Documents go before settings, so a crashed run's e2e
+ * packs are gone before `core.compendiumConfiguration` is compared; the run starts last, so its settings snapshot holds
+ * the clean world. Each spec file manages its own fresh sidecar (see tests/e2e/sidecar.js), so the sidecar is not
+ * started here. The teardown is returned instead of named in the Playwright config, because Playwright runs a
+ * configured teardown even when the setup threw, and the teardown treats a crashed run's pending run file as this
+ * run's.
  * @param {import('@playwright/test').FullConfig} config - The resolved Playwright config; `workers` must be 1.
- * @returns {Promise<() => Promise<void>>} The teardown, which Playwright runs after the suite, once the e2e bundle is
- * built, the fixture plugin module is installed, its module configuration entry and the recorded gate values are
- * restored, no e2e document or run of an earlier run is left, and the run file is pending with this run's snapshot.
- * @throws {Error} When the run has more than one worker, before any step, or when a step fails.
+ * @returns {Promise<() => Promise<void>>} The teardown, which Playwright runs after the suite and which stops the
+ * heartbeat last, once the e2e bundle is built, the fixture plugin module is installed, its module configuration entry
+ * and the recorded gate values are restored, no e2e document or run of an earlier run is left, and the run file is
+ * pending with this run's snapshot.
+ * @throws {Error} When the run has more than one worker or another run is alive, before any step, or when a step fails.
  */
 export default async function globalSetup(config) {
    if (config.workers !== 1) {
       throw new Error(`The e2e suite runs with one worker, not ${config.workers}: every spec shares one Foundry world `
          + 'and one set of ports. Run it without --workers.');
    }
+   refuseLiveRun();
    execSync('npm run build:e2e', { cwd: repoRoot, stdio: 'inherit' });
    // The files module.json makes Foundry load must exist after the build, or the world loads without the module.
    execSync('npm run check:build', { cwd: repoRoot, stdio: 'inherit' });
    installFixturePlugin();
+   await ensureRunGm();
    await restorePendingFixtureRecord();
    await restorePendingGateRecord();
    await restorePendingRegistry();
    await restorePendingRun();
-   await beginRun();
-   return globalTeardown;
+   /** @type {() => void} Stops the heartbeat of this run. */
+   const stopHeartbeat = await beginRun();
+   return async () => {
+      try {
+         await globalTeardown();
+      } finally {
+         stopHeartbeat();
+      }
+   };
 }

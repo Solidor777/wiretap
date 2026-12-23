@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pendingGateSettingKeys } from './gates.js';
+import { HEARTBEAT_FILE, lastSignOfLife } from './heartbeat.js';
 import { e2eLog } from './log.js';
 import { pendingFixtureSettingKeys } from './pluginFixture.js';
 import {
@@ -138,9 +139,10 @@ const CREATED_BY_MAX_CHARS = 64;
  */
 
 /**
- * @typedef {RegistryOptions & { runFile?: string, crashedRun?: boolean }} SettleOptions
- * The options of a settle: the running list and world, the run file (`test/state/run.json` by default) and whether
- * the settle cleans up after a crashed run, which leaves the settings and the run file alone.
+ * @typedef {RegistryOptions & { runFile?: string, heartbeatFile?: string, crashedRun?: boolean }} SettleOptions
+ * The options of a settle: the running list and world, the run file (`test/state/run.json` by default), the heartbeat
+ * file (`test/state/heartbeat.json` by default), read only for a crashed run, and whether the settle cleans up after a
+ * crashed run, which leaves the settings and the run file alone.
  */
 
 /**
@@ -840,14 +842,19 @@ export async function sweepUnrecorded(page, { world = TEST_WORLD } = {}) {
 
 /**
  * Find what a settle may clean up by time and user from the run file: nothing when the file is missing or not pending,
- * the messages from the run start onward during a run, and those from the run start to the last settle in a crashed-run
- * recovery. Deleting messages by time is the one exception to the e2e prefix rule, so it is bounded to the run and to
- * its users: other suites and people use the world too.
- * @param {SettleOptions} options - The world, run file and crashed-run flag.
+ * the messages from the run start onward during a run, and those from the run start to the run's last sign of life
+ * (`lastSignOfLife`) in a crashed-run recovery. Deleting messages by time is the one exception to the e2e prefix rule,
+ * so it is bounded to the run and to its users: other suites and people use the world too.
+ * @param {SettleOptions} options - The world, run file, heartbeat file and crashed-run flag.
  * @returns {RunScope} The chat window, the run's users and the accepted messages.
  * @throws {Error} When the run file is corrupt or belongs to another world.
  */
-function runScope({ world = TEST_WORLD, runFile = DEFAULT_RUN_FILE, crashedRun = false }) {
+function runScope({
+   world = TEST_WORLD,
+   runFile = DEFAULT_RUN_FILE,
+   heartbeatFile = HEARTBEAT_FILE,
+   crashedRun = false,
+}) {
    /** @type {import('./runRecord.js').RunRecord | null} The run file, validated. */
    const record = readValidRunRecord(runFile, world);
    if (record === null || !record.pending) {
@@ -860,7 +867,7 @@ function runScope({ world = TEST_WORLD, runFile = DEFAULT_RUN_FILE, crashedRun =
    return {
       window: {
          from: record.runStartedAt,
-         to: crashedRun ? record.lastActiveAt : null,
+         to: crashedRun ? lastSignOfLife(record, heartbeatFile) : null,
       },
       runUserIds: record.runUserIds,
       acceptedMessageIds: record.acceptedMessageIds,
@@ -941,10 +948,10 @@ async function windowAndHotbar({ window, runUserIds, acceptedMessageIds, clear }
 /**
  * Delete the run users' chat messages of the run window and empty their hotbar slots whose Macro is gone. Call it after
  * `sweepUnrecorded`: recorded and prefixed messages are gone by then, so the window finds only messages nothing else
- * accounted for. In a crashed-run recovery, the messages after the run's last settle and those of anyone else are left
- * and logged.
+ * accounted for. In a crashed-run recovery, the messages after the run's last sign of life and those of anyone else are
+ * left and logged.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} options - The world, run file and crashed-run flag.
+ * @param {SettleOptions} options - The world, run file, heartbeat file and crashed-run flag.
  * @returns {Promise<Omit<WindowOutcome, 'late'>>} The messages deleted, the slots emptied and, in a live run only, the
  * messages of anyone else, which are left.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
@@ -957,7 +964,9 @@ async function sweepWindowAndHotbar(page, options) {
       clear: true,
    });
    if (late.length > 0) {
-      e2eLog(`left ${late.length} chat messages created after the crashed run's last settle: ${listed(late)}`);
+      e2eLog(`left ${late.length} chat messages created after the crashed run's last sign of life: ${
+         listed(late)
+      }`);
    }
    if (options.crashedRun && foreign.length > 0) {
       e2eLog(`left ${foreign.length} chat messages no user of the crashed run wrote: ${
@@ -1032,7 +1041,7 @@ function countLeftovers({ prefix, order, rules, packType, configSetting, packIdP
  * next setup. A non-empty result means a flow created something it did not record, a teardown failed, or another run
  * left combats behind.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} [options] - The world, run file and crashed-run flag.
+ * @param {SettleOptions} [options] - The world, run file, heartbeat file and crashed-run flag.
  * @returns {Promise<string[]>} One line per leftover: `<DocumentName> <name>`, `Compendium <title>`,
  * `compendiumConfiguration <pack id>`, `Combat <id>`, `Token <scene>.<id>`, `ChatMessage <id> (since run start)`,
  * `Hotbar <user name> slot <n>`.
@@ -1041,6 +1050,7 @@ function countLeftovers({ prefix, order, rules, packType, configSetting, packIdP
 export async function censusPrefixed(page, {
    world = TEST_WORLD,
    runFile = DEFAULT_RUN_FILE,
+   heartbeatFile = HEARTBEAT_FILE,
    crashedRun = false,
 } = {}) {
    await assertTestWorld(page, world);
@@ -1058,6 +1068,7 @@ export async function censusPrefixed(page, {
       ...runScope({
          world,
          runFile,
+         heartbeatFile,
          crashedRun,
       }),
       clear: false,
@@ -1140,7 +1151,7 @@ async function restoreRunSettings(page, {
  * is left, listed in `foreign` and then accepted in the run file, so only one settle reports it. Accepting is the last
  * step, so a settle that throws has accepted nothing and the next one still reports the change.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
+ * @param {SettleOptions} [options] - The running-list file, world, run file, heartbeat file and crashed-run flag.
  * @returns {Promise<SettleResult>} What the settle removed, found, restored and left.
  */
 export async function settleRegistry(page, options = {}) {
