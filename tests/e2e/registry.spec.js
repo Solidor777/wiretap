@@ -192,12 +192,35 @@ test.describe('e2e document registry safety nets', () => {
          // The settle runs against the run's real snapshot, so it must find this message and nothing else.
          expect(await settleRegistry(page)).toEqual({
             swept: [line],
+            hotbar: [],
             census: [],
             settings: [],
+            foreign: [],
          });
          expect(await page.evaluate((messageId) => game.messages.has(messageId), id)).toBe(false);
       } finally {
          // The spec made this message itself, so it removes it itself when the settle did not.
+         await page.evaluate((messageId) => game.messages.get(messageId)?.delete(), id);
+      }
+   });
+
+   test('leaves a chat message of a user outside the run, and reports it once', async ({ page }) => {
+      const id = await page.evaluate(async (prefix) => {
+         const other = game.users.find((user) => user.id !== game.user.id && !user.name.startsWith(prefix));
+         return (await ChatMessage.create({
+            content: 'MOCK foreign line',
+            author: other.id,
+         })).id;
+      }, E2E_PREFIX);
+      try {
+         const first = await settleRegistry(page);
+         expect(first.foreign).toHaveLength(1);
+         expect(first.foreign[0]).toContain(id);
+         expect(first.swept).toEqual([]);
+         expect((await settleRegistry(page)).foreign).toEqual([]);
+         expect(await page.evaluate((messageId) => game.messages.has(messageId), id)).toBe(true);
+      } finally {
+         // The spec made this message itself, so it removes it itself.
          await page.evaluate((messageId) => game.messages.get(messageId)?.delete(), id);
       }
    });
@@ -228,7 +251,10 @@ test.describe('e2e document registry safety nets', () => {
          expect(differences[0].kind).toBe('changed');
          await restoreSettings(page, differences);
          expect(await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'))).toBe(old);
-         expect(await endRun(page, { file })).toEqual([]);
+         expect(await endRun(page, { file })).toEqual({
+            restored: [],
+            foreign: [],
+         });
       } finally {
          // The test changed this setting itself, so it puts it back itself: it deletes the stored Setting it created,
          // or sets the value it found when the restore did not.
@@ -261,9 +287,11 @@ test.describe('e2e document registry safety nets', () => {
          expect(await censusPrefixed(page)).toContain(line);
          // The settle runs against the run's real snapshot, so it must find this slot and nothing else.
          expect(await settleRegistry(page)).toEqual({
-            swept: [line],
+            swept: [],
+            hotbar: [line],
             census: [],
             settings: [],
+            foreign: [],
          });
          expect(await page.evaluate(() => game.user.hotbar[10])).toBeUndefined();
       } finally {
