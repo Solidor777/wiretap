@@ -353,3 +353,20 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   after. The same command run 5 s later passed (1 passed). Inferred cause: the previous run's Foundry server had not
   fully released the world or its data folder; Foundry's own exit reason was not captured. Status: Needs review if it
   repeats with a pause between runs.
+
+- Title: The Windows recycle bin and new PowerShell processes hung for about half an hour. Summary: on 2026-12-23, from
+  about 12:30 local time, `trash` runs of several sessions did not end, and a new PowerShell printed its output but had
+  not exited after 15 s. The e2e launcher waits for such a PowerShell with no limit (`getAncestors` in
+  `scripts/lib/superviseServer.mjs`), so one Playwright run stopped with "Timed out waiting 120000ms from
+  config.webServer". MEASURED afterwards (`debug/dumps/ancestors-probe.txt`): the same call took 3.2 to 4.4 s in six
+  runs, with and without a hidden window. The cause on the machine was not found; the launcher is unchanged. Status:
+  Needs review if the launcher hangs there again.
+
+- Title: Five high audit findings remain in developer-only packages. Summary: MEASURED on 2026-12-23, `npm audit`
+  reports 5 high findings: `happy-dom`, whose fix is a new major version, and `stylelint-config-html` with its
+  `postcss-html`, `htmlparser2` and `domutils`, which have no fix. `npm audit --omit=dev` reports none, so a user
+  install has none. Status: Needs review when a fix for the stylelint packages appears or happy-dom is updated.
+
+- Title: node-pty prints an `AttachConsole failed` stack when a terminal command is ended. Summary: on Windows its
+  helper process often writes that stack to the sidecar's stderr during a kill, so a user can see it on Ctrl-C. Seen in
+  test runs, where no test failed on it. Status: Informational; outside Wiretap's code.

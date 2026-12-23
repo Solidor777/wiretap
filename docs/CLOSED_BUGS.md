@@ -165,10 +165,11 @@
   idle and 4.1 to 4.8 s with all 24 logical processors busy, the tree (`cmd.exe`, `node.exe` ×3, `cmd.exe`) ends by the
   first read after the kill, the ports are free 0 to 1 ms later, and a whole stop takes 1.8 s idle and 9.6 to 10.6 s
   under that load. CPU load alone does not reach 60 s; an unbounded read is the one step that can.
-- **Fixed:** each table read is bounded by `PROCESS_READ_MS` (10 s): `readWithin` fails a read still running then, and
+- **Fixed:** each table read is bounded by `PROCESS_READ_MS` (20 s): `readWithin` fails a read still running then, and
   `execFile` ends its PowerShell. An overlong read before the kill is handled as a failed read (the kill runs, then the
   stop throws with the read error as its `cause`); one during the wait fails the wait naming the limit. The
-  `taskkill` run is bounded by `KILL_MS` (5 s). A failed stop reports within about 56 s. Tests:
+  `taskkill` run is bounded by `KILL_MS` (10 s) and the wait by `PROCESS_END_MS` (60 s). A failed stop reports within
+  about 110 s, inside the 120 s hook limit (`playwright.config.mjs`). Tests:
   `tests/unit/e2eSidecarStop.test.js` "rejects when a table read does not finish within its limit" and "kills when the
   table read before the kill stalls, then reports the overlong read" (both time out without the change); one run of the
   spec passed.
@@ -541,11 +542,11 @@
   Deleting the agent user while its browser was live did not stall the next join page: Foundry's client logs out when
   its own user is deleted, which closes the socket.
 - **Fix:** `stopSidecar` (`tests/e2e/sidecar.js`, through `killAndAwaitTree`) reads the sidecar's process
-  tree before `taskkill` (each process an id plus creation time) and waits in Node, up to 30 s, until none of them
-  runs, throwing with the name and id of each one still alive. A sidecar that has already exited is neither killed
-  nor awaited (its id may belong to another program by then); a failed table read still lets the kill run and is
-  reported after it, and a failed stop after a failed launch rides along as the launch error's `cause`. Both agent
-  specs' `afterAll` then restore the gate settings, and only then run `waitForAgentLogout(page, userId)`
+  tree before `taskkill` (each process an id plus creation time) and waits in Node, up to 60 s, until none of them
+  runs, throwing with the name and id of each one still alive. The agent sidecar first gets 30 s (`SELF_CLOSE_MS`) to
+  close itself and is killed only when it does not. A sidecar that has already exited is neither killed nor awaited (its
+  id may belong to another program by then); a failed table read still lets the kill run and is reported after it, and a
+  failed stop after a failed launch rides along as the launch error's `cause`. Both agent specs' `afterAll` then restore the gate settings, and only then run `waitForAgentLogout(page, userId)`
   (`tests/e2e/agentUser.js`, an in-page check of at most 1000 ms that Foundry no longer counts the agent user active)
   right before the settle deletes the user; a failed check skips the deletion but never the settings restore, and a
   failed restore is thrown after the settle (with a later failure, both in one `AggregateError`).

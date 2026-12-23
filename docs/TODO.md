@@ -42,5 +42,5 @@ Wiretap is done.
 ## Add-on skills (optional later work)
 
 - [ ] Optional (owner: not needed now): a sidecar watcher that restores the skill folder when anything but Wiretap
-      changes it, so an agent edit inside `.wiretap/skills-<mcpPort>/` cannot load a skill that skipped the review
-      until the next sync (the README states this limit today)
+      changes it, so an agent edit inside `skills-<mcpPort>/` in Wiretap's data folder cannot load a skill that skipped
+      the review until the next sync (the README states this limit today)

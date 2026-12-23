@@ -44,6 +44,7 @@ document, so none are stated here; the count at the time this file was written i
 | Answer panel (terminal answers decided by the sidecar) | Done 2026-12-20 | 2026-12-20 | `e28608c`, `3d3671e`, `cf07cb9` (design and plan); `018913b`, `0462d31`, `504a17b` (the sidecar decides terminal answers and holds their hook connections, the buddy-check fixes); `39df362` (the client leaves the panel to the sidecar's list); `563aa89`, `dceb34d` (store unit tests); `55585cf`, `ebbcc8d` (settings file, terminal input, client and hook route tests); `c891bac`, `689a355` (e2e with the real `claude`); `docs: the sidecar decides terminal answers of the answer panel` | [`specs/2026-12-20-wiretap-answer-panel-design.md`](specs/2026-12-20-wiretap-answer-panel-design.md), [`plans/2026-12-20-wiretap-answer-panel.md`](plans/2026-12-20-wiretap-answer-panel.md); "Answer panel status" below; D44 |
 | E2E registry (embedded and pack entries, run file, chat, hotbar and settings nets) | Done 2026-12-20 | 2026-12-20 | `ea93194` (embedded and pack entries by uuid, combats left to their scene); `730ec38`, `2edbc0e` (run file); `fbf536c`, `646abda` (run start and settle compare); `912b2c1`, `0e5183f` (chat window and hotbar sweep); `556592b` (measurement runs, two spec leaks fixed); `a3b5d3b`, `d1c807d` (flaky test and gate restore bug logged); `bcd5dfd` (Cards notices); `12b79ce`, `65a9d05`, `d281a3d` (restore and failure, gate restore fix); `docs: record the e2e registry run file, chat, hotbar and settings nets`; `349f1fb` (New session checked by the cleared screen); `4ddef56`, `ef00fcd` (bounded process table reads and `taskkill`, 60 s claude start); `eadb59a`, `88c6bda`, `3c302e4` (bug log, limit 3 cause); `696bc0e`, `b1a4be0`, `6bae781`, `730938d` (final review fixes: one leaf judge, strict in-test settles, `core.compendiumConfiguration` left as the run found it, closed bug text); `docs: record the e2e registry final review fixes` | [`specs/2026-12-20-wiretap-e2e-registry-design.md`](specs/2026-12-20-wiretap-e2e-registry-design.md), [`plans/2026-12-20-wiretap-e2e-registry.md`](plans/2026-12-20-wiretap-e2e-registry.md); "E2E registry status" below; PLAN.md section 4.8 |
 | E2E registry follow-ups (run users, heartbeat, settle after every test) | Built 2026-12-23 | 2026-12-22 to 2026-12-23 | `e7adfed`, `210f7ea`, `c3c0984` (design and plan); `11af935` (one worker, returned teardown); `cbaf168` (shared module, one check per document); `fee31dc`, `155847b` (only what a run user made); `f400961`, `dda81d1` (`Wiretap GM`, heartbeat); `39dee88` (settle after every test); `8bbdc3f`, `c2efaf4` (Restart test); `docs: describe the e2e run users, heartbeat and settle fixture`; `1d8fa2f`, `dc4b3e4` (final review fixes); `docs: bring the e2e registry documents to the final review fixes` | [`specs/2026-12-23-wiretap-e2e-registry-followups-design.md`](specs/2026-12-23-wiretap-e2e-registry-followups-design.md), [`plans/2026-12-23-wiretap-e2e-registry-followups.md`](plans/2026-12-23-wiretap-e2e-registry-followups.md); "E2E registry follow-ups status" below |
+| Release preparation (data folder, Node-only sidecar, allowed origins, release workflow) | Built 2026-12-23 | 2026-12-23 | `bdfe480` (Node floor); `712e2c2` (e2e sidecar start); `234463a` (npm updates); `50bc4c4` (data folder); `5269300`, `336cdc9` (runtime and install); `a17fad8` (allowed origins); `916e1b2`, `9ea6d9c` (staging, workflow); `2635258` (terminal end on Windows); `7aa0261`, `893dcac`, `7a35026`, `c3a4960`, `4b48ade` (tests, home paths); `c8acf43`, `38db46a`, `740f942`, `a728cfd` (texts, README); `a224b58` (version 1.0.0); `docs: record the release work` | [`specs/2026-12-20-wiretap-release-design.md`](specs/2026-12-20-wiretap-release-design.md), [`plans/2026-12-20-wiretap-release.md`](plans/2026-12-20-wiretap-release.md); "Release status" below; PLAN.md D45 to D48 |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -519,6 +520,49 @@ skill.
   173 s.
 - **Limit:** the seven hex placement tests run only on a machine with Foundry installed, so CI does not show a hex
   placement fault.
+
+## Release status
+
+Built 2026-12-23, on branch `e2e-followups`. The module can be installed from a release zip and updated without losing
+the user's files. The version is 1.0.0 (`a224b58`), the owner's choice. No tag is pushed and nothing is published. The
+decisions are PLAN.md D45 to D48; the design is `specs/2026-12-20-wiretap-release-design.md`.
+
+- **What changed:**
+  - The sidecar keeps every file in one data folder, `<user data>/Wiretap` or `WIRETAP_DATA_DIR` (`50bc4c4`). Files in
+    the old `.wiretap` folder are not moved by code.
+  - The sidecar runs on Node alone, and the start scripts check Node and install only what is missing (`5269300`).
+    `allowScripts` approves the install script of node-pty, which has no prebuilt binary for Linux (`336cdc9`).
+  - The accepted Foundry pages follow Foundry's own port and scheme, or `WIRETAP_FOUNDRY_ORIGIN` (`a17fad8`).
+  - A release is staged from an allow-list and smoke-tested (`916e1b2`); `.github/workflows/release.yml` publishes it
+    from a version tag, or keeps the zip on a dry run by hand (`9ea6d9c`).
+  - The README has "Install and quick start" and "Releasing" (`740f942`). Tracked files hold no personal home path
+    (`c3a4960`, `4b48ade`).
+  - The e2e run fails when it changes the owner's data folder (`7a35026`).
+- **Tests** (MEASURED, `npx vitest run` of the nine files): 9 files, 72 tests passed. In `tests/unit/`: `dataFolder`,
+  `foundryOrigins`, `dataFolderGuard`, `checkNode`, `checkInstall`, `runtimeDependencies`, `releaseStage`,
+  `releaseFiles` and `noPersonalPaths`.
+- **Live runs** (MEASURED on Windows, Node 26.11.1):
+  - A user install in a scratch copy (`debug/dumps/release-runtime-20261223T182112Z.txt`): the first start installed 176
+    packages and reached the MCP ready line; the second start installed nothing.
+  - Data folder and origins (`debug/dumps/release-live-20261223T192115Z.txt`): with Foundry's port 30000, a request from
+    a page on port 31000 got 403; with `WIRETAP_FOUNDRY_ORIGIN` on port 31000, the page on port 30000 got 403. A
+    `WIRETAP_DATA_DIR` inside `Data` ended the sidecar with exit code 1.
+  - Staging (`debug/dumps/release-stage-20261223T192816Z.txt`): 68 files, none from `src/`, `tests/`, `docs/` or
+    `.claude/`; the smoke test passed on the staged files; a second run into the same folder was refused.
+  - `terminal`, `toolbar` and `spawn` e2e specs (`debug/dumps/task5-e2e-20261223T210244Z.txt`): 9 passed.
+- **Terminal command on Windows** (`2635258`): a command launched just before the sidecar stopped kept running. Cause,
+  fix and readings are in `CLOSED_BUGS.md`.
+- **One-process sidecar start in the e2e suite** (`712e2c2`): a full run earlier that day had 56 passed, 32 failed and
+  114 not run (`debug/dumps/e2e-followups-full.txt`). 28 of the failures followed one stop that ended only the outer
+  command wrapper, so the sidecar kept its ports. The helper now starts `node` directly, always ends that process, and
+  lets the agent sidecar close itself first. MEASURED, live, four specs on the final code: 14 passed
+  (`debug/dumps/sidecar-start-live-20261223T170904Z.txt`).
+- **npm updates** (`234463a`): `npm audit --omit=dev` reports 0 findings (14 before). The new zod counts string lengths
+  in code points, so the client's own argument check does too.
+- **Linux CI** (MEASURED): run 51439437522 on `7a35026` is green, after the green runs 51373124635 and 51376669055
+  ("Linux CI status").
+- **Not proven yet:** the release workflow has never run on GitHub; its dry run needs the file on `main`. An install and
+  an update through Foundry itself have not been tried.
 
 ## M12 status
 
