@@ -50,7 +50,7 @@
       "Sidecar": {
          "Connecting": "Connecting to sidecar…",
          "OfflineTitle": "Sidecar not running",
-         "OfflineHint": "Double-click scripts/start-wiretap.cmd in the Wiretap module folder. This tab will connect automatically once it's running.",
+         "OfflineHint": "In the Wiretap module folder, double-click scripts/start-wiretap.cmd (Windows) or run sh scripts/start-wiretap.sh (macOS, Linux). This tab will connect automatically once it's running.",
          "Trying": "Trying {url}"
       },
       "Terminal": {
