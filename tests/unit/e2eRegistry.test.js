@@ -2,10 +2,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import config from '../../playwright.config.mjs';
 import globalSetup from '../e2e/global-setup.js';
 import globalTeardown from '../e2e/global-teardown.js';
 import { e2eLog } from '../e2e/log.js';
-import { finalizeRegistry, finishRun } from '../e2e/registry.js';
+import { finalizeRegistry, finishRun, restorePendingRegistry } from '../e2e/registry.js';
 import {
    ALLOWED_DOCUMENT_NAMES,
    E2E_PREFIX,
@@ -2434,7 +2435,7 @@ describe('settings skip and run order', () => {
    it(
       'global setup restores the fixture, the gates, the documents and a crashed run before it starts the run',
       async () => {
-         await globalSetup();
+         await globalSetup({ workers: 1 });
          expect(mocked.calls).toEqual([
             'execSync',
             'execSync',
@@ -2447,6 +2448,29 @@ describe('settings skip and run order', () => {
          ]);
       },
    );
+
+   it('global setup refuses more than one worker before it touches anything', async () => {
+      await expect(globalSetup({ workers: 2 })).rejects.toThrow(/one worker, not 2/);
+      expect(mocked.calls).toEqual([]);
+   });
+
+   it('global setup returns the teardown, and the config names none', async () => {
+      const teardown = await globalSetup({ workers: 1 });
+      expect(config.globalTeardown).toBeUndefined();
+      expect(mocked.calls).not.toContain('finalizeRegistry');
+      await teardown();
+      expect(mocked.calls.slice(-2)).toEqual([
+         'finalizeRegistry',
+         'finishRun',
+      ]);
+   });
+
+   it('a setup step that throws runs no teardown step', async () => {
+      vi.mocked(restorePendingRegistry).mockRejectedValueOnce(new Error('MOCK setup'));
+      await expect(globalSetup({ workers: 1 })).rejects.toThrow('MOCK setup');
+      expect(mocked.calls).not.toContain('finalizeRegistry');
+      expect(mocked.calls).not.toContain('beginRun');
+   });
 
    it('global teardown runs finishRun when finalizeRegistry throws and reports both failures', async () => {
       vi.mocked(finishRun).mockClear();
