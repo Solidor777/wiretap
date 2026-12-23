@@ -14,8 +14,7 @@ packs/**/LOCK
 *.old
 tests/vendor/
 
-# Per-sidecar MCP config written by the terminal manager, and unit-test scratch files.
-.wiretap/
+# Unit-test scratch files.
 test/tmp/
 
 # graphify output (regenerate with `graphify update .`)

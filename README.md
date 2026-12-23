@@ -180,17 +180,17 @@ The sidecar hosts a Streamable-HTTP MCP endpoint (default `http://127.0.0.1:3141
 port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a GM-identified Foundry client.
 
 - **In-session (default, `full` mode):** when the Wiretap terminal launches `claude` followed only by plain arguments
-  (the default command is bare `claude`), the sidecar writes `.wiretap/mcp-<mcpPort>.json` in the module directory (the
-  parent of `server/`, resolved from the server's own location; the directory is mode 0o700, the file 0o600, gitignored)
-  and appends `--mcp-config "<path>"`, so that `claude` sees the Wiretap tools with no setup. Wiring follows an
+  (the default command is bare `claude`), the sidecar writes `<data folder>/mcp-<mcpPort>.json` in Wiretap's data
+  folder (`<user data>/Wiretap`, see Install and quick start) and appends `--mcp-config "<path>"`, so that `claude`
+  sees the Wiretap tools with no setup. The folder is created at mode 0o700, the file at 0o600. Wiring follows an
   allowlist: every argument must consist solely of `A-Z a-z 0-9 . _ : = / @ + , -`. Any other command line is launched
   unchanged and the skip is logged: a command that is not exactly `claude`, one that already passes `--mcp-config`, one
   with a standalone `--`, and one with any other character, which includes **every quoted argument** (for example
   `claude --append-system-prompt "..."` is not wired). The same applies if the config file cannot be written. The config
   file is rewritten on every wired launch (a symbolic link at the file path is refused) and is never deleted by the
   sidecar; a failed write is logged and the command is launched unchanged.
-- **Answer buttons:** on the same wired launch the sidecar also writes `.wiretap/claude-settings-<mcpPort>.json` (same
-  modes, same rules) and appends `--settings "<path>"`. The file holds four HTTP hooks that post to
+- **Answer buttons:** on the same wired launch the sidecar also writes `<data folder>/claude-settings-<mcpPort>.json`
+  (same modes, same rules) and appends `--settings "<path>"`. The file holds four HTTP hooks that post to
   `http://127.0.0.1:<mcpPort>/claude-hook`: `PermissionRequest` (600 s), `PostToolUse`, `PostToolUseFailure` and
   `SessionEnd` (5 s each). They feed the [terminal buttons](#terminal-buttons); `SessionEnd` clears what the ended
   session left open. A command that passes its own `--settings` is not given the file (one warning line is logged) and
@@ -224,7 +224,8 @@ machine (for example one you drive through remote control) reaches it over loopb
 
 1. In Foundry, create a user for the agent with the **Assistant GM** role, with or without a password. Wiretap never
    creates users or changes roles.
-2. Create `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`). Only `user` is required:
+2. Create `<data folder>/agent.json` in Wiretap's data folder (`<user data>/Wiretap`, see Install and quick start). Only
+   `user` is required:
 
    ```json
    { "user": "MOCK_AGENT" }
@@ -239,7 +240,7 @@ machine (for example one you drive through remote control) reaches it over loopb
 
    The sidecar only reads this file; it never writes it. Unknown keys, a wrong type, a missing `user` or a file that is
    not valid JSON stop the agent (not the sidecar) with one log line naming the problem. A symbolic link at the file or
-   at `.wiretap` is refused.
+   at the data folder is refused.
 3. Start the sidecar with the option: `npm run server:start -- --agent`, or with `--mcp-only` too
    (`npm run server:start -- --mcp-only --agent`). Without `--agent` nothing about the agent runs. With `--agent`
    and no file, one line says where the file goes and the sidecar runs without an agent.
@@ -721,13 +722,14 @@ changes documents.
 - **`delete_backup`** takes `file` and `folder` and moves the file to the recycle bin.
 
 **Where backups go.** With no `folder`, a backup goes to the GM's **Backup folder** setting when it is set (an absolute
-path to a folder that exists) and otherwise to the default folder `.wiretap/backups/` in the module folder (created on
-first use; gitignored). A `folder` argument must be an absolute path to a folder that exists; naming any folder other
-than those two needs the `allowBackupAnyFolder` gate. Symbolic links (and Windows junctions) are refused for the folder
-and the file. The sidecar names every file (`<UTC time>-<8 random characters>.wtbackup.jsonl`), creates it exclusively
-so no file is ever overwritten, and opens, restores or deletes only a file of that name whose header checks out.
-`list_backups` and `delete_backup` work with no GM connected, on the default folder only; a backup and a restore need a
-GM's browser. One backup or restore runs at a time (`BACKUP_BUSY`).
+path to a folder that exists) and otherwise to the default folder `<data folder>/backups/` in Wiretap's data folder
+(`<user data>/Wiretap`, see Install and quick start), created on first use. A `folder` argument must be an absolute path
+to a folder that exists; naming any folder other than those two needs the `allowBackupAnyFolder` gate. Symbolic links
+(and Windows junctions) are refused for the folder and the file. The sidecar names every file
+(`<UTC time>-<8 random characters>.wtbackup.jsonl`), creates it exclusively so no file is ever overwritten, and opens,
+restores or deletes only a file of that name whose header checks out. `list_backups` and `delete_backup` work with no GM
+connected, on the default folder only; a backup and a restore need a GM's browser. One backup or restore runs at a time
+(`BACKUP_BUSY`).
 
 **What a backup holds.** A JSON Lines file: a header (world, Foundry and system versions, note, counts), then one line
 per document with its stored data, Folders first, parent before child. It is redacted like every read (no `User`
@@ -834,17 +836,18 @@ no ask rule both ran. `mcp__wiretap__*` asks before every Wiretap tool.
 - The hash lives in the same file as the code, so it catches a change that did not come through `save_script`, such
   as a hand edit or a torn write, not a local process that rewrites both.
 
-**The store.** The scripts live only in the sidecar file `.wiretap/agent-scripts.json` in the module folder (mode 0o600
-when it is created; symbolic links and Windows junctions are refused for `.wiretap` and the file), rewritten whole on
-every save and disable. Code over 8,000 bytes of UTF-8 (a character outside ASCII counts 2 to 4 bytes), and a save that
-makes the file pass 1,000,000 bytes, are saved with a warning in the save's answer and a sidecar log line; nothing is
-refused for size. Disabled versions stay in the file. The store also refuses to write when its file changed on disk
-since it loaded (a file moved away, a hand edit, or another sidecar on the same module folder): every save and disable
-is then refused with `AGENT_SCRIPTS_WRITE_FAILED` until a restart reloads the file.
+**The store.** The scripts live only in the sidecar file `<data folder>/agent-scripts.json` in Wiretap's data folder
+(`<user data>/Wiretap`, see Install and quick start), at mode 0o600 when it is created. Symbolic links and Windows
+junctions are refused for the data folder and the file, and the file is rewritten whole on every save and disable. Code
+over 8,000 bytes of UTF-8 (a character outside ASCII counts 2 to 4 bytes), and a save that makes the file pass 1,000,000
+bytes, are saved with a warning in the save's answer and a sidecar log line; nothing is refused for size. Disabled
+versions stay in the file. The store also refuses to write when its file changed on disk since it loaded (a file moved
+away, a hand edit, or another sidecar on the same data folder): every save and disable is then refused with
+`AGENT_SCRIPTS_WRITE_FAILED` until a restart reloads the file.
 
-**When the store is full.** The GM stops the sidecar, moves `.wiretap/agent-scripts.json` to the recycle bin by hand and
-starts the sidecar again; the next start has an empty store, and every saved tool is gone. Wiretap never removes the
-file or an entry itself.
+**When the store is full.** The GM stops the sidecar, moves `<data folder>/agent-scripts.json` to the recycle bin by
+hand and starts the sidecar again; the next start has an empty store, and every saved tool is gone. Wiretap never
+removes the file or an entry itself.
 
 **An unusable file.** When the file is a symbolic link, cannot be read, is not JSON, has another shape, or holds a
 malformed entry, an entry whose code does not match its hash, a repeated version or two enabled versions of one name,
@@ -876,8 +879,9 @@ points to it. Wiretap delivers both files to agents itself, the same way as the 
 [Guide skills](#guide-skills)):
 
 - **A `claude` that Wiretap's terminal launches** gets the skill as a file. When Wiretap wires its MCP config into the
-  launch, it also adds `--add-dir "<module root>/.wiretap/skills-<mcpPort>"`, and Claude Code loads every skill under
-  that folder's `.claude/skills/`. The folder exists only while the sidecar runs in `full` mode with an MCP port.
+  launch, it also adds `--add-dir "<data folder>/skills-<mcpPort>"`, a folder in Wiretap's data folder
+  (`<user data>/Wiretap`, see Install and quick start), and Claude Code loads every skill under that folder's
+  `.claude/skills/`. The folder exists only while the sidecar runs in `full` mode with an MCP port.
 - **Every MCP agent** can read it with `mcp__wiretap__read_skill`: with no arguments the tool lists the skills by name
   and description; `name` reads one skill's `SKILL.md`, and `name` with `file` reads another of its files.
 
@@ -1266,7 +1270,8 @@ Known limits:
 - A skill folder that is itself a symbolic link or junction is left in place and logged, so a held or removed skill
   reached that way stays loadable. Only something outside Wiretap can put one there.
 - A removed or held skill goes to the recycle bin inside a folder named `<name>-<random>`; restoring it from there puts
-  it back in Wiretap's holding folder (`.wiretap/skills-<mcpPort>-holding/`), not in the skill folder.
+  it back in Wiretap's holding folder, `<data folder>/skills-<mcpPort>-holding/` in Wiretap's data folder
+  (`<user data>/Wiretap`, see Install and quick start), not in the skill folder.
 
 ## Large results and handles
 
@@ -1595,15 +1600,15 @@ once, with the settings to set to Always allow named.
 
 ## Write log
 
-The sidecar writes one JSON line per call of a tool that changes the world, to `.wiretap/write-log.jsonl` in the module
-folder: every shipped, plugin and agent-saved tool whose definition says `mutates: true`, and the sidecar's own
-`restore_backup`, `delete_backup` and `save_script`. Refused, denied, timed-out and failed calls are logged too. A line
-holds `time`, `tool`, `endpoint` (`agent` or `human`, the kind of the client that ran the call; null for a sidecar tool
-or a call that ended in an error), `session` (the MCP session's connection key), `uuids` and `paths` (at most 20 of
-each, read from the tool's answer) with `uuidCount` and `pathCount`, `code` (`OK` or the error code) and `dryRun: true`
-for a dry run. It never holds a document value. A line that would take the file past 5,000,000 bytes first moves the
-full file to the recycle bin (never a permanent delete), and a new file starts. A failed log write is one sidecar log
-line and never fails the call.
+The sidecar writes one JSON line per call of a tool that changes the world, to `<data folder>/write-log.jsonl` in
+Wiretap's data folder (`<user data>/Wiretap`, see Install and quick start): every shipped, plugin and agent-saved tool
+whose definition says `mutates: true`, and the sidecar's own `restore_backup`, `delete_backup` and `save_script`.
+Refused, denied, timed-out and failed calls are logged too. A line holds `time`, `tool`, `endpoint` (`agent` or `human`,
+the kind of the client that ran the call; null for a sidecar tool or a call that ended in an error), `session` (the MCP
+session's connection key), `uuids` and `paths` (at most 20 of each, read from the tool's answer) with `uuidCount` and
+`pathCount`, `code` (`OK` or the error code) and `dryRun: true` for a dry run. It never holds a document value. A line
+that would take the file past 5,000,000 bytes first moves the full file to the recycle bin (never a permanent delete),
+and a new file starts. A failed log write is one sidecar log line and never fails the call.
 
 **What a line names.** The uuids and paths come from each tool's answer:
 
@@ -1676,7 +1681,8 @@ settings, all off by default; each unlocks a class of dangerous operation for ag
   irreversibly (previews need no gate); arbitrary-code paths (`execute_macro`, plugin tools, agent scripts) can delete a
   pack without it
 - `allowBackupAnyFolder`: Writing, listing, restoring and deleting backup files in a folder other than the default
-  (`.wiretap/backups` in the module folder) or the Backup folder setting
+  or the Backup folder setting; the default is `<data folder>/backups` in Wiretap's data folder
+  (`<user data>/Wiretap`, see Install and quick start)
 - `allowAgentScripts`: Saving and running agent-saved scripts (arbitrary code); turning one off needs no gate (see
   [Agent-saved scripts](#agent-saved-scripts))
 - `allowedPluginModules`: Plugin tools of the module ids listed (comma-separated; empty by default; see [Plugin
@@ -1684,8 +1690,8 @@ settings, all off by default; each unlocks a class of dangerous operation for ag
 
 Three more world-scope, GM-only settings are not gates:
 
-- `backupFolder`: The absolute path of the folder backups are written to; empty (the default) uses `.wiretap/backups` in
-  the module folder. A GM client sends it to the sidecar with its gate snapshot.
+- `backupFolder`: The absolute path of the folder backups are written to; empty (the default) uses
+  `<data folder>/backups`. A GM client sends it to the sidecar with its gate snapshot.
 - `skillDecisions`: Hidden (not in the settings window). The GM's Allow and Block choices for add-on skills that can run
   commands, one per skill name with the exact version; written by Review add-on skills (see [Skills that can run
   commands](#skills-that-can-run-commands)). A GM client sends it to the sidecar with its gate snapshot.

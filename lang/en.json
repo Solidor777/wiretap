@@ -88,7 +88,7 @@
          },
          "BackupFolder": {
             "Name": "Backup folder",
-            "Hint": "Absolute path of the folder the sidecar writes document backups to. Empty uses .wiretap/backups in the module folder."
+            "Hint": "Absolute path of the folder the sidecar writes document backups to. Empty uses the backups folder in Wiretap's data folder (<user data>/Wiretap/backups)."
          },
          "WritePermissions": {
             "WorldChanges": {
@@ -152,7 +152,7 @@
             },
             "AllowBackupAnyFolder": {
                "Name": "Allow backups in any folder",
-               "Hint": "Lets agents write, list, restore and delete backup files in a folder other than the default (.wiretap/backups in the module folder) or the Backup folder setting."
+               "Hint": "Lets agents write, list, restore and delete backup files in a folder other than the default (the backups folder in Wiretap's data folder) or the Backup folder setting."
             },
             "AllowAgentScripts": {
                "Name": "Risk gate: agent scripts",
