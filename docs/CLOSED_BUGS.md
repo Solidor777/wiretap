@@ -1,5 +1,30 @@
 # Closed bugs
 
+## A failed e2e setup cleaned up a crashed run with no time bound
+
+- **Was:** when the global setup threw after a crashed run, Playwright still ran `tests/e2e/global-teardown.js`, which
+  took the crashed run's pending `test/state/run.json` for a live one: it would delete every chat message and restore
+  every setting changed since the crashed run started, with no upper time bound and whoever made the change. Read from
+  Playwright's runner and `tests/e2e/registry.js`; never seen in a run.
+- **Cause (read):** `playwright.config.mjs` named the teardown under `globalTeardown`, and Playwright runs a configured
+  teardown even when the setup threw.
+- **Fixed:** the global setup returns the teardown and the config names none, so it runs only after a setup that
+  finished (`11af935`). The cleanup itself is now bounded to what the run's own users made (`fee31dc`), and crash
+  recovery to the run's last settle or heartbeat (`f400961`). Unit tests: "global setup returns the teardown, and the
+  config names none" and "a setup step that throws runs no teardown step" (`tests/unit/e2eRegistry.test.js`). Not run
+  live: a setup that fails after a real crash.
+
+## The toolbar e2e looked for a blank screen shorter than its sampling
+
+- **Was:** `tests/e2e/toolbar.spec.js` "Restart relaunches the command" sometimes failed at
+  `not.toContainText('READY-MARK')`: 2 of 14 runs with the settle fixture, 0 of 24 with the plain Playwright `test`, too
+  few to tell whether the fixture matters; it does nothing while a test body runs.
+- **Cause:** the test looked for the blank terminal between the two launches. Measured in 24 passing runs: the blank can
+  last as little as 0.13 s. Inferred: Playwright's samples, up to about 0.5 s apart, missed it; no failing run was
+  instrumented. The dots after the marker were too few for the first process in both failures, so the relaunch happened.
+- **Fixed:** `tests/e2e/marker.js` prints its process id, and the test compares the id on the screen before and after
+  the restart, which stays there (`c2efaf4`).
+
 ## The e2e sidecar stop's process read and the observer's connection reset (closed by the owner)
 
 - **Was:**

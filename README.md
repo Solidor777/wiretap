@@ -34,8 +34,8 @@ reuses a server, the launcher writes the e2e fixture plugin module to `<userdata
 configuration after. Foundry reads module folders only when it starts, so a server started before the first install must
 be restarted once.
 
-A spec that creates a document records it in the running list `test/state/registry.json` (gitignored, overwritten,
-never deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`,
+A spec that creates a document records it in the running list `test/state/registry.json` (gitignored, overwritten, never
+deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`,
 `pack.deleteCompendium()` for a world pack) after the test. An entry names its document by uuid: a world document
 `<Type>.<16-character id>`, a world pack `Compendium.world.<name>`, an embedded document under a world document, or a
 document inside a world pack. Before it deletes anything the teardown checks every recorded entry: an allowed type, a
@@ -44,23 +44,43 @@ prefix, a world document in no pack, an embedded document whose top document is 
 pack; if any entry fails, nothing is deleted and the run fails. Embedded and pack documents go first; a locked world
 pack is unlocked for the delete and locked again. A scene's combats go with the scene. After the teardown a sweep
 deletes (through the same checks) every world document named with the prefix that no running list recorded, then the
-chat messages posted since the run started and the hotbar slots of the e2e users whose macro is gone; the run fails when
-it finds any. A census then counts prefixed documents, every combat, every token whose actor no longer resolves, the
-run's chat messages and the broken hotbar slots; each test and the global teardown fail on a non-empty census.
+chat messages the run's own users posted since the run started, and empties those users' hotbar slots whose macro is
+gone; the test fails when it finds any. A census then counts prefixed documents, every combat, every token whose actor
+no longer resolves, and the chat messages and broken hotbar slots of the run's users. This settle runs after every test
+(once per file for the specs whose tests share documents) and in the global teardown, and fails on a non-empty census.
+
+**The run's user.** The specs log in as `Wiretap GM`. The first run adds this user to the test world: a permanent
+Gamemaster with no password, which no run deletes. Anyone who can open that world's join page can log in as it, so use a
+test world only. To create it the setup logs in as `E2E GM 1`, which the world must have. It stops when a user named
+`Wiretap GM` exists without the Gamemaster role. Set `FOUNDRY_USER` to log in as another Gamemaster instead; nothing is
+created then, but whatever other people do as that user counts as the run's own. Set `FOUNDRY_PASSWORD` only together
+with `FOUNDRY_USER`: it is typed for whichever user logs in, and `Wiretap GM` has none. With `FOUNDRY_USER='E2E GM 1'`
+one test of `registry.spec.js` cannot pass, because it logs in as that user a second time.
+
+**What a run leaves alone.** A run deletes a chat message, or puts back a changed or added setting, only when one of its
+own users made it: the user it logs in as and the test users it creates. A message or setting change of anyone else
+stays, fails one test so you know about it, and is then accepted for the rest of the run. A setting that is removed
+during a run is the exception: Foundry does not say who removed it, so the run puts it back and fails the test. The run
+ends with one log line that names the other world documents changed since it started, split into those its own users
+changed last and the rest.
 
 The run file `test/state/run.json` (gitignored, overwritten, never deleted) holds the run's start time, its last settle
-time and a snapshot of the world's stored settings taken when the run starts. Each test's settle and the global teardown
-put back every setting that differs from the snapshot and fail when they had to. The global setup removes what a crashed
-run left: its documents, its chat messages and its setting changes up to its last settle; a chat message or setting
-changed after that is logged and left as it is. The suite refuses to run these steps in any world but `FOUNDRY_WORLD`
-(default `test-titan`), and refuses any world whose id does not start with `test-` unless
-`WIRETAP_E2E_ALLOW_WORLD=<exact world id>` is set. A recorded teardown tests each document again immediately before it
-deletes it, and a sweep that finds a prefixed document it must not delete deletes nothing. Risk: the sweep deletes every
-world document whose name starts with `Wiretap E2E ` (a chat message's `flavor`, a setting's key prefix `wiretap-e2e.`),
-including one a person made by hand in the test world; keep the prefix out of real documents. The chat sweep deletes
-every message posted in the test world during a run, whoever posted it. A running list or run file that cannot be read,
-belongs to another world or holds more than its limit (1,000 entries, 5,000 settings) is never replaced: the run fails
-instead.
+time, a snapshot of the world's stored settings taken when the run starts, the ids of the run's users and the messages
+it accepted. While a run lives it also writes `test/state/heartbeat.json` every 2 s. A second run refuses to start while
+another one is alive, and so also for 30 s after a crash: wait and start again. Two runs started at the same moment,
+both still in their setup, do not see each other. The suite runs with one worker and refuses more. The next setup
+removes what a crashed run left: its documents, and its users' chat messages and setting changes up to its last sign of
+life (the last settle or heartbeat); anything later, anything of someone else and any removed setting is logged and left
+as it is.
+
+The suite refuses to run these steps in any world but `FOUNDRY_WORLD` (default `test-titan`), and refuses any world
+whose id does not start with `test-` unless `WIRETAP_E2E_ALLOW_WORLD=<exact world id>` is set. A recorded teardown tests
+each document again immediately before it deletes it, and a sweep that finds a prefixed document it must not delete
+deletes nothing. Risk: the sweep deletes every world document whose name starts with `Wiretap E2E ` (a chat message's
+`flavor`, a setting's key prefix `wiretap-e2e.`), including one a person made by hand in the test world; keep the prefix
+out of real documents. The sweep does not delete messages other people posted. A running list or run file that cannot be
+read, belongs to another world or holds more than its limit (1,000 entries, 5,000 settings) is never replaced: the run
+fails instead.
 
 ## Running the sidecar
 
