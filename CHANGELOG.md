@@ -7,9 +7,9 @@
   input box as one bracketed paste (the markers are always sent). The prompts are edited in their own window and kept
   per browser.
 - Answer panel: Claude's questions and permission requests reach the Wiretap tab through hooks the sidecar adds to a
-  wired `claude` launch (`.wiretap/claude-settings-<mcpPort>.json`, the route `/claude-hook`). An option, a Submit or
-  Allow and Deny answers them; the terminal can answer them too, whichever comes first. A command that passes its own
-  `--settings` gets no panel.
+  wired `claude` launch (`claude-settings-<mcpPort>.json` in Wiretap's data folder, the route `/claude-hook`). An
+  option, a Submit or Allow and Deny answers them; the terminal can answer them too, whichever comes first. A command
+  that passes its own `--settings` gets no panel.
 - ctx.core.approveChange and ctx.core.stopIfCancelled: a plugin tool asks the GM to approve a change that is not a
   document, under the write permission settings.
 - ctx.core.approveChange: Approve for this turn is kept per add-on (`<area>.<action>@<moduleId>`); it covers neither

@@ -130,9 +130,9 @@ describe('the unusable Backup folder notice', () => {
          readBridgeSettings();
          expect(warn.mock.calls.map(([line]) => line)).toEqual([
             'Wiretap | The Backup folder setting is over 1024 bytes, so backups use the default folder '
-               + '(.wiretap/backups in the module folder) instead.',
+               + '(the backups folder in Wiretap\'s data folder) instead.',
             'Wiretap | The Backup folder setting holds a control character, so backups use the default folder '
-               + '(.wiretap/backups in the module folder) instead.',
+               + '(the backups folder in Wiretap\'s data folder) instead.',
          ]);
       } finally {
          warn.mockRestore();
