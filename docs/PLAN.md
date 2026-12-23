@@ -571,19 +571,21 @@ widens it:
   list. The setup refuses a user of that name without the Gamemaster role. `FOUNDRY_USER` replaces the login user and
   nothing is created; what other people do as that user then counts as the run's own, which the setup logs.
 - **Run file.** `test/state/run.json`, gitignored, overwritten, never deleted:
-  `{ pending, world, runStartedAt, lastActiveAt, settings, runUserIds, acceptedMessageIds }`. The global setup starts
-  the run after every restore; the stamps read `Date.now()` in the page, because `game.time.serverTime` counts from the
-  world launch. The suite runs on one machine, so the page clock is the clock that stamps documents; a server on another
+  `{ pending, world, runStartedAt, lastActiveAt, settings, runUserIds, acceptedIds }`. The global setup starts the run
+  after every restore; the stamps read `Date.now()` in the page, because `game.time.serverTime` counts from the world
+  launch. The suite runs on one machine, so the page clock is the clock that stamps documents; a server on another
   machine with a skewed clock would shift the run window (a known limit). A corrupt or foreign-world run file is never
   replaced: the run fails instead.
 - **Run users.** `runUserIds` holds the run's GM first, then every user named with the prefix and every recorded user,
   added before a teardown deletes them, so what a deleted test user made is still the run's. Run users are matched by
   id, never by name. A chat message or a changed or added setting is cleaned up only when a run user made it, and a
-  hotbar slot only when it is a run user's.
-- **Foreign items.** A chat message or a changed or added setting of anyone else inside the run is left as it is, fails
-  the one settle that finds it, and is then accepted in the run file (the message id joins `acceptedMessageIds`, the
-  setting's live value joins the snapshot), so later settles do not report it. Accepting is the settle's last step: a
-  settle that throws accepts nothing.
+  hotbar slot only when it is a run user's. A combat counts as the run's when a run user last changed it, and a token
+  whose actor is gone when a run user last changed its scene, because a token does not record who changed it. The
+  signed-in user always counts as a run user there, so a combat the run GM left stops the next setup.
+- **Foreign items.** A chat message or a changed or added setting of anyone else inside the run, and any other combat or
+  token whose actor is gone, is left as it is, fails the one settle that finds it, and is then accepted in the run file
+  (the document id joins `acceptedIds`, the setting's live value joins the snapshot), so later settles do not report it.
+  Accepting is the settle's last step: a settle that throws accepts nothing. Crash recovery only logs them.
 - **Chat run window.** Every settle deletes the run users' chat messages stamped at or after `runStartedAt` with one
   `ChatMessage.deleteDocuments` call, and the census counts them. This is the one deletion not keyed on the prefix, so
   it is bounded to the run and its users: other suites and people use the world too.
@@ -614,9 +616,12 @@ widens it:
 - **Heartbeat.** While a run lives, the Playwright runner writes `test/state/heartbeat.json` (gitignored, overwritten,
   never deleted) every 2 s: `{ runStartedAt, beatAt }`, the first naming the run. A beat is written to
   `heartbeat.json.next` and renamed over the file, so a reader never sees half a beat; a missing or unusable file counts
-  as no heartbeat. Before the build, the setup refuses to start while the run file is pending and its run's last beat is
-  under 30 s old, so it also refuses for 30 s after a crash. The bound is well above the time a saturated machine can
-  starve a process, because taking a live run for a crashed one deletes its documents.
+  as no heartbeat. The first beat is written before the setup's browser closes, and the setup fails when it cannot be
+  written; a later beat that fails is skipped. The setup refuses to go on while the run file is pending and its run's
+  last beat is under 30 s old, so it also refuses for 30 s after a crash. It looks three times: before the build, which
+  would overwrite the live run's `dist/`, before the first restore, and before it ends a pending run. The bound is well
+  above the time a saturated machine can starve a process, because taking a live run for a crashed one deletes its
+  documents.
 - **End-of-run backstop.** The global teardown restores the fixture and gate records, settles the running list, then
   ends the run even when the settle failed: it compares with no skip, puts back every difference a run user made and
   every removed setting, leaves and names the others, clears the run file and fails the run when it restored or left any
@@ -630,24 +635,25 @@ widens it:
   logged and left. Then the settings a run user changed or added up to that time are put back; the removed ones (a
   missing Setting carries no time and no user), those with no modified time, the later ones and those of anyone else are
   logged and left. A crashed run's leftovers are warnings, not failures of the new run.
-- **Run order.** Setup: worker check, live-run check, build, build check, fixture install, run GM, fixture record, gate
-  record, crashed-run settle, crashed run's settings, run start with its first beat. Teardown: fixture record, gate
-  record, settle, changed-documents line, run end, heartbeat stop.
+- **Run order.** Setup: worker check, live-run check, build, build check, fixture install, run GM, live-run check,
+  fixture record, gate record, crashed-run settle, live-run check, crashed run's settings, run start with its first
+  beat. Teardown: fixture record, gate record, settle, changed-documents line, run end, heartbeat stop.
 - **Stated limits.**
   - The server changes `core.time` without naming a user, so a spec that advances the time fails one settle as a foreign
     change.
   - The gate and fixture restores put their own settings back whoever changed them since.
-  - The prefix sweep deletes a document named with the prefix whoever made it, and the census counts every combat and
-    orphan token whoever made it.
-  - Two runs that are both still in the global setup do not see each other.
-  - `FOUNDRY_PASSWORD` goes with `FOUNDRY_USER`: it is typed for whichever user logs in, and `Wiretap GM` has none.
-  - The foreign-setting test of `registry.spec.js` changes `wiretap.terminalScrollback` as `E2E GM 1`, so it needs
-    another run GM; cut off, it leaves that setting changed, because no run user made the change.
+  - The prefix sweep deletes a document named with the prefix whoever made it.
+  - A token whose actor is gone is judged by who last changed its scene, which is not always who placed it.
+  - A run that begins between two live-run checks of another setup is not seen until the next one. If it begins during
+    the build, its `dist/` is overwritten; if it begins while the setup restores the records and documents of an earlier
+    run, or logs in to end a pending one, it is cleaned up as a crashed run and can lose documents and messages. Start
+    one run at a time.
+  - `FOUNDRY_PASSWORD` is typed only for the user `FOUNDRY_USER` names; the users the suite makes have none.
 
 Constraint (READ `census.js:91-96,158-162`): TITAN's sweep deletes **every** combat and every orphan token in
 `test-titan` and fails its run when it does; Wiretap tests must therefore not leave combats or orphan tokens in that
 world, and must not run concurrently with a TITAN e2e run. The Wiretap suite uses `E2E GM 1`, which it shares with other
-suites, only to create `Wiretap GM` and as the other GM of the foreign-setting test (READ `tests/e2e/users.js`).
+suites, only to create `Wiretap GM` (READ `tests/e2e/users.js`).
 
 ## 5. Milestones
 
