@@ -487,6 +487,39 @@ with a portable Node 22.18.0 (npm 10.9.3) on Windows x64, on sidecar ports 31516
 - **Outcome:** the Node floor is `^22.18.0 || >=24.0.0`, and the sidecar can run without `tsx`. The measurement of the
   `tsx` fallback was not needed.
 
+## Linux CI status
+
+Built 2026-12-23, on branch `e2e-followups` (draft pull request 1). The unit and integration suite had only ever run on
+Windows. The design is `specs/2026-12-20-wiretap-linux-ci-design.md`; the reference is the `wiretap:wiretap-build-test`
+skill.
+
+- **What changed:**
+  - `.github/workflows/ci.yml` (`6dcc1a4`): one job on `ubuntu-26.04` with a read-only token. It runs the type check,
+    eslint, stylelint, the unit and integration tests, the build and the release check.
+  - The Node floor, `engines.node` `^22.18.0 || >=24.0.0` (`c5dea59`, raised to 22.18.0 in `bdfe480`). CI runs on
+    exactly 22.18.0.
+  - `npm run eslint` fails on any warning and ignores the scratch folders `test/` and `debug/` (`c5dea59`).
+  - The test port pool moved from 32000-48999 to 20000-29999, below the Linux and the Windows dynamic range
+    (`ad3d54d`).
+  - The mode checks of the backup file and of the agent script store are tests of their own, which Windows reports as
+    skipped instead of passed (`58a8352`).
+- **First run** (MEASURED, run 51366578251, `debug/dumps/ci-first-run-20261223T152037Z.log`): red after 131 s, at the
+  test step; 252 of 255 test files passed. The five POSIX mode tests ran and passed. The build and the release check did
+  not run. The runner has 4 processors, umask 0022 and the dynamic port range 32768 to 60999.
+- **Fixes, by triage class:** no product code needed a change.
+  - Class 7, a test that needs the licensed Foundry source (`38f0394`): `placement.test.js` and `placeTokens.test.js`
+    did not load without it. Seven hex tests are now skipped by name when the source is absent; the rest of both files
+    runs. The class was added to the design for this case.
+  - Class 3, timing (`14fd9f6`): `rowsSpill.test.js` waited for the write log file, which exists before its line is
+    written. It now waits for the line. Its time limit is unchanged.
+- **Green runs** (MEASURED): run 51373124635 on `14fd9f6`, three attempts of 178, 165 and 168 s. The first attempt's log
+  (`debug/dumps/ci-green-run-20261223T155113Z.log`) shows 256 test files, 5,100 tests passed and 7 skipped, and a pass
+  mark on each of the five mode tests.
+- **Time limit:** 9 minutes, three times the slowest green run (`3b0d35e`). Run 51376669055 on that commit is green in
+  173 s.
+- **Limit:** the seven hex placement tests run only on a machine with Foundry installed, so CI does not show a hex
+  placement fault.
+
 ## M12 status
 
 Done 2026-12-13, on branch `m12-live-matrix`. It added tests, measurements and documentation; no shipping code changed,
