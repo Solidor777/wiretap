@@ -34,17 +34,22 @@ export const HEARTBEAT_FRESH_MS = 30_000;
  * @returns {() => void} Stops the heartbeat; the last beat stays in the file.
  */
 export function startHeartbeat(runStartedAt, file = HEARTBEAT_FILE) {
+   /** @type {string} The file a beat is written to before it replaces the heartbeat file. */
+   const nextFile = `${file}.next`;
+
    /**
-    * Overwrite the heartbeat file with a beat of the current time.
+    * Replace the heartbeat file with a beat of the current time. The beat is written beside it and renamed over it, so
+    * a second run never reads a half-written file and takes this run for a crashed one.
     * @returns {void}
     */
    function beat() {
       try {
          fs.mkdirSync(path.dirname(file), { recursive: true });
-         fs.writeFileSync(file, JSON.stringify({
+         fs.writeFileSync(nextFile, JSON.stringify({
             runStartedAt,
             beatAt: Date.now(),
          }));
+         fs.renameSync(nextFile, file);
       } catch {
          // An error thrown in a timer ends the runner, and the next beat repairs a missed one, so this beat is skipped.
       }
