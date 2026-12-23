@@ -43,6 +43,7 @@ document, so none are stated here; the count at the time this file was written i
 | Batch pack repair | Done 2026-12-19 | 2026-12-19 | `cd306f3`, `b313a4d` (the shared lock refusal); `35d82e2`, `77e7e5d`, `9085ac7`, `1361774` (mock world packs, server copy and echo); `0a85f7e`, `7ae8a40`, `08fe882` (the outcome check and the repair); `af61ba1`, `8fed504` (unit tests); `9f50d3e`, `25ae58a` (lock refusal tests); `02da0b9`, `93e1f87` (e2e); `docs: record the batch pack repair and the shared lock refusal` | [`specs/2026-12-20-wiretap-batch-pack-repair-design.md`](specs/2026-12-20-wiretap-batch-pack-repair-design.md), [`plans/2026-12-20-wiretap-batch-pack-repair.md`](plans/2026-12-20-wiretap-batch-pack-repair.md); "Batch pack repair status" below |
 | Answer panel (terminal answers decided by the sidecar) | Done 2026-12-20 | 2026-12-20 | `e28608c`, `3d3671e`, `cf07cb9` (design and plan); `018913b`, `0462d31`, `504a17b` (the sidecar decides terminal answers and holds their hook connections, the buddy-check fixes); `39df362` (the client leaves the panel to the sidecar's list); `563aa89`, `dceb34d` (store unit tests); `55585cf`, `ebbcc8d` (settings file, terminal input, client and hook route tests); `c891bac`, `689a355` (e2e with the real `claude`); `docs: the sidecar decides terminal answers of the answer panel` | [`specs/2026-12-20-wiretap-answer-panel-design.md`](specs/2026-12-20-wiretap-answer-panel-design.md), [`plans/2026-12-20-wiretap-answer-panel.md`](plans/2026-12-20-wiretap-answer-panel.md); "Answer panel status" below; D44 |
 | E2E registry (embedded and pack entries, run file, chat, hotbar and settings nets) | Done 2026-12-20 | 2026-12-20 | `ea93194` (embedded and pack entries by uuid, combats left to their scene); `730ec38`, `2edbc0e` (run file); `fbf536c`, `646abda` (run start and settle compare); `912b2c1`, `0e5183f` (chat window and hotbar sweep); `556592b` (measurement runs, two spec leaks fixed); `a3b5d3b`, `d1c807d` (flaky test and gate restore bug logged); `bcd5dfd` (Cards notices); `12b79ce`, `65a9d05`, `d281a3d` (restore and failure, gate restore fix); `docs: record the e2e registry run file, chat, hotbar and settings nets`; `349f1fb` (New session checked by the cleared screen); `4ddef56`, `ef00fcd` (bounded process table reads and `taskkill`, 60 s claude start); `eadb59a`, `88c6bda`, `3c302e4` (bug log, limit 3 cause); `696bc0e`, `b1a4be0`, `6bae781`, `730938d` (final review fixes: one leaf judge, strict in-test settles, `core.compendiumConfiguration` left as the run found it, closed bug text); `docs: record the e2e registry final review fixes` | [`specs/2026-12-20-wiretap-e2e-registry-design.md`](specs/2026-12-20-wiretap-e2e-registry-design.md), [`plans/2026-12-20-wiretap-e2e-registry.md`](plans/2026-12-20-wiretap-e2e-registry.md); "E2E registry status" below; PLAN.md section 4.8 |
+| E2E registry follow-ups (run users, heartbeat, settle after every test) | Built 2026-12-23 | 2026-12-22 to 2026-12-23 | `e7adfed`, `210f7ea`, `c3c0984` (design and plan); `11af935` (one worker, returned teardown); `cbaf168` (shared module, one check per document); `fee31dc`, `155847b` (only what a run user made); `f400961`, `dda81d1` (`Wiretap GM`, heartbeat); `39dee88` (settle after every test); `8bbdc3f`, `c2efaf4` (Restart test); `docs: describe the e2e run users, heartbeat and settle fixture` | [`specs/2026-12-23-wiretap-e2e-registry-followups-design.md`](specs/2026-12-23-wiretap-e2e-registry-followups-design.md), [`plans/2026-12-23-wiretap-e2e-registry-followups.md`](plans/2026-12-23-wiretap-e2e-registry-followups.md); "E2E registry follow-ups status" below |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -423,6 +424,32 @@ reference is the `wiretap:wiretap-build-test` skill, `references/e2e-registry.md
   - The setting restore skips the settings of a user who no longer exists, with one log line per user; no user is
     recreated.
   - The gate restore records whether each gate had a stored Setting and deletes the stored Setting when none existed.
+
+## E2E registry follow-ups status
+
+Built 2026-12-23, on branch `e2e-followups`. The owner approved five follow-ups to the e2e registry and declined a
+separate e2e world for now. No shipping code changed. The design is PLAN.md section 4.8; the reference is the
+`wiretap:wiretap-build-test` skill, `references/e2e-registry.md`.
+
+- **What changed:**
+  - A run deletes or restores only what its own users made, matched by user id. A message or setting change of anyone
+    else is left, fails one settle and is then accepted.
+  - The specs log in as `Wiretap GM`, a permanent Gamemaster with no password that the setup added to `test-titan`.
+  - The runner writes a heartbeat: crash recovery reaches to the last beat, and a second run refuses to start beside a
+    live one.
+  - Every spec settles after each test through one fixture; five specs whose tests share documents settle once per file.
+  - The setup refuses more than one worker and returns the teardown. The registry modules no longer import each other.
+    The run ends with a line naming other world documents changed since it started.
+- **Crash proof** (MEASURED, live, `debug/dumps/e2e-followups-20261223-task4-heartbeat.txt` and `-recovery.txt`): a
+  second run beside a live one exited 1 before the build; after the first runner was ended, the next setup removed the
+  message its user wrote after the last settle and left the one `E2E GM 1` wrote.
+- **Torn heartbeat reads** (MEASURED in a stress run): 1,114 of 3,010 reads were broken with a plain overwrite, 0 of
+  10,934 with the write beside the file and the rename.
+- **Settle after every test** (MEASURED, live, three runs over 18 different spec files,
+  `debug/dumps/e2e-followups-20261223-task5-*.txt`): 30 passed, 1 skipped, 1 failed; 28 passed, 1 failed; 49 passed.
+  Both failures were the Restart test (`CLOSED_BUGS.md`). A throwaway spec that left an unrecorded actor failed with the
+  sweep's message; no other settle failed.
+- **Bugs this work closed** (`CLOSED_BUGS.md`): the cleanup after a failed setup, and the Restart test.
 
 ## M12 status
 

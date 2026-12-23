@@ -565,43 +565,89 @@ widens it:
   embedded documents are not swept.
 - **Combats go with their scene.** Foundry deletes a scene's combats when the scene is deleted, so a spec that makes a
   combat on a recorded test scene leaves it to the scene's teardown and deletes no combat itself.
-- **Run file.** `test/state/run.json`, gitignored, overwritten, never deleted: `{ pending, world, runStartedAt,
-  lastActiveAt, settings }`. The global setup starts the run after every restore; the stamps read `Date.now()` in the
-  page, because `game.time.serverTime` counts from the world launch. The suite runs on one machine, so the page clock
-  is the clock that stamps documents; a server on another machine with a skewed clock would shift the run window (a
-  known limit). A corrupt or foreign-world run file is never replaced: the run fails instead.
-- **Chat run window.** Every settle deletes the chat messages stamped at or after `runStartedAt` with one
+- **Run GM.** The specs log in as `Wiretap GM`, a Gamemaster no person and no other suite uses. The global setup creates
+  it once, logged in as `E2E GM 1`; it has no password and is never deleted. Its name does not carry the prefix (the
+  sweep covers prefixed users) and sorts after `E2E GM 1`, because other suites log in as the first "GM" of the join
+  list. The setup refuses a user of that name without the Gamemaster role. `FOUNDRY_USER` replaces the login user and
+  nothing is created; what other people do as that user then counts as the run's own, which the setup logs.
+- **Run file.** `test/state/run.json`, gitignored, overwritten, never deleted:
+  `{ pending, world, runStartedAt, lastActiveAt, settings, runUserIds, acceptedMessageIds }`. The global setup starts
+  the run after every restore; the stamps read `Date.now()` in the page, because `game.time.serverTime` counts from the
+  world launch. The suite runs on one machine, so the page clock is the clock that stamps documents; a server on another
+  machine with a skewed clock would shift the run window (a known limit). A corrupt or foreign-world run file is never
+  replaced: the run fails instead.
+- **Run users.** `runUserIds` holds the run's GM first, then every user named with the prefix and every recorded user,
+  added before a teardown deletes them, so what a deleted test user made is still the run's. Run users are matched by
+  id, never by name. A chat message or a changed or added setting is cleaned up only when a run user made it, and a
+  hotbar slot only when it is a run user's.
+- **Foreign items.** A chat message or a changed or added setting of anyone else inside the run is left as it is, fails
+  the one settle that finds it, and is then accepted in the run file (the message id joins `acceptedMessageIds`, the
+  setting's live value joins the snapshot), so later settles do not report it. Accepting is the settle's last step: a
+  settle that throws accepts nothing.
+- **Chat run window.** Every settle deletes the run users' chat messages stamped at or after `runStartedAt` with one
   `ChatMessage.deleteDocuments` call, and the census counts them. This is the one deletion not keyed on the prefix, so
-  it is bounded to the run: between runs other suites and people use the world.
-- **Hotbar scan.** Every settle empties the hotbar slots of the e2e users (every user named with the prefix, plus the
-  signed-in GM) whose Macro is gone, and the census counts them. There is no hotbar recorder.
+  it is bounded to the run and its users: other suites and people use the world too.
+- **Hotbar scan.** Every settle empties the hotbar slots of the run users whose Macro is gone and reports them on their
+  own line, and the census counts them. There is no hotbar recorder.
 - **Settings compare.** The run start snapshots every Setting of the world setting collection (world and user scope)
   except the `wiretap-e2e.` keys and `SETTINGS_IGNORED` (keys that Foundry, the system or a module write on their own,
   each with a one-line reason; empty while no such key is found). Every settle compares the live settings with the
-  snapshot by key and user, puts back what differs (a changed value is set back, a removed Setting created again, an
-  added one written its registered default), fails the spec on any restore and moves `lastActiveAt`. A stored value
-  equal to the setting's registered default counts as no stored Setting, in both directions, so the registry empties a
-  setting by writing its default, never by deleting it: a deleted Setting calls no `onChange`, and
-  `core.compendiumConfiguration`'s `onChange` refreshes the pack configuration Foundry caches. Only an added key with no
-  registered config, or with a default that does not serialize to JSON, is deleted. The settle skips the keys whose own record is still
-  pending and puts them back later: the gate record's keys, the fixture record's `core.moduleConfiguration`, and
+  snapshot by key and user, puts back what a run user changed or added (a changed value is set back, an added one
+  written its registered default), fails the spec on any restore and moves `lastActiveAt`. A removed Setting names
+  nobody who removed it, so a live run creates it again and reports it, whoever removed it. A stored value equal to the
+  setting's registered default counts as no stored Setting, in both directions, so the registry empties a setting by
+  writing its default, never by deleting it: a deleted Setting calls no `onChange`, and `core.compendiumConfiguration`'s
+  `onChange` refreshes the pack configuration Foundry caches. Only an added key with no registered config, or with a
+  default that does not serialize to JSON, is deleted. The settle skips the keys whose own record is still pending and
+  puts them back later: the gate record's keys, the fixture record's `core.moduleConfiguration`, and
   `core.compendiumConfiguration` while the running list holds a world pack. A user-scope setting of a user who no longer
   exists is left and logged; no user is recreated. Client-scope settings are not restored.
+- **Settle after every test.** Every spec imports `test` from `tests/e2e/settledTest.js`, whose automatic fixture
+  settles after each test on the test's own page, so a leak fails the test that made it. The spec's own `afterEach`
+  hooks run first, so the gate and fixture values they restore are compared too. A spec whose tests share documents made
+  in `beforeAll` sets `settleScope: 'file'` and settles in its `afterAll` instead. Unit scans fail a spec that takes
+  `test` from elsewhere, a per-file spec without that settle, and a hand-written settle in any other spec but
+  `registry.spec.js`.
+- **One worker.** Every spec shares one world and one set of ports, so the global setup refuses a run with more than one
+  worker. It returns the teardown instead of the Playwright config naming one: Playwright runs a configured teardown
+  even when the setup threw, and that teardown would take a crashed run's pending file for its own.
+- **Heartbeat.** While a run lives, the Playwright runner writes `test/state/heartbeat.json` (gitignored, overwritten,
+  never deleted) every 2 s: `{ runStartedAt, beatAt }`, the first naming the run. A beat is written to
+  `heartbeat.json.next` and renamed over the file, so a reader never sees half a beat; a missing or unusable file counts
+  as no heartbeat. Before the build, the setup refuses to start while the run file is pending and its run's last beat is
+  under 30 s old, so it also refuses for 30 s after a crash. The bound is well above the time a saturated machine can
+  starve a process, because taking a live run for a crashed one deletes its documents.
 - **End-of-run backstop.** The global teardown restores the fixture and gate records, settles the running list, then
-  ends the run even when the settle failed: it compares with no skip, puts back every difference, clears the run file
-  and fails the run when it restored any setting.
-- **Bounded crash recovery.** The global setup cleans up a run that crashed only up to its last settle: a crashed-run
-  settle tears down the recorded and prefixed documents and deletes the messages stamped from `runStartedAt` to
-  `lastActiveAt` (later ones are logged and left), then the settings changed or added at or before `lastActiveAt`
-  are put back; the removed ones (a missing Setting carries no time), those with no modified time and the later ones
-  are logged and left. A crashed run's leftovers are warnings, not failures of the new run.
-- **Run order.** Setup: build, build check, fixture install, fixture record, gate record, crashed-run settle, crashed
-  run's settings, run start. Teardown: fixture record, gate record, settle, run end.
+  ends the run even when the settle failed: it compares with no skip, puts back every difference a run user made and
+  every removed setting, leaves and names the others, clears the run file and fails the run when it restored or left any
+  setting.
+- **Changed-documents line.** Before the run ends, one log line names the world documents without the prefix changed
+  since the run started, split into those last changed by a run user (probable leaks) and by anyone else. It changes
+  nothing and fails nothing. Chat messages, settings, packs and the run GM's own User are left out.
+- **Bounded crash recovery.** The global setup cleans up a crashed run only up to its last sign of life: the later of
+  `lastActiveAt` and the last beat of that same run. A crashed-run settle tears down the recorded and prefixed documents
+  and deletes the run users' messages stamped from `runStartedAt` to that time; later ones and those of anyone else are
+  logged and left. Then the settings a run user changed or added up to that time are put back; the removed ones (a
+  missing Setting carries no time and no user), those with no modified time, the later ones and those of anyone else are
+  logged and left. A crashed run's leftovers are warnings, not failures of the new run.
+- **Run order.** Setup: worker check, live-run check, build, build check, fixture install, run GM, fixture record, gate
+  record, crashed-run settle, crashed run's settings, run start with its first beat. Teardown: fixture record, gate
+  record, settle, changed-documents line, run end, heartbeat stop.
+- **Stated limits.**
+  - The server changes `core.time` without naming a user, so a spec that advances the time fails one settle as a foreign
+    change.
+  - The gate and fixture restores put their own settings back whoever changed them since.
+  - The prefix sweep deletes a document named with the prefix whoever made it, and the census counts every combat and
+    orphan token whoever made it.
+  - Two runs that are both still in the global setup do not see each other.
+  - `FOUNDRY_PASSWORD` goes with `FOUNDRY_USER`: it is typed for whichever user logs in, and `Wiretap GM` has none.
+  - The foreign-setting test of `registry.spec.js` changes `wiretap.terminalScrollback` as `E2E GM 1`, so it needs
+    another run GM; cut off, it leaves that setting changed, because no run user made the change.
 
 Constraint (READ `census.js:91-96,158-162`): TITAN's sweep deletes **every** combat and every orphan token in
 `test-titan` and fails its run when it does; Wiretap tests must therefore not leave combats or orphan tokens in that
-world, and must not run concurrently with a TITAN e2e run. The Wiretap e2e users include `E2E GM 1` (READ
-`tests/e2e/users.js:2`); INFERRED: the same world.
+world, and must not run concurrently with a TITAN e2e run. The Wiretap suite uses `E2E GM 1`, which it shares with other
+suites, only to create `Wiretap GM` and as the other GM of the foreign-setting test (READ `tests/e2e/users.js`).
 
 ## 5. Milestones
 
