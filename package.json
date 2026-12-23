@@ -68,5 +68,8 @@
       "typecheck": "tsc -p server/tsconfig.json",
       "stylelint": "stylelint \"src/**/*.{css,svelte}\"",
       "stylelint-fix": "stylelint \"src/**/*.{css,svelte}\" --fix"
+   },
+   "allowScripts": {
+      "node-pty": true
    }
 }
