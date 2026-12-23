@@ -406,15 +406,11 @@ function absentRunFile() {
 }
 
 /**
- * Name the files of a teardown or sweep in the test now running: its running list and a run file no test writes, so
- * the suite's real run file is never read.
- * @returns {{ file: string, runFile: string }} The running-list file and the absent run file.
+ * Name the running list of a teardown or sweep in the test now running, so the suite's real running list is never read.
+ * @returns {{ file: string }} The running-list file.
  */
 function ownFiles() {
-   return {
-      file,
-      runFile: absentRunFile(),
-   };
+   return { file };
 }
 
 /** @type {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} A page whose evaluate runs in place. */
@@ -451,6 +447,7 @@ beforeEach(() => {
       settings: {
          get: (namespace, key) => (namespace === 'core' && key === 'compendiumConfiguration' ? packConfiguration : {}),
          set: settingsSet,
+         settings: new Map(),
       },
       get combats() {
          return world.combats;
@@ -1651,48 +1648,14 @@ describe('compendiumConfiguration keys of e2e packs', () => {
       ]);
    });
 
-   it('the sweep deletes the stored setting it empties when the run started without one', async () => {
-      const stored = { delete: vi.fn(async () => {}) };
-      game.settings.storage = new Map([
-         [
-            'world',
-            { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
-         ],
-      ]);
-      packConfiguration = { 'world.wiretap-e2e-locked': { locked: true } };
-      addPack('wiretap-e2e-locked', { locked: true });
-      settingsSet.mockClear();
-      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
-      writeRun(pendingRun());
-      expect(await sweepUnrecorded(page, { runFile })).toEqual([`Compendium ${E2E_PREFIX}pack wiretap-e2e-locked`]);
-      expect(stored.delete).toHaveBeenCalledTimes(1);
-      expect(settingsSet).not.toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
-   });
-
-   it('the teardown deletes the stored setting it empties when the run started without one', async () => {
-      const stored = { delete: vi.fn(async () => {}) };
-      game.settings.storage = new Map([
-         [
-            'world',
-            { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
-         ],
-      ]);
-      packConfiguration = { 'world.wiretap-e2e-locked': { locked: true } };
-      addPack('wiretap-e2e-locked', { locked: true });
-      settingsSet.mockClear();
-      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
-      writeRun(pendingRun());
-      writeRaw(pendingOf([packEntryOf('wiretap-e2e-locked')]));
-      await teardownRecorded(page, {
-         file,
+   it('the sweep and the teardown write the emptied setting while the pending run\'s snapshot lacks it', async () => {
+      // A fresh world: the run started with no stored Setting for the pack configuration, and the removal empties it.
+      const runFile = path.join(SCRATCH, `run-fresh-${serial}.json`);
+      fs.writeFileSync(runFile, JSON.stringify(pendingRun([snapOf('core.other', '1')])));
+      const files = {
+         ...ownFiles(),
          runFile,
-      });
-      expect(deleted).toEqual(['world.wiretap-e2e-locked']);
-      expect(stored.delete).toHaveBeenCalledTimes(1);
-      expect(settingsSet).not.toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
-   });
-
-   it('the sweep and the teardown write the emptied setting when the run started with it stored', async () => {
+      };
       const stored = { delete: vi.fn(async () => {}) };
       game.settings.storage = new Map([
          [
@@ -1700,21 +1663,16 @@ describe('compendiumConfiguration keys of e2e packs', () => {
             { getSetting: (key) => (key === 'core.compendiumConfiguration' ? stored : undefined) },
          ],
       ]);
-      runFile = path.join(SCRATCH, `run-pack-${serial}.json`);
-      writeRun(pendingRun([snapOf('core.compendiumConfiguration', '{}')]));
       packConfiguration = { 'world.wiretap-e2e-swept': { locked: true } };
       addPack('wiretap-e2e-swept', { locked: true });
       settingsSet.mockClear();
-      await sweepUnrecorded(page, { runFile });
+      await sweepUnrecorded(page, files);
       expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
       packConfiguration = { 'world.wiretap-e2e-recorded': { locked: false } };
       addPack('wiretap-e2e-recorded');
       writeRaw(pendingOf([packEntryOf('wiretap-e2e-recorded')]));
       settingsSet.mockClear();
-      await teardownRecorded(page, {
-         file,
-         runFile,
-      });
+      await teardownRecorded(page, files);
       expect(settingsSet).toHaveBeenCalledWith('core', 'compendiumConfiguration', {});
       expect(stored.delete).not.toHaveBeenCalled();
    });
@@ -2044,6 +2002,24 @@ describe('run file and settings snapshot', () => {
       expect(difference.modifiedBy).toBe(GONE_USER);
    });
 
+   it('compareSettings counts a stored value equal to the registered default as no stored Setting', async () => {
+      game.settings.settings.set('core.emptied', { default: {} });
+      game.settings.settings.set('core.cleared', { default: 'x' });
+      game.settings.settings.set('core.other', { default: 1 });
+      addSetting('core.emptied', '{}');
+      addSetting('core.unregistered', '{}');
+      addSetting('core.other', '2');
+      const differences = await compareSettings(page, [
+         snapOf('core.cleared', '"x"'),
+         snapOf('core.gone', '1'),
+      ], new Set());
+      expect(differences.map(({ key, kind }) => `${key} ${kind}`)).toEqual([
+         'core.gone removed',
+         'core.other added',
+         'core.unregistered added',
+      ]);
+   });
+
    it('differenceLine writes the user and the modifier when known', () => {
       expect(differenceLine({
          key: 'core.b',
@@ -2090,7 +2066,7 @@ describe('run file and settings snapshot', () => {
       });
    });
 
-   it('restoreSettings updates a changed setting, creates a removed one and deletes an added one', async () => {
+   it('restoreSettings updates changed, creates removed and deletes unregistered added settings', async () => {
       const unchanged = addSetting('core.b', '"x"', U);
       const changed = addSetting('core.b', '"z"', U2);
       const added = addSetting('core.new', '4');
@@ -2113,6 +2089,21 @@ describe('run file and settings snapshot', () => {
          'Setting core.gone restored (removed)',
          'Setting core.new restored (added), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
       ]);
+   });
+
+   it('restoreSettings writes an added setting\'s registered default, deleting it only without one', async () => {
+      game.settings.settings.set('core.compendiumConfiguration', { default: {} });
+      game.settings.settings.set('core.computed', { default: () => 1 });
+      const registered = addSetting('core.compendiumConfiguration', '{"world.wiretap-e2e-pack":{"locked":false}}');
+      const computed = addSetting('core.computed', '2');
+      const unregistered = addSetting('core.unknown', '4');
+      await restoreSettings(page, await compareSettings(page, [], new Set()));
+      expect(registered.update).toHaveBeenCalledWith({ value: '{}' });
+      expect(registered.delete).not.toHaveBeenCalled();
+      expect(computed.delete).toHaveBeenCalledTimes(1);
+      expect(computed.update).not.toHaveBeenCalled();
+      expect(unregistered.delete).toHaveBeenCalledTimes(1);
+      expect(unregistered.update).not.toHaveBeenCalled();
    });
 
    it('restoreSettings skips the settings of a user who no longer exists and logs the user id once', async () => {
@@ -2212,8 +2203,9 @@ describe('run file and settings snapshot', () => {
       ]);
    });
 
-   it('restoreCrashedRun restores up to the last settle and leaves later changes and additions', async () => {
+   it('restoreCrashedRun restores up to the last settle and leaves removals, untimed and later changes', async () => {
       const early = addSetting('core.a', '2', null, { modifiedTime: 2000 });
+      const untimed = addSetting('core.untimed', '6', null, { modifiedTime: null });
       const late = addSetting('core.late', '2', null, {
          modifiedTime: 2001,
          lastModifiedBy: idOf(950),
@@ -2240,22 +2232,20 @@ describe('run file and settings snapshot', () => {
       });
       const { restored, left } = await restoreCrashedRun(page, { file: runFile });
       expect(early.update).toHaveBeenCalledWith({ value: '1' });
-      expect(Setting.create).toHaveBeenCalledWith({
-         key: 'core.gone',
-         user: null,
-         value: '3',
-      });
+      expect(Setting.create).not.toHaveBeenCalled();
       expect(late.update).not.toHaveBeenCalled();
       expect(addedEarly.delete).toHaveBeenCalledTimes(1);
       expect(addedLate.delete).not.toHaveBeenCalled();
+      expect(untimed.delete).not.toHaveBeenCalled();
       expect(restored).toEqual([
          'Setting core.a restored (changed), last modified 1970-01-01T00:00:02.000Z by E2E GM 1',
          'Setting core.addedEarly restored (added), last modified 1970-01-01T00:00:02.000Z by E2E GM 1',
-         'Setting core.gone restored (removed)',
       ]);
       expect(left).toEqual([
          'Setting core.addedLate left as it is (added), last modified 1970-01-01T00:00:02.001Z by MOCK Person',
+         'Setting core.gone left as it is (removed)',
          'Setting core.late left as it is (changed), last modified 1970-01-01T00:00:02.001Z by MOCK Person',
+         'Setting core.untimed left as it is (added)',
       ]);
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
          pending: false,
@@ -2355,7 +2345,9 @@ describe('run file and settings snapshot', () => {
          runStartedAt: 1000,
          lastActiveAt: 2000,
       });
-      addMessage('m1', 1000);
+      // A live run's last settle deleted every message up to its chat sweep, so only a message stamped between that
+      // sweep and its `touchRun` write can still be inside the window.
+      addMessage('m1', 1999);
       addMessage('m2', 2000);
       addMessage('m3', 2001);
       vi.mocked(e2eLog).mockClear();

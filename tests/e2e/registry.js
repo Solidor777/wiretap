@@ -58,9 +58,9 @@ export async function restorePendingRegistry() {
 }
 
 /**
- * Global setup step: end a run a crash left pending. Restores the settings it changed up to its last settle and logs
- * them, and logs the settings changed after that, which are left as they are. A crashed run's settings are a warning,
- * not a failure of this run. Launches nothing when no run is pending.
+ * Global setup step: end a run a crash left pending. Restores the settings it changed or added up to its last settle
+ * and logs them, and logs the settings removed, changed after that or with no modified time, which are left as they
+ * are. A crashed run's settings are a warning, not a failure of this run. Launches nothing when no run is pending.
  * @returns {Promise<void>} Resolves once no run is pending.
  * @throws {Error} When the run file is corrupt or belongs to another world.
  */
@@ -76,7 +76,7 @@ export async function restorePendingRun() {
       e2eLog(`restored ${restored.length} settings a crashed run changed: ${listed(restored)}`);
    }
    if (left.length > 0) {
-      e2eLog(`left ${left.length} settings changed after the crashed run's last settle: ${listed(left)}`);
+      e2eLog(`left ${left.length} settings the crashed run may not have changed: ${listed(left)}`);
    }
 }
 

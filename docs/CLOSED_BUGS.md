@@ -1,5 +1,41 @@
 # Closed bugs
 
+## Crash recovery re-created removed settings with no time bound
+
+- **Was:** `restoreCrashedRun` (`tests/e2e/runRecord.js`) re-created every setting the crashed run's snapshot held and
+  the world no longer stored, with no time bound, so a Setting that another suite or a person deleted between the
+  crash and the next run came back with its old value. It also counted a `changed` or `added` setting with no
+  `modifiedTime` as inside the crash window (`null <= lastActiveAt` is true).
+- **Cause (read):** a `removed` difference has no live Setting and so no time; the window filter let every `removed`
+  difference through, and compared `modifiedTime` without checking it for null.
+- **Fixed:** `restoreCrashedRun` restores only `changed` and `added` differences whose `modifiedTime` is a number at
+  or before `lastActiveAt`; `removed` ones and untimed ones are listed as `left as it is` and logged by
+  `restorePendingRun` (`left <n> settings the crashed run may not have changed: ...`). Unit test: "restoreCrashedRun
+  restores up to the last settle and leaves removals, untimed and later changes" (`tests/unit/e2eRegistry.test.js`).
+  The crashed-run chat window test there now stamps its in-window messages just before the last settle, the only
+  ones a live run can leave.
+
+## The pack teardown and sweep deleted `core.compendiumConfiguration`, leaving Foundry's cached copy stale
+
+- **Was:** when removing the last e2e pack key left `core.compendiumConfiguration` empty and the run's snapshot held no
+  stored Setting for it (a fresh world), the e2e teardown and sweep (`tests/e2e/registryCore.js`) deleted the Setting.
+  Every open client then kept the deleted pack's key in its cached configuration, and the next `pack.configure()`
+  wrote the Setting back with that key: the census reported `compendiumConfiguration world.wiretap-e2e-...` and the
+  settle an `added` setting, a false failure in a later spec. test-titan stores the setting, so its runs never took
+  this path.
+- **Cause (read):** `compendiumConfiguration` is registered with `onChange: CompendiumCollection._onConfigure`
+  (`client/game.mjs`), the client `Setting` calls `onChange` only in `_onCreate` and `_onUpdate`
+  (`client/documents/setting.mjs`), and `configure()` writes a deep clone of the cached `#config`
+  (`client/documents/collections/compendium-collection.mjs`); a delete never refreshes that cache.
+- **Fixed:** the teardown and the sweep remove the keys through one page function, `removePackKeys`, which always writes
+  the emptied value with `game.settings.set`. `compareSettings` (`tests/e2e/runRecord.js`) counts a stored value equal
+  to the setting's registered default as no stored Setting, so the written `{}` on a world that never stored the setting
+  is not an `added` difference. `restoreSettings` undoes an `added` setting by updating it to its registered default,
+  which fires its `onChange`, and deletes only a key with no registered JSON default. `packConfigStored` is gone. Unit
+  tests: "compareSettings counts a stored value equal to the registered default as no stored Setting", "the sweep and
+  the teardown write the emptied setting while the pending run's snapshot lacks it" and "restoreSettings writes an added
+  setting's registered default, deleting it only without one" (`tests/unit/e2eRegistry.test.js`).
+
 ## The answer buttons e2e waited 30 s for a claude start that can take 43 s
 
 - **Was:** `tests/e2e/answerButtons.spec.js` "limit 3: a terminal Enter on a long call clears the panel in a

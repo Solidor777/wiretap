@@ -18,8 +18,7 @@ export const SETTINGS_MAX = 5000;
 
 /**
  * World-collection settings the snapshot and compare leave out, each with the reason it changes on its own during a
- * run. Implicit coupling: the pack teardown and sweep in `registryCore.js` (`packConfigStored`) read the snapshot to
- * learn whether `core.compendiumConfiguration` was stored before the run, so that key must not be listed here.
+ * run.
  * @type {readonly { key: string, reason: string }[]}
  */
 export const SETTINGS_IGNORED = Object.freeze([]);
@@ -196,6 +195,31 @@ async function liveSettings(page) {
 }
 
 /**
+ * Read, in the page, the registered default of each given setting key as the JSON string Foundry stores, so a stored
+ * value can be matched against it. Runs in the browser: it reads only its argument and the Foundry globals.
+ * @param {string[]} keys - The `<namespace>.<name>` keys to read.
+ * @returns {Record<string, string>} The default of each registered key whose default serializes to JSON; an
+ * unregistered key is left out, so no stored value equals its default.
+ */
+function readSettingDefaults(keys) {
+   /** @type {Record<string, string>} The defaults found, by key. */
+   const defaults = {};
+   for (const key of keys) {
+      /** @type {{ default: unknown } | undefined} The registered configuration of the key. */
+      const config = game.settings.settings.get(key);
+      if (config === undefined) {
+         continue;
+      }
+      /** @type {string | undefined} The default as Foundry would store it; undefined for a function default. */
+      const json = JSON.stringify(config.default);
+      if (typeof json === 'string') {
+         defaults[key] = json;
+      }
+   }
+   return defaults;
+}
+
+/**
  * Tell whether the compare looks at a setting key: e2e keys and the ignored keys are left out on both sides, so a key
  * added to `SETTINGS_IGNORED` while a pending snapshot still holds it is not reported removed.
  * @param {string} key - The key to test, `<namespace>.<name>`.
@@ -254,7 +278,12 @@ export async function startRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WOR
 }
 
 /**
- * Compare the live settings with a snapshot, by key and user. Values are compared as strings. Changes nothing.
+ * Compare the live settings with a snapshot, by key and user. Values are compared as strings. A stored value equal to
+ * the setting's registered default counts as no stored Setting, in both directions: a Setting the run created with its
+ * default is not `added`, and one it deleted while it held its default is not `removed`, since the setting reads the
+ * same either way. Writing the default back is the only way to empty a setting whose `onChange` keeps a cache: a
+ * deleted Setting calls no `onChange` (`client/documents/setting.mjs` calls it only in `_onCreate` and
+ * `_onUpdate`). Changes nothing.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettingSnapshot[]} snapshot - The settings at the run start.
  * @param {Set<string>} skip - Keys left out of the compare.
@@ -266,6 +295,13 @@ export async function compareSettings(page, snapshot, skip) {
       settingId(setting),
       setting,
    ]));
+   /** @type {Record<string, string>} The registered defaults of every key on either side. */
+   const defaults = await page.evaluate(readSettingDefaults, [
+      ...new Set([
+         ...snapshot.map((setting) => setting.key),
+         ...[...live.values()].map((setting) => setting.key),
+      ]),
+   ]);
    /** @type {SettingDifference[]} The differences found. */
    const differences = [];
    /** @type {Set<string>} The match keys the snapshot holds. */
@@ -278,6 +314,9 @@ export async function compareSettings(page, snapshot, skip) {
          continue;
       }
       if (now === undefined) {
+         if (before.value === defaults[before.key]) {
+            continue;
+         }
          differences.push({
             key: before.key,
             user: before.user,
@@ -298,7 +337,7 @@ export async function compareSettings(page, snapshot, skip) {
       }
    }
    for (const [id, now] of live) {
-      if (seen.has(id) || skip.has(now.key) || !isComparedSetting(now.key)) {
+      if (seen.has(id) || skip.has(now.key) || !isComparedSetting(now.key) || now.value === defaults[now.key]) {
          continue;
       }
       differences.push({
@@ -346,13 +385,16 @@ export function differenceLine(difference, verb) {
 }
 
 /**
- * Put settings back to their snapshot values, in the page. A user-scope setting of a user who no longer exists is left
- * alone and named in the returned list, since a Setting cannot belong to a missing user and no user is recreated. Runs
- * in the browser: it reads only its argument and the Foundry globals.
- * @param {SettingDifference[]} differences - The differences to undo.
+ * Put settings back to their snapshot values, in the page. An added setting with a registered JSON default is written
+ * that default through its live document, so its `onChange` runs on every client; a key with no registered config, or
+ * with a default that does not serialize to JSON, is deleted, and no `onChange` runs for it. A user-scope setting of a
+ * user who no longer exists is left alone and named in the returned list, since a Setting cannot belong to a missing
+ * user and no user is recreated. Runs in the browser: it reads only its argument and the Foundry globals.
+ * @param {{ differences: SettingDifference[], defaults: Record<string, string> }} input - The differences to undo and
+ * the registered defaults of the added keys, from `readSettingDefaults`.
  * @returns {Promise<number[]>} The indexes of the differences left because their user no longer exists.
  */
-async function applySettingRestore(differences) {
+async function applySettingRestore({ differences, defaults }) {
    /** @type {number[]} The indexes of the differences of missing users. */
    const left = [];
    for (const [index, difference] of differences.entries()) {
@@ -370,9 +412,11 @@ async function applySettingRestore(differences) {
       }
       /** @type {{ update: Function, delete: Function }} The live Setting document of the key and user. */
       const setting = game.settings.storage.get('world').getSetting(difference.key, difference.user);
-      // The snapshot holds the stored JSON string, which the Setting's value field takes as it is.
+      // The snapshot and the defaults hold stored JSON strings, which the Setting's value field takes as they are.
       if (difference.kind === 'changed') {
          await setting.update({ value: difference.value });
+      } else if (defaults[difference.key] !== undefined) {
+         await setting.update({ value: defaults[difference.key] });
       } else {
          await setting.delete();
       }
@@ -382,15 +426,26 @@ async function applySettingRestore(differences) {
 
 /**
  * Undo setting differences through the page: `changed` updates the live Setting to the snapshot string, `removed`
- * creates it again and `added` deletes it, so a registered setting reads its default. The settings of a user who no
- * longer exists are left and written with `e2eLog`, one line per such user.
+ * creates it again and `added` writes its registered default to it, which the compare counts as no stored Setting (a
+ * key with no registered JSON default is deleted). Writing, not deleting, fires the setting's `onChange` on every
+ * client, so no client keeps a cached copy of the restored value. The settings of a user who no longer exists are left
+ * and written with `e2eLog`, one line per such user.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettingDifference[]} differences - The differences to undo, from `compareSettings`.
  * @returns {Promise<string[]>} One `restored` line per difference undone.
  */
 export async function restoreSettings(page, differences) {
+   /** @type {Record<string, string>} The registered defaults of the added keys. */
+   const defaults = await page.evaluate(readSettingDefaults, [
+      ...new Set(differences
+         .filter((difference) => difference.kind === 'added')
+         .map((difference) => difference.key)),
+   ]);
    /** @type {Set<number>} The indexes of the differences left because their user no longer exists. */
-   const left = new Set(await page.evaluate(applySettingRestore, differences));
+   const left = new Set(await page.evaluate(applySettingRestore, {
+      differences,
+      defaults,
+   }));
    /** @type {Map<string, string[]>} The left differences' lines by user id. */
    const leftByUser = new Map();
    for (const index of left) {
@@ -469,10 +524,11 @@ export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD
 }
 
 /**
- * End a run a crash left pending, restoring only what it can have changed: every removed setting, and every changed or
- * added one last modified at or before its `lastActiveAt`. A setting modified later, by another suite or a person, is
- * left as it is and listed. Then writes the cleared record. A run file that is missing or not pending is left
- * unwritten.
+ * End a run a crash left pending, restoring only what it can have changed: every changed or added setting last
+ * modified at or before its `lastActiveAt`. A setting modified later, by another suite or a person, or with no
+ * modified time, is left as it is and listed. A removed setting is listed and left too: a missing Setting carries no
+ * time, so nothing tells whether the crashed run or someone after it removed it. Then writes the cleared record. A run
+ * file that is missing or not pending is left unwritten.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
  * @returns {Promise<{ restored: string[], left: string[] }>} The lines of the settings put back and of those left.
@@ -492,7 +548,10 @@ export async function restoreCrashedRun(page, { file = DEFAULT_RUN_FILE, world =
    const differences = await compareSettings(page, record.settings, new Set());
    /** @type {SettingDifference[]} The differences the crashed run can have made. */
    const inWindow = differences.filter(
-      (difference) => difference.kind === 'removed' || difference.modifiedTime <= record.lastActiveAt,
+      (difference) =>
+         difference.kind !== 'removed' &&
+         difference.modifiedTime !== null &&
+         difference.modifiedTime <= record.lastActiveAt,
    );
    /** @type {string[]} The lines of the settings put back. */
    const restored = await restoreSettings(page, inWindow);
