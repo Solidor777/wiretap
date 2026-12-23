@@ -1664,10 +1664,10 @@ connection it says so.
 Wiretap registers its settings in Foundry's module settings. The client-scope settings (sidecar URL, terminal command,
 terminal folder, theme, font size, endpoint kind, and the hidden saved prompts `savedPrompts`) belong to each browser; a
 player's Configure Settings does not show the first five. The terminal folder (`terminalCwd`, client scope) is the
-absolute path of the folder the terminal command starts in; empty means the folder the sidecar was started in. Any other
-value that is not an absolute path to an existing folder (a relative path, a missing folder, a path to a file) starts
-the terminal in the sidecar's folder and shows a warning popup. The risk gates are world-scope, GM-only (`restricted`)
-settings, all off by default; each unlocks a class of dangerous operation for agents:
+absolute path of the folder the terminal command starts in; empty means the `workspace` folder in Wiretap's data folder.
+Any other value that is not an absolute path to an existing folder (a relative path, a missing folder, a path to a file)
+starts the terminal in that workspace folder and shows a warning popup. The risk gates are world-scope, GM-only
+(`restricted`) settings, all off by default; each unlocks a class of dangerous operation for agents:
 
 - `allowMacroExecution`: Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro
   `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script

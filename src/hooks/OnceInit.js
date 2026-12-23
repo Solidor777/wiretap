@@ -46,7 +46,7 @@ export default function onceInit() {
    });
 
    // The folder the terminal command starts in (per-client, since a path belongs to one machine); empty starts it in
-   // the sidecar's own folder. The launch sends it only when it is not empty.
+   // the workspace folder of Wiretap's data folder. The launch sends it only when it is not empty.
    game.settings.register('wiretap', 'terminalCwd', {
       name: 'WIRETAP.Settings.TerminalCwd.Name',
       hint: 'WIRETAP.Settings.TerminalCwd.Hint',
