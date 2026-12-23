@@ -59,7 +59,8 @@ const MAX_LOGGED_ORIGIN_BYTES: number = 64;
  *        and the write log (one write log, which the MCP server writes and the Foundry bridge reads). Only the backup
  *        store, the skill folder and the write log recycle files through the `trash` package; the agent script store
  *        removes no file.
- * @returns {{ io: Server; bridge: ReturnType<typeof createFoundryBridge>; ready: Promise<void>; dispose: () => void }}
+ * @returns {{ io: Server; bridge: ReturnType<typeof createFoundryBridge>; ready: Promise<void>;
+ *          dispose: () => Promise<void> }}
  *          The started server; the Foundry bridge (its `invoke` accepts the per-call `endpoint` option); a promise
  *          that resolves once both ports are bound (or rejects when either bind fails); and a dispose function that
  *          stops the agent runner, kills any PTY, stops the skill mirror, closes both servers and stops the endpoint
@@ -82,7 +83,7 @@ export function createWiretapServer(
    io: Server;
    bridge: ReturnType<typeof createFoundryBridge>;
    ready: Promise<void>;
-   dispose: () => void;
+   dispose: () => Promise<void>;
 } {
    // The HTTP server Socket.IO attaches to; bound to loopback only, because the terminal launch and GM-bridge
    // identify events are unauthenticated and the `cors` option constrains browsers, not other network hosts.
@@ -212,17 +213,21 @@ export function createWiretapServer(
    /**
     * Tear down the sidecar: stop the agent runner (which starts its browser close without waiting; `playwright-core`
     * also kills a launched browser when the process exits), kill any running PTY (full mode), stop the skill mirror,
-    * stop the MCP server, stop the endpoint health probes, then close the Socket.IO server. Each step runs even when an
-    * earlier one throws, so both ports are always released and no probe timer is left; the first error propagates.
-    * @returns {void}
+    * stop the MCP server, stop the endpoint health probes, then close the Socket.IO server. These steps run before the
+    * first wait, and each runs even when an earlier one throws, so both ports are always released and no probe timer is
+    * left. Last, wait for the end of the terminal's command, which on Windows a process that exits earlier would leave
+    * running.
+    * @returns {Promise<void>} Resolves once the caller may exit; rejects when a step failed.
     */
-   function dispose(): void {
+   async function dispose(): Promise<void> {
       disposed = true;
+      // The end of the terminal's command, once its kill was asked for.
+      let terminalEnded: Promise<void> | undefined;
       try {
          agent?.stop();
       } finally {
          try {
-            terminal?.dispose();
+            terminalEnded = terminal?.dispose();
          } finally {
             try {
                mirror?.dispose();
@@ -233,7 +238,11 @@ export function createWiretapServer(
                   try {
                      bridge.dispose();
                   } finally {
-                     io.close();
+                     try {
+                        io.close();
+                     } finally {
+                        await terminalEnded;
+                     }
                   }
                }
             }

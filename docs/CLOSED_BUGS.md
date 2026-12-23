@@ -1,5 +1,23 @@
 # Closed bugs
 
+## A terminal command could outlive the sidecar on Windows
+
+- **Was:** two full `npm test` runs on 2026-12-23 each left `node tests/e2e/marker.js` running, started by
+  `tests/integration/claudeRequests.test.js`. A user's sidecar did the same: a command launched just before Ctrl-C
+  stayed.
+- **Cause (measured):** node-pty holds a `kill()` back until the console's first output and runs it in the sidecar's own
+  process, and the sidecar exited right after `dispose()`. With an exit before the first output the command was still
+  running 10 s later in 16 of 16 runs, 4 of them through `server/index.ts` and its SIGINT handler; with an exit after
+  the output, in 0 of 12.
+- **Fixed:** closing the terminal and `dispose()` share one path on Windows: `taskkill /T /F` on the PTY's process, then
+  node-pty's `kill()`, then a wait for the PTY's exit, all within 10 s (`TERMINAL_END_LIMIT_MS`), after which the
+  process that may still run is logged. `dispose()` is asynchronous, and `shutdown` and `awaitStartup` exit only after
+  it. Waiting for node-pty's kill alone was not enough: 2 of 72 runs left a program the shell was just starting. With
+  both steps none of 188 runs left a process. Tests: "has ended a command disposed before its first output"
+  (`tests/integration/terminal.test.js`), "terminal manager dispose and the end of the command"
+  (`tests/unit/sidecarPty.test.js`) and `tests/unit/shutdown.test.js`. `claudeRequests.test.js` awaits the dispose of
+  its sidecar.
+
 ## A failed e2e setup cleaned up a crashed run with no time bound
 
 - **Was:** when the global setup threw after a crashed run, Playwright still ran `tests/e2e/global-teardown.js`, which

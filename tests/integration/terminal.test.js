@@ -1,7 +1,9 @@
 // @vitest-environment node
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { io as ioClient } from 'socket.io-client';
+import * as pty from 'node-pty';
 import { createWiretapServer } from '../../server/server.ts';
+import { createTerminalManager } from '../../server/terminal.ts';
 import {
    TERMINAL_LAUNCH,
    TERMINAL_INPUT,
@@ -87,5 +89,32 @@ describe('Wiretap sidecar terminal manager', () => {
       const exit = await exited;
       client.close();
       expect(exit).toBeTruthy();
+   });
+
+   // Only Windows holds a kill back until the first output; elsewhere the kill signals at once and nothing waits.
+   it.runIf(process.platform === 'win32')('has ended a command disposed before its first output', async () => {
+      /** @type {import('node-pty').IPty | undefined} The real PTY. */
+      let child;
+      const emit = vi.fn();
+      const handlers = {};
+      const manager = createTerminalManager(
+         { emit },
+         (...args) => {
+            child = pty.spawn(...args);
+            return child;
+         },
+         { dataFolder: scratchRoot('terminal') },
+      );
+      manager.handleConnection({
+         emit: () => undefined,
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      handlers[TERMINAL_LAUNCH]({ command: 'node', cols: 80, rows: 24 });
+      await manager.dispose();
+      expect(emit.mock.calls.map(([event]) => event)).toContain(TERMINAL_EXIT);
+      // A busy machine can still list a process for seconds after Windows accepted its end.
+      await vi.waitFor(() => expect(() => process.kill(child.pid, 0)).toThrow('ESRCH'), { timeout: 15_000 });
    });
 });

@@ -335,7 +335,7 @@ describe('createWiretapServer modes', () => {
       await poll(() => isListening(mcpPort), 'the MCP port to accept connections');
       expect(await isListening(socketPort)).toBe(true);
 
-      expect(() => server.dispose()).not.toThrow();
+      await expect(server.dispose()).resolves.toBeUndefined();
       server = undefined;
       await poll(async () => !(await isListening(mcpPort)), 'the MCP port to be released');
       await poll(async () => !(await isListening(socketPort)), 'the socket port to be released');

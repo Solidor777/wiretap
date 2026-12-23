@@ -50,7 +50,7 @@ try {
 
 // The started sidecar: its ports bind asynchronously, so `ready` settles once both are bound or one fails. With
 // `--agent` it also reads the agent file and starts the agent browser once both ports are bound.
-const server: { ready: Promise<void>; dispose: () => void } = createWiretapServer(
+const server: { ready: Promise<void>; dispose: () => Promise<void> } = createWiretapServer(
    port,
    mcpPort,
    mode,
@@ -61,7 +61,7 @@ const server: { ready: Promise<void>; dispose: () => void } = createWiretapServe
    },
 );
 // Tears down the PTY and both servers.
-const { dispose }: { dispose: () => void } = server;
+const { dispose }: { dispose: () => Promise<void> } = server;
 
 // Status lines are printed only after both ports are bound; a bind failure logs, disposes and exits 1.
 await awaitStartup(
@@ -82,7 +82,8 @@ await awaitStartup(
    (code) => process.exit(code),
 );
 
-// Kill the PTY and close the servers on a graceful termination signal so the PTY child does not orphan.
+// Kill the PTY and close the servers on a graceful termination signal so the PTY child does not orphan. The
+// process exits once the terminal's command has ended; a second signal ends it at once.
 // (Windows console-window-close sends CTRL_CLOSE_EVENT, which Node cannot reliably trap; Ctrl-C, `kill`,
 // and the e2e teardown are covered.)
 process.once('SIGINT', () => shutdown(dispose, (code) => process.exit(code)));
