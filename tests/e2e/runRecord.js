@@ -508,10 +508,11 @@ export async function endRun(page, { file = DEFAULT_RUN_FILE, world = TEST_WORLD
 }
 
 /**
- * End a run a crash left pending, restoring only what it can have changed: every removed setting, and every changed or
- * added one last modified at or before its `lastActiveAt`. A setting modified later, by another suite or a person, is
- * left as it is and listed. Then writes the cleared record. A run file that is missing or not pending is left
- * unwritten.
+ * End a run a crash left pending, restoring only what it can have changed: every changed or added setting last
+ * modified at or before its `lastActiveAt`. A setting modified later, by another suite or a person, or with no
+ * modified time, is left as it is and listed. A removed setting is listed and left too: a missing Setting carries no
+ * time, so nothing tells whether the crashed run or someone after it removed it. Then writes the cleared record. A run
+ * file that is missing or not pending is left unwritten.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {RunOptions} [options] - The run file and world.
  * @returns {Promise<{ restored: string[], left: string[] }>} The lines of the settings put back and of those left.
@@ -531,7 +532,10 @@ export async function restoreCrashedRun(page, { file = DEFAULT_RUN_FILE, world =
    const differences = await compareSettings(page, record.settings, new Set());
    /** @type {SettingDifference[]} The differences the crashed run can have made. */
    const inWindow = differences.filter(
-      (difference) => difference.kind === 'removed' || difference.modifiedTime <= record.lastActiveAt,
+      (difference) =>
+         difference.kind !== 'removed' &&
+         difference.modifiedTime !== null &&
+         difference.modifiedTime <= record.lastActiveAt,
    );
    /** @type {string[]} The lines of the settings put back. */
    const restored = await restoreSettings(page, inWindow);
