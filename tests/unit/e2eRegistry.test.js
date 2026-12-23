@@ -2870,6 +2870,22 @@ describe('the heartbeat timer and the freshness of a run', () => {
       expect(readHeartbeat(beatFile).beatAt).toBe(5000);
    });
 
+   it('a beat cut off half way leaves the last whole beat to read', () => {
+      vi.setSystemTime(1000);
+      const stop = startHeartbeat(10, beatFile);
+      const realWrite = fs.writeFileSync;
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((target) => {
+         realWrite(target, '');
+         throw new Error('MOCK cut write');
+      });
+      vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+      stop();
+      expect(readHeartbeat(beatFile)).toEqual({
+         runStartedAt: 10,
+         beatAt: 1000,
+      });
+   });
+
    it('a run is alive only while it is pending and its own beat is fresh', () => {
       vi.setSystemTime(100_000);
       writeBeat({
