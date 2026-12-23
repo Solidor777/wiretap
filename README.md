@@ -23,15 +23,16 @@ Svelte 5 (runes), SCSS, and Vite.
 
 ## Running e2e / starting Foundry
 
-`npm run test:e2e` starts Foundry itself through `scripts/e2e-foundry-server.mjs` when nothing answers on
-`:30000`, reuses a running server otherwise, and stops a server it started when the run ends. The launched world
-(default `test-titan`) must have Wiretap enabled. Defaults derive from the module location (userdata three levels
-up, Foundry app in `<userdata>/../foundry`); override with `FOUNDRY_DATA_PATH`, `FOUNDRY_APP_DIR`, `FOUNDRY_PORT`,
-`FOUNDRY_WORLD`, `FOUNDRY_SERVER_LOG` (default `debug/dumps/e2e-server.log`). Before it starts or reuses a server, the
-launcher writes the e2e fixture plugin module to `<userdata>/Data/modules/wiretap-e2e-plugin` (overwriting, never
-deleting); the plugin-tool spec enables it in the world for its run and restores the world's module configuration
-after. Foundry reads module folders only when it starts, so a server started before the first install must be
-restarted once.
+`npm run test:e2e` starts Foundry itself through `scripts/e2e-foundry-server.mjs` when nothing answers on `:30000`,
+reuses a running server otherwise, and stops a server it started when the run ends. The launched world (default
+`test-titan`) must have Wiretap enabled. Defaults derive from the module location (userdata three levels up, Foundry app
+in `<userdata>/../foundry`); override with `FOUNDRY_DATA_PATH`, `FOUNDRY_APP_DIR`, `FOUNDRY_PORT`, `FOUNDRY_WORLD`,
+`FOUNDRY_SERVER_LOG` (default `debug/dumps/e2e-server.log`). Run e2e on a machine that is not saturated: with every
+processor busy, starting a helper process can take over 10 s, past the sidecar stop's time limits. Before it starts or
+reuses a server, the launcher writes the e2e fixture plugin module to `<userdata>/Data/modules/wiretap-e2e-plugin`
+(overwriting, never deleting); the plugin-tool spec enables it in the world for its run and restores the world's module
+configuration after. Foundry reads module folders only when it starts, so a server started before the first install must
+be restarted once.
 
 A spec that creates a document records it in the running list `test/state/registry.json` (gitignored, overwritten,
 never deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`,
