@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import { statSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import * as pty from 'node-pty';
@@ -33,6 +34,10 @@ import { describeCause } from './logText.ts';
 
 // Largest accepted terminal dimension in columns or rows; bounds what an untrusted client can hand to node-pty.
 const MAX_TERMINAL_DIMENSION: number = 1000;
+
+// Longest time the end of a terminal's command is waited for on Windows, in milliseconds. A busy machine can delay the
+// start of `taskkill` and the console's first output, both of which the end needs, by seconds.
+export const TERMINAL_END_LIMIT_MS: number = 10_000;
 
 // The output chunk sent only to a socket whose launch is ignored because a terminal already runs; the client shows
 // terminal output as it arrives, so the GM sees why nothing new started.
@@ -93,6 +98,31 @@ function startFolder(cwd: unknown, defaultFolder: string): StartFolder {
    };
 }
 
+/**
+ * End a Windows process and everything it started with `taskkill /T /F`. A failure is not reported: the usual one is a
+ * process that has already ended.
+ * @param {number} pid - The id of the root process.
+ * @returns {Promise<void>} Resolves once `taskkill` has returned or was ended at the limit; never rejects.
+ */
+function endProcessTree(pid: number): Promise<void> {
+   return new Promise((resolve) => {
+      execFile(
+         'taskkill',
+         [
+            '/PID',
+            String(pid),
+            '/T',
+            '/F',
+         ],
+         {
+            windowsHide: true,
+            timeout: TERMINAL_END_LIMIT_MS,
+         },
+         () => resolve(),
+      );
+   });
+}
+
 /** Options for the terminal manager. */
 export interface TerminalManagerOptions {
    /** The data folder, for the MCP config, the Claude settings file, the skill folder and the terminal's workspace. */
@@ -146,16 +176,20 @@ interface InputPayload {
  * @param {typeof pty.spawn} [spawn] - The PTY spawner, injectable for testing; defaults to `pty.spawn`.
  * @param {TerminalManagerOptions} options - The data folder and the optional MCP auto-wiring settings; a plain
  *        `claude` launch gets `--mcp-config` and `--add-dir` appended.
- * @returns {{ handleConnection: (socket: Socket) => void; dispose: () => void }} The manager with a per-socket
+ * @returns {{ handleConnection: (socket: Socket) => void; dispose: () => Promise<void> }} The manager with a per-socket
  *          connection handler and a dispose method.
  */
 export function createTerminalManager(
    io: Server,
    spawn: typeof pty.spawn = pty.spawn,
    options: TerminalManagerOptions,
-): { handleConnection: (socket: Socket) => void; dispose: () => void } {
+): { handleConnection: (socket: Socket) => void; dispose: () => Promise<void> } {
    // The running PTY, or null when none is running.
    let term: pty.IPty | null = null;
+   // Resolves when the latest PTY reports its exit.
+   let termExited: Promise<void> = Promise.resolve();
+   // The end of the latest PTY on Windows, once it was asked for; null before that.
+   let termEnding: Promise<void> | null = null;
    // Whether the running command is `claude`; judged on the command the client asked for, before wiring, and false
    // whenever no PTY runs.
    let claudeRunning: boolean = false;
@@ -438,7 +472,14 @@ export function createTerminalManager(
          appendScrollback(chunk);
          io.emit(TERMINAL_DATA, { chunk });
       });
+      // Settles `termExited` of this PTY.
+      let reportExit: () => void = () => undefined;
+      termExited = new Promise((resolve) => {
+         reportExit = resolve;
+      });
+      termEnding = null;
       child.onExit(({ exitCode, signal }) => {
+         reportExit();
          options.onEnd?.();
          term = null;
          claudeRunning = false;
@@ -456,6 +497,65 @@ export function createTerminalManager(
             rows: size.rows,
          }),
       );
+   }
+
+   /**
+    * End a PTY's command on Windows. node-pty's `kill` alone is not enough: it waits for the console's first output,
+    * runs in this process, and closes the console without ending a program the shell is just starting. So the process
+    * tree is ended first, and the console is closed after it, which reaches a program that `taskkill` did not see yet.
+    * @param {pty.IPty} child - The PTY to end.
+    * @param {Promise<void>} exited - Resolves when that PTY reports its exit.
+    * @returns {Promise<void>} Resolves at the exit, or after `TERMINAL_END_LIMIT_MS` with a log line that names the
+    *          process that may still run; rejects with the kill error.
+    */
+   async function endOnWindows(child: pty.IPty, exited: Promise<void>): Promise<void> {
+      // True once the PTY reported its exit; node-pty must not be asked to kill it then.
+      let hasExited: boolean = false;
+      void exited.then(() => {
+         hasExited = true;
+      });
+      // The timer of the limit.
+      let timer: NodeJS.Timeout | undefined;
+      // Resolves at the limit, after the log line.
+      const limit: Promise<void> = new Promise((resolve) => {
+         timer = setTimeout(() => {
+            console.error(
+               `Wiretap sidecar | the terminal did not end within ${TERMINAL_END_LIMIT_MS} ms; ` +
+                  `process ${child.pid} may still run`,
+            );
+            resolve();
+         }, TERMINAL_END_LIMIT_MS);
+      });
+      try {
+         await Promise.race([
+            endProcessTree(child.pid),
+            limit,
+         ]);
+         if (!hasExited) {
+            child.kill();
+         }
+         await Promise.race([
+            exited,
+            limit,
+         ]);
+      } finally {
+         clearTimeout(timer);
+      }
+   }
+
+   /**
+    * End the command of a PTY. On Windows a second call joins the end already under way; elsewhere every call signals
+    * the command at once and nothing is waited for.
+    * @param {pty.IPty} child - The running PTY.
+    * @returns {Promise<void>} Resolves once the caller may exit; rejects with the kill error.
+    */
+   async function endTerminal(child: pty.IPty): Promise<void> {
+      if (process.platform !== 'win32') {
+         child.kill();
+         return;
+      }
+      termEnding ??= endOnWindows(child, termExited);
+      await termEnding;
    }
 
    return {
@@ -493,23 +593,29 @@ export function createTerminalManager(
             size = { cols: payload.cols, rows: payload.rows };
             term?.resize(payload.cols, payload.rows);
          });
-         socket.on(TERMINAL_CLOSE, () => term?.kill());
+         socket.on(TERMINAL_CLOSE, () => {
+            if (term !== null) {
+               void endTerminal(term);
+            }
+         });
       },
 
       /**
-       * Tear down the manager: kill any running PTY and clear retained state. State is cleared even if the kill
-       * throws (the kill error then propagates). Safe to call multiple times; a second call is a no-op. The MCP
-       * config file and the Claude settings file are left in place.
-       * @returns {void}
+       * Tear down the manager: end any running PTY and clear retained state. State is cleared before the end is waited
+       * for, and even if the kill throws (the kill error then rejects). Safe to call multiple times; a second call is a
+       * no-op. The MCP config file and the Claude settings file are left in place. A process that exits on Windows
+       * before this resolves can leave the command running.
+       * @returns {Promise<void>} Resolves once the caller may exit; rejects with the kill error.
        */
-      dispose(): void {
-         try {
-            term?.kill();
-         } finally {
-            term = null;
-            claudeRunning = false;
-            scrollback = '';
-            warnings = [];
+      async dispose(): Promise<void> {
+         // The PTY to end, read before the state is cleared.
+         const child: pty.IPty | null = term;
+         term = null;
+         claudeRunning = false;
+         scrollback = '';
+         warnings = [];
+         if (child !== null) {
+            await endTerminal(child);
          }
       },
    };

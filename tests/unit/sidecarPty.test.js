@@ -1,13 +1,15 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePtyOptions, DEFAULT_BACKEND } from '../../server/ptyOptions.ts';
 import { resolveSpawn } from '../../server/spawnCommand.ts';
-import { createTerminalManager } from '../../server/terminal.ts';
+import { createTerminalManager, TERMINAL_END_LIMIT_MS } from '../../server/terminal.ts';
 import { spawnCalls } from './spawnCalls.js';
 import {
+   TERMINAL_CLOSE,
    TERMINAL_DATA,
    TERMINAL_EXIT,
    TERMINAL_INPUT,
@@ -16,6 +18,12 @@ import {
    TERMINAL_SCROLLBACK_DEFAULT,
    TERMINAL_SCROLLBACK_WARN,
 } from '$shared/protocol.js';
+
+// The fake PTYs have no real process, so `taskkill` only reports that it returned.
+vi.mock('node:child_process', async (importOriginal) => ({
+   ...(await importOriginal()),
+   execFile: vi.fn((file, args, options, done) => done(null)),
+}));
 
 describe('resolvePtyOptions', () => {
    it('returns no backend options off Windows', () => {
@@ -54,7 +62,7 @@ describe('resolveSpawn', () => {
 });
 
 describe('terminal manager dispose', () => {
-   it('kills the active PTY and is idempotent', () => {
+   it('kills the active PTY and is idempotent', async () => {
       const child = {
          onData: vi.fn(),
          onExit: vi.fn(),
@@ -77,10 +85,101 @@ describe('terminal manager dispose', () => {
       expect(spawn.mock.calls.length).toBe(1);
 
       manager.dispose();
-      expect(child.kill).toHaveBeenCalledTimes(1);
+      await vi.waitFor(() => expect(child.kill).toHaveBeenCalledTimes(1));
       // A second dispose is a safe no-op (the term is already cleared).
-      manager.dispose();
+      await manager.dispose();
       expect(child.kill).toHaveBeenCalledTimes(1);
+   });
+});
+
+describe('terminal manager dispose and the end of the command', () => {
+   /** @type {PropertyDescriptor} The original process.platform descriptor, restored after each test. */
+   const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+
+   beforeEach(() => {
+      execFile.mockClear();
+      vi.useFakeTimers();
+   });
+
+   afterEach(() => {
+      Object.defineProperty(process, 'platform', platformDescriptor);
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+   });
+
+   /**
+    * Launch a command on a pretended platform, close it when asked to, dispose the manager and record whether the
+    * dispose has settled.
+    * @param {string} platform - The platform name to report from process.platform.
+    * @param {boolean} [close] - Whether a client closes the terminal before the dispose.
+    * @returns {{ child: object, state: { settled: boolean }, disposing: Promise<void> }} The PTY, record and dispose.
+    */
+   function disposeRunning(platform, close = false) {
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: platform });
+      const child = {
+         pid: 4242,
+         onData: vi.fn(),
+         onExit: vi.fn(),
+         write: vi.fn(),
+         resize: vi.fn(),
+         kill: vi.fn(),
+      };
+      const handlers = {};
+      const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child), { dataFolder: SCRATCH_ROOT });
+      manager.handleConnection({
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      handlers[TERMINAL_LAUNCH]({ command: 'x' });
+      if (close) {
+         handlers[TERMINAL_CLOSE]({});
+      }
+      const state = { settled: false };
+      const disposing = Promise.resolve(manager.dispose()).then(() => {
+         state.settled = true;
+      });
+      return {
+         child,
+         state,
+         disposing,
+      };
+   }
+
+   it.each([
+      ['a dispose', false],
+      ['a dispose right after a close', true],
+   ])('ends the tree, then the console, and waits for the exit on Windows for %s', async (_label, close) => {
+      const { child, state, disposing } = disposeRunning('win32', close);
+      await vi.advanceTimersByTimeAsync(TERMINAL_END_LIMIT_MS - 1);
+      expect(execFile.mock.calls.map(([file, args]) => [file, ...args])).toEqual([
+         ['taskkill', '/PID', '4242', '/T', '/F'],
+      ]);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(execFile.mock.invocationCallOrder[0]).toBeLessThan(child.kill.mock.invocationCallOrder[0]);
+      expect(state.settled).toBe(false);
+      child.onExit.mock.calls[0][0]({ exitCode: 1 });
+      await disposing;
+      expect(vi.getTimerCount()).toBe(0);
+   });
+
+   it('stops waiting on Windows at the limit and names the process that may still run', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { disposing } = disposeRunning('win32');
+      await vi.advanceTimersByTimeAsync(TERMINAL_END_LIMIT_MS);
+      await disposing;
+      expect(errorSpy.mock.calls).toEqual([
+         [`Wiretap sidecar | the terminal did not end within ${TERMINAL_END_LIMIT_MS} ms; process 4242 may still run`],
+      ]);
+   });
+
+   it('does not wait on Linux, where the kill signals at once', async () => {
+      const { child, disposing } = disposeRunning('linux');
+      await disposing;
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(execFile).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
    });
 });
 
@@ -615,20 +714,20 @@ describe('terminal manager MCP auto-wiring', () => {
       expect(writeConfig).toHaveBeenCalledTimes(2);
    });
 
-   it('rethrows the kill error on dispose, clears the terminal and makes a second dispose a no-op', () => {
+   it('rethrows the kill error on dispose, clears the terminal and makes a second dispose a no-op', async () => {
       const { handlers, manager, child } = createManager({ mcpPort: 31417, writeConfig: vi.fn(() => '/tmp/c.json') });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       child.kill.mockImplementation(() => {
          throw new Error('kill failed');
       });
-      expect(() => manager.dispose()).toThrow('kill failed');
-      expect(() => manager.dispose()).not.toThrow();
+      await expect(manager.dispose()).rejects.toThrow('kill failed');
+      await expect(manager.dispose()).resolves.toBeUndefined();
       expect(child.kill).toHaveBeenCalledTimes(1);
    });
 
-   it('disposes cleanly when no config was ever written', () => {
+   it('disposes cleanly when no config was ever written', async () => {
       const { manager } = createManager({ mcpPort: 31417 });
-      expect(() => manager.dispose()).not.toThrow();
+      await expect(manager.dispose()).resolves.toBeUndefined();
    });
 
    it.each([[123], [null], [{}], [['claude']], [true]])('launches nothing for a non-string command %j', (command) => {

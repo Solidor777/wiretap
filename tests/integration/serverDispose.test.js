@@ -107,7 +107,7 @@ describe('createWiretapServer dispose ordering', () => {
       const socketPort = server.io.httpServer.address().port;
       await poll(() => isListening(mcpPort), 'the MCP port to accept connections');
 
-      expect(() => server.dispose()).toThrow('terminal dispose failed');
+      await expect(server.dispose()).rejects.toThrow('terminal dispose failed');
       await poll(async () => !(await isListening(mcpPort)), 'the MCP port to be released');
       await poll(async () => !(await isListening(socketPort)), 'the socket port to be released');
    });
@@ -122,7 +122,7 @@ describe('createWiretapServer dispose ordering', () => {
       const socketPort = server.io.httpServer.address().port;
       expect(await isListening(socketPort)).toBe(true);
 
-      expect(() => server.dispose()).toThrow('mcp close failed');
+      await expect(server.dispose()).rejects.toThrow('mcp close failed');
       await poll(async () => !(await isListening(socketPort)), 'the socket port to be released');
    });
 });

@@ -60,7 +60,7 @@ afterEach(async () => {
    vi.restoreAllMocks();
    for (const server of servers.splice(0)) {
       try {
-         server.dispose();
+         await server.dispose();
       } catch {
          // A server whose test already disposed it may throw on a second close; teardown continues.
       }
