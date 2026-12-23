@@ -2,10 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { e2eLog } from './log.js';
-import { E2E_SETTING_KEY_PREFIX, TEST_WORLD, assertTestWorld, listed } from './registryCore.js';
-
-// Import rule: the names imported from `registryCore.js` are read only inside functions and default parameter values,
-// never while the module evaluates, so `registryCore.js` may import this module without a module-cycle failure.
+import { E2E_SETTING_KEY_PREFIX, ID_PATTERN, TEST_WORLD, assertTestWorld, listed } from './registryShared.js';
 
 /** @type {string} The repo root, derived from this file's location. */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -22,9 +19,6 @@ export const SETTINGS_MAX = 5000;
  * @type {readonly { key: string, reason: string }[]}
  */
 export const SETTINGS_IGNORED = Object.freeze([]);
-
-/** @type {RegExp} A Foundry document id: 16 alphanumeric characters. */
-const ID_PATTERN = /^[A-Za-z0-9]{16}$/;
 
 /**
  * @typedef {object} RunRecord
@@ -57,10 +51,7 @@ const ID_PATTERN = /^[A-Za-z0-9]{16}$/;
 
 /** @typedef {{ file?: string, world?: string }} RunOptions */
 
-/**
- * @typedef {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} EvaluatePage
- * The part of a Playwright page this module uses; unit tests pass a stand-in that runs the function in place.
- */
+/** @typedef {import('./registryShared.js').EvaluatePage} EvaluatePage */
 
 /**
  * Tell why a run record must not be used.

@@ -1,4 +1,5 @@
-import { DEFAULT_RECORD_FILE, TEST_WORLD, readValidRecord, recordDocument } from './registryCore.js';
+import { DEFAULT_RECORD_FILE, readValidRecord, recordDocument } from './registryCore.js';
+import { TEST_WORLD } from './registryShared.js';
 import { GATE_OBSERVER_PORT } from './ports.js';
 import { AGENT_USER } from './users.js';
 
