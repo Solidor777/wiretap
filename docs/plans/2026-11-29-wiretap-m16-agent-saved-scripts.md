@@ -25,7 +25,7 @@ the live `test-titan` world. No new dependency.
 
 **Spec:** `docs/specs/2026-11-29-wiretap-m16-agent-saved-scripts-design.md` (approved by the owner 2026-11-29), with
 `docs/PLAN.md` section 2.5 (invariants S1 to S7), section 2.6 (budgets) and `### M16`. The user's words for this run:
-`C:/Users/emper/.claude/work/m16/user-words.md`. Where this plan decides something the design leaves open, or reads the
+`<home>/.claude/work/m16/user-words.md`. Where this plan decides something the design leaves open, or reads the
 design where it does not fit the code, the line is in "Decisions this plan makes".
 
 ## Model/Effort directives
@@ -1563,12 +1563,12 @@ git commit -m "docs: agent-saved scripts in the README, PLAN gate decision and M
 Agent: `wiretap:wiretap-coder`. The project rules make a plan complete only when every `wiretap:wiretap-*` skill whose
 files changed describes the current code, and a new subsystem gets its own skill; the design names the new skill
 `wiretap:wiretap-agent-scripts`. This task writes it and updates four others. The skills live in the plugin folder
-`C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`, outside the repository: their edits are not in
+`<home>/.claude/plugins/local/personal-skills/wiretap/skills/`, outside the repository: their edits are not in
 Wiretap commits. Load `wiretap:wiretap-codebase-core` and read its skill-maintenance procedure first; read the four
 skills named below in full and the code files of Tasks 1 to 7.
 
 **Files:**
-- Create: `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-agent-scripts/SKILL.md`
+- Create: `<home>/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-agent-scripts/SKILL.md`
 - Modify: the `SKILL.md` (and any reference file that names the changed facts) of `wiretap-codebase-core`,
   `wiretap-mcp-sessions`, `wiretap-mcp-bridge` and `wiretap-scripts` in the same folder;
   `C:/FoundryVTT/V14/dev/foundryuserdata/Data/modules/wiretap/.claude/CLAUDE.md` (the skill table)

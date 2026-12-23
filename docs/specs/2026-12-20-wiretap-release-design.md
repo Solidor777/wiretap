@@ -129,7 +129,7 @@ start section.
   tracked file holds a personal email address. A personal home path (both slash forms) is in 12 Wiretap files
   (`docs/CLOSED_BUGS.md` and 11 plan files) and 5 wiretap-markup files (`docs/PROGRESS.md`, three plans and one spec);
   none in wiretap-lumen. The synthetic fixtures `tests/unit/mcpWiring.test.js` and `tests/unit/sidecarPty.test.js` use
-  `C:\Users\Some User\wiretap\.wiretap\...` to test paths with a space.
+  `D:\Games\Some User\Wiretap\mcp-31417.json` to test paths with a space.
 - Read in the add-ons: neither has a `.github/` folder; their `package.json` scripts are `build`, `check:build`,
   `check:release`, `test`, `eslint` (no type check, no stylelint); no add-on test imports Wiretap files; both are
   browser-only and ship no `package.json`.

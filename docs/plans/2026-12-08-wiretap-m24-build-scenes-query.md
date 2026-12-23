@@ -1667,7 +1667,7 @@ skill-maintenance procedure) and each skill named below before editing it.
 - Modify: `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md`, `README.md`, `docs/README.md`; `docs/OPEN_BUGS.md` /
   `docs/POST_WORK_FINDINGS.md` only for bugs or anomalies the run found
 - Modify (outside the repo, not committed): skills under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`
+  `<home>/.claude/plugins/local/personal-skills/wiretap/skills/`
 - Waits on: I12
 
 - [ ] **Step 1: `docs/PLAN.md`** (forward-looking only: no measured results, counts of work or dates): D36 edited in

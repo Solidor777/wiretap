@@ -19,7 +19,7 @@ result in the bridge ack and become MCP image items before the sidecar's existin
 ApplicationV2, Socket.IO, MCP SDK, vitest + happy-dom + @testing-library/svelte, Playwright (headless).
 
 **Spec:** `docs/specs/2026-12-02-wiretap-m22-write-permissions-design.md` (read its "Builder-check
-answers" section; it settles the open questions). Owner's words: `C:/Users/emper/.claude/work/map-markup/user-words.md`,
+answers" section; it settles the open questions). Owner's words: `<home>/.claude/work/map-markup/user-words.md`,
 section "Walkthrough, 2026-12-02".
 
 **Execution method:** one at a time (superpowers:subagent-driven-development with dispatching-sdd-agents)
@@ -1355,7 +1355,7 @@ before editing it.
 **Files:**
 - Modify: `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/TODO.md` and `docs/OPEN_BUGS.md` (only if this milestone left an
   item), `README.md`, `skills/wiretap/SKILL.md` (and its reference files if it has them), the codebase skills under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-write-guard`, `wiretap-writes`,
+  `<home>/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-write-guard`, `wiretap-writes`,
   `wiretap-scripts`, `wiretap-plugin-api`, `wiretap-mcp-bridge`, `wiretap-mcp-sessions`, `wiretap-client`,
   `wiretap-backups`, `wiretap-agent-scripts`, `wiretap-packs`, `wiretap-build-test`, `wiretap-codebase-core`
   (subsystem map: the new `src/bridge/approvals/` folder; if it grows past what `wiretap-write-guard` can hold in

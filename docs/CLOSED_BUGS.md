@@ -1029,7 +1029,7 @@
   only failure: `test-results/` held one folder (the end of the run's output was cut).
 - **Rerun:** the spec alone, right after: 7 passed in 4.8 minutes. CPU load was 68 % before it started, and Google
   Drive's sync process used the most CPU time on the machine.
-- **Diagnosis (2026-11-28, measured; full report C:/Users/emper/.claude/work/m20-bugs/backup-timeout-diagnosis.md):**
+- **Diagnosis (2026-11-28, measured; full report <home>/.claude/work/m20-bugs/backup-timeout-diagnosis.md):**
   on this machine every move to the Windows recycle bin takes 31 to 60 s to return, though the file is gone after
   about 1 s. `trash`'s own `windows-trash.exe` run alone took 54.8 to 59.5 s; the VB `SendToRecycleBin` delete took
   42.1 s and the Explorer delete verb 57.6 s, so it is Windows, not the package, Wiretap or the folder. The wait did

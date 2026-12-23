@@ -15,7 +15,7 @@ returns the first answer to Claude. The client shows a second toolbar row and th
 ApplicationV2, xterm 5.5, vitest, Playwright.
 
 **Spec:** `docs/specs/2026-12-15-wiretap-terminal-buttons-design.md` (approved). The user's own words:
-`C:/Users/emper/.claude/work/terminal-buttons/user-words.md`.
+`<home>/.claude/work/terminal-buttons/user-words.md`.
 
 ## Global Constraints
 
@@ -818,7 +818,7 @@ ms wait is reported, not raised.
   - Run the new spec three times, then `npx playwright test tests/e2e/autoWiring.spec.js tests/e2e/toolbar.spec.js
     tests/e2e/terminal.spec.js`; expected: all pass. Report every result, misses included.
   - No test chat was saved: list
-    `C:/Users/emper/.claude/projects/C--FoundryVTT-V14-dev-foundryuserdata-Data-modules-wiretap/*.jsonl` before and
+    `<home>/.claude/projects/C--FoundryVTT-V14-dev-foundryuserdata-Data-modules-wiretap/*.jsonl` before and
     after one run; no new file belongs to the test. Running Claude sessions write in that folder too; do not touch their
     files. If a test chat is there, report it.
   - Run: `npx vitest run tests/unit/e2eSidecarStore.test.js` and `npx eslint tests`; expected: pass, no errors.
@@ -841,7 +841,7 @@ skills describe the new state. This task writes them from the finished code.
 **Files:**
 - Modify: `README.md`, `CHANGELOG.md`, `docs/PLAN.md`, `docs/PROGRESS.md`, `docs/README.md`
 - Create, outside the repository and in no commit, under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-sidecar/references/answer-buttons.md`
+  `<home>/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-sidecar/references/answer-buttons.md`
 - Modify, same place: `wiretap-sidecar/SKILL.md`, `wiretap-client/SKILL.md`,
   `wiretap-build-test/references/unit-tests.md`, `wiretap-build-test/references/test-layout.md`
 
