@@ -1,5 +1,24 @@
 # Closed bugs
 
+## The pack teardown and sweep deleted `core.compendiumConfiguration`, leaving Foundry's cached copy stale
+
+- **Was:** when removing the last e2e pack key left `core.compendiumConfiguration` empty and the run's snapshot held no
+  stored Setting for it (a fresh world), the e2e teardown and sweep (`tests/e2e/registryCore.js`) deleted the Setting.
+  Every open client then kept the deleted pack's key in its cached configuration, and the next `pack.configure()`
+  wrote the Setting back with that key: the census reported `compendiumConfiguration world.wiretap-e2e-...` and the
+  settle an `added` setting, a false failure in a later spec. test-titan stores the setting, so its runs never took
+  this path.
+- **Cause (read):** `compendiumConfiguration` is registered with `onChange: CompendiumCollection._onConfigure`
+  (`client/game.mjs`), the client `Setting` calls `onChange` only in `_onCreate` and `_onUpdate`
+  (`client/documents/setting.mjs`), and `configure()` writes a deep clone of the cached `#config`
+  (`client/documents/collections/compendium-collection.mjs`); a delete never refreshes that cache.
+- **Fixed:** the teardown and the sweep remove the keys through one page function, `removePackKeys`, which always
+  writes the emptied value with `game.settings.set`. `compareSettings` (`tests/e2e/runRecord.js`) counts a stored
+  value equal to the setting's registered default as no stored Setting, so the written `{}` on a world that never
+  stored the setting is not an `added` difference. `packConfigStored` is gone. Unit tests: "compareSettings counts a
+  stored value equal to the registered default as no stored Setting" and "the sweep and the teardown write the emptied
+  setting and delete no Setting" (`tests/unit/e2eRegistry.test.js`).
+
 ## The answer buttons e2e waited 30 s for a claude start that can take 43 s
 
 - **Was:** `tests/e2e/answerButtons.spec.js` "limit 3: a terminal Enter on a long call clears the panel in a
