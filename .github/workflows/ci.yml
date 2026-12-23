@@ -1,0 +1,39 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.18.0
+          cache: npm
+      - name: Runner facts
+        run: |
+          node --version
+          npm --version
+          nproc
+          umask
+          cat /proc/sys/net/ipv4/ip_local_port_range
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run eslint
+      - run: npm run stylelint
+      - run: npm test -- --reporter=verbose
+      - run: npm run build
+      - run: npm run check:release
