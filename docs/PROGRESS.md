@@ -561,8 +561,12 @@ decisions are PLAN.md D45 to D48; the design is `specs/2026-12-20-wiretap-releas
   in code points, so the client's own argument check does too.
 - **Linux CI** (MEASURED): run 51439437522 on `7a35026` is green, after the green runs 51373124635 and 51376669055
   ("Linux CI status").
-- **Not proven yet:** the release workflow has never run on GitHub; its dry run needs the file on `main`. An install and
-  an update through Foundry itself have not been tried.
+- **Release workflow dry run** (MEASURED, run 51494625307 on `main` at `2242e38`, started by hand, nothing published):
+  every step passed, the smoke test of the staged sidecar on Linux included, and `zip` was on the runner. The zip has 69
+  files and 602,296 bytes, `module.json` at its root, and nothing from `src/`, `tests/`, `docs/`, `.claude/` or
+  `node_modules/` (`debug/dumps/release-dry-run-20261224T025209Z/`). The add-ons' dry runs passed too: wiretap-markup
+  51494678923 and wiretap-lumen 51494751746.
+- **Not proven yet:** an install and an update through Foundry itself have not been tried.
 
 ## Cleanup round status
 
@@ -589,6 +593,22 @@ Built 2026-12-23, on branch `e2e-followups`: the last small items of `TODO.md`.
   - With every sidebar tab and several sheets open, the redraw of one window took 0.6 to 3.6 s and of the sidebar up to
     4.0 s. The redraw of the whole page passes 8 s: it blocked the page for 17 s, and now ends with `SCRIPT_TIMEOUT`
     after 8.0 s. The limit itself is unchanged.
+
+## describe_schema on other systems
+
+Checked 2026-12-24, on branch `schema-systems`: the owner's backlog item, on pf2e 8.2.0 and draw-steel 1.0.2 in
+throwaway worlds and on dnd5e 5.3.3 in part. Readings (MEASURED, live, headless):
+[`experiments/2026-12-24-describe-schema-systems.md`](experiments/2026-12-24-describe-schema-systems.md).
+
+- **Result:** no call failed, none went behind a handle and no field was missing. One defect: a field that validates its
+  entries, or holds one schema per type, was called free-form. It is fixed in `schemaWalk.js`
+  ([`CLOSED_BUGS.md`](CLOSED_BUGS.md)) and proved live. The path by type name was proved on the shapes of a Region in
+  the titan world, not on pf2e or draw-steel.
+- **Open:** Foundry refuses to load the installed dnd5e, a source checkout without its built `dnd5e.css`. Only its data
+  models were read, inside another system's page, and no dnd5e document was written ([`TODO.md`](TODO.md)).
+- **Tests** (MEASURED): `schemaWalk` and the related files, 8 files, 127 tests passed; after the path by type name,
+  10 files, 203 tests passed; the new cases failed before each change. Live, headless: `searchSchema.spec.js`, 6 passed.
+  No full test run.
 
 ## M12 status
 

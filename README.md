@@ -121,8 +121,11 @@ creating a document never asks (see [Write permissions](#write-permissions)).
   Chrome (measured with Chrome 160 on Windows); other browsers named by path are untested (see
   [Headless agent](#headless-agent)).
 - The answer buttons do not cover every prompt Claude shows (see [Terminal buttons](#terminal-buttons)).
-- `describe_schema` is checked only on Foundry's core classes and one game system; another system's own field classes
-  show as single fields named by their class (see [MCP sessions](#mcp-sessions-and-registered-tools)).
+- `describe_schema` is checked on Foundry's core classes and on the game systems titan, pf2e and draw-steel. dnd5e is
+  not checked in a world of its own; only its data models were read. What a system decides in code is not described: an
+  entry whose fields depend on a type the code looks up (dnd5e activities and advancement) shows as free-form, and a
+  rule for the keys of an object is not shown, so Foundry can drop an entry under a wrong key without an error (see
+  [MCP sessions](#mcp-sessions-and-registered-tools)).
 - Wiretap's texts are in English only (see [`lang/en.json`](lang/en.json)).
 
 ## Development

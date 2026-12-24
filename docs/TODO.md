@@ -2,9 +2,9 @@
 
 ## AI bridge roadmap (terminal-relay design)
 
-- [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
-      custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the
-      owner: check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world
+- [ ] Check `describe_schema` on dnd5e in a throwaway world of its own, writes included. Kept by the owner. Foundry
+      refuses the installed copy, a source checkout without its built `dnd5e.css`; only its data models were read
+      (`experiments/2026-12-24-describe-schema-systems.md`). pf2e and draw-steel are done
 
 ## After M7: ideas from the foundry-vtt-mcp survey
 

@@ -103,6 +103,9 @@ view numbers.
 
 ## Other tools
 
+- **`mcp__wiretap__describe_schema`.** Where a field lists `types`, a type name in `path` (`shapes.*.rectangle`) picks
+that type's fields; it is not part of a write path, since the data carries it as `type`. Names under `inner` are parts
+of the field's rule (such as the key and the value), not keys to write.
 - **`mcp__wiretap__create_documents`.** With `idempotencyKey` (up to 64 letters, digits, `._:-`) a retry after a
 timeout gets the first ack; the same key with other data is `IDEMPOTENCY_CONFLICT`. A copy made with `fromUuids` gets
 a new `_id` (unless `keepId`), no `folder`, `sort` or `flags.wiretap`, and not its source's ownership: Foundry makes

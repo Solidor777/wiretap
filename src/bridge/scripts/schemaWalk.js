@@ -2,12 +2,15 @@
  * The schema field walker behind `describe_schema`. It reads Foundry's DataField objects by their class name chain and
  * public properties, so it works on the real classes and on stand-ins with the same names. Every output is bounded by
  * construction: a depth limit, a node limit, a cycle guard and capped lists. Free-form fields (ObjectField, AnyField,
- * JSONField, TypedObjectField and their subclasses) are marked instead of expanded, embedded collections and documents
- * are referred to by document name instead of inlined, and a TypeDataField is resolved by the requested subtype.
+ * JSONField and their subclasses) are marked instead of expanded, unless they hold other fields: an object whose
+ * entries all follow one `element` field (TypedObjectField) is described by that element, and a class the walker does
+ * not know by the fields in its own properties. A field with one schema per type (TypedSchemaField) names its types,
+ * and a path steps into one of them by its name. Embedded collections and documents are referred to by document name
+ * instead of inlined, and a TypeDataField is resolved by the requested subtype.
  */
 
 import { cleanForLog } from '$shared/logText.js';
-import { truncateUtf8 } from '$shared/utf8.js';
+import { truncateUtf8, utf8Bytes } from '$shared/utf8.js';
 import { USER_EXCLUDED_FIELDS } from '~/bridge/scripts/canonical.js';
 
 /**
@@ -51,6 +54,12 @@ const NAMES_MAX = 12;
  * @type {number}
  */
 const ECHO_MAX_BYTES = 48;
+
+/**
+ * Longest error message, in UTF-8 bytes.
+ * @type {number}
+ */
+export const MESSAGE_MAX_BYTES = 256;
 
 /**
  * How the walker treats each field class. A field takes the kind of the first class name in its prototype chain that
@@ -140,6 +149,50 @@ function kindOf(field) {
       proto = Object.getPrototypeOf(proto);
    }
    return 'leaf';
+}
+
+/**
+ * Whether a value is a field, by the name of the base class every field extends.
+ * @param {unknown} value - Any value.
+ * @returns {boolean} True for a Foundry DataField or a stand-in.
+ */
+function isField(value) {
+   if (value === null || typeof value !== 'object') {
+      return false;
+   }
+   /** @type {object | null} The prototype being examined. */
+   let proto = Object.getPrototypeOf(value);
+   while (proto !== null) {
+      if (proto.constructor?.name === 'DataField') {
+         return true;
+      }
+      proto = Object.getPrototypeOf(proto);
+   }
+   return false;
+}
+
+/**
+ * List the fields a field keeps in its own properties, one field or a list of fields per property. This reads the
+ * structure of a class the walker does not know, such as the key and value fields of an object of entries, whatever the
+ * class calls them. The `parent` property is skipped, because it leads back up the schema.
+ * @param {object} field - A Foundry DataField or a stand-in.
+ * @returns {Array<[string, object | object[]]>} The property names with their field or fields; empty for none.
+ */
+function innerFields(field) {
+   return Object.entries(field).filter(([name, value]) =>
+      name !== 'parent' && (isField(value) || (Array.isArray(value) && value.length > 0 && value.every(isField))));
+}
+
+/**
+ * Whether the entries of an object field follow a field that constrains them.
+ * @param {object} field - A field of the kind `free`.
+ * @returns {boolean} False for an object without an element field, and for one whose element is itself free-form, as
+ * the `flags` of a document.
+ */
+function hasTypedEntries(field) {
+   /** @type {unknown} The field each entry follows. */
+   const element = field.element;
+   return isField(element) && (kindOf(element) !== 'free' || innerFields(element).length > 0);
 }
 
 /**
@@ -278,6 +331,36 @@ function addChildren(fields, node, state, depth) {
 }
 
 /**
+ * Describe the fields a field keeps in its own properties into `node.inner`, stopping at the node limit.
+ * @param {Array<[string, object | object[]]>} inner - The property names with their field or fields.
+ * @param {Record<string, unknown>} node - The node to fill.
+ * @param {WalkState} state - The walk state.
+ * @param {number} depth - The level of the field that holds them.
+ * @returns {void}
+ */
+function addInner(inner, node, state, depth) {
+   if (depth >= state.depthMax) {
+      node.more = true;
+      return;
+   }
+   node.inner = {};
+   for (const [name, value] of inner) {
+      /** @type {Record<string, unknown>[]} The described fields of this property. */
+      const described = [];
+      for (const field of Array.isArray(value) ? value : [value]) {
+         if (state.nodes >= state.nodesMax) {
+            state.cut = true;
+            break;
+         }
+         described.push(describeField(field, state, depth + 1));
+      }
+      if (described.length > 0) {
+         node.inner[name] = Array.isArray(value) ? described : described[0];
+      }
+   }
+}
+
+/**
  * Describe one field and, within the limits, its children.
  * @param {object} field - A Foundry DataField or a stand-in.
  * @param {WalkState} state - The walk state.
@@ -308,19 +391,26 @@ export function describeField(field, state, depth = 0) {
    }
    /** @type {string | undefined} The document name the field refers to. */
    const reference = referencedDocument(field);
-   if (kind === 'free') {
+   /** @type {ReturnType<typeof innerFields>} The fields a class of no known structure keeps in its own properties. */
+   const inner = kind === 'leaf' || (kind === 'free' && !isField(field.element)) ? innerFields(field) : [];
+   if (inner.length > 0) {
+      addInner(inner, node, state, depth);
+   } else if (kind === 'free' && hasTypedEntries(field)) {
+      if (depth >= state.depthMax) {
+         node.more = true;
+      } else {
+         node.element = describeField(field.element, state, depth + 1);
+      }
+   } else if (kind === 'free') {
       node.free = true;
-      /** @type {string} The element class of a typed object. */
-      const element = field.element !== null && typeof field.element === 'object' ? classOf(field.element) : '';
-      if (element !== '' && element !== 'Object') {
-         node.element = element;
+      if (isField(field.element)) {
+         node.element = { class: classOf(field.element) };
       }
    } else if (kind === 'collection' || kind === 'document') {
       if (reference !== undefined) {
          node.document = reference;
       }
    } else if (kind === 'typed') {
-      node.free = true;
       /** @type {string[]} The names of every type of the field. */
       const types = Object.keys(field.types ?? {});
       node.types = types.slice(0, NAMES_MAX);
@@ -398,6 +488,29 @@ export function outlineFields(schema, state) {
 }
 
 /**
+ * Complete an error message with a list of valid names, keeping the message within `MESSAGE_MAX_BYTES`.
+ * @param {string} prefix - The text before the list.
+ * @param {string[]} names - The valid names.
+ * @returns {string} The prefix and the names that fit, the rest counted.
+ */
+export function listNames(prefix, names) {
+   /** @type {string[]} The names listed whole. */
+   const listed = [];
+   for (const name of names) {
+      if (utf8Bytes(`${prefix}${[
+         ...listed,
+         name,
+      ].join(', ')} (+99 more)`) > MESSAGE_MAX_BYTES) {
+         break;
+      }
+      listed.push(name);
+   }
+   /** @type {number} The names left out of the list. */
+   const more = names.length - listed.length;
+   return `${prefix}${listed.join(', ')}${more > 0 ? ` (+${more} more)` : ''}`;
+}
+
+/**
  * @typedef {{ ok: true, field: object } | { ok: false, code: string, message: string }} StepOutcome
  */
 
@@ -448,7 +561,34 @@ export function stepInto(field, segment, state) {
          `This is an embedded ${referencedDocument(field) ?? 'document'}; describe that class instead.`,
       );
    }
-   if (kind === 'free' || kind === 'typed') {
+   if (kind === 'free' && hasTypedEntries(field)) {
+      return {
+         ok: true,
+         field: field.element,
+      };
+   }
+   if ((kind === 'free' || kind === 'leaf') && !isField(field.element) && innerFields(field).length > 0) {
+      return refuse(
+         'PATH_NOT_FOUND',
+         `No path leads below a ${classOf(field)}; its own path lists its inner fields, not '${shown}'.`,
+      );
+   }
+   if (kind === 'typed') {
+      /** @type {Record<string, object>} The schema of each type by its name. */
+      const types = field.types ?? {};
+      // Foundry's own schema lookup (`TypedSchemaField#_getField`) reads the segment below such a field as a type name.
+      if (!Object.hasOwn(types, segment)) {
+         return refuse(
+            'PATH_NOT_FOUND',
+            listNames(`Unknown type '${shown}' of this field. Valid: `, Object.keys(types)),
+         );
+      }
+      return {
+         ok: true,
+         field: types[segment],
+      };
+   }
+   if (kind === 'free') {
       return refuse('PATH_FREE_FORM', `The field holds free-form data; nothing below '${shown}' is described.`);
    }
    /** @type {Record<string, object> | undefined} The children to choose from. */
