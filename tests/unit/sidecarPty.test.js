@@ -191,7 +191,9 @@ describe('terminal manager dispose and the end of the command', () => {
       onData('after');
       handlers[TERMINAL_CLOSE]({});
       const notice = '\x1b[0m\x1b[2J\x1b[H[Wiretap] Closing the terminal...\r\n';
-      const chunks = (emit) => emit.mock.calls.filter(([event]) => event === TERMINAL_DATA).map(([, data]) => data.chunk);
+      const chunks = (emit) => emit.mock.calls
+         .filter(([event]) => event === TERMINAL_DATA)
+         .map(([, data]) => data.chunk);
       expect(chunks(io.emit)).toEqual(['before', notice]);
       manager.handleConnection(socket);
       expect(chunks(socket.emit)).toEqual([notice]);

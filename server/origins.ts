@@ -2,7 +2,7 @@
  * Decide whether a request's `Origin` header is acceptable: absent, or exactly one of the allowed origins. A local
  * non-browser process sends no header, and same-machine processes are trusted. A browser names the page's origin on
  * every WebSocket and POST, but leaves the header out of a GET to the page's own address and of a GET by a script tag;
- * a listener that answers such a GET also needs `isMcpHostAllowed`, and must not answer it with a script. A repeated
+ * a listener that answers such a GET also needs `isLoopbackHost`, and must not answer it with a script. A repeated
  * header arrives as an array or a comma-joined string and never matches.
  * @param {string | undefined} origin - The raw `Origin` header value.
  * @param {readonly string[]} allowed - The page origins the sidecar accepts.
@@ -20,7 +20,7 @@ export function isOriginAllowed(origin: string | undefined, allowed: readonly st
  * @param {number} port - The port the listener is bound to.
  * @returns {boolean} True when the Host header is acceptable.
  */
-export function isMcpHostAllowed(host: string | undefined, port: number): boolean {
+export function isLoopbackHost(host: string | undefined, port: number): boolean {
    if (host === undefined) {
       return false;
    }

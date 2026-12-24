@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createWiretapServer } from '../../server/server.ts';
-import { isMcpHostAllowed } from '../../server/origins.ts';
+import { isLoopbackHost } from '../../server/origins.ts';
 import {
    E2E_FOUNDRY_ORIGINS,
    E2E_MCP_PORT,
@@ -51,7 +51,7 @@ function requestedIds(url) {
  * `human` are the given ids that have an endpoint of that kind; loopback only; refuses a foreign Host.
  */
 const observer = http.createServer((request, response) => {
-   if (!isMcpHostAllowed(request.headers.host, GATE_OBSERVER_PORT)) {
+   if (!isLoopbackHost(request.headers.host, GATE_OBSERVER_PORT)) {
       response.statusCode = 403;
       response.end();
       return;

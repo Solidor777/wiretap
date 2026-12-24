@@ -6,7 +6,7 @@
 // owner's own Wiretap files. Started only by tests/e2e/sidecar.js; never part of the shipping build.
 import http from 'node:http';
 import { createWiretapServer } from '../../server/server.ts';
-import { isMcpHostAllowed } from '../../server/origins.ts';
+import { isLoopbackHost } from '../../server/origins.ts';
 import { scratchRoot } from '../unit/backupTestHelpers.js';
 import {
    E2E_FOUNDRY_ORIGINS,
@@ -31,7 +31,7 @@ await server.ready;
 
 /** @type {http.Server} The observer: GET gives `{ gateState, socketIds }`; loopback only; refuses a foreign Host. */
 const observer = http.createServer((request, response) => {
-   if (!isMcpHostAllowed(request.headers.host, GATE_OBSERVER_PORT)) {
+   if (!isLoopbackHost(request.headers.host, GATE_OBSERVER_PORT)) {
       response.statusCode = 403;
       response.end();
       return;

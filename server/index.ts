@@ -84,8 +84,8 @@ await awaitStartup(
 );
 
 // Kill the PTY and close the servers on a graceful termination signal so the PTY child does not orphan. The
-// process exits once the terminal's command has ended; a second signal of the same kind ends it at once. Node reports
-// a closed console window as SIGHUP on Windows, and Windows ends the process about 5 s later, finished or not.
+// process exits once the terminal's command has ended; a second signal ends it at once. Node reports a closed console
+// window as SIGHUP on Windows, and Windows ends the process about 5 s later, finished or not.
 process.once('SIGINT', () => shutdown(dispose, (code) => process.exit(code)));
 process.once('SIGTERM', () => shutdown(dispose, (code) => process.exit(code)));
 process.once('SIGHUP', () => shutdown(dispose, (code) => process.exit(code)));
