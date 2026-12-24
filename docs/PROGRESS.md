@@ -579,6 +579,10 @@ Built 2026-12-23, on branch `e2e-followups`: the last small items of `TODO.md`.
 - **Tests** (MEASURED, `npx vitest run`): `Wiretap`, `captureState`, `inspectPicture`, `inspectElement` and
   `CaptureControl`, 5 files, 78 tests passed; the new tests failed before the change. Live, headless:
   `inspectElement.spec.js` and `toolbar.spec.js`, 10 passed.
+- **Full runs over the release and this round** (MEASURED on `928e8b0`): `npm test` 5,202 passed, 6 skipped, 0 failed
+  (`debug/dumps/npm-test-20261224T022234Z.txt`); `npm run test:e2e` 202 passed, 1 skipped (the measuring spec), 0 failed
+  in 11.3 min (`debug/dumps/e2e-followups-full.txt`). With the add-ons on the same sidecar: wiretap-lumen
+  `presets.spec.js` 4 passed, wiretap-markup `tools.spec.js` 5 passed.
 - **Readings** (MEASURED, live, on a busy machine, `debug/dumps/element-capture-20261224T015102Z/`; readings R9 in
   [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md)):
   - An agent browser named by the path of an installed Chrome 160 takes exact pictures; the first took 467 to 552 ms.
