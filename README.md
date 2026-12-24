@@ -115,6 +115,10 @@ validation](#origin-validation)). Only a GM gets the tab. The risk gates start c
 gates](#settings-and-risk-gates)), and a change or delete of a document asks the GM first unless you set it otherwise;
 creating a document never asks (see [Write permissions](#write-permissions)).
 
+### Compatibility
+
+Tools, settings, the plugin API and saved files stay compatible throughout version 1.x.
+
 ### Known limits
 
 - An agent browser you name yourself with `browserPath` gives exact pictures from `inspect_element` when it is Google

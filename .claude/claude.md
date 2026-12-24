@@ -54,11 +54,11 @@
   `CLAUDE.md`. Confirm to proceed."
 - **Bad:** Adding the middleware immediately despite the conflict.
 
-### No Backwards Compatibility
-- Wiretap has not been published, so until further notice: rename, remove, or reshape any tool, API, setting, protocol
-  event, or file format when the design calls for it.
-- Keep no aliases, shims, deprecation paths, or migrations for old names. Revisit when the user announces a first
-  release.
+### Compatibility Within 1.x
+- Tools, settings, the plugin API and saved files stay compatible throughout 1.x: do not rename, remove or reshape them
+  in a way that breaks an existing world, add-on module or saved file. A breaking change waits for 2.0 and needs the
+  user's approval.
+- The protocol between the module and its sidecar is internal: both ship together, so it may change in any version.
 
 ### No Milestone Starts With Open Bugs
 - At the end of each milestone, fix every bug in `docs/OPEN_BUGS.md` (and any found during the milestone) before

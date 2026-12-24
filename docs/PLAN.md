@@ -10,9 +10,10 @@ Evidence labels: **MEASURED** (command or run named), **READ** (source location 
 = measured by the coordinator's experiment agents (claude 2.1.296). Paths
 under `foundry/` are relative to `C:\FoundryVTT\V14\dev\foundry\` (v14 stable, build 364, READ `package.json`).
 
-**Project rule in force: no backwards compatibility** (READ `.claude/claude.md:25`). Wiretap is unpublished; tools,
-APIs, settings, protocol events and file formats are renamed, reshaped or removed when the design calls for it. No
-aliases, shims, deprecation paths or migrations appear anywhere in this plan.
+**Project rule in force: compatibility within 1.x** (`.claude/claude.md`, "Compatibility Within 1.x"). Tools, settings,
+the plugin API and saved files stay compatible throughout 1.x; a breaking change waits for 2.0. The protocol between the
+module and its sidecar is internal and may change in any version. Decisions below that cite a no-backwards-compatibility
+rule were made for the versions before 1.0.0.
 
 ## 1. Context and goals
 
@@ -666,8 +667,7 @@ suites, only to create `Wiretap GM` (READ `tests/e2e/users.js`).
 Every milestone follows `.claude/claude.md`:
 
 - Consent at the start for any architecture, dependency, layout, naming or public-API choice it introduces.
-- No backwards compatibility: replaced tools, events and formats are removed in the same milestone; no aliases or
-  migrations.
+- Compatibility within 1.x: no milestone breaks a tool, a setting, the plugin API or a saved file.
 - TDD.
 - 120-column formatting, typed and commented declarations.
 - No stubs.
