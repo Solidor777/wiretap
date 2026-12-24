@@ -92,7 +92,7 @@ describe('claude hook route', () => {
    /** @type {{ close: () => void } | undefined} A bare MCP server to close. */
    let bare;
 
-   // The dispose waits for the terminal's command to end, which may take as long as a hook's default limit.
+   // The dispose waits for the terminal's command to end, on a busy machine for up to 30 s.
    afterEach(async () => {
       for (const client of clients) {
          client.close();
@@ -102,7 +102,7 @@ describe('claude hook route', () => {
       bare = undefined;
       await server?.dispose();
       server = undefined;
-   }, 20_000);
+   }, 40_000);
 
    /**
     * Start a sidecar with a scratch data folder.

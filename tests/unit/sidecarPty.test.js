@@ -84,8 +84,10 @@ describe('terminal manager dispose', () => {
       handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
       expect(spawn.mock.calls.length).toBe(1);
 
-      manager.dispose();
+      const disposing = manager.dispose();
       await vi.waitFor(() => expect(child.kill).toHaveBeenCalledTimes(1));
+      child.onExit.mock.calls[0][0]({ exitCode: 0 });
+      await disposing;
       // A second dispose is a safe no-op (the term is already cleared).
       await manager.dispose();
       expect(child.kill).toHaveBeenCalledTimes(1);
@@ -162,6 +164,50 @@ describe('terminal manager dispose and the end of the command', () => {
       child.onExit.mock.calls[0][0]({ exitCode: 1 });
       await disposing;
       expect(vi.getTimerCount()).toBe(0);
+   });
+
+   it('shows that the terminal is closing on Windows, and no later output, until it has ended', async () => {
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: 'win32' });
+      const child = {
+         pid: 4242,
+         onData: vi.fn(),
+         onExit: vi.fn(),
+         kill: vi.fn(),
+      };
+      const io = { emit: vi.fn() };
+      const handlers = {};
+      const socket = {
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      };
+      const manager = createTerminalManager(io, vi.fn(() => child), { dataFolder: SCRATCH_ROOT });
+      manager.handleConnection(socket);
+      handlers[TERMINAL_LAUNCH]({ command: 'x' });
+      const onData = child.onData.mock.calls[0][0];
+      onData('before');
+      handlers[TERMINAL_CLOSE]({});
+      onData('after');
+      handlers[TERMINAL_CLOSE]({});
+      const notice = '\x1b[0m\x1b[2J\x1b[H[Wiretap] Closing the terminal...\r\n';
+      const chunks = (emit) => emit.mock.calls.filter(([event]) => event === TERMINAL_DATA).map(([, data]) => data.chunk);
+      expect(chunks(io.emit)).toEqual(['before', notice]);
+      manager.handleConnection(socket);
+      expect(chunks(socket.emit)).toEqual([notice]);
+      child.onExit.mock.calls[0][0]({ exitCode: 1 });
+      await manager.dispose();
+   });
+
+   it('closes the console on Windows only after a slow taskkill has ended the tree', async () => {
+      execFile.mockImplementationOnce((file, args, options, done) => setTimeout(done, 12_000));
+      const { child, disposing } = disposeRunning('win32');
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(child.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      child.onExit.mock.calls[0][0]({ exitCode: 1 });
+      await disposing;
    });
 
    it('stops waiting on Windows at the limit and names the process that may still run', async () => {
