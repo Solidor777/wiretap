@@ -84,7 +84,7 @@ const startedServers: WeakSet<Server> = new WeakSet();
 /**
  * Use up request id 0 of a session with a ping before its first question. The SDK numbers a server's requests from 0,
  * and an SDK client ignores a cancel notice that names id 0 (`Protocol#_oncancel` of `@modelcontextprotocol/sdk`
- * 1.29.0), so a question with that id would stay on screen after it ended. Nothing waits for the ping's reply.
+ * 1.32.3), so a question with that id would stay on screen after it ended. Nothing waits for the ping's reply.
  * @param {Server} server - The session's low-level MCP server.
  * @param {RequestId} relatedRequestId - The pending tool call whose stream carries the ping.
  * @returns {void}
