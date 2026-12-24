@@ -1,5 +1,22 @@
 # Closed bugs
 
+## describe_schema called a validated field free-form
+
+- **Was:** an object whose entries all follow one field (`TypedObjectField` and its subclasses) was reported as
+  `free: true` with only the element's class name, and a path below it was refused as free-form data. Foundry validates
+  the entries: a write made from that answer was refused (draw-steel `system.power.effects`: "does not have a valid
+  type") or lost its values without an error (`prototypeToken.detectionModes`, a core field). A system's own class that
+  keeps its inner fields in its own properties (pf2e `RecordField`, `DataUnionField`) was reported as free-form or as a
+  bare leaf, with no inner field named.
+- **Cause (read):** `src/bridge/scripts/schemaWalk.js` treated every subclass of `ObjectField` as free-form and never
+  looked at the fields such a class holds.
+- **Fixed:** the walker describes `element` like the element of a list, and a path steps into it by any key or `*`. For
+  a class it does not know, it lists the fields found in the instance's own properties under `inner`. An object whose
+  entries are themselves free-form (`flags`) stays `free`. No system or system class is named in the code. Tests:
+  "describeField: fields that hold other fields" and the two new `stepInto` cases in `tests/unit/schemaWalk.test.js`.
+  Live readings:
+  [`experiments/2026-12-24-describe-schema-systems.md`](experiments/2026-12-24-describe-schema-systems.md).
+
 ## A terminal command could outlive the sidecar on Windows
 
 - **Was:** two full `npm test` runs on 2026-12-23 each left `node tests/e2e/marker.js` running, started by

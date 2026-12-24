@@ -145,11 +145,16 @@ describe('describeField: free-form fields are marked, never expanded', () => {
       }
    });
 
-   it('names the element class of a typed object and the types of a typed schema field', () => {
-      expect(walk(new F.TypedObjectField({}, {})).node.free).toBe(true);
+   it('describes the element of a typed object and names the types of a typed schema field', () => {
       const typed = new F.TypedObjectField();
-      typed.element = new F.NumberField();
-      expect(walk(typed).node.element).toBe('NumberField');
+      typed.element = new F.NumberField({ min: 1 });
+      expect(walk(typed).node).toEqual({
+         class: 'TypedObjectField',
+         element: {
+            class: 'NumberField',
+            min: 1,
+         },
+      });
       const schemaTyped = new F.TypedSchemaField();
       schemaTyped.types = {
          one: new F.SchemaField({}),
@@ -163,6 +168,93 @@ describe('describeField: free-form fields are marked, never expanded', () => {
             'two',
          ],
       });
+   });
+});
+
+describe('describeField: fields that hold other fields', () => {
+   /** A system's own object of entries, which keeps the fields of its keys and values under names of its own. */
+   class MockEntriesField extends F.ObjectField {}
+
+   /** A system's own field that accepts any of several fields. */
+   class MockEitherField extends F.DataField {}
+
+   it('expands the entry schema of a TypedObjectField subclass', () => {
+      class MockMapField extends F.TypedObjectField {}
+      const field = new MockMapField({ element: new F.SchemaField({ value: new F.NumberField({ integer: true }) }) });
+      expect(walk(field).node).toEqual({
+         class: 'MockMapField',
+         element: {
+            class: 'SchemaField',
+            fields: {
+               value: {
+                  class: 'NumberField',
+                  integer: true,
+               },
+            },
+         },
+      });
+      expect(walk(field, { depthMax: 0 }).node).toEqual({
+         class: 'MockMapField',
+         more: true,
+      });
+   });
+
+   it('keeps an object of free-form entries free-form at every depth', () => {
+      const flags = new F.DocumentFlagsField({ element: new F.ObjectField() });
+      expect(walk(flags).node).toEqual({
+         class: 'DocumentFlagsField',
+         free: true,
+         element: { class: 'ObjectField' },
+      });
+      expect(walk(flags, { depthMax: 0 }).node.free).toBe(true);
+   });
+
+   it('describes the fields an unknown class keeps in its own properties, but not its parent', () => {
+      const entries = new MockEntriesField({
+         parent: new F.SchemaField({}),
+         mockKey: new F.StringField(),
+         mockValue: new F.SchemaField({ rank: new F.NumberField() }),
+      });
+      expect(walk(entries).node).toEqual({
+         class: 'MockEntriesField',
+         inner: {
+            mockKey: { class: 'StringField' },
+            mockValue: {
+               class: 'SchemaField',
+               fields: { rank: { class: 'NumberField' } },
+            },
+         },
+      });
+      const either = new MockEitherField({ fields: [
+         new F.StringField(),
+         new F.BooleanField(),
+      ] });
+      expect(walk(either).node).toEqual({
+         class: 'MockEitherField',
+         inner: { fields: [
+            { class: 'StringField' },
+            { class: 'BooleanField' },
+         ] },
+      });
+      expect(walk(either, { depthMax: 0 }).node).toEqual({
+         class: 'MockEitherField',
+         more: true,
+      });
+   });
+
+   it('stops at the limits when a field holds itself or very many fields', () => {
+      const loop = new MockEntriesField();
+      loop.again = loop;
+      expect(walk(loop).node.inner.again.inner.again.inner.again.more).toBe(true);
+      const wide = new MockEitherField({ fields: Array.from({ length: 1000 }, () => new F.StringField()) });
+      /** @type {{ node: any, state: any }} The node and the walk state. */
+      const { node, state } = walk(wide);
+      expect(node.inner.fields.length).toBeLessThan(SCHEMA_NODES_MAX);
+      expect(state.cut).toBe(true);
+   });
+
+   it('leaves an unknown class that holds no field as a leaf', () => {
+      expect(walk(new MockEitherField({ fields: [] })).node).toEqual({ class: 'MockEitherField' });
    });
 });
 
@@ -408,6 +500,33 @@ describe('stepInto', () => {
          ok: false,
          code: 'PATH_NOT_FOUND',
       });
+   });
+
+   it('steps from a typed object to its element by any key or a wildcard', () => {
+      const field = new F.TypedObjectField({ element: new F.SchemaField({ value: new F.NumberField() }) });
+      for (const segment of [
+         'str',
+         '*',
+         '0',
+      ]) {
+         expect(stepInto(field, segment, state()), segment).toEqual({
+            ok: true,
+            field: field.element,
+         });
+      }
+      expect(stepInto(field, '__proto__', state()).code).toBe('PATH_UNSAFE_SEGMENT');
+      const flags = new F.DocumentFlagsField({ element: new F.ObjectField() });
+      expect(stepInto(flags, 'x', state()).code).toBe('PATH_FREE_FORM');
+   });
+
+   it('does not call a field that keeps inner fields free-form when it refuses a step', () => {
+      class MockEntriesField extends F.ObjectField {}
+      const refusal = stepInto(new MockEntriesField({ mockValue: new F.NumberField() }), 'x', state());
+      expect(refusal).toMatchObject({
+         ok: false,
+         code: 'PATH_NOT_FOUND',
+      });
+      expect(refusal.message).toContain('inner');
    });
 
    it('refuses a missing field, an unsafe name, a free-form field and an embedded collection', () => {
