@@ -67,6 +67,24 @@ function viewOf(rect, hit) {
 }
 
 /**
+ * What a picture of a call that runs without a time limit gets; `controller` aborts its signal.
+ * @param {object} rect - The box every element has.
+ * @param {Element | null} hit - What every hit test returns.
+ * @param {boolean} agent - Whether the client is an agent endpoint.
+ * @param {(width: number, height: number) => object} [canvasOf] - Makes a canvas.
+ * @returns {object} The picture deps.
+ */
+function depsOf(rect, hit, agent, canvasOf = createCanvas) {
+   return {
+      view: viewOf(rect, hit),
+      agent,
+      createCanvas: canvasOf,
+      signal,
+      endsAt: Infinity,
+   };
+}
+
+/**
  * A real element with one child, for the contains() check.
  * @returns {{ element: HTMLElement, child: HTMLElement }} The pair.
  */
@@ -160,7 +178,7 @@ describe('takePicture', () => {
       const frame = { id: 'frame' };
       captureState.status = 'on';
       vi.mocked(captureFrame).mockResolvedValue({ frame, width: 2560, height: 1440 });
-      const result = await takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas, signal, endsAt: Infinity });
+      const result = await takePicture(element, 'auto', depsOf(rect, child, false));
       expect(made[0].draws).toEqual([[frame, 200, 100, 1200, 800, 0, 0, 1200, 800]]);
       expect(made[1]).toMatchObject({ width: 1200, height: 800 });
       expect(result).toEqual({ method: 'exact', scale: 0.5, data: expect.any(String) });
@@ -170,7 +188,7 @@ describe('takePicture', () => {
    it('starts capture on an agent endpoint before choosing', async () => {
       const { element, child } = elementWithChild();
       const rect = { x: 100, y: 50, width: 600, height: 400 };
-      const deps = { view: viewOf(rect, child), agent: true, createCanvas, signal, endsAt: Infinity };
+      const deps = depsOf(rect, child, true);
       vi.mocked(ensureCapture).mockImplementation(async () => {
          captureState.status = 'on';
          return true;
@@ -189,7 +207,7 @@ describe('takePicture', () => {
       Object.defineProperty(element, 'offsetWidth', { value: 1000 });
       Object.defineProperty(element, 'offsetHeight', { value: 600 });
       const rect = { x: 0, y: 0, width: 500, height: 300 };
-      const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal, endsAt: Infinity });
+      const result = await takePicture(element, 'redrawn', depsOf(rect, null, false));
       expect(toCanvas).toHaveBeenCalledWith(element, expect.objectContaining({
          pixelRatio: 1,
          width: 1000,
@@ -205,7 +223,7 @@ describe('takePicture', () => {
       for (const status of ['on', 'off']) {
          captureState.status = status;
          for (const method of ['auto', 'exact', 'redrawn']) {
-            const deps = { view: viewOf(rect, child), agent: false, createCanvas, signal, endsAt: Infinity };
+            const deps = depsOf(rect, child, false);
             await takePicture(element, method, deps).catch(() => {});
          }
       }
@@ -217,7 +235,7 @@ describe('takePicture', () => {
       Object.defineProperty(element, 'offsetWidth', { value: 2560 });
       Object.defineProperty(element, 'offsetHeight', { value: 400 });
       const rect = { x: 0, y: 0, width: 2560, height: 400 };
-      const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal, endsAt: Infinity });
+      const result = await takePicture(element, 'redrawn', depsOf(rect, null, false));
       expect(toCanvas).toHaveBeenCalledWith(element, expect.objectContaining({
          pixelRatio: 0.5,
          width: 2560,
@@ -233,7 +251,7 @@ describe('takePicture', () => {
       const rect = { x: 100, y: 50, width: 600, height: 400 };
       captureState.status = 'on';
       vi.mocked(captureFrame).mockRejectedValue(new Error('no frame'));
-      const result = await takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas, signal, endsAt: Infinity });
+      const result = await takePicture(element, 'auto', depsOf(rect, child, false));
       expect(result.method).toBe('redrawn');
    });
 
@@ -243,7 +261,7 @@ describe('takePicture', () => {
       captureState.status = 'on';
       vi.mocked(captureFrame).mockRejectedValue(new Error('no frame'));
       await expect(
-         takePicture(element, 'exact', { view: viewOf(rect, child), agent: false, createCanvas, signal, endsAt: Infinity }),
+         takePicture(element, 'exact', depsOf(rect, child, false)),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
       expect(toCanvas).not.toHaveBeenCalled();
    });
@@ -253,7 +271,7 @@ describe('takePicture', () => {
       const rect = { x: 0, y: 0, width: 300, height: 200 };
       vi.mocked(toCanvas).mockRejectedValue(new Error('x'));
       await expect(
-         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal, endsAt: Infinity }),
+         takePicture(element, 'redrawn', depsOf(rect, null, false)),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
    });
 
@@ -261,7 +279,7 @@ describe('takePicture', () => {
       const { element } = elementWithChild();
       const rect = { x: 0, y: 0, width: 0, height: 200 };
       await expect(
-         takePicture(element, 'auto', { view: viewOf(rect, null), agent: true, createCanvas, signal, endsAt: Infinity }),
+         takePicture(element, 'auto', depsOf(rect, null, true)),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
       expect(toCanvas).not.toHaveBeenCalled();
       expect(ensureCapture).not.toHaveBeenCalled();
@@ -273,7 +291,7 @@ describe('takePicture', () => {
       const rect = { x: 0, y: 0, width: 300, height: 200 };
       dataLength = 880001;
       await expect(
-         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal, endsAt: Infinity }),
+         takePicture(element, 'redrawn', depsOf(rect, null, false)),
       ).rejects.toMatchObject({
          code: 'CAPTURE_TOO_LARGE',
          message: 'The picture does not fit the image size bound; inspect a smaller element.',
@@ -294,7 +312,7 @@ describe('takePicture', () => {
          },
       });
       await expect(
-         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas: tainted, signal, endsAt: Infinity }),
+         takePicture(element, 'redrawn', depsOf(rect, null, false, tainted)),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
    });
 });
@@ -307,7 +325,7 @@ describe('takePicture for a call that has ended', () => {
          controller.abort();
          return false;
       });
-      const pending = takePicture(element, 'auto', { view: viewOf(rect, child), agent: true, createCanvas, signal, endsAt: Infinity });
+      const pending = takePicture(element, 'auto', depsOf(rect, child, true));
       await expect(pending).rejects.toBe(signal.reason);
       expect(ensureCapture).toHaveBeenCalledWith(signal);
       expect(captureFrame).not.toHaveBeenCalled();
@@ -322,7 +340,7 @@ describe('takePicture for a call that has ended', () => {
          controller.abort();
          throw new Error('no frame');
       });
-      const pending = takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas, signal, endsAt: Infinity });
+      const pending = takePicture(element, 'auto', depsOf(rect, child, false));
       await expect(pending).rejects.toBe(signal.reason);
       expect(captureFrame).toHaveBeenCalledWith(signal);
       expect(toCanvas).not.toHaveBeenCalled();
@@ -335,7 +353,7 @@ describe('takePicture for a call that has ended', () => {
          given.filter(target);
          return createCanvas(300, 200);
       });
-      const deps = { view: viewOf(rect, null), agent: false, createCanvas, signal, endsAt: -1 };
+      const deps = { ...depsOf(rect, null, false), endsAt: -1 };
       await expect(takePicture(element, 'redrawn', deps)).rejects.toMatchObject({ code: 'SCRIPT_TIMEOUT' });
       expect(renders).toBe(0);
    });
@@ -353,7 +371,7 @@ describe('takePicture for a call that has ended', () => {
          controller.abort();
          return createCanvas(300, 200);
       });
-      const pending = takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal, endsAt: Infinity });
+      const pending = takePicture(element, 'redrawn', depsOf(rect, null, false));
       await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
       expect(options.fetchRequestInit.signal).toBe(signal);
       expect(() => options.filter(element)).toThrow(signal.reason);
@@ -404,7 +422,8 @@ describe('buildFontCss', () => {
       const parent = sheet([]);
       parent.cssRules.push(fontRule('@font-face { font-family: C; src: url(c.woff2); }', parent));
       const load = vi.fn(async () => null);
-      const css = await buildFontCss({ styleSheets: [unreadable, parent], baseURI: 'http://localhost:30000/' }, signal, load);
+      const doc = { styleSheets: [unreadable, parent], baseURI: 'http://localhost:30000/' };
+      const css = await buildFontCss(doc, signal, load);
       expect(css).toBe('');
    });
 
