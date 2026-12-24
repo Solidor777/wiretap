@@ -35,13 +35,18 @@ import { describeCause } from './logText.ts';
 // Largest accepted terminal dimension in columns or rows; bounds what an untrusted client can hand to node-pty.
 const MAX_TERMINAL_DIMENSION: number = 1000;
 
-// Longest time the end of a terminal's command is waited for on Windows, in milliseconds. A busy machine can delay the
-// start of `taskkill` and the console's first output, both of which the end needs, by seconds.
-export const TERMINAL_END_LIMIT_MS: number = 10_000;
+// Longest time the end of a terminal's command is waited for on Windows, in milliseconds. A busy machine can delay
+// `taskkill` and the console's first output, both of which the end needs, by more than 10 s, and giving up before
+// `taskkill` is done leaves a program that has a console of its own running.
+export const TERMINAL_END_LIMIT_MS: number = 30_000;
 
 // The output chunk sent only to a socket whose launch is ignored because a terminal already runs; the client shows
 // terminal output as it arrives, so the GM sees why nothing new started.
 const LAUNCH_IGNORED_NOTICE: string = '\r\n[Wiretap] A terminal is already running; the launch was ignored.\r\n';
+
+// The output chunk that replaces the screen while a terminal is ending on Windows, which can take seconds: it resets the
+// colours, clears the screen and homes the cursor, so a full-screen program leaves nothing behind it.
+const CLOSING_NOTICE: string = '\x1b[0m\x1b[2J\x1b[H[Wiretap] Closing the terminal...\r\n';
 
 // Length of one window of the ignored-launch log throttle, in milliseconds.
 const LAUNCH_IGNORED_LOG_WINDOW_MS: number = 60_000;
@@ -469,6 +474,10 @@ export function createTerminalManager(
       warnings = launchWarnings;
       claudeRunning = isClaudeCommand(requested);
       child.onData((chunk) => {
+         // The closing notice stays on the screen while the terminal ends.
+         if (termEnding !== null) {
+            return;
+         }
          appendScrollback(chunk);
          io.emit(TERMINAL_DATA, { chunk });
       });
@@ -501,8 +510,11 @@ export function createTerminalManager(
 
    /**
     * End a PTY's command on Windows. node-pty's `kill` alone is not enough: it waits for the console's first output,
-    * runs in this process, and closes the console without ending a program the shell is just starting. So the process
-    * tree is ended first, and the console is closed after it, which reaches a program that `taskkill` did not see yet.
+    * runs in this process, and closes the console without ending a program the shell is just starting or one that runs
+    * on a console of its own (what a program starts with a hidden window). Once the program that started it has ended,
+    * nothing links such a program to the terminal any more, so `taskkill` cannot run beside or after `kill`. So the
+    * process tree is ended first, and the console is closed after it, which reaches a program that `taskkill` did not
+    * see yet.
     * @param {pty.IPty} child - The PTY to end.
     * @param {Promise<void>} exited - Resolves when that PTY reports its exit.
     * @returns {Promise<void>} Resolves at the exit, or after `TERMINAL_END_LIMIT_MS` with a log line that names the
@@ -544,8 +556,9 @@ export function createTerminalManager(
    }
 
    /**
-    * End the command of a PTY. On Windows a second call joins the end already under way; elsewhere every call signals
-    * the command at once and nothing is waited for.
+    * End the command of a PTY. On Windows the first call shows every client, and every client that connects before the
+    * exit, `CLOSING_NOTICE` in place of the command's output, and a second call joins the end already under way;
+    * elsewhere every call signals the command at once and nothing is waited for.
     * @param {pty.IPty} child - The running PTY.
     * @returns {Promise<void>} Resolves once the caller may exit; rejects with the kill error.
     */
@@ -554,7 +567,11 @@ export function createTerminalManager(
          child.kill();
          return;
       }
-      termEnding ??= endOnWindows(child, termExited);
+      if (termEnding === null) {
+         termEnding = endOnWindows(child, termExited);
+         scrollback = CLOSING_NOTICE;
+         io.emit(TERMINAL_DATA, { chunk: CLOSING_NOTICE });
+      }
       await termEnding;
    }
 

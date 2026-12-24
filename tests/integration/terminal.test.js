@@ -91,7 +91,8 @@ describe('Wiretap sidecar terminal manager', () => {
       expect(exit).toBeTruthy();
    });
 
-   // Only Windows holds a kill back until the first output; elsewhere the kill signals at once and nothing waits.
+   // Only Windows holds a kill back until the first output; elsewhere the kill signals at once and nothing waits. The
+   // test limit is above the sum of the product's limit and the wait below, so a slow machine fails on a named step.
    it.runIf(process.platform === 'win32')('has ended a command disposed before its first output', async () => {
       /** @type {import('node-pty').IPty | undefined} The real PTY. */
       let child;
@@ -113,8 +114,11 @@ describe('Wiretap sidecar terminal manager', () => {
       });
       handlers[TERMINAL_LAUNCH]({ command: 'node', cols: 80, rows: 24 });
       await manager.dispose();
-      expect(emit.mock.calls.map(([event]) => event)).toContain(TERMINAL_EXIT);
+      expect(emit.mock.calls.map(([event]) => event), 'the dispose ended without the exit of the terminal').toContain(TERMINAL_EXIT);
       // A busy machine can still list a process for seconds after Windows accepted its end.
-      await vi.waitFor(() => expect(() => process.kill(child.pid, 0)).toThrow('ESRCH'), { timeout: 15_000 });
-   });
+      await vi.waitFor(
+         () => expect(() => process.kill(child.pid, 0), 'Windows still lists the command').toThrow('ESRCH'),
+         { timeout: 15_000 },
+      );
+   }, 60_000);
 });
