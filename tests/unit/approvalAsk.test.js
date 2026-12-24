@@ -192,6 +192,11 @@ describe('sanitizeApprovalAsk', () => {
       expectRefused(ask({ rows: [row({ names: [5] })] }));
    });
 
+   it('keeps a reason of 500 characters that holds an emoji, which is one character of two UTF-16 units', () => {
+      const reason = `${'x'.repeat(499)}😀`;
+      expect(sanitizeApprovalAsk(ask({ reason })).ask?.reason).toBe(reason);
+   });
+
    it('refuses a reason longer than 500 characters or not a string', () => {
       expectRefused(ask({ reason: SECRET.padEnd(501, 'x') }));
       expectRefused(ask({ reason: 5 }));

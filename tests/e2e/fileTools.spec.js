@@ -1,12 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
-import { assertSettled, settleRegistry, teardownRecorded } from './registry.js';
+import { teardownRecorded } from './registry.js';
 import { FILE_FIXTURE_FOLDER, installFileFixture } from './fileFixture.js';
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
@@ -85,11 +85,9 @@ test.describe('wiretap file tools', () => {
          ]));
    });
 
-   test.afterEach(async ({ page }) => {
+   test.afterEach(async () => {
       await client?.close();
       client = undefined;
-      // The file tools create no documents; anything left behind is swept and fails the test.
-      assertSettled(await settleRegistry(page));
    });
 
    test('browse_files lists the fixture folder', async () => {

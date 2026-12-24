@@ -1,4 +1,4 @@
-import { test } from '@playwright/test';
+import { test } from './settledTest.js';
 import { openTab } from './fixtures.js';
 import {
    CLAUDE_COMMAND,
@@ -10,8 +10,8 @@ import { startWiringSidecar, stopSidecar } from './sidecar.js';
 
 /**
  * @type {string} The command the Launch button runs, with no prompt typed. The settings file (relative to the repo root,
- * the sidecar's working directory) turns Remote Control off: a user setting that connects it at startup would leave an
- * offline session in the claude.ai session list after every run.
+ * the terminal folder `openTab` sets) turns Remote Control off: a user setting that connects it at startup would leave
+ * an offline session in the claude.ai session list after every run.
  */
 const LAUNCH_COMMAND = `${CLAUDE_COMMAND} --settings tests/e2e/claudeSettings.json`;
 

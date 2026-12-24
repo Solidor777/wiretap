@@ -59,7 +59,7 @@ GM tab, or your MCP client's user if headless. Pass a `reason` (up to 500 charac
 - **Backups.** Before a bulk update (about 10+ documents), any `replace_document`, delete or `delete_pack`, or a
 document-changing `execute_macro`, make or offer `mcp__wiretap__backup_documents`: `uuids` (an embedded one saves its
 parent) or one `folderUuid`, `documentName` or `pack` (`pack` before `delete_pack`), and a `note`. Tell the user its
-`file` and `folder` (`default`: the module's `.wiretap/backups`; `setting`: the GM's folder).
+`file` and `folder` (`default`: the backups folder in Wiretap's data folder; `setting`: the GM's folder).
 `mcp__wiretap__list_backups` lists them and `mcp__wiretap__delete_backup` moves one to the recycle bin, both also with
 no GM (default folder only). Another `folder` needs `allowBackupAnyFolder`. `mcp__wiretap__restore_backup` (`file`,
 `uuids`, `dryRun`) only if the user asks: not atomic, hooks run. `allowOwnershipWrites` if ownership differs or to

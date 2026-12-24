@@ -20,27 +20,22 @@ import { createHarness, entry } from './mcpHarness.js';
 describe('the sidecar write log', () => {
    /** @type {ReturnType<typeof createHarness>} The sidecar, fake GM clients and cleanup. */
    const harness = createHarness();
-   /** @type {string} The scratch root of the sidecar's write log. */
-   let root;
-   /** @type {{ root: string, trash: Function }} The backup store options of the sidecar. */
-   let backups;
+   /** @type {string} The data folder of the sidecar. */
+   let dataFolder;
+   /** @type {ReturnType<typeof fakeTrash>} The recycle bin stand-in of the sidecar's backup store. */
+   let trash;
    /** @type {Client[]} The SDK clients connected to the sidecar's own MCP server. */
    let clients = [];
    /** @type {Array<ReturnType<typeof ioClient>>} The sockets that never identify. */
    let strangers = [];
 
    beforeEach(async () => {
-      root = scratchRoot('write-log-integration');
-      /** @type {string} The scratch root of the sidecar's backup store. */
-      const backupRoot = scratchRoot('write-log-backups');
-      backups = {
-         root: backupRoot,
-         trash: fakeTrash(path.join(backupRoot, 'bin')),
-      };
+      dataFolder = scratchRoot('write-log-integration');
+      trash = fakeTrash(path.join(dataFolder, 'bin'));
       await harness.start({
          serverOptions: {
-            writeLog: { root },
-            backups,
+            dataFolder,
+            backups: { trash },
          },
       });
    });
@@ -81,7 +76,7 @@ describe('the sidecar write log', () => {
     */
    function readLines() {
       /** @type {string} The log file path. */
-      const file = path.join(root, '.wiretap', 'write-log.jsonl');
+      const file = path.join(dataFolder, 'write-log.jsonl');
       if (!fs.existsSync(file)) {
          return [];
       }
@@ -406,7 +401,10 @@ describe('the sidecar write log', () => {
 
    it('names the documents a failed restore_backup wrote and shows the agent the error without them', async () => {
       /** @type {ReturnType<typeof createBackupStore>} A store over the sidecar's backup folder. */
-      const store = createBackupStore(backups);
+      const store = createBackupStore({
+         dataFolder,
+         trash,
+      });
       /** @type {import('../../server/backups.ts').ResolvedFolder} The default folder. */
       const folder = {
          path: store.defaultFolder,

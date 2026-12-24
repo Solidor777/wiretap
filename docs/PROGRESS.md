@@ -43,6 +43,8 @@ document, so none are stated here; the count at the time this file was written i
 | Batch pack repair | Done 2026-12-19 | 2026-12-19 | `cd306f3`, `b313a4d` (the shared lock refusal); `35d82e2`, `77e7e5d`, `9085ac7`, `1361774` (mock world packs, server copy and echo); `0a85f7e`, `7ae8a40`, `08fe882` (the outcome check and the repair); `af61ba1`, `8fed504` (unit tests); `9f50d3e`, `25ae58a` (lock refusal tests); `02da0b9`, `93e1f87` (e2e); `docs: record the batch pack repair and the shared lock refusal` | [`specs/2026-12-20-wiretap-batch-pack-repair-design.md`](specs/2026-12-20-wiretap-batch-pack-repair-design.md), [`plans/2026-12-20-wiretap-batch-pack-repair.md`](plans/2026-12-20-wiretap-batch-pack-repair.md); "Batch pack repair status" below |
 | Answer panel (terminal answers decided by the sidecar) | Done 2026-12-20 | 2026-12-20 | `e28608c`, `3d3671e`, `cf07cb9` (design and plan); `018913b`, `0462d31`, `504a17b` (the sidecar decides terminal answers and holds their hook connections, the buddy-check fixes); `39df362` (the client leaves the panel to the sidecar's list); `563aa89`, `dceb34d` (store unit tests); `55585cf`, `ebbcc8d` (settings file, terminal input, client and hook route tests); `c891bac`, `689a355` (e2e with the real `claude`); `docs: the sidecar decides terminal answers of the answer panel` | [`specs/2026-12-20-wiretap-answer-panel-design.md`](specs/2026-12-20-wiretap-answer-panel-design.md), [`plans/2026-12-20-wiretap-answer-panel.md`](plans/2026-12-20-wiretap-answer-panel.md); "Answer panel status" below; D44 |
 | E2E registry (embedded and pack entries, run file, chat, hotbar and settings nets) | Done 2026-12-20 | 2026-12-20 | `ea93194` (embedded and pack entries by uuid, combats left to their scene); `730ec38`, `2edbc0e` (run file); `fbf536c`, `646abda` (run start and settle compare); `912b2c1`, `0e5183f` (chat window and hotbar sweep); `556592b` (measurement runs, two spec leaks fixed); `a3b5d3b`, `d1c807d` (flaky test and gate restore bug logged); `bcd5dfd` (Cards notices); `12b79ce`, `65a9d05`, `d281a3d` (restore and failure, gate restore fix); `docs: record the e2e registry run file, chat, hotbar and settings nets`; `349f1fb` (New session checked by the cleared screen); `4ddef56`, `ef00fcd` (bounded process table reads and `taskkill`, 60 s claude start); `eadb59a`, `88c6bda`, `3c302e4` (bug log, limit 3 cause); `696bc0e`, `b1a4be0`, `6bae781`, `730938d` (final review fixes: one leaf judge, strict in-test settles, `core.compendiumConfiguration` left as the run found it, closed bug text); `docs: record the e2e registry final review fixes` | [`specs/2026-12-20-wiretap-e2e-registry-design.md`](specs/2026-12-20-wiretap-e2e-registry-design.md), [`plans/2026-12-20-wiretap-e2e-registry.md`](plans/2026-12-20-wiretap-e2e-registry.md); "E2E registry status" below; PLAN.md section 4.8 |
+| E2E registry follow-ups (run users, heartbeat, settle after every test) | Built 2026-12-23 | 2026-12-22 to 2026-12-23 | `e7adfed`, `210f7ea`, `c3c0984` (design and plan); `11af935` (one worker, returned teardown); `cbaf168` (shared module, one check per document); `fee31dc`, `155847b` (only what a run user made); `f400961`, `dda81d1` (`Wiretap GM`, heartbeat); `39dee88` (settle after every test); `8bbdc3f`, `c2efaf4` (Restart test); `docs: describe the e2e run users, heartbeat and settle fixture`; `1d8fa2f`, `dc4b3e4` (final review fixes); `docs: bring the e2e registry documents to the final review fixes` | [`specs/2026-12-23-wiretap-e2e-registry-followups-design.md`](specs/2026-12-23-wiretap-e2e-registry-followups-design.md), [`plans/2026-12-23-wiretap-e2e-registry-followups.md`](plans/2026-12-23-wiretap-e2e-registry-followups.md); "E2E registry follow-ups status" below |
+| Release preparation (data folder, Node-only sidecar, allowed origins, release workflow) | Built 2026-12-23 | 2026-12-23 | `bdfe480` (Node floor); `712e2c2` (e2e sidecar start); `234463a` (npm updates); `50bc4c4` (data folder); `5269300`, `336cdc9` (runtime and install); `a17fad8` (allowed origins); `916e1b2`, `9ea6d9c` (staging, workflow); `2635258` (terminal end on Windows); `7aa0261`, `893dcac`, `7a35026`, `c3a4960`, `4b48ade` (tests, home paths); `c8acf43`, `38db46a`, `740f942`, `a728cfd` (texts, README); `a224b58` (version 1.0.0); `docs: record the release work` | [`specs/2026-12-20-wiretap-release-design.md`](specs/2026-12-20-wiretap-release-design.md), [`plans/2026-12-20-wiretap-release.md`](plans/2026-12-20-wiretap-release.md); "Release status" below; PLAN.md D45 to D48 |
 
 Suite at the end of M12 (MEASURED on 2026-12-13, on `m12-live-matrix`; later counts are in the milestone sections
 below): `npm test` 227 test files, 4,418 tests passed, 3 skipped; headless e2e, full run, 171 passed and 1 skipped (the
@@ -161,7 +163,7 @@ Open items:
 - The Allow capture click was simulated in Playwright GM sessions on the `chrome` (160) and `msedge` (159) channels:
   `tests/e2e/inspectElement.spec.js`, 5 passed on each (readings R8). The share prompt itself is answered by the
   auto-accept switch in those runs, not by a person.
-- Tab capture on a custom `browserPath` agent browser is unmeasured.
+- Tab capture on a custom `browserPath` agent browser: measured on 2026-12-23 with an installed Chrome (readings R9).
 
 ## Dispatcher mode status
 
@@ -423,6 +425,170 @@ reference is the `wiretap:wiretap-build-test` skill, `references/e2e-registry.md
   - The setting restore skips the settings of a user who no longer exists, with one log line per user; no user is
     recreated.
   - The gate restore records whether each gate had a stored Setting and deletes the stored Setting when none existed.
+
+## E2E registry follow-ups status
+
+Built 2026-12-23, on branch `e2e-followups`. The owner approved five follow-ups to the e2e registry and declined a
+separate e2e world for now. No shipping code changed. The design is PLAN.md section 4.8; the reference is the
+`wiretap:wiretap-build-test` skill, `references/e2e-registry.md`.
+
+- **What changed:**
+  - A run deletes or restores only what its own users made, matched by user id. A message, setting change, combat or
+    token without its actor of anyone else is left, fails one settle and is then accepted.
+  - The specs log in as `Wiretap GM`, a permanent Gamemaster with no password that the setup added to `test-titan`.
+  - The runner writes a heartbeat: crash recovery reaches to the last beat, and a second run refuses to start beside a
+    live one.
+  - Every spec settles after each test through one fixture; five specs whose tests share documents settle once per file.
+  - The setup refuses more than one worker and returns the teardown. The registry modules no longer import each other.
+    The run ends with a line naming other world documents changed since it started.
+- **Crash proof** (MEASURED, live, `debug/dumps/e2e-followups-20261223-task4-heartbeat.txt` and `-recovery.txt`): a
+  second run beside a live one exited 1 before the build; after the first runner was ended, the next setup removed the
+  message its user wrote after the last settle and left the one `E2E GM 1` wrote.
+- **Torn heartbeat reads** (MEASURED in a stress run): 1,114 of 3,010 reads were broken with a plain overwrite, 0 of
+  10,934 with the write beside the file and the rename.
+- **Settle after every test** (MEASURED, live, three runs over 18 different spec files,
+  `debug/dumps/e2e-followups-20261223-task5-*.txt`): 30 passed, 1 skipped, 1 failed; 28 passed, 1 failed; 49 passed.
+  Both failures were the Restart test (`CLOSED_BUGS.md`). A throwaway spec that left an unrecorded actor failed with the
+  sweep's message; no other settle failed.
+- **Final review** (`a2d115d..c2efaf4`): one important finding and seven minor ones, all fixed in `1d8fa2f`.
+  - Important: a run still in its setup was invisible to a second run, which then cleaned it up as a crashed one. The
+    setup now looks for a live run three times, and the first beat is written before the setup's browser closes. A small
+    window stays as a stated limit (PLAN.md section 4.8).
+  - Someone else's combat, or token without its actor, fails one settle instead of every one.
+  - The live test of a setting another GM changed is gone; a unit test proves the rule.
+  - A first beat that cannot be written fails the setup, `FOUNDRY_PASSWORD` is typed only for the user `FOUNDRY_USER`
+    names, the wait time in the live-run refusal comes from the heartbeat constant, five specs share one teardown helper
+    (`tests/e2e/teardownSteps.js`), and overlapping unit tests were merged.
+  - MEASURED, live, `debug/dumps/e2e-followups-fixwave.txt`: 15 passed, the Restart test among them, and 2 failed.
+    `terminal.spec.js` failed on a process table read over 10 s and `toolbar.spec.js` "Clear wipes the on-screen
+    scrollback" on a marker missing after 15 s. Inferred: slow process starts on a loaded machine.
+- **Bugs this work closed** (`CLOSED_BUGS.md`): the cleanup after a failed setup, and the Restart test.
+
+## Release: measurements
+
+Taken 2026-12-23, on branch `e2e-followups`, for the release design
+(`specs/2026-12-20-wiretap-release-design.md`, "Measurements before building"). Each ran on a copy under `test/tmp/`
+with a portable Node 22.18.0 (npm 10.9.3) on Windows x64, on sidecar ports 31516 and 31517.
+
+- **Plain `node` runs the sidecar on 22.18.0** (MEASURED, `npm ci`, `npm run typecheck`, `node server/index.ts` and the
+  same with `--mcp-only`, `debug/dumps/release-m1-20261223T142248Z.txt`): both starts reached `Wiretap MCP | ready on`,
+  nothing was printed to stderr, no line held `Warning`, and the type check exited 0 with `erasableSyntaxOnly` and
+  `verbatimModuleSyntax` on. No source file needed a change.
+- **A user install needs no build tools on Windows x64** (MEASURED, `npm ci --omit=dev`, then `node server/index.ts`,
+  `debug/dumps/release-m2-20261223T142619Z.txt`): the sidecar reached its ready line without `tsx` installed. The log
+  does not mention `node-gyp`; npm hides the output of install scripts, so the proof is the folder: node-pty's
+  `build/Release` holds no compiled `.node` file, only the copied `conpty` files.
+- **npm's hidden lockfile matches the lock** (MEASURED, a one-off `node` script over both files, same dump):
+  `node_modules/.package-lock.json` exists, and of the 179 required entries of `package-lock.json` none is missing from
+  it or listed at another version.
+- **An interrupted install leaves no hidden lockfile** (MEASURED, `npm ci --omit=dev` with its process tree ended):
+  after 3 seconds neither it nor `node_modules` existed (`debug/dumps/release-m4-20261223T142822Z.txt`). A second run,
+  ended once npm had filled `node_modules` (433 entries), left no hidden lockfile either
+  (`debug/dumps/release-m4b-20261223T143033Z.txt`).
+- **Outcome:** the Node floor is `^22.18.0 || >=24.0.0`, and the sidecar can run without `tsx`. The measurement of the
+  `tsx` fallback was not needed.
+
+## Linux CI status
+
+Built 2026-12-23, on branch `e2e-followups` (draft pull request 1). The unit and integration suite had only ever run on
+Windows. The design is `specs/2026-12-20-wiretap-linux-ci-design.md`; the reference is the `wiretap:wiretap-build-test`
+skill.
+
+- **What changed:**
+  - `.github/workflows/ci.yml` (`6dcc1a4`): one job on `ubuntu-26.04` with a read-only token. It runs the type check,
+    eslint, stylelint, the unit and integration tests, the build and the release check.
+  - The Node floor, `engines.node` `^22.18.0 || >=24.0.0` (`c5dea59`, raised to 22.18.0 in `bdfe480`). CI runs on
+    exactly 22.18.0.
+  - `npm run eslint` fails on any warning and ignores the scratch folders `test/` and `debug/` (`c5dea59`).
+  - The test port pool moved from 32000-48999 to 20000-29999, below the Linux and the Windows dynamic range
+    (`ad3d54d`).
+  - The mode checks of the backup file and of the agent script store are tests of their own, which Windows reports as
+    skipped instead of passed (`58a8352`).
+- **First run** (MEASURED, run 51366578251, `debug/dumps/ci-first-run-20261223T152037Z.log`): red after 131 s, at the
+  test step; 252 of 255 test files passed. The five POSIX mode tests ran and passed. The build and the release check did
+  not run. The runner has 4 processors, umask 0022 and the dynamic port range 32768 to 60999.
+- **Fixes, by triage class:** no product code needed a change.
+  - Class 7, a test that needs the licensed Foundry source (`38f0394`): `placement.test.js` and `placeTokens.test.js`
+    did not load without it. Seven hex tests are now skipped by name when the source is absent; the rest of both files
+    runs. The class was added to the design for this case.
+  - Class 3, timing (`14fd9f6`): `rowsSpill.test.js` waited for the write log file, which exists before its line is
+    written. It now waits for the line. Its time limit is unchanged.
+- **Green runs** (MEASURED): run 51373124635 on `14fd9f6`, three attempts of 178, 165 and 168 s. The first attempt's log
+  (`debug/dumps/ci-green-run-20261223T155113Z.log`) shows 256 test files, 5,100 tests passed and 7 skipped, and a pass
+  mark on each of the five mode tests.
+- **Time limit:** 9 minutes, three times the slowest green run (`3b0d35e`). Run 51376669055 on that commit is green in
+  173 s.
+- **Limit:** the seven hex placement tests run only on a machine with Foundry installed, so CI does not show a hex
+  placement fault.
+
+## Release status
+
+Built 2026-12-23, on branch `e2e-followups`. The module can be installed from a release zip and updated without losing
+the user's files. The version is 1.0.0 (`a224b58`), the owner's choice. No tag is pushed and nothing is published. The
+decisions are PLAN.md D45 to D48; the design is `specs/2026-12-20-wiretap-release-design.md`.
+
+- **What changed:**
+  - The sidecar keeps every file in one data folder, `<user data>/Wiretap` or `WIRETAP_DATA_DIR` (`50bc4c4`). Files in
+    the old `.wiretap` folder are not moved by code.
+  - The sidecar runs on Node alone, and the start scripts check Node and install only what is missing (`5269300`).
+    `allowScripts` approves the install script of node-pty, which has no prebuilt binary for Linux (`336cdc9`).
+  - The accepted Foundry pages follow Foundry's own port and scheme, or `WIRETAP_FOUNDRY_ORIGIN` (`a17fad8`).
+  - A release is staged from an allow-list and smoke-tested (`916e1b2`); `.github/workflows/release.yml` publishes it
+    from a version tag, or keeps the zip on a dry run by hand (`9ea6d9c`).
+  - The README has "Install and quick start" and "Releasing" (`740f942`). Tracked files hold no personal home path
+    (`c3a4960`, `4b48ade`).
+  - The e2e run fails when it changes the owner's data folder (`7a35026`).
+- **Tests** (MEASURED, `npx vitest run` of the nine files): 9 files, 72 tests passed. In `tests/unit/`: `dataFolder`,
+  `foundryOrigins`, `dataFolderGuard`, `checkNode`, `checkInstall`, `runtimeDependencies`, `releaseStage`,
+  `releaseFiles` and `noPersonalPaths`.
+- **Live runs** (MEASURED on Windows, Node 26.11.1):
+  - A user install in a scratch copy (`debug/dumps/release-runtime-20261223T182112Z.txt`): the first start installed 176
+    packages and reached the MCP ready line; the second start installed nothing.
+  - Data folder and origins (`debug/dumps/release-live-20261223T192115Z.txt`): with Foundry's port 30000, a request from
+    a page on port 31000 got 403; with `WIRETAP_FOUNDRY_ORIGIN` on port 31000, the page on port 30000 got 403. A
+    `WIRETAP_DATA_DIR` inside `Data` ended the sidecar with exit code 1.
+  - Staging (`debug/dumps/release-stage-20261223T192816Z.txt`): 68 files, none from `src/`, `tests/`, `docs/` or
+    `.claude/`; the smoke test passed on the staged files; a second run into the same folder was refused.
+  - `terminal`, `toolbar` and `spawn` e2e specs (`debug/dumps/task5-e2e-20261223T210244Z.txt`): 9 passed.
+- **Terminal command on Windows** (`2635258`): a command launched just before the sidecar stopped kept running. Cause,
+  fix and readings are in `CLOSED_BUGS.md`.
+- **One-process sidecar start in the e2e suite** (`712e2c2`): a full run earlier that day had 56 passed, 32 failed and
+  114 not run (`debug/dumps/e2e-followups-full.txt`). 28 of the failures followed one stop that ended only the outer
+  command wrapper, so the sidecar kept its ports. The helper now starts `node` directly, always ends that process, and
+  lets the agent sidecar close itself first. MEASURED, live, four specs on the final code: 14 passed
+  (`debug/dumps/sidecar-start-live-20261223T170904Z.txt`).
+- **npm updates** (`234463a`): `npm audit --omit=dev` reports 0 findings (14 before). The new zod counts string lengths
+  in code points, so the client's own argument check does too.
+- **Linux CI** (MEASURED): run 51439437522 on `7a35026` is green, after the green runs 51373124635 and 51376669055
+  ("Linux CI status").
+- **Not proven yet:** the release workflow has never run on GitHub; its dry run needs the file on `main`. An install and
+  an update through Foundry itself have not been tried.
+
+## Cleanup round status
+
+Built 2026-12-23, on branch `e2e-followups`: the last small items of `TODO.md`.
+
+- **What changed:**
+  - The connection badge shows a text from `lang/en.json`, and only the panel that shows the terminal announces a change
+    (`61e414a`). Before, both open panels held a live region for it (MEASURED in a unit test that renders both).
+  - A picture of `inspect_element` stops when its call ends: the font and image downloads, the wait for a frame and the
+    redraw (`7b01142`). A share request the browser does not answer within 2 s is given up, and a grant that comes
+    later is stopped. The Allow capture button has no such bound.
+  - A redraw also ends at the 8 s limit while it blocks the page (`55a6b82`). The live reading showed that no abort can
+    reach the page during the library's clone.
+- **Tests** (MEASURED, `npx vitest run`): `Wiretap`, `captureState`, `inspectPicture`, `inspectElement` and
+  `CaptureControl`, 5 files, 78 tests passed; the new tests failed before the change. Live, headless:
+  `inspectElement.spec.js` and `toolbar.spec.js`, 10 passed.
+- **Full runs over the release and this round** (MEASURED on `928e8b0`): `npm test` 5,202 passed, 6 skipped, 0 failed
+  (`debug/dumps/npm-test-20261224T022234Z.txt`); `npm run test:e2e` 202 passed, 1 skipped (the measuring spec), 0 failed
+  in 11.3 min (`debug/dumps/e2e-followups-full.txt`). With the add-ons on the same sidecar: wiretap-lumen
+  `presets.spec.js` 4 passed, wiretap-markup `tools.spec.js` 5 passed.
+- **Readings** (MEASURED, live, on a busy machine, `debug/dumps/element-capture-20261224T015102Z/`; readings R9 in
+  [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md)):
+  - An agent browser named by the path of an installed Chrome 160 takes exact pictures; the first took 467 to 552 ms.
+  - With every sidebar tab and several sheets open, the redraw of one window took 0.6 to 3.6 s and of the sidebar up to
+    4.0 s. The redraw of the whole page passes 8 s: it blocked the page for 17 s, and now ends with `SCRIPT_TIMEOUT`
+    after 8.0 s. The limit itself is unchanged.
 
 ## M12 status
 

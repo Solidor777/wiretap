@@ -153,8 +153,8 @@ Safeguards:
 
 Residual risk (stated, not hidden): only calls that pass through that Claude Code instance are checked, so a local process or non-Claude client can still save code when the gate is ON; calls of saved scripts follow the rules that match their names in each later session; a saved script runs with GM authority (S7). The permission model and example `ask` rules are documented in the README.
 
-**Storage (option a or b), no deletion:** sidecar file `.wiretap/agent-scripts.json` (0o600, symlink refusal,
-overwrite-only like `mcpConfigFile.ts`) holding `{name, version, sha256, code, description, inputSchema,
+**Storage (option a or b), no deletion:** sidecar file `agent-scripts.json` in the data folder (D45; 0o600, symlink
+refusal, overwrite-only like `mcpConfigFile.ts`) holding `{name, version, sha256, code, description, inputSchema,
 requires, mutates, gate?, budgetBytes?, savedAt, enabled}` entries; a new version marks the older `enabled: false`;
 `disable_script` sets `enabled: false`; entries are never removed; per-script code cap 8 KB and a total-size cap. The
 sidecar, not a `wiretap.*` world setting, holds them, so the §4.6 hard rule needs no exception. Execution: the client
@@ -323,7 +323,7 @@ entries of the same registry with the budgets of §2.6.
 |---|---|---|
 | D1 | Seatless execution: headless browser client (A) and raw socket (B), B only where it adds no risk. **Boundary:** B-eligible = reads of stored source data only; every create, update and delete is A only (rule in §4.3, evidence in `docs/experiments/2026-10-m0-raw-socket-boundary.md`) | DECIDED |
 | D2 | Runs on a machine with Chrome or Edge installed: `playwright-core` drives the installed browser (`browserPath` in the agent file, else the Chrome channel, else the Edge channel); nothing is downloaded. Agent profile: headless, one context, 1920x1080, `core.noCanvas` on | DECIDED |
-| D3 | Agent user: the agent logs in from the local agent file `.wiretap/agent.json` (`user`, optional `password` with a warning at every start when absent, `foundryUrl`, `browserPath`), read only by the sidecar. No settings form, no `bridge:credentials` push, no env-var credential file | DECIDED |
+| D3 | Agent user: the agent logs in from the local agent file `agent.json` in the data folder (D45; `user`, optional `password` with a warning at every start when absent, `foundryUrl`, `browserPath`), read only by the sidecar. No settings form, no `bridge:credentials` push, no env-var credential file | DECIDED |
 | D4 | Agent role: **ASSISTANT**, on a dedicated user per agent. An ASSISTANT has `isGM === true`, runs every Wiretap op tested, never outranks a GAMEMASTER for `activeGM`, and cannot promote anyone to GAMEMASTER; so a human GAMEMASTER always stays the active GM when online. Implication: with no GAMEMASTER online the agent **is** the active GM and runs any system/module automation gated on `activeGM` in the headless page (with `core.noCanvas` on; whether such automation needs the canvas is not measured). A GAMEMASTER agent would compete with humans by id order (`wtx-gm` won over `E2E GM 1`). Agents never share a human's user: the stock join form refuses an already-active user (E1) | DECIDED |
 | D5 | Routing: prefer an agent endpoint, fall back to a human GM tab, per-call `endpoint` override | DECIDED |
 | D6 | Trust: loopback unauthenticated (same machine is trusted). External access is not built (D38): both ports stay on loopback, and remote use is Claude Code remote control on the same machine | DECIDED |
@@ -354,18 +354,22 @@ entries of the same registry with the budgets of §2.6.
 | D30 | Compendium pack tools `create_pack` and `delete_pack` for any unlocked world pack, with `create_pack` needing no gate (creating never asks, D36) and `delete_pack` behind `allowPackDeletion`, with `dryRun`; `delete_pack` carries `_meta["anthropic/requiresUserInteraction"]: true` so Claude Code prompts on every call at every permission level; the Foundry server, not Wiretap code, removes pack files (M18) | DECIDED |
 | D31 | Add-on skills reach agents as files in the folder a terminal-launched `claude` receives with `--add-dir`, and through the sidecar tool `read_skill`, behind `allowedPluginModules`; a risky skill (one that can run commands, §4.6) reaches them only once the GM allows its exact version (M20) | DECIDED |
 | D32 | Handles are not persisted (M19 is not built; it is logged in `docs/TODO.md`). A handle lost to a sidecar restart costs one repeated read, handles expire after 30 minutes idle anyway, and a restart also resets the MCP session; saving world data to disk would need an at-rest protection design and a security review for that small gain | DROPPED |
-| D33 | Document backups instead of undo: `backup_documents`, `list_backups`, `restore_backup`, `delete_backup`; the GM client exports and applies, the sidecar writes JSON Lines files to `<module root>/.wiretap/backups/` (changeable by the `backupFolder` world setting) or any folder the call names behind `allowBackupAnyFolder`; new files only; the user-facing skill tells the agent to make or offer a backup before bulk or risky changes. Design: [`specs/2026-11-21-wiretap-backups-design.md`](specs/2026-11-21-wiretap-backups-design.md) (M21) | DECIDED |
+| D33 | Document backups instead of undo: `backup_documents`, `list_backups`, `restore_backup`, `delete_backup`; the GM client exports and applies, the sidecar writes JSON Lines files to `backups/` in the data folder (D45; changeable by the `backupFolder` world setting) or any folder the call names behind `allowBackupAnyFolder`; new files only; the user-facing skill tells the agent to make or offer a backup before bulk or risky changes. Design: [`specs/2026-11-21-wiretap-backups-design.md`](specs/2026-11-21-wiretap-backups-design.md) (M21) | DECIDED |
 | D34 | Wiretap code removes a file only by moving it to the recycle bin through the `trash` npm package; no permanent-delete API appears in product code or tests | DECIDED |
 | D35 | M15a fills gaps only: `fromUuids` on `create_documents`, a content `version` with `ifChanged` on `get_document`, no composite tools (`build_actor`, `copy_document`, `add_embedded`, `export_to_handle`, `import_from_handle`; their jobs are documented recipes over the generic tools), no `diff_since`. Design: [`plans/2026-11-21-wiretap-m15a-design.md`](plans/2026-11-21-wiretap-m15a-design.md) | DECIDED |
 | D36 | Changing and deleting documents is judged by six three-way write permissions, not boolean gates: world, maps and compendiums, each for changes and for deletes (GM-only world settings, default Ask, choices Always allow, Ask, Always deny; a stored value that is none of the three reads as Ask). An Ask opens a window on the GM client that runs the write, with "Approve this request", "Approve for this turn" and "Deny", the agent's optional `reason` (at most 500 characters, plain text, never stored or logged) and a summary of what is touched. "Approve for this turn" lasts 5 minutes, covers every area and action the window lists, and applies only to that MCP session's connection. Creating never asks; a `dryRun` never asks and is never refused by a permission. The window waits 120 s and then denies; a closed window, a cancelled call and a dropped socket also deny. Targets are planned again after the answer, and the write is refused when they changed. A question can carry the tool's own plain-text detail line (never cut or refused for its length, scrolling in a box of fixed height in the window and sent whole to an MCP client; past 500 characters the tool's result, and a dry run's in advance, starts with a warning that the GM was shown a long change and should be asked about smaller batches; hidden characters are shown as `\uXXXX` escapes), and `edit_tokens`, `edit_conditions` and `update_matching` ask once for the whole call, naming the count and the changes. Add-on tools can return PNG images beside their result, so a plugin can show the agent a picture; the sidecar accepts any number and logs a warning above one. There are no gates for deletes, replaces or compendium writes, and `create_pack` needs no gate (M22) | DECIDED |
 | D37 | One core tool, `inspect_element`, takes the place of the M15b DOM scripts `element_size`, `sheet_layout`, `inspect_sheet` and `screenshot`, which are not built. It lets an agent see how any rendered element of the Foundry page (a sheet, a dialog, a sidebar) is drawn, named by a CSS selector or an open window's title. It returns layout numbers by default (box, hidden or cut off and why, font and colours, the stylesheet rule that set each property) and a picture only on request. The picture is exact by tab sharing in the GM tab after the GM clicks Allow capture in the Wiretap tab, and in the agent browser under its auto-accept launch switch; otherwise it is redrawn with `html-to-image` and labelled as redrawn. The picture follows `view_scene`'s image limits. The game board (the PIXI canvas) is left to `view_scene`. The tool is a `dom` script, routed as D25 says | DECIDED |
 | D38 | External access (M10) is not built; logged in `docs/TODO.md`. Remote use is Claude Code remote control of a session on the same machine (M9), so the sidecar stays loopback only (D6) | DROPPED |
 | D39 | The scene view is in core: one renderer (`src/bridge/view/`) draws one scene level as one PNG (longest side at most 1,280 px) with the background, the tiles, numbered walls (`w1`..), tokens (`t1`..), tiles (`i1`..) and lights (`l1`..) and a coordinate lattice in scene coordinates. `view_scene` is its tool (`requires: 'dom'`, D25); add-ons reuse it through `ctx.core.viewScene(args, { draw })`, whose `draw(context2d, transform)` adds a layer above the overlays and below the lattice, and `ctx.core.viewNumbers(scene, level, kind)`, which returns the same numbering. A number counts a level's documents of one kind in the scene collection's order, which is creation order (Foundry v14 placeables carry no `_stats`), so a create never renumbers existing documents and a delete renumbers the ones after it; the legend maps each shown number to the document id. The view's text part is at most 4,000 B; a legend past it is cut and counted (`legendCut`). The markup add-on's `map_view` draws through this renderer, painting its draft with the `draw` hook | DECIDED |
-| D40 | Write log: the sidecar writes one JSON line per call of a tool whose definition says `mutates: true` (shipped, plugin and agent-saved) and of `restore_backup`, `delete_backup` and `save_script`, to `<module root>/.wiretap/write-log.jsonl`: time, tool, endpoint kind, MCP session key, at most 20 uuids and 20 changed paths read from the ack with their counts (a tool whose ack does not name the documents it wrote, as the scene building tools name tokens and tiles by id, lists their uuids in a separate `writtenUuids` field of its ack, which the sidecar reads for the line and removes before the agent sees the result; a call that fails after it wrote something names those documents through the same field of the GM client's error ack, at most 20 uuids with the full count, read for the line only and never shown to the agent; a call whose GM client never answers names none), the result code (refused, denied, timed-out and failed calls too) and `dryRun`; never a document value. A line that would take the file past 5,000,000 B first moves the file to the recycle bin with `trash` (D34) and a new file starts. The GM reads it in the Wiretap write log window, opened from a GM-only button in the module settings, through the bridge request `bridge:writeLog` (newest first, filters by tool and by document, pages of at most 200). A plugin tool that writes but declares `mutates: false` is not logged | DECIDED |
+| D40 | Write log: the sidecar writes one JSON line per call of a tool whose definition says `mutates: true` (shipped, plugin and agent-saved) and of `restore_backup`, `delete_backup` and `save_script`, to `write-log.jsonl` in the data folder (D45): time, tool, endpoint kind, MCP session key, at most 20 uuids and 20 changed paths read from the ack with their counts (a tool whose ack does not name the documents it wrote, as the scene building tools name tokens and tiles by id, lists their uuids in a separate `writtenUuids` field of its ack, which the sidecar reads for the line and removes before the agent sees the result; a call that fails after it wrote something names those documents through the same field of the GM client's error ack, at most 20 uuids with the full count, read for the line only and never shown to the agent; a call whose GM client never answers names none), the result code (refused, denied, timed-out and failed calls too) and `dryRun`; never a document value. A line that would take the file past 5,000,000 B first moves the file to the recycle bin with `trash` (D34) and a new file starts. The GM reads it in the Wiretap write log window, opened from a GM-only button in the module settings, through the bridge request `bridge:writeLog` (newest first, filters by tool and by document, pages of at most 200). A plugin tool that writes but declares `mutates: false` is not logged | DECIDED |
 | D41 | The Wiretap sidebar tab and its terminal exist only for GM users; a player's Configure Settings hides the five per-client terminal settings. Limit: the sidecar trusts every process on the same machine (D6), so a hand-made connection from that machine is not stopped; the browser check closes the normal route | DECIDED |
 | D42 | Scene building: `place_tokens`, `edit_tokens` and `place_tiles` work on one scene level without a drawn canvas. A spread puts each token on the nearest free grid space around a point: breadth-first rings over the grid's neighbours (a gridless scene uses a lattice of squares of the grid size), at most 12 rings after the space holding the point. A space is taken when a token already covers it or the call placed one there earlier; the pixel size of every token comes from its width and height in spaces by Foundry's own token size rule (`TokenDocument#getSize`); on a square grid a token covers the block of spaces of its width and height, and on a hex grid exactly the spaces Foundry's own hex token shape gives for its width, height and shape (`BaseToken._getHexagonalOffsets`, laid from the token's first space as `TokenDocument#getOccupiedGridSpaceOffsets` lays them), with new tokens placed from their first space as Foundry places them. A space is reachable when the straight line from the point to its centre crosses no wall that blocks movement on that level (a wall with no levels is on every level); closed, locked and secret doors block, open doors do not, a one-way wall blocks only from its blocking side, and a wall the point lies on is ignored. A token behind a corner can be skipped even when a path exists. Tokens that find no space are reported; the rest are placed. Token data comes from `Actor#getTokenDocument` with the scene as parent; `values` go into the delta of unlinked tokens only. A compendium actor is reused when a world actor was already imported from it (`_stats.compendiumSource`), else it is imported once at the world root, after it is judged as a `create_documents` `fromUuids` copy of it would be; a refusal imports nothing and places no token. `combat` adds tokens to the scene's active combat, else the first combat linked to the scene, else a new one, and never rolls initiative, starts or activates it. A tile is sized by `spaces` (width in spaces, aspect kept), `pixelsPerSpace` (the image's pixels per space) or `width` and `height` in pixels, from the image's natural size read by a plain image load; the image is a path in the Foundry data or an address of a bucket on the world's S3 storage, and any other address is refused before anything loads it; it is placed at a point (centre or top-left) or edge to edge against an unrotated tile. A ground tile sits at the level's base with no occlusion; an overhead tile sits at the level's top with one occlusion mode (fade by default, radial, vision or none). Placing only creates, so it never asks; a condition that may replace another one of a linked token is left off and reported, unless the actor's change permission is Always allow. `edit_tokens` asks once for the whole call: token changes under the map permissions, turning a condition off, or turning one on when the game system's own toggle may take another condition away, as a change of the token's actor in the actor's area, and removing a combatant as a world delete. `edit_conditions` turns conditions on and off for actors named by actor or token uuid (a linked token's world actor, an unlinked token's own actor) with no scene, through the same toggle and ask rules as `edit_tokens` and one approval for the whole call; every entry is checked before anything is asked or written, an actor or token in a compendium is refused, two entries naming one actor are one subject, and failures are keyed `actor`. Core ops: `ctx.core.placeTokens`, `editTokens`, `editConditions`, `placeTiles` (M24) | DECIDED |
 | D43 | Query and bulk edit: a `search_documents` filter is `path<operator>value` with `=`, `!=` (as text), `<`, `<=`, `>`, `>=` (a number value only) and `~/pattern/` or `!~/pattern/` (a JavaScript pattern of at most 100 characters, `i` the only flag); `path=value` keeps its plain equals meaning, and a filter with no operator is refused. Pattern tests run in a worker, and the tests of one call share 5,000 ms, so no pattern can hang the GM's tab. `sort` orders by the value at a path: numbers before text, missing values last in both directions, ties by uuid; a sorted page's cursor carries the sort key, and a sorted call that a work cap would cut is refused (`SORT_INCOMPLETE`) with a text that says why and names `fullSort` and `timeoutMs`; `fullSort: true` lifts the scan and export caps of a sorted call so the order covers every candidate, and its result warns how many documents it read; `search_documents` takes the shared `timeoutMs`. `parentType` searches one embedded class across every world document of a parent class, within the same caps. `update_matching` takes the search arguments and `changes` (`=`, `+=`, `*=`) and changes every match, at most 1,000 (more is refused with the count); a dry run returns the count and the first 10 names and asks nothing; a real run asks one approval with the count, the changes and the filters, searches again after the answer and refuses a different set of matches, then writes each match through the `update_documents` guard, one parent at a time and not atomically; a real run's result over its budget keeps the counts and failures inline and puts only the list of changed documents behind a handle (a sidecar rule for this tool only). Core op: `ctx.core.updateMatching` (M24) | DECIDED |
 | D44 | Terminal buttons instead of a separate chat: while the terminal runs `claude`, a second row types Stop, Compact, New session and pastes saved prompts as one bracketed paste (markers always sent), and a panel answers Claude's questions and permission requests; the terminal stays the interface and every question can be answered there or with a button, whichever comes first. The questions come through Claude's own `PermissionRequest` hook (with `PostToolUse` and `PostToolUseFailure` to clear a request answered in the terminal, and the `SWEEP_EVENTS` hook `SessionEnd` to clear what an ended session leaves open), not from reading the screen: the sidecar adds the hooks with `--settings` to a wired `claude` launch and serves the route `/claude-hook` on the MCP server's loopback port. The sidecar, not the browser, decides from the keys it passes to the terminal that the terminal answered a permission request, takes it off every panel and holds its hook connection until Claude resolves it (a finish for an allowed call, a hang-up for a denied one); every answer the sidecar sends on its own carries no decision. The answer carries picks only (option indexes, or allow or deny); the sidecar builds the tool input from the stored request, so a client cannot inject tool input. `PreToolUse` is not used; "don't ask again", plan approval and free-text answers stay in the terminal. A failure in any of it drops only the buttons | DECIDED |
+| D45 | Data folder: everything the sidecar keeps (backups, `agent-scripts.json`, `agent.json`, `write-log.jsonl`, the generated `mcp-<port>.json`, `skills-<port>/` and the terminal's `workspace/`) is in one folder, `<user data>/Wiretap` beside Foundry's `Data`, because Foundry replaces the module folder on an update and serves `Data` to every visitor. `WIRETAP_DATA_DIR` names another absolute folder; one inside `Data` is refused, and a module outside a Foundry user data folder needs it. A terminal launch with no folder set starts in `workspace/` | DECIDED |
+| D46 | Sidecar runtime: `node server/index.ts` on Node's own type stripping, with no build step and no `tsx`. The Node floor is `^22.18.0 \|\| >=24.0.0`, one value in `engines`, `NODE_RANGE` (`scripts/check-node.mjs`) and the workflows. `dependencies` holds exactly the packages `server/` and `shared/` import; what the client bundles or only development needs is in `devDependencies`. The start scripts check Node, run `npm ci --omit=dev` only when the install is missing or out of date, and start the sidecar | DECIDED |
+| D47 | Allowed Foundry origins: the sidecar accepts the `localhost` and `127.0.0.1` pages at the port and scheme of `<user data>/Config/options.json` (Foundry's default address when the file gives none), or the one origin `WIRETAP_FOUNDRY_ORIGIN` names, and always the Vite dev-server pair on port 30001. The match is exact: accepting any loopback port would let every local page reach a server that starts terminals. The Socket.IO handshake, `/mcp` and the agent file's `foundryUrl` use this one list | DECIDED |
+| D48 | Releases: a pushed tag `v<version>` on a commit of `main` runs the CI workflow, then builds on Linux, stages the files of an allow-list (`RELEASE_FILES`, `scripts/stage-release.mjs`), smoke-tests the staged sidecar and publishes the zip and its manifest with the `gh` CLI. The tag, `module.json`, `package.json` and `package-lock.json` must name one version, with a `CHANGELOG.md` section for it. A run by hand is a dry run: it keeps the zip as a workflow artifact and publishes nothing; a green one comes before the first release. The workflows use only GitHub's own actions, pinned to their major tags | DECIDED |
 
 ## 4. Architecture
 
@@ -383,8 +387,10 @@ entries of the same registry with the budgets of §2.6.
 | Shipped scripts (`src/bridge/scripts/*.js`) | Foundry client | §2.9 catalogue; static imports only |
 | Op dispatcher (`src/bridge/ops/*`) | Foundry client (human GM tab or agent tab) | Core ops on `documentClass` APIs; gate checks; `actAs` pre-check; `ctx.core.*` for scripts |
 | Gate settings (`src/settings/gates.js`) | Foundry client, world scope, `restricted` | Risk options (§4.6) |
-| Agent-script store (`server/agentScripts.ts`) | Sidecar | `.wiretap/agent-scripts.json`, overwrite/version/disable only; only if D21 builds it |
-| Agent file (`server/agentFile.ts`) | Sidecar | Reads `.wiretap/agent.json` (read only, symlink refusal, no password in any problem text) |
+| Agent-script store (`server/agentScripts.ts`) | Sidecar | `agent-scripts.json` in the data folder (D45), overwrite/version/disable only; only if D21 builds it |
+| Data folder (`server/dataFolder.ts`) | Sidecar | Chooses the folder of every file the sidecar keeps (D45) |
+| Allowed origins (`server/foundryOrigins.ts`) | Sidecar | Chooses the page origins the sidecar accepts (D47) |
+| Agent file (`server/agentFile.ts`) | Sidecar | Reads `agent.json` in the data folder (read only, symlink refusal, no password in any problem text) |
 | Agent runner (`server/agentRunner.ts`, `server/agentBrowser.ts`) | Sidecar host | Launches and supervises one headless browser logged in as the agent user |
 | Approval question (`server/approvalElicit.ts`) | Sidecar | Puts an agent client's Ask to the MCP session that made the call, as a form elicitation |
 | `wiretap.openSheet` user query | Every client with Wiretap (players too) | Renders a sheet on the chosen user's client (`CONFIG.queries`, READ `client/documents/user.mjs:289-321`) |
@@ -521,11 +527,11 @@ against a module's own code.
   through Claude Code's permission system (§2.5 item 1).
 - **No external access (D38):** reaching the sidecar from another machine is not built (`docs/TODO.md`).
 - **Agent file:**
-  - `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`) is written by the owner and read only by the
-    sidecar, never written by it. A symbolic link at the path or at `.wiretap` is refused.
+  - `agent.json` in the data folder (D45) is written by the owner and read only by the sidecar, never written by it. A
+    symbolic link at the file or at the data folder is refused.
   - Unknown keys, a wrong type, a missing `user` or a file that does not parse stop the runner (not the sidecar) with
     one log line naming the problem, never the file's text.
-  - The `foundryUrl` origin must be in `ALLOWED_ORIGINS` (`server/origins.ts`), else the runner does not start and logs
+  - The `foundryUrl` origin must be one of the allowed Foundry origins (D47), else the runner does not start and logs
     why.
   - The agent password never appears in any log line, MCP result, socket payload or error text, and no Playwright or
     JSON parser error text is logged from a path that saw it.
@@ -565,43 +571,95 @@ widens it:
   embedded documents are not swept.
 - **Combats go with their scene.** Foundry deletes a scene's combats when the scene is deleted, so a spec that makes a
   combat on a recorded test scene leaves it to the scene's teardown and deletes no combat itself.
-- **Run file.** `test/state/run.json`, gitignored, overwritten, never deleted: `{ pending, world, runStartedAt,
-  lastActiveAt, settings }`. The global setup starts the run after every restore; the stamps read `Date.now()` in the
-  page, because `game.time.serverTime` counts from the world launch. The suite runs on one machine, so the page clock
-  is the clock that stamps documents; a server on another machine with a skewed clock would shift the run window (a
-  known limit). A corrupt or foreign-world run file is never replaced: the run fails instead.
-- **Chat run window.** Every settle deletes the chat messages stamped at or after `runStartedAt` with one
+- **Run GM.** The specs log in as `Wiretap GM`, a Gamemaster no person and no other suite uses. The global setup creates
+  it once, logged in as `E2E GM 1`; it has no password and is never deleted. Its name does not carry the prefix (the
+  sweep covers prefixed users) and sorts after `E2E GM 1`, because other suites log in as the first "GM" of the join
+  list. The setup refuses a user of that name without the Gamemaster role. `FOUNDRY_USER` replaces the login user and
+  nothing is created; what other people do as that user then counts as the run's own, which the setup logs.
+- **Run file.** `test/state/run.json`, gitignored, overwritten, never deleted:
+  `{ pending, world, runStartedAt, lastActiveAt, settings, runUserIds, acceptedIds }`. The global setup starts the run
+  after every restore; the stamps read `Date.now()` in the page, because `game.time.serverTime` counts from the world
+  launch. The suite runs on one machine, so the page clock is the clock that stamps documents; a server on another
+  machine with a skewed clock would shift the run window (a known limit). A corrupt or foreign-world run file is never
+  replaced: the run fails instead.
+- **Run users.** `runUserIds` holds the run's GM first, then every user named with the prefix and every recorded user,
+  added before a teardown deletes them, so what a deleted test user made is still the run's. Run users are matched by
+  id, never by name. A chat message or a changed or added setting is cleaned up only when a run user made it, and a
+  hotbar slot only when it is a run user's. A combat counts as the run's when a run user last changed it, and a token
+  whose actor is gone when a run user last changed its scene, because a token does not record who changed it. The
+  signed-in user always counts as a run user there, so a combat the run GM left stops the next setup.
+- **Foreign items.** A chat message or a changed or added setting of anyone else inside the run, and any other combat or
+  token whose actor is gone, is left as it is, fails the one settle that finds it, and is then accepted in the run file
+  (the document id joins `acceptedIds`, the setting's live value joins the snapshot), so later settles do not report it.
+  Accepting is the settle's last step: a settle that throws accepts nothing. Crash recovery only logs them.
+- **Chat run window.** Every settle deletes the run users' chat messages stamped at or after `runStartedAt` with one
   `ChatMessage.deleteDocuments` call, and the census counts them. This is the one deletion not keyed on the prefix, so
-  it is bounded to the run: between runs other suites and people use the world.
-- **Hotbar scan.** Every settle empties the hotbar slots of the e2e users (every user named with the prefix, plus the
-  signed-in GM) whose Macro is gone, and the census counts them. There is no hotbar recorder.
+  it is bounded to the run and its users: other suites and people use the world too.
+- **Hotbar scan.** Every settle empties the hotbar slots of the run users whose Macro is gone and reports them on their
+  own line, and the census counts them. There is no hotbar recorder.
 - **Settings compare.** The run start snapshots every Setting of the world setting collection (world and user scope)
   except the `wiretap-e2e.` keys and `SETTINGS_IGNORED` (keys that Foundry, the system or a module write on their own,
   each with a one-line reason; empty while no such key is found). Every settle compares the live settings with the
-  snapshot by key and user, puts back what differs (a changed value is set back, a removed Setting created again, an
-  added one written its registered default), fails the spec on any restore and moves `lastActiveAt`. A stored value
-  equal to the setting's registered default counts as no stored Setting, in both directions, so the registry empties a
-  setting by writing its default, never by deleting it: a deleted Setting calls no `onChange`, and
-  `core.compendiumConfiguration`'s `onChange` refreshes the pack configuration Foundry caches. Only an added key with no
-  registered config, or with a default that does not serialize to JSON, is deleted. The settle skips the keys whose own record is still
-  pending and puts them back later: the gate record's keys, the fixture record's `core.moduleConfiguration`, and
+  snapshot by key and user, puts back what a run user changed or added (a changed value is set back, an added one
+  written its registered default), fails the spec on any restore and moves `lastActiveAt`. A removed Setting names
+  nobody who removed it, so a live run creates it again and reports it, whoever removed it. A stored value equal to the
+  setting's registered default counts as no stored Setting, in both directions, so the registry empties a setting by
+  writing its default, never by deleting it: a deleted Setting calls no `onChange`, and `core.compendiumConfiguration`'s
+  `onChange` refreshes the pack configuration Foundry caches. Only an added key with no registered config, or with a
+  default that does not serialize to JSON, is deleted. The settle skips the keys whose own record is still pending and
+  puts them back later: the gate record's keys, the fixture record's `core.moduleConfiguration`, and
   `core.compendiumConfiguration` while the running list holds a world pack. A user-scope setting of a user who no longer
   exists is left and logged; no user is recreated. Client-scope settings are not restored.
+- **Settle after every test.** Every spec imports `test` from `tests/e2e/settledTest.js`, whose automatic fixture
+  settles after each test on the test's own page, so a leak fails the test that made it. The spec's own `afterEach`
+  hooks run first, so the gate and fixture values they restore are compared too. A spec whose tests share documents made
+  in `beforeAll` sets `settleScope: 'file'` and settles in its `afterAll` instead. Unit scans fail a spec that takes
+  `test` from elsewhere, a per-file spec without that settle, and a hand-written settle in any other spec but
+  `registry.spec.js`.
+- **One worker.** Every spec shares one world and one set of ports, so the global setup refuses a run with more than one
+  worker. It returns the teardown instead of the Playwright config naming one: Playwright runs a configured teardown
+  even when the setup threw, and that teardown would take a crashed run's pending file for its own.
+- **Heartbeat.** While a run lives, the Playwright runner writes `test/state/heartbeat.json` (gitignored, overwritten,
+  never deleted) every 2 s: `{ runStartedAt, beatAt }`, the first naming the run. A beat is written to
+  `heartbeat.json.next` and renamed over the file, so a reader never sees half a beat; a missing or unusable file counts
+  as no heartbeat. The first beat is written before the setup's browser closes, and the setup fails when it cannot be
+  written; a later beat that fails is skipped. The setup refuses to go on while the run file is pending and its run's
+  last beat is under 30 s old, so it also refuses for 30 s after a crash. It looks three times: before the build, which
+  would overwrite the live run's `dist/`, before the first restore, and before it ends a pending run. The bound is well
+  above the time a saturated machine can starve a process, because taking a live run for a crashed one deletes its
+  documents.
 - **End-of-run backstop.** The global teardown restores the fixture and gate records, settles the running list, then
-  ends the run even when the settle failed: it compares with no skip, puts back every difference, clears the run file
-  and fails the run when it restored any setting.
-- **Bounded crash recovery.** The global setup cleans up a run that crashed only up to its last settle: a crashed-run
-  settle tears down the recorded and prefixed documents and deletes the messages stamped from `runStartedAt` to
-  `lastActiveAt` (later ones are logged and left), then the settings changed or added at or before `lastActiveAt`
-  are put back; the removed ones (a missing Setting carries no time), those with no modified time and the later ones
-  are logged and left. A crashed run's leftovers are warnings, not failures of the new run.
-- **Run order.** Setup: build, build check, fixture install, fixture record, gate record, crashed-run settle, crashed
-  run's settings, run start. Teardown: fixture record, gate record, settle, run end.
+  ends the run even when the settle failed: it compares with no skip, puts back every difference a run user made and
+  every removed setting, leaves and names the others, clears the run file and fails the run when it restored or left any
+  setting.
+- **Changed-documents line.** Before the run ends, one log line names the world documents without the prefix changed
+  since the run started, split into those last changed by a run user (probable leaks) and by anyone else. It changes
+  nothing and fails nothing. Chat messages, settings, packs and the run GM's own User are left out.
+- **Bounded crash recovery.** The global setup cleans up a crashed run only up to its last sign of life: the later of
+  `lastActiveAt` and the last beat of that same run. A crashed-run settle tears down the recorded and prefixed documents
+  and deletes the run users' messages stamped from `runStartedAt` to that time; later ones and those of anyone else are
+  logged and left. Then the settings a run user changed or added up to that time are put back; the removed ones (a
+  missing Setting carries no time and no user), those with no modified time, the later ones and those of anyone else are
+  logged and left. A crashed run's leftovers are warnings, not failures of the new run.
+- **Run order.** Setup: worker check, live-run check, build, build check, fixture install, run GM, live-run check,
+  fixture record, gate record, crashed-run settle, live-run check, crashed run's settings, run start with its first
+  beat. Teardown: fixture record, gate record, settle, changed-documents line, run end, heartbeat stop.
+- **Stated limits.**
+  - The server changes `core.time` without naming a user, so a spec that advances the time fails one settle as a foreign
+    change.
+  - The gate and fixture restores put their own settings back whoever changed them since.
+  - The prefix sweep deletes a document named with the prefix whoever made it.
+  - A token whose actor is gone is judged by who last changed its scene, which is not always who placed it.
+  - A run that begins between two live-run checks of another setup is not seen until the next one. If it begins during
+    the build, its `dist/` is overwritten; if it begins while the setup restores the records and documents of an earlier
+    run, or logs in to end a pending one, it is cleaned up as a crashed run and can lose documents and messages. Start
+    one run at a time.
+  - `FOUNDRY_PASSWORD` is typed only for the user `FOUNDRY_USER` names; the users the suite makes have none.
 
 Constraint (READ `census.js:91-96,158-162`): TITAN's sweep deletes **every** combat and every orphan token in
 `test-titan` and fails its run when it does; Wiretap tests must therefore not leave combats or orphan tokens in that
-world, and must not run concurrently with a TITAN e2e run. The Wiretap e2e users include `E2E GM 1` (READ
-`tests/e2e/users.js:2`); INFERRED: the same world.
+world, and must not run concurrently with a TITAN e2e run. The Wiretap suite uses `E2E GM 1`, which it shares with other
+suites, only to create `Wiretap GM` (READ `tests/e2e/users.js`).
 
 ## 5. Milestones
 
@@ -844,8 +902,8 @@ between modules.
 ### M16 — Agent-saved scripts (only if D21 builds them)
 
 **Goal:** §2.5 per the chosen option, no file or entry deletion. **Depends on:** M2, M7, M14. **Consent at start:**
-D21 option, `.wiretap/agent-scripts.json`, gate `allowAgentScripts` (option b). **In (option b; option a omits items
-marked b):**
+D21 option, the store file `agent-scripts.json`, gate `allowAgentScripts` (option b). **In (option b; option a omits
+items marked b):**
 
 - `save_script` (b: gated, `_meta["anthropic/requiresUserInteraction"]: true`) and `disable_script` (ungated); tool
   names `agent__<name>`.
@@ -921,13 +979,13 @@ dependency:** `playwright-core` (approved). **In:**
 - **Start option:** `npm run server:start -- --agent` (also with `--mcp-only`). Without `--agent` nothing about the
   runner runs. With `--agent` and no agent file, one log line says where the file goes and the sidecar runs without an
   agent.
-- **Agent file (D3):** `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`), written by the owner, read
-  only by the sidecar, never written by it: `{ "user": string (required), "password"?: string, "foundryUrl"?: string
-  (default "http://localhost:30000"), "browserPath"?: string }`. Unknown keys, a wrong type, a missing `user` or a
-  file that does not parse stop the runner (not the sidecar) with one log line naming the problem and never the file's
-  text. A symbolic link at the path or at `.wiretap` is refused. The `foundryUrl` origin must be in
-  `ALLOWED_ORIGINS` (`server/origins.ts`), else the runner does not start and logs why. A missing password is allowed
-  and warned at every start: anyone who can reach Foundry's login page can log in as that Assistant GM.
+- **Agent file (D3):** `agent.json` in the data folder (D45), written by the owner, read only by the sidecar, never
+  written by it: `{ "user": string (required), "password"?: string, "foundryUrl"?: string (default: the first allowed
+  Foundry origin, D47), "browserPath"?: string }`. Unknown keys, a wrong type, a missing `user` or a file that does not
+  parse stop the runner (not the sidecar) with one log line naming the problem and never the file's text. A symbolic
+  link at the file or at the data folder is refused. The `foundryUrl` origin must be one of the allowed Foundry origins
+  (D47), else the runner does not start and logs why. A missing password is allowed and warned at every start: anyone
+  who can reach Foundry's login page can log in as that Assistant GM.
 - **Browser (D2):** `playwright-core` drives the installed browser: `browserPath` when set (alone), else the Chrome
   channel, else the Edge channel; never a download. No browser found: one log line naming `browserPath`, and the
   runner stops while the sidecar keeps running. Headless, one browser, one context, viewport 1920x1080. Before any page
@@ -1008,7 +1066,7 @@ tools, registers them at startup, and every agent can read the ones the GM allow
   (paths, frontmatter, names, sizes from `shared/skills.js`), because any local process can claim a GM endpoint.
 - The `allowedPluginModules` gate covers skills as it covers tools: a skill of a module the GM has not listed reaches
   no agent, by file or by tool.
-- The skill folder `<module root>/.wiretap/skills-<mcpPort>/.claude/skills/`, kept equal to the allowed skills, and
+- The skill folder `skills-<mcpPort>/.claude/skills/` in the data folder (D45), kept equal to the allowed skills, and
   `--add-dir` on a `claude` launched from Wiretap's terminal. The folder exists only in the sidecar's `full` mode with
   an MCP port above 0 (owner ruling). A removed skill goes to the recycle bin (D34); a symbolic link is never followed.
 - `read_skill`, a sidecar tool in every MCP session: lists the allowed skills, or reads one's `SKILL.md` or another
@@ -1114,7 +1172,7 @@ covers the same module's later questions of that area and action, never a docume
 and a document grant does not cover it. The call writes nothing; the caller makes its own write after it and calls
 `ctx.core.stopIfCancelled()` right before that write, so a call cancelled after the answer writes nothing. Each item is
 owned by the calling tool's module id, never a parameter. A dry run asks nothing and still meets Always deny. Wiretap's
-version becomes 0.0.2, which lumen requires.
+version becomes 1.0.0, which lumen requires.
 
 **In (lumen):** `place_lights`, `find_lights`, `edit_lights`, `set_mood` and `save_preset`; nine light presets and five
 moods in a world setting with a GM editor; the guide skill. Lights and the mood are written through `ctx.core` (creates
@@ -1191,8 +1249,8 @@ Each creation also updates the subsystem table in `wiretap:wiretap-codebase-core
 
 ## 9. Open questions
 
-- **Agent-saved script store growth.** No file or entry deletion is allowed, so `.wiretap/agent-scripts.json` only grows
-  with versions; past the 1,000,000 B file guideline a save is written with a warning, and nothing prunes it. Clearing
+- **Agent-saved script store growth.** No file or entry deletion is allowed, so `agent-scripts.json` only grows with
+  versions; past the 1,000,000 B file guideline a save is written with a warning, and nothing prunes it. Clearing
   it is a manual user action outside Wiretap.
 - **Scripts as code execution.** Agent-saved scripts are arbitrary GM-authority code; the residual risk of §2.5 option
   (b) is stated there and is not removed by it.

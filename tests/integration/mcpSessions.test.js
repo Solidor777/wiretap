@@ -26,7 +26,7 @@ import {
    PROTOCOL_VERSION,
    REGISTRY_REFUSALS_MAX,
 } from '../../shared/protocol.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /** @type {string} The answer for a handle that cannot be read, with the default store bounds. */
 const HANDLE_NOT_FOUND_TEXT = 'HANDLE_NOT_FOUND: Handle not found: it may have expired (1800 s unread) or been evicted '
@@ -94,15 +94,16 @@ describe('stateful MCP sessions', () => {
     */
    async function start({ sessions = {}, tools = [] } = {}) {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('mcpSessions-sidecar'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       store = createHandleStore();
       mcp = startMcpServer(server.bridge, 0, {
          tools,
          handleStore: store,
-         agentScripts: { root: scratchRoot('agent-scripts-harness') },
+         dataFolder: scratchRoot('mcpSessions-mcp'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
          sessions: {
             listChangedQuietMs: 20,
             listChangedMaxWaitMs: 100,

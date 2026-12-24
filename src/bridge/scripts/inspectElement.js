@@ -6,6 +6,7 @@
 import { browserView, buildRow, childRows, fitReport, resolveTarget, shortPath } from '~/bridge/inspect/elements.js';
 import { collectStyleRules, findRules } from '~/bridge/inspect/cascade.js';
 import { takePicture } from '~/bridge/inspect/picture.js';
+import { SCRIPT_TIMEOUT_MS } from '~/bridge/scripts/callTool.js';
 import { ImageResult } from '~/bridge/scripts/imageResult.js';
 import { INSPECT_TEXT_MAX_BYTES } from '~/bridge/scripts/inspectDefinitions.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
@@ -21,9 +22,11 @@ const BOARD_ID = 'board';
  * @returns {Promise<object | ImageResult>} The match list, or the element's report; a report with a picture is paired
  * with one PNG.
  * @throws {ScriptError} ARGS_INVALID, ELEMENT_NOT_FOUND, CAPTURE_USE_VIEW_SCENE, CAPTURE_NOT_ALLOWED,
- * CAPTURE_NOT_VISIBLE or CAPTURE_TOO_LARGE.
+ * CAPTURE_NOT_VISIBLE, CAPTURE_TOO_LARGE or SCRIPT_TIMEOUT.
  */
 export async function inspectElementHandler(args, ctx) {
+   /** @type {number} When the script limit passes, on the `performance.now()` clock. */
+   const endsAt = performance.now() + SCRIPT_TIMEOUT_MS;
    if (args.method !== undefined && args.picture !== true) {
       throw new ScriptError('ARGS_INVALID', 'method needs picture: true.');
    }
@@ -87,6 +90,8 @@ export async function inspectElementHandler(args, ctx) {
       picture = await takePicture(element, args.method ?? 'auto', {
          view,
          agent: endpoint === 'agent',
+         signal: ctx.signal,
+         endsAt,
       });
       base.picture = 'failed' in picture
          ? picture

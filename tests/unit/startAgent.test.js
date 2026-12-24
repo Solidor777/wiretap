@@ -3,7 +3,7 @@ import { describe, it, expect, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AGENT_LOG_PREFIX, startAgent } from '../../server/agentRunner.ts';
-import { scratchRoot } from './backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from './backupTestHelpers.js';
 
 // The password every file of these tests holds; no log line may contain it.
 const SECRET = 'MOCK_SECRET_PW';
@@ -12,18 +12,17 @@ const SECRET = 'MOCK_SECRET_PW';
 const SIDECAR_PORT = 31416;
 
 /**
- * Create a scratch root, with an agent file of the given text when one is given.
- * @param {string} [text] - The agent file text; no `.wiretap` folder is created when absent.
- * @returns {string} The scratch root.
+ * Create a data folder, with an agent file of the given text when one is given.
+ * @param {string} [text] - The agent file text; no file is written when absent.
+ * @returns {string} The data folder.
  */
-function rootWith(text) {
-   /** @type {string} The new scratch root. */
-   const root = scratchRoot('startAgent');
+function folderWith(text) {
+   /** @type {string} The new data folder. */
+   const dataFolder = scratchRoot('startAgent');
    if (text !== undefined) {
-      fs.mkdirSync(path.join(root, '.wiretap'));
-      fs.writeFileSync(path.join(root, '.wiretap', 'agent.json'), text);
+      fs.writeFileSync(path.join(dataFolder, 'agent.json'), text);
    }
-   return root;
+   return dataFolder;
 }
 
 /**
@@ -67,15 +66,16 @@ function makeBridge() {
 }
 
 /**
- * Start the agent over a root with fakes.
- * @param {string} root - The root holding `.wiretap/agent.json`.
+ * Start the agent over a data folder with fakes.
+ * @param {string} dataFolder - The folder holding `agent.json`.
  * @param {ReturnType<typeof makeLauncher>} fake - The fake launcher.
  * @param {string[]} lines - Receives every log line.
  * @returns {{ stop(): void } | undefined} The started runner, or undefined.
  */
-function start(root, fake, lines) {
+function start(dataFolder, fake, lines) {
    return startAgent({
-      root,
+      dataFolder,
+      allowedOrigins: TEST_ALLOWED_ORIGINS,
       launcher: { launch: fake.launch },
       log: (line) => lines.push(line),
       sidecarPort: SIDECAR_PORT,
@@ -85,36 +85,36 @@ function start(root, fake, lines) {
 
 describe('startAgent', () => {
    it('says where the file goes when there is none and starts nothing', () => {
-      /** @type {string} A root without an agent file. */
-      const root = rootWith();
+      /** @type {string} A data folder without an agent file. */
+      const dataFolder = folderWith();
       /** @type {string[]} The logged lines. */
       const lines = [];
       const fake = makeLauncher();
-      expect(start(root, fake, lines)).toBeUndefined();
+      expect(start(dataFolder, fake, lines)).toBeUndefined();
       expect(lines).toEqual([
-         `${AGENT_LOG_PREFIX}no agent file: create ${path.join(root, '.wiretap', 'agent.json')} with { "user": `
+         `${AGENT_LOG_PREFIX}no agent file: create ${path.join(dataFolder, 'agent.json')} with { "user": `
             + '"<Foundry user name>" } to run the agent',
       ]);
       expect(fake.launch).not.toHaveBeenCalled();
    });
 
    it('logs the problem and starts nothing for an invalid file', () => {
-      /** @type {string} A root whose agent file has no user. */
-      const root = rootWith('{"foundryUrl":"http://localhost:30000"}');
+      /** @type {string} A data folder whose agent file has no user. */
+      const dataFolder = folderWith('{"foundryUrl":"http://localhost:30000"}');
       /** @type {string[]} The logged lines. */
       const lines = [];
       const fake = makeLauncher();
-      expect(start(root, fake, lines)).toBeUndefined();
+      expect(start(dataFolder, fake, lines)).toBeUndefined();
       expect(lines).toEqual([
-         `${AGENT_LOG_PREFIX}agent file ${path.join(root, '.wiretap', 'agent.json')}: "user" must be the name of a `
+         `${AGENT_LOG_PREFIX}agent file ${path.join(dataFolder, 'agent.json')}: "user" must be the name of a `
             + 'Foundry user; the agent does not start',
       ]);
       expect(fake.launch).not.toHaveBeenCalled();
    });
 
    it('starts the runner for a valid file', async () => {
-      /** @type {string} A root whose agent file names a browser. */
-      const root = rootWith(JSON.stringify({
+      /** @type {string} A data folder whose agent file names a browser. */
+      const dataFolder = folderWith(JSON.stringify({
          user: 'MOCK_AGENT',
          password: SECRET,
          browserPath: 'C:/mock/browser.exe',
@@ -122,7 +122,7 @@ describe('startAgent', () => {
       /** @type {string[]} The logged lines. */
       const lines = [];
       const fake = makeLauncher();
-      const runner = start(root, fake, lines);
+      const runner = start(dataFolder, fake, lines);
       expect(runner).toBeDefined();
       await vi.waitFor(() => expect(fake.login).toHaveBeenCalled());
       expect(fake.launch).toHaveBeenCalledWith('C:/mock/browser.exe');
@@ -134,15 +134,15 @@ describe('startAgent', () => {
    it('logs no password on any path', async () => {
       /** @type {string[]} The logged lines of every start. */
       const lines = [];
-      const valid = start(rootWith(JSON.stringify({
+      const valid = start(folderWith(JSON.stringify({
          user: 'MOCK_AGENT',
          password: SECRET,
       })), makeLauncher(), lines);
-      start(rootWith(JSON.stringify({
+      start(folderWith(JSON.stringify({
          user: '',
          password: SECRET,
       })), makeLauncher(), lines);
-      start(rootWith(`{"user":"MOCK_AGENT","password":"${SECRET}`), makeLauncher(), lines);
+      start(folderWith(`{"user":"MOCK_AGENT","password":"${SECRET}`), makeLauncher(), lines);
       await vi.waitFor(() => expect(lines.some((line) => line.endsWith('logged in as MOCK_AGENT'))).toBe(true));
       valid.stop();
       expect(lines.length).toBeGreaterThan(3);

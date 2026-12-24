@@ -2,10 +2,6 @@
 
 ## AI bridge roadmap (terminal-relay design)
 
-- [ ] POSIX mode assertions (`.wiretap` 0o700, config file 0o600 in `tests/unit/mcpConfigFile.test.js`) are skipped on
-      Windows and have never run here; needs a Linux CI job to execute them (new tooling: walk it through with the owner
-      first). Kept by the owner
-
 - [ ] `describe_schema` was exercised against the titan system and the core classes only; the walker on other systems'
       custom field classes is unverified (an unknown class is reported as a leaf with its class name). Kept by the
       owner: check it on the installed dnd5e, pf2e and draw-steel systems, each in a throwaway test world
@@ -24,29 +20,8 @@ Wiretap is done.
 - [ ] File tools beyond listing user data (not built in M23): uploading files, file previews (names are enough for
       now), and file sources other than Foundry user data (core `public` files, S3)
 
-- [ ] Localize the sidebar connection badge: `src/components/Wiretap.svelte` shows the raw status word (`connected` and
-      the others) in English in every language
-
-- [ ] Two style misses outside the backlog fixes: `npx eslint shared src tests` warns on the JSDoc block of the `paste`
-      method in `src/components/terminalController.js` (`jsdoc/require-description-complete-sentence`: "Sentences should
-      start with an uppercase character"), and in `README.md` the "Calling a saved tool" paragraph of "Agent-saved
-      scripts", the line that opens "client with the `runAgentScript` operation", is 134 columns wide
-
-- [ ] Status announced twice (inferred, not measured): with the pop-out open and the sidebar tab visible, two
-      `src/components/Wiretap.svelte` panels each have a polite status live region, so a screen reader may announce a
-      connection status change twice
-
-## Element capture (inspect_element)
-
-- [ ] Tab capture is unmeasured on a custom `browserPath` agent browser; the readings cover the default, `chromium`,
-      `chrome` and `msedge` Playwright settings only. Measure it before claiming exact pictures there
-- [ ] The redraw plus the style rule search run against the 8 s script limit and are unmeasured on module-heavy worlds.
-      Pass the call's abort signal to `takePicture` so a timed-out redraw and its font downloads stop
-- [ ] `ensureCapture` has no time bound: a share request that never answers (possible on an unmeasured browser) holds
-      every later automatic picture until the script timeout. Add a bound
-
 ## Add-on skills (optional later work)
 
 - [ ] Optional (owner: not needed now): a sidecar watcher that restores the skill folder when anything but Wiretap
-      changes it, so an agent edit inside `.wiretap/skills-<mcpPort>/` cannot load a skill that skipped the review
-      until the next sync (the README states this limit today)
+      changes it, so an agent edit inside `skills-<mcpPort>/` in Wiretap's data folder cannot load a skill that skipped
+      the review until the next sync (the README states this limit today)

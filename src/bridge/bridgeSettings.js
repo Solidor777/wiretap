@@ -56,7 +56,7 @@ function noticeUnusableFolder(folder) {
    if (problem !== null) {
       console.warn(
          `Wiretap | The Backup folder setting ${FOLDER_PROBLEM_TEXT[problem]}, so backups use the default folder `
-            + '(.wiretap/backups in the module folder) instead.',
+            + '(the backups folder in Wiretap\'s data folder) instead.',
       );
    }
 }

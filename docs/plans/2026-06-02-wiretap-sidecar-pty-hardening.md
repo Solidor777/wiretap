@@ -172,7 +172,7 @@ git -c user.name="Solidor" -c user.email="14845045+Solidor777@users.noreply.gith
 
 **Files:** create+delete `server/__measure-pty.ts` (throwaway, not committed); modify `server/ptyOptions.ts` (set `DEFAULT_BACKEND`).
 
-This task is run by the controller under the portable Node 22 (`$env:PATH = "C:\Users\emper\AppData\Local\Temp\node22\node-v22.12.0-win-x64;$env:PATH"`). It is investigation + a one-line decision, not a delegated TDD task.
+This task is run by the controller under the portable Node 22 (`$env:PATH = "<home>\AppData\Local\Temp\node22\node-v22.12.0-win-x64;$env:PATH"`). It is investigation + a one-line decision, not a delegated TDD task.
 
 - [ ] **Step 1: Create the throwaway longevity probe** `server/__measure-pty.ts`:
 ```ts

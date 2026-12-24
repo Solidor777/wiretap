@@ -32,7 +32,7 @@ under `shared/`), TypeScript sidecar under `server/` run by `tsx`, zod 4.4.3, MC
 
 **Spec:** `docs/specs/2026-11-26-wiretap-m20-addon-skills-design.md` (approved by the owner 2026-11-26; section 6.6
 and the updated sections 7 and 9 record the owner's later rulings). The user's words for this run:
-`C:/Users/emper/AppData/Local/Temp/claude/b157d3ecaae51262/1c3312da-e69d-4792-a7af-5ea17831386b/scratchpad/m20-users-words.md`.
+`<home>/AppData/Local/Temp/claude/b157d3ecaae51262/1c3312da-e69d-4792-a7af-5ea17831386b/scratchpad/m20-users-words.md`.
 Where this plan reads the spec in a way the spec does not state, the line says so and names the reason; the owner's
 rulings on the first version's questions are in "Owner rulings".
 
@@ -58,7 +58,7 @@ Execution method: parallel
 
 ## Buddy-check directives
 
-- Plan buddy check: done 2026-11-26, findings folded in (agreed findings: C:/Users/emper/.claude/work/m20-plan-buddy/agreed.md)
+- Plan buddy check: done 2026-11-26, findings folded in (agreed findings: <home>/.claude/work/m20-plan-buddy/agreed.md)
 - Flagged tasks: Tasks 2, 3, 4, 5, 6, 9, 10, 11 — buddy check replaces the task review
 - Unflagged tasks showing risk signals: ask
 
@@ -233,7 +233,7 @@ task starts before the plan buddy check (see `## Buddy-check directives`) ends.
 | T13 integration over real sockets | `tests/integration/addonSkills.test.js`, `tests/integration/mcpHarness.js` | none | T11, T12 | G8 end to end | on landing | no |
 | T14 example add-on | `examples/spell-text-plugin/index.js`, `tests/unit/examplePlugin.test.js` | none | T7 | G9 example | phase end | no |
 | T15 e2e fixture and spec | `tests/e2e/plugin-fixture/index.js`, `tests/e2e/plugin-fixture/skills/**`, `tests/e2e/pluginFixtureInstall.js`, `tests/unit/pluginFixtureInstall.test.js`, `tests/e2e/ports.js`, `tests/e2e/gates.js`, `tests/e2e/addonSkills.spec.js`; outside the repo `Data/modules/wiretap-e2e-plugin/` (the install) | R1, R2, R3 | T8, T9, T11, T12 | G8 end to end | on landing | yes |
-| T16 docs, skills, graph | `docs/PLAN.md`, `docs/PROGRESS.md`, `README.md`, `docs/README.md`, `.claude/CLAUDE.md` (skills table), `docs/TODO.md`, `docs/OPEN_BUGS.md`, `docs/POST_WORK_FINDINGS.md` (when an anomaly is found); outside the repo `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/**`; `graphify-out/` | none | T2-T15 | G10 docs | phase end | no |
+| T16 docs, skills, graph | `docs/PLAN.md`, `docs/PROGRESS.md`, `README.md`, `docs/README.md`, `.claude/CLAUDE.md` (skills table), `docs/TODO.md`, `docs/OPEN_BUGS.md`, `docs/POST_WORK_FINDINGS.md` (when an anomaly is found); outside the repo `<home>/.claude/plugins/local/personal-skills/wiretap/skills/**`; `graphify-out/` | none | T2-T15 | G10 docs | phase end | no |
 
 Ordering notes: `shared/skills.js` and `tests/unit/skills.test.js` are written by T2 then T3; `shared/scripts.js` and
 `tests/unit/scripts.test.js` by T5 then T12; `tests/unit/endpoints.test.js` by T4 then T6;
@@ -2170,11 +2170,11 @@ code to the skills.
 - Modify: `docs/PLAN.md`, `docs/PROGRESS.md`, `README.md`, `docs/README.md`, `docs/TODO.md`, `docs/OPEN_BUGS.md`,
   `docs/POST_WORK_FINDINGS.md` (only when a task logged an anomaly), `.claude/CLAUDE.md` (the skills table only)
 - Modify (outside the repo, not in Wiretap commits): the skills under
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-codebase-core`,
+  `<home>/.claude/plugins/local/personal-skills/wiretap/skills/`: `wiretap-codebase-core`,
   `wiretap-plugin-api`, `wiretap-mcp-sessions`, `wiretap-mcp-bridge`, `wiretap-sidecar`, `wiretap-client`,
   `wiretap-scripts`, `wiretap-backups`, `wiretap-write-guard`, `wiretap-build-test`
 - Create (outside the repo):
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-addon-skills/SKILL.md`
+  `<home>/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-addon-skills/SKILL.md`
 - Regenerate: `graphify-out/` (`graphify update .`; the folder is not tracked by git)
 
 **Steps:**
@@ -2266,7 +2266,7 @@ code to the skills.
   `wiretap-write-guard` (the `wiretap.skillDecisions` refusal test); `wiretap-build-test` (the new tests,
   `SIDECAR_MCP_PORT`, the fixture's two skills, `skillDecisions` in the gate record); `wiretap-codebase-core` (the
   subsystem map, the reserved names). Measure every edited `SKILL.md`: `powershell -NoProfile -Command "Get-ChildItem
-  C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills -Recurse -Filter SKILL.md | ForEach-Object { '{0}
+  <home>/.claude/plugins/local/personal-skills/wiretap/skills -Recurse -Filter SKILL.md | ForEach-Object { '{0}
   {1}' -f (Get-Content $_.FullName -Raw).Length, $_.FullName }"`. Expected: every count below 20,000 (user rule); a
   skill over about 250 lines moves detail to `references/`.
 - [ ] **Step 8: Graph.** Run `graphify update .` in the repo. Expected: exit 0.

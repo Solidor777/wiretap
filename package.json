@@ -1,21 +1,21 @@
 {
    "name": "wiretap",
-   "version": "0.0.2",
+   "version": "1.0.0",
    "description": "Adds a tab and bridge for AI agents inside Foundry VTT.",
    "license": "MIT",
    "private": true,
    "type": "module",
    "author": "Solidor",
+   "engines": {
+      "node": "^22.18.0 || >=24.0.0"
+   },
    "dependencies": {
-      "@modelcontextprotocol/sdk": "^1.29.0",
-      "@xterm/addon-fit": "^0.10.0",
-      "@xterm/xterm": "^5.5.0",
-      "html-to-image": "^1.11.13",
+      "@modelcontextprotocol/sdk": "^1.32.3",
       "node-pty": "^1.0.0",
       "playwright-core": "^1.60.0",
       "socket.io": "^4.8.3",
       "trash": "^10.1.1",
-      "zod": "^4.4.3"
+      "zod": "^4.6.7"
    },
    "devDependencies": {
       "@playwright/test": "^1.60.0",
@@ -23,12 +23,15 @@
       "@testing-library/jest-dom": "^6.9.1",
       "@testing-library/svelte": "^5.3.1",
       "@types/node": "^22.10.02",
+      "@xterm/addon-fit": "^0.10.0",
+      "@xterm/xterm": "^5.5.0",
       "autoprefixer": "^10.4.19",
       "esbuild": "^0.28.0",
       "eslint": "^9.3.0",
       "eslint-plugin-jsdoc": "^48.2.5",
       "eslint-plugin-svelte": "^2.39.0",
       "happy-dom": "^20.9.0",
+      "html-to-image": "^1.11.13",
       "sass-embedded": "^1.100.0",
       "socket.io-client": "^4.8.3",
       "stylelint": "^16.12.0",
@@ -57,13 +60,16 @@
       "test:e2e:headed": "playwright test --headed",
       "test:e2e:ui": "playwright test --ui",
       "foundry:start": "node scripts/e2e-foundry-server.mjs --standalone",
-      "eslint": "eslint .",
+      "eslint": "eslint . --max-warnings 0",
       "eslint-fix": "eslint . --fix",
       "server": "tsx watch server/index.ts",
-      "server:start": "tsx server/index.ts",
-      "server:mcp": "tsx server/index.ts --mcp-only",
+      "server:start": "node server/index.ts",
+      "server:mcp": "node server/index.ts --mcp-only",
       "typecheck": "tsc -p server/tsconfig.json",
       "stylelint": "stylelint \"src/**/*.{css,svelte}\"",
       "stylelint-fix": "stylelint \"src/**/*.{css,svelte}\" --fix"
+   },
+   "allowScripts": {
+      "node-pty": true
    }
 }

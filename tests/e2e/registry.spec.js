@@ -1,9 +1,8 @@
 import path from 'node:path';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { login } from './fixtures.js';
 import {
    E2E_PREFIX,
-   assertSettled,
    censusPrefixed,
    recordDocument,
    settleRegistry,
@@ -15,14 +14,49 @@ import { compareSettings, endRun, readValidRunRecord, restoreSettings, startRun 
 /** @type {number} The longest wait inside an already-loaded page, in milliseconds. */
 const POLL_MS = 1000;
 
+/**
+ * Make sure the world stores a Setting for `wiretap.terminalScrollback`, creating one at the current value when it has
+ * none, so a later change of it is a changed setting on every world and not an added one.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @returns {Promise<{ value: number, created: boolean }>} The current value and whether the Setting was created here.
+ */
+async function storeScrollback(page) {
+   return page.evaluate(async () => {
+      /** @type {number} The value to keep. */
+      const value = game.settings.get('wiretap', 'terminalScrollback');
+      /** @type {boolean} True when the world stores no Setting for the key. */
+      const created = game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') === undefined;
+      if (created) {
+         await game.settings.set('wiretap', 'terminalScrollback', value);
+      }
+      return {
+         value,
+         created,
+      };
+   });
+}
+
+/**
+ * Undo what a test did to `wiretap.terminalScrollback`: delete the stored Setting `storeScrollback` created, or write
+ * the value it found when another one is live.
+ * @param {import('@playwright/test').Page} page - The logged-in GM page.
+ * @param {{ value: number, created: boolean }} stored - What `storeScrollback` returned.
+ * @returns {Promise<void>} Resolves once the setting is as `storeScrollback` found it.
+ */
+async function putBackScrollback(page, stored) {
+   await page.evaluate(async ({ value, created }) => {
+      if (created) {
+         await game.settings.storage.get('world').getSetting('wiretap.terminalScrollback')?.delete();
+      } else if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
+         await game.settings.set('wiretap', 'terminalScrollback', value);
+      }
+   }, stored);
+}
+
 test.describe('e2e document registry safety nets', () => {
    test.beforeEach(async ({ page }) => {
       await login(page);
       await teardownRecorded(page);
-   });
-
-   test.afterEach(async ({ page }) => {
-      assertSettled(await settleRegistry(page));
    });
 
    test('sweeps an e2e document that no running list recorded and reports it', async ({ page }) => {
@@ -192,8 +226,10 @@ test.describe('e2e document registry safety nets', () => {
          // The settle runs against the run's real snapshot, so it must find this message and nothing else.
          expect(await settleRegistry(page)).toEqual({
             swept: [line],
+            hotbar: [],
             census: [],
             settings: [],
+            foreign: [],
          });
          expect(await page.evaluate((messageId) => game.messages.has(messageId), id)).toBe(false);
       } finally {
@@ -202,19 +238,32 @@ test.describe('e2e document registry safety nets', () => {
       }
    });
 
+   test('leaves a chat message of a user outside the run, and reports it once', async ({ page }) => {
+      const id = await page.evaluate(async (prefix) => {
+         const other = game.users.find((user) => user.id !== game.user.id && !user.name.startsWith(prefix));
+         return (await ChatMessage.create({
+            content: 'MOCK foreign line',
+            author: other.id,
+         })).id;
+      }, E2E_PREFIX);
+      try {
+         const first = await settleRegistry(page);
+         expect(first.foreign).toHaveLength(1);
+         expect(first.foreign[0]).toContain(id);
+         expect(first.swept).toEqual([]);
+         expect((await settleRegistry(page)).foreign).toEqual([]);
+         expect(await page.evaluate((messageId) => game.messages.has(messageId), id)).toBe(true);
+      } finally {
+         // The spec made this message itself, so it removes it itself.
+         await page.evaluate((messageId) => game.messages.get(messageId)?.delete(), id);
+      }
+   });
+
    test('restores a world setting changed against its own snapshot', async ({ page }) => {
       // A run file of this test's own, so the suite's real run file is neither read nor written.
       const file = path.resolve('test', 'tmp', `e2e-run-spec-${Date.now()}.json`);
-      const old = await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'));
-      // A world with no stored Setting for the key gets one at the current value first, so the change below is a
-      // changed setting on every world and not an added one.
-      const created = await page.evaluate(async (value) => {
-         if (game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined) {
-            return false;
-         }
-         await game.settings.set('wiretap', 'terminalScrollback', value);
-         return true;
-      }, old);
+      const stored = await storeScrollback(page);
+      const old = stored.value;
       try {
          expect(await page.evaluate(
             () => game.settings.storage.get('world').getSetting('wiretap.terminalScrollback') !== undefined,
@@ -228,20 +277,13 @@ test.describe('e2e document registry safety nets', () => {
          expect(differences[0].kind).toBe('changed');
          await restoreSettings(page, differences);
          expect(await page.evaluate(() => game.settings.get('wiretap', 'terminalScrollback'))).toBe(old);
-         expect(await endRun(page, { file })).toEqual([]);
-      } finally {
-         // The test changed this setting itself, so it puts it back itself: it deletes the stored Setting it created,
-         // or sets the value it found when the restore did not.
-         await page.evaluate(async ({ value, made }) => {
-            if (made) {
-               await game.settings.storage.get('world').getSetting('wiretap.terminalScrollback')?.delete();
-            } else if (game.settings.get('wiretap', 'terminalScrollback') !== value) {
-               await game.settings.set('wiretap', 'terminalScrollback', value);
-            }
-         }, {
-            value: old,
-            made: created,
+         expect(await endRun(page, { file })).toEqual({
+            restored: [],
+            foreign: [],
          });
+      } finally {
+         // The test changed this setting itself, so it puts it back itself when the restore did not.
+         await putBackScrollback(page, stored);
       }
    });
 
@@ -261,9 +303,11 @@ test.describe('e2e document registry safety nets', () => {
          expect(await censusPrefixed(page)).toContain(line);
          // The settle runs against the run's real snapshot, so it must find this slot and nothing else.
          expect(await settleRegistry(page)).toEqual({
-            swept: [line],
+            swept: [],
+            hotbar: [line],
             census: [],
             settings: [],
+            foreign: [],
          });
          expect(await page.evaluate(() => game.user.hotbar[10])).toBeUndefined();
       } finally {

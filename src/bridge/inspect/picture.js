@@ -30,6 +30,8 @@ import { encodeWithin, IMAGE_BASE64_MAX } from '~/bridge/view/encode.js';
  * @typedef {object} PictureDeps
  * @property {import('~/bridge/inspect/elements.js').InspectView} view - The browser view.
  * @property {boolean} agent - Whether this client is an agent endpoint.
+ * @property {AbortSignal} signal - The call's signal; an abort stops the picture at its next step.
+ * @property {number} endsAt - When the script limit passes, on the `performance.now()` clock.
  * @property {(width: number, height: number) => PictureCanvas} [createCanvas] - Makes a canvas; defaults to a page
  * canvas.
  */
@@ -157,12 +159,13 @@ export function isFullyVisible(element, view) {
 /**
  * Read a font file as a data URL.
  * @param {string} url - The absolute URL of the file.
+ * @param {AbortSignal} signal - The call's signal; an abort ends the download.
  * @returns {Promise<string | null>} The data URL, or null when the file cannot be loaded.
  */
-async function loadAsDataUrl(url) {
+async function loadAsDataUrl(url, signal) {
    try {
       /** @type {Response} The response for the file. */
-      const response = await fetch(url);
+      const response = await fetch(url, { signal });
       if (!response.ok) {
          return null;
       }
@@ -215,10 +218,12 @@ function collectFontRules(sheets, found) {
  * file inlined as a data URL. The library cannot do this itself for Foundry's sheets, and an image drawn from SVG
  * cannot load files, so the fonts must travel inside the CSS. A rule with a file that cannot be loaded is left out.
  * @param {{ styleSheets: ArrayLike<object>, baseURI: string }} doc - The document to read.
- * @param {(url: string) => Promise<string | null>} [load] - Reads one font file as a data URL.
- * @returns {Promise<string>} The CSS text; empty when no font could be read.
+ * @param {AbortSignal} signal - The call's signal; an abort stops the loads.
+ * @param {(url: string, signal: AbortSignal) => Promise<string | null>} [load] - Reads one font file as a data URL.
+ * @returns {Promise<string>} The CSS text; empty when no font could be read. Rejects with the abort reason when the
+ * call ends.
  */
-export async function buildFontCss(doc, load = loadAsDataUrl) {
+export async function buildFontCss(doc, signal, load = loadAsDataUrl) {
    /** @type {object[]} The font-face rules found. */
    const rules = [];
    collectFontRules(Array.from(doc.styleSheets), rules);
@@ -240,10 +245,11 @@ export async function buildFontCss(doc, load = loadAsDataUrl) {
          /** @type {string} The absolute URL of the file. */
          const absolute = new URL(match[2], base).href;
          if (!loads.has(absolute)) {
-            loads.set(absolute, load(absolute));
+            loads.set(absolute, load(absolute, signal));
          }
          /** @type {string | null} The file as a data URL. */
          const data = await loads.get(absolute);
+         signal.throwIfAborted();
          if (data === null) {
             complete = false;
             break;
@@ -276,12 +282,13 @@ function newCanvas(width, height) {
  * @param {{ x: number, y: number, width: number, height: number }} rect - The element box in viewport pixels.
  * @param {import('~/bridge/inspect/elements.js').InspectView} view - The browser view.
  * @param {(width: number, height: number) => PictureCanvas} createCanvas - Makes a canvas.
+ * @param {AbortSignal} signal - The call's signal.
  * @returns {Promise<PictureCanvas>} A canvas holding only the element.
  * @throws {ScriptError} CAPTURE_FAILED when the frame cannot be read.
  */
-async function exactSource(rect, view, createCanvas) {
+async function exactSource(rect, view, createCanvas, signal) {
    /** @type {{ frame: object, width: number, height: number }} One frame of the shared tab and its size. */
-   const { frame, width, height } = await captureFrame();
+   const { frame, width, height } = await captureFrame(signal);
    /** @type {{ width: number, height: number }} The viewport size. */
    const viewport = view.viewport();
    /** @type {number} Frame pixels per viewport pixel across. */
@@ -309,22 +316,50 @@ async function exactSource(rect, view, createCanvas) {
 }
 
 /**
+ * Stop a redraw whose call has ended. The clock is read beside the signal because the library clones a tree without
+ * giving the page a turn: the timer that aborts the signal cannot run until the clone is done, and the clone of a
+ * whole page full of windows takes longer than the script limit.
+ * @param {PictureDeps} deps - The call's signal and the end of the script limit.
+ * @returns {void}
+ * @throws {ScriptError} SCRIPT_TIMEOUT when the script limit has passed; the abort reason when the call was aborted.
+ */
+function stopIfEnded({ signal, endsAt }) {
+   signal.throwIfAborted();
+   if (performance.now() > endsAt) {
+      throw new ScriptError(
+         'SCRIPT_TIMEOUT',
+         'The redraw did not finish within the script limit; inspect a smaller element.',
+      );
+   }
+}
+
+/**
  * Redraw the element with html-to-image, from its own top-left corner, at a pixel ratio that keeps the longest side
  * within the image bound. The redraw is slow on a large window, so the source is drawn once per call to stay within
  * the 8 second script limit.
+ *
+ * The html-to-image library takes no abort signal for the redraw as a whole, so its options throw once the call has
+ * ended, each at the stage that reads it: `filter` before each cloned node, `imagePlaceholder` when an image download
+ * failed, `style` between the images and the drawing. The placeholder must throw after an abort: the library keeps the
+ * placeholder of a failed download for the life of the page, so an image whose download was aborted would be missing
+ * from every later picture. The library ignores that throw for a CSS background, and the read of `style` then stops it.
  * @param {Element} element - The element to draw.
  * @param {{ width: number, height: number }} rect - The element's untransformed layout size in CSS pixels, which is
  * the size the library draws because the root reset removes any transform.
- * @returns {Promise<PictureCanvas>} The canvas the library drew.
+ * @param {PictureDeps} deps - The call's signal and the end of the script limit.
+ * @returns {Promise<PictureCanvas>} The canvas the library drew. Rejects when the call ends.
  */
-async function redrawnSource(element, rect) {
+async function redrawnSource(element, rect, deps) {
+   /** @type {AbortSignal} The call's signal, which also ends the downloads. */
+   const { signal } = deps;
    /** @type {number} The longest image side allowed. */
    const sideMax = getBudget('IMAGE_MAX_SIDE_PIXELS').value;
    /** @type {string} The page fonts as CSS; empty when they cannot be read, so the redraw falls back to defaults. */
    let fontEmbedCSS = '';
    try {
-      fontEmbedCSS = await buildFontCss(globalThis.document);
+      fontEmbedCSS = await buildFontCss(globalThis.document, signal);
    } catch {
+      signal.throwIfAborted();
       fontEmbedCSS = '';
    }
    return toCanvas(element, {
@@ -332,7 +367,19 @@ async function redrawnSource(element, rect) {
       width: Math.round(rect.width),
       height: Math.round(rect.height),
       fontEmbedCSS,
-      style: ROOT_RESET,
+      fetchRequestInit: { signal },
+      filter: () => {
+         stopIfEnded(deps);
+         return true;
+      },
+      get imagePlaceholder() {
+         stopIfEnded(deps);
+         return undefined;
+      },
+      get style() {
+         stopIfEnded(deps);
+         return ROOT_RESET;
+      },
    });
 }
 
@@ -340,9 +387,11 @@ async function redrawnSource(element, rect) {
  * Take the picture of one element.
  * @param {Element} element - The element to picture.
  * @param {'auto' | 'exact' | 'redrawn'} requested - The method the caller asked for.
- * @param {PictureDeps} deps - The browser view, whether this client is an agent endpoint, and a canvas factory.
+ * @param {PictureDeps} deps - The browser view, whether this client is an agent endpoint, the call's signal and
+ * time limit, and a canvas factory.
  * @returns {Promise<Picture | { failed: 'CAPTURE_FAILED' }>} The picture, or the failed note.
- * @throws {ScriptError} CAPTURE_NOT_ALLOWED, CAPTURE_NOT_VISIBLE or CAPTURE_TOO_LARGE.
+ * @throws {ScriptError} CAPTURE_NOT_ALLOWED, CAPTURE_NOT_VISIBLE, CAPTURE_TOO_LARGE or SCRIPT_TIMEOUT. Rejects with the
+ * abort reason when the call ends.
  */
 export async function takePicture(element, requested, deps) {
    /** @type {(width: number, height: number) => PictureCanvas} Makes a canvas. */
@@ -362,7 +411,8 @@ export async function takePicture(element, requested, deps) {
       height: element.offsetHeight || rect.height,
    };
    if (deps.agent && requested !== 'redrawn') {
-      await ensureCapture();
+      await ensureCapture(deps.signal);
+      deps.signal.throwIfAborted();
    }
    /** @type {'exact' | 'redrawn'} The method in use; becomes 'redrawn' when an exact capture fails in auto. */
    let method = choosePictureMethod(requested, {
@@ -374,8 +424,9 @@ export async function takePicture(element, requested, deps) {
    let source;
    if (method === 'exact') {
       try {
-         source = await exactSource(rect, deps.view, createCanvas);
+         source = await exactSource(rect, deps.view, createCanvas, deps.signal);
       } catch {
+         deps.signal.throwIfAborted();
          if (requested === 'exact') {
             return failedNote();
          }
@@ -383,7 +434,8 @@ export async function takePicture(element, requested, deps) {
       }
    }
    try {
-      source ??= await redrawnSource(element, layout);
+      source ??= await redrawnSource(element, layout, deps);
+      deps.signal.throwIfAborted();
       /** @type {number} The scale that brings the longest source side within the image bound. */
       const base = Math.min(1, getBudget('IMAGE_MAX_SIDE_PIXELS').value / Math.max(source.width, source.height));
       /** @type {number} The width of the finished image. */
@@ -410,7 +462,8 @@ export async function takePicture(element, requested, deps) {
          data,
       };
    } catch (error) {
-      if (error instanceof ScriptError && error.code === TOO_LARGE.code) {
+      deps.signal.throwIfAborted();
+      if (error instanceof ScriptError) {
          throw error;
       }
       return failedNote();

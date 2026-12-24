@@ -129,11 +129,12 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   on port 0 and releasing it, so the port came from the range outbound client sockets use (Windows 49152-65535,
   `netsh int ipv4 show dynamicport tcp`). Under four concurrent vitest runs (24 cores each) a bind failed with
   `EADDRINUSE` four times in three rounds (ports 53761, 54396, 54394, 58044). Status: MEASURED, and fixed by
-  `tests/portPool.js` (ports 32000 to 48999, one slice per vitest worker, bound-checked); the same load then produced no
-  `EADDRINUSE` in its first round, and `tests/unit/portPool.test.js` fails if a port leaves the pool or repeats. NOT
-  established: that the three single failures seen in plain `npm test` runs were this race (their assertion text was not
-  kept). The load runs also showed 1000 ms waits for the identify or the invocation and 5000 ms test timeouts
-  expiring under that overload; those are CPU starvation, not a defect of one test.
+  `tests/portPool.js` (a pool outside that range, one slice per vitest worker, bound-checked); the same load then
+  produced no `EADDRINUSE` in its first round, and `tests/unit/portPool.test.js` fails if a port leaves the pool or
+  repeats. The pool is 20000 to 29999, which is also below the Linux range (32768 to 60999). NOT established: that the
+  three single failures seen in plain `npm test` runs were this race (their assertion text was not kept). The load runs
+  also showed 1000 ms waits for the identify or the invocation and 5000 ms test timeouts expiring under that overload;
+  those are CPU starvation, not a defect of one test.
 
 - Title: The backup list cap test ran close to the default 5 s test limit. Summary: `tests/unit/backups.test.js`
   "stops reading headers after 1000" writes 1001 files and reads 1000 headers on real disk. Measured: the whole file
@@ -271,9 +272,12 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   held by the sidecar's two-pushes-per-second limit; the hook's registrations now go in one push. The first miss's own
   cause was not measured, and it has not been seen since in the measured runs. Status: Needs review if it recurs.
 
-- Title: A recycled link keeps its target, measured on Windows only. Summary: the skill folder recycles a link as a
-  link; that its target is never read, written or recycled was measured on Windows only. Unverified on Linux, where
-  `trash` may copy across devices. Status: Needs review on a Linux host.
+- Title: A recycled link keeps its target, not measured across devices. Summary: the skill folder recycles a link as a
+  link and leaves its target intact. MEASURED on Windows and on Linux (CI run 51373124635): the test "recycles an
+  unlisted skill whole, a junction inside it included, and leaves the link target intact" of
+  `tests/unit/skillFolder.test.js` runs the real `trash`; every other test uses a fake recycle bin. Unverified on Linux:
+  a recycle bin on another device, where `trash` may copy instead of rename. Linux CI does not close this, because no
+  test sets up two devices. Status: Needs review on a Linux host.
 
 - Title: The MCP SDK ignores a cancel notice for request id 0. Summary: `Protocol._oncancel` in
   `node_modules/@modelcontextprotocol/sdk/dist/esm/shared/protocol.js:169-172` (SDK 1.29.0) returns early when
@@ -349,3 +353,20 @@ deferred work goes in [`TODO.md`](TODO.md) and defects in [`OPEN_BUGS.md`](OPEN_
   after. The same command run 5 s later passed (1 passed). Inferred cause: the previous run's Foundry server had not
   fully released the world or its data folder; Foundry's own exit reason was not captured. Status: Needs review if it
   repeats with a pause between runs.
+
+- Title: The Windows recycle bin and new PowerShell processes hung for about half an hour. Summary: on 2026-12-23, from
+  about 12:30 local time, `trash` runs of several sessions did not end, and a new PowerShell printed its output but had
+  not exited after 15 s. The e2e launcher waits for such a PowerShell with no limit (`getAncestors` in
+  `scripts/lib/superviseServer.mjs`), so one Playwright run stopped with "Timed out waiting 120000ms from
+  config.webServer". MEASURED afterwards (`debug/dumps/ancestors-probe.txt`): the same call took 3.2 to 4.4 s in six
+  runs, with and without a hidden window. The cause on the machine was not found; the launcher is unchanged. Status:
+  Needs review if the launcher hangs there again.
+
+- Title: Five high audit findings remain in developer-only packages. Summary: MEASURED on 2026-12-23, `npm audit`
+  reports 5 high findings: `happy-dom`, whose fix is a new major version, and `stylelint-config-html` with its
+  `postcss-html`, `htmlparser2` and `domutils`, which have no fix. `npm audit --omit=dev` reports none, so a user
+  install has none. Status: Needs review when a fix for the stylelint packages appears or happy-dom is updated.
+
+- Title: node-pty prints an `AttachConsole failed` stack when a terminal command is ended. Summary: on Windows its
+  helper process often writes that stack to the sidecar's stderr during a kill, so a user can see it on Ctrl-C. Seen in
+  test runs, where no test failed on it. Status: Informational; outside Wiretap's code.

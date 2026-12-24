@@ -1625,7 +1625,7 @@ describe('the guidelines warn for every source', () => {
          }
       });
 
-   it('compiles, converts and validates a schema of 40,000 properties, 9,000 required, on both sides', () => {
+   it('compiles, converts and validates a schema of 40,000 properties, 9,000 required, on both sides', async () => {
       /** @type {string[]} The property names. */
       const names = Array.from({ length: 40_000 }, (_, i) => `p${i}`);
       // The required names are the last ones, so a list scan for any of them would run nearly the whole list. 9,000
@@ -1650,9 +1650,10 @@ describe('the guidelines warn for every source', () => {
       const sidecar = jsonSchemaToZodShape(schema, false, 'plugin');
       expect(client.ok).toBe(true);
       expect(sidecar.ok).toBe(true);
+      // The SDK checks a call's arguments with the asynchronous parse, so this test does too.
       const parser = argumentSchema(sidecar);
       expect(client.validate(full).ok).toBe(true);
-      expect(parser.safeParse(full).success).toBe(true);
+      expect((await parser.safeParseAsync(full)).success).toBe(true);
       const extra = {
          ...full,
          x: true,
@@ -1661,14 +1662,14 @@ describe('the guidelines warn for every source', () => {
          ok: false,
          error: 'arguments: has a property that is not an argument',
       });
-      expect(parser.safeParse(extra).success).toBe(false);
+      expect((await parser.safeParseAsync(extra)).success).toBe(false);
       const missing = { ...full };
       delete missing.p39999;
       expect(client.validate(missing)).toEqual({
          ok: false,
          error: 'p39999: is required',
       });
-      expect(parser.safeParse(missing).success).toBe(false);
+      expect((await parser.safeParseAsync(missing)).success).toBe(false);
    }, HEAVY_TEST_LIMIT_MS);
 
    it('names the guidelines in warning order and checks a description without a length limit', () => {

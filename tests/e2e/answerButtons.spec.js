@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { createAgentUser, waitForAgentLogout } from './agentUser.js';
 import { login, openTab } from './fixtures.js';
 import {
@@ -7,7 +7,7 @@ import {
    claudeInstalled,
    observedRequests,
 } from './launchedClaude.js';
-import { E2E_PREFIX, assertSettled, settleRegistry } from './registry.js';
+import { E2E_PREFIX, teardownRecorded } from './registry.js';
 import { startWiringSidecar, stopSidecar } from './sidecar.js';
 
 /**
@@ -99,7 +99,7 @@ async function launchClaude(page) {
 
 /**
  * Create the watcher users from a GM page of its own, which is closed again so the test page can log in as the GM.
- * Leftovers of a run that died are settled first.
+ * Documents a run that died left recorded are torn down first.
  * @param {import('@playwright/test').Browser} browser - The test browser.
  * @returns {Promise<string[]>} The ids of the users named `WATCHER_B` and `WATCHER_C`, in that order.
  */
@@ -110,7 +110,7 @@ async function createWatchers(browser) {
       /** @type {import('@playwright/test').Page} The GM page that creates the users. */
       const page = await context.newPage();
       await login(page);
-      assertSettled(await settleRegistry(page));
+      await teardownRecorded(page);
       return [
          await createAgentUser(page, WATCHER_B, 'answerButtons.spec'),
          await createAgentUser(page, WATCHER_C, 'answerButtons.spec'),
@@ -289,10 +289,9 @@ test.describe('answering claude with buttons', () => {
                for (const watcherPage of pages) {
                   await watcherPage.context().close();
                }
-               // The settle deletes the watcher users; Foundry must have closed their connections first.
+               // The settle after the test deletes the watcher users; Foundry must have closed their connections first.
                await waitForAgentLogout(page, watcherB);
                await waitForAgentLogout(page, watcherC);
-               assertSettled(await settleRegistry(page));
             } catch (error) {
                if (testError !== null) {
                   throw new AggregateError([

@@ -5,6 +5,11 @@
       "Launch": "Launch",
       "Close": "Close",
       "PoppedOut": "Terminal is popped out.",
+      "Connection": {
+         "Connecting": "Connecting",
+         "Connected": "Connected",
+         "Disconnected": "Disconnected"
+      },
       "Capture": {
          "Allow": "Allow capture",
          "Stop": "Stop capture",
@@ -50,7 +55,7 @@
       "Sidecar": {
          "Connecting": "Connecting to sidecar…",
          "OfflineTitle": "Sidecar not running",
-         "OfflineHint": "Double-click scripts/start-wiretap.cmd in the Wiretap module folder. This tab will connect automatically once it's running.",
+         "OfflineHint": "In the Wiretap module folder, double-click scripts/start-wiretap.cmd (Windows) or run sh scripts/start-wiretap.sh (macOS, Linux). This tab will connect automatically once it's running.",
          "Trying": "Trying {url}"
       },
       "Terminal": {
@@ -58,7 +63,7 @@
             "unwired-command": "Claude started without the Wiretap tools: the command line is not one Wiretap adds them to. The sidecar log has the details.",
             "unwired-path": "Claude started without the Wiretap tools: the path of the MCP config file cannot be quoted safely. The sidecar log has the details.",
             "unwired-write": "Claude started without the Wiretap tools: the MCP config file could not be written. The sidecar log has the details.",
-            "cwd-missing": "The terminal folder setting is not an absolute path to an existing folder; the terminal started in the sidecar's folder."
+            "cwd-missing": "The terminal folder setting is not an absolute path to an existing folder; the terminal started in Wiretap's workspace folder."
          }
       },
       "Settings": {
@@ -72,7 +77,7 @@
          },
          "TerminalCwd": {
             "Name": "Terminal Starting Folder",
-            "Hint": "Absolute path of the folder the terminal command starts in. Leave empty to start in the folder the sidecar was started in. If the folder is not found, the terminal starts there and shows a warning."
+            "Hint": "Absolute path of the folder the terminal command starts in. Leave empty to start in the workspace folder in Wiretap's data folder (<user data>/Wiretap/workspace). If the folder is not found, the terminal starts there and shows a warning."
          },
          "TerminalTheme": {
             "Name": "Terminal Theme",
@@ -88,7 +93,7 @@
          },
          "BackupFolder": {
             "Name": "Backup folder",
-            "Hint": "Absolute path of the folder the sidecar writes document backups to. Empty uses .wiretap/backups in the module folder."
+            "Hint": "Absolute path of the folder the sidecar writes document backups to. It must be outside Foundry's Data folder, which Foundry serves to every visitor. Empty uses the backups folder in Wiretap's data folder (<user data>/Wiretap/backups)."
          },
          "WritePermissions": {
             "WorldChanges": {
@@ -152,7 +157,7 @@
             },
             "AllowBackupAnyFolder": {
                "Name": "Allow backups in any folder",
-               "Hint": "Lets agents write, list, restore and delete backup files in a folder other than the default (.wiretap/backups in the module folder) or the Backup folder setting."
+               "Hint": "Lets agents write, list, restore and delete backup files in a folder other than the default (the backups folder in Wiretap's data folder) or the Backup folder setting."
             },
             "AllowAgentScripts": {
                "Name": "Risk gate: agent scripts",

@@ -1,1 +1,4 @@
 tests/e2e/plugin-fixture/** text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf
+skills/** text eol=lf

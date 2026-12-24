@@ -18,7 +18,7 @@ ApplicationV2, Socket.IO, MCP SDK 1.29 (Streamable HTTP, elicitation), `playwrig
 approved by the owner), vitest + happy-dom, Playwright e2e (headless).
 
 **Spec:** `docs/specs/2026-12-04-wiretap-m9-agent-runner-design.md` (approved). Owner's words:
-`C:/Users/emper/.claude/work/m9-agent-runner/users-words.md`.
+`<home>/.claude/work/m9-agent-runner/users-words.md`.
 
 **Execution method:** one at a time (superpowers:subagent-driven-development with dispatching-sdd-agents)
 
@@ -1445,8 +1445,8 @@ Skills to invoke first: `wiretap:wiretap-codebase-core` (its skill-maintenance p
 editing it.
 
 **Files:**
-- Create: `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-agents/SKILL.md`
-- Modify (under `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/`): `wiretap-codebase-core`
+- Create: `<home>/.claude/plugins/local/personal-skills/wiretap/skills/wiretap-agents/SKILL.md`
+- Modify (under `<home>/.claude/plugins/local/personal-skills/wiretap/skills/`): `wiretap-codebase-core`
   (subsystem table), `wiretap-write-approval`, `wiretap-mcp-bridge` (and `references/bridge-pieces.md`),
   `wiretap-mcp-sessions`, `wiretap-sidecar`, `wiretap-client`, `wiretap-build-test` (and `references/test-layout.md`,
   `references/unit-tests.md`, `references/e2e-foundry-server.md`), `wiretap-agent-scripts`, `wiretap-backups`

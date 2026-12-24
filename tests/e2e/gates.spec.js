@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { login } from './fixtures.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
 import {

@@ -1,15 +1,35 @@
 # Changelog
 
+## 1.0.0
+
+The first public release.
+
+- A Wiretap tab in the sidebar, for GMs only, with a real terminal that runs `claude` already connected to Wiretap's
+  tools, buttons for common commands and saved prompts, and a panel that answers Claude's questions.
+- Tools that let an agent read, search, create, change and delete documents, in the world and in compendiums; place and
+  edit tokens, tiles and conditions; look at scenes and at elements of the page; roll dice, draw from tables, run macros
+  and open sheets.
+- Safety for the GM: risk gates that start closed, six write permissions that ask before a change or a delete, document
+  backups kept outside the world, and a log of every tool call that writes.
+- A headless agent that signs in as its own Foundry user, so agents can work without a GM's browser tab.
+- Scripts an agent saves as new tools, and an API for other modules to add tools and guide skills.
+- An MCP endpoint for other clients, with a small mode (`?tools=dispatcher`) that lists a few tools and loads the others
+  on request.
+- The sidecar needs Node.js `^22.18.0 || >=24.0.0`. It keeps its files in `<user data>/Wiretap` and accepts only the
+  Foundry page at the address in Foundry's configuration, or the one `WIRETAP_FOUNDRY_ORIGIN` names.
+
 ## 0.0.2
+
+Not published.
 
 - Terminal buttons: while the terminal runs `claude`, a second row of buttons types Stop (Esc), Compact (`/compact`) and
   New session (`/clear`, after a confirmation), and a list of saved prompts pastes the picked prompt into Claude's
   input box as one bracketed paste (the markers are always sent). The prompts are edited in their own window and kept
   per browser.
 - Answer panel: Claude's questions and permission requests reach the Wiretap tab through hooks the sidecar adds to a
-  wired `claude` launch (`.wiretap/claude-settings-<mcpPort>.json`, the route `/claude-hook`). An option, a Submit or
-  Allow and Deny answers them; the terminal can answer them too, whichever comes first. A command that passes its own
-  `--settings` gets no panel.
+  wired `claude` launch (`claude-settings-<mcpPort>.json` in Wiretap's data folder, the route `/claude-hook`). An
+  option, a Submit or Allow and Deny answers them; the terminal can answer them too, whichever comes first. A command
+  that passes its own `--settings` gets no panel.
 - ctx.core.approveChange and ctx.core.stopIfCancelled: a plugin tool asks the GM to approve a change that is not a
   document, under the write permission settings.
 - ctx.core.approveChange: Approve for this turn is kept per add-on (`<area>.<action>@<moduleId>`); it covers neither

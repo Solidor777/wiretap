@@ -74,10 +74,12 @@ export interface AgentRunner {
    state(): AgentRunnerState;
 }
 
-/** The options of the agent the sidecar runs; production passes none. */
+/** The options of the agent the sidecar runs; production passes only the data folder and the allowed origins. */
 export interface AgentOptions {
-   // The directory that holds `.wiretap/agent.json` (default: the module root).
-   root?: string;
+   // The data folder, which holds `agent.json`.
+   dataFolder: string;
+   // The page origins the sidecar accepts; the Foundry address the agent opens is one of them.
+   allowedOrigins: readonly string[];
    // Starts the agent browser (default: the `playwright-core` launcher).
    launcher?: BrowserLauncher;
    // Receives one log line (default: `console.log`).
@@ -459,7 +461,7 @@ export function startAgent(
    // Receives one log line.
    const log: (line: string) => void = options.log ?? ((line: string): void => console.log(line));
    // The agent file as read from disk.
-   const read: AgentFileRead = readAgentFile(options.root);
+   const read: AgentFileRead = readAgentFile(options.dataFolder, options.allowedOrigins);
    if (read.kind === 'missing') {
       log(`${AGENT_LOG_PREFIX}no agent file: create ${read.path} with { "user": "<Foundry user name>" } to run the `
          + 'agent');

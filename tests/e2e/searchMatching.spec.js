@@ -1,13 +1,17 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
+import { runEveryStep } from './teardownSteps.js';
 import { WRITE_PERMISSIONS } from '../../shared/writePermissions.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { firstSubtype, idOf } from './writeHelpers.js';
 import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
+
+// The tests share documents made in `beforeAll`, which a settle after each test would delete.
+test.use({ settleScope: 'file' });
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
@@ -170,19 +174,12 @@ test.beforeAll(async ({ browser }) => {
 });
 
 test.afterAll(async () => {
-   /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
-   let settled;
-   try {
-      settled = await settleRegistry(page);
-   } finally {
-      try {
-         await restoreGateSettings(page);
-         await page.context().close();
-      } finally {
-         await stopSidecar(sidecar);
-      }
-   }
-   assertSettled(settled);
+   await runEveryStep([
+      () => restoreGateSettings(page),
+      async () => assertSettled(await settleRegistry(page)),
+      () => page.context().close(),
+      () => stopSidecar(sidecar),
+   ], 'search matching spec teardown');
 });
 
 test.describe('wiretap range search and update_matching', () => {

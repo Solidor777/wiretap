@@ -27,7 +27,7 @@ import {
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
 import { PNG_BASE64, registryPayload, script, shippedScripts } from './scriptFixtures.js';
-import { fakeTrash, scratchRoot } from './backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, fakeTrash, scratchRoot } from './backupTestHelpers.js';
 import { reservePort } from '../portPool.js';
 
 /**
@@ -1690,15 +1690,15 @@ export function registryEntry(name, overrides = {}) {
 }
 
 /**
- * Build the default backup store options of a harness: a new scratch root, whose `bin` directory is the recycle bin.
- * @returns {import('../../server/backups.ts').BackupStoreOptions} The root and the recycle bin stand-in.
+ * Build the default backup store options of a harness: a new data folder, whose `bin` directory is the recycle bin.
+ * @returns {import('../../server/backups.ts').BackupStoreOptions} The data folder and the recycle bin stand-in.
  */
 function defaultBackupOptions() {
-   /** @type {string} The scratch root that holds `.wiretap/backups` and the bin. */
-   const root = scratchRoot('harness');
+   /** @type {string} The data folder that holds the backups and the bin. */
+   const dataFolder = scratchRoot('harness');
    return {
-      root,
-      trash: fakeTrash(path.join(root, 'bin')),
+      dataFolder,
+      trash: fakeTrash(path.join(dataFolder, 'bin')),
    };
 }
 
@@ -1732,8 +1732,9 @@ function shippedSkills() {
  * @param {string} [options.instructions] - The server instructions text; the production text when absent.
  * @param {object[]} [options.registry] - Script definitions the fake GM client sends beside the shipped scripts,
  * before the SDK client connects.
- * @param {import('../../server/backups.ts').BackupStoreOptions} [options.backups] - The backup store of the sidecar
- * and of the MCP server under test; default a new scratch root whose recycle bin is `fakeTrash(<root>/bin)`.
+ * @param {import('../../server/backups.ts').BackupStoreOptions} [options.backups] - The data folder of the MCP server
+ * under test and the recycle bin of its backup store; default a new scratch folder whose recycle bin is
+ * `fakeTrash(<folder>/bin)`.
  * @param {boolean} [options.dispatcher] - True to connect the SDK client to `/mcp?tools=dispatcher`, a dispatcher
  * session; default a normal session.
  * @returns {Promise<{ client: Client, gm: import('socket.io-client').Socket, setGmAck: Function,
@@ -1762,13 +1763,13 @@ export async function startHarness({ tools = [], instructions, registry, backups
       teardown.length = 0;
    };
    try {
-      /** @type {import('../../server/backups.ts').BackupStoreOptions} The backup store options of both servers. */
-      const backupOptions = backups ?? defaultBackupOptions();
+      /** @type {import('../../server/backups.ts').BackupStoreOptions} The MCP server's data folder and recycle bin. */
+      const { dataFolder, trash } = backups ?? defaultBackupOptions();
       /** @type {ReturnType<typeof createWiretapServer>} The sidecar providing the Socket.IO bridge. */
       const server = createWiretapServer(0, await reservePort(), 'mcp-only', {
-         backups: backupOptions,
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('harness-sidecar'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
+         backups: { trash },
       });
       teardown.push(() => server.dispose());
       await server.ready;
@@ -1823,8 +1824,9 @@ export async function startHarness({ tools = [], instructions, registry, backups
             listChangedQuietMs: 10,
             listChangedMaxWaitMs: 50,
          },
-         backups: backupOptions,
-         agentScripts: { root: scratchRoot('agent-scripts-harness') },
+         dataFolder,
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
+         backups: { trash },
       });
       teardown.push(() => mcp.close());
       await mcp.ready;

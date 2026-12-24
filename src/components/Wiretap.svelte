@@ -9,6 +9,13 @@
    import ClaudePanel from '~/components/ClaudePanel.svelte';
    import CaptureControl from '~/components/CaptureControl.svelte';
 
+   /** @type {Record<string, string>} The lang key of the connection badge for each connection status. */
+   const STATUS_KEYS = {
+      connecting: 'WIRETAP.Connection.Connecting',
+      connected: 'WIRETAP.Connection.Connected',
+      disconnected: 'WIRETAP.Connection.Disconnected',
+   };
+
    /** @type {{ foundryApp: { isPopout?: boolean } }} */
    let { foundryApp } = $props();
 
@@ -23,7 +30,8 @@
       };
    });
 
-   // The pop-out always shows the terminal; the docked tab shows it only when no pop-out is open.
+   // The pop-out always shows the terminal; the docked tab shows it only when no pop-out is open. Only the panel that
+   // shows the terminal announces a connection or capture change, so a screen reader reads it once while both are open.
    const showTerminal = $derived(foundryApp.isPopout || !popoutState.open);
 
    /**
@@ -49,10 +57,10 @@
       <span
          class="wiretap__status"
          data-status={connection.status}
-         role="status"
-         aria-live="polite"
+         role={showTerminal ? 'status' : undefined}
+         aria-live={showTerminal ? 'polite' : undefined}
       >
-         {connection.status}
+         {game.i18n.localize(STATUS_KEYS[connection.status])}
       </span>
       <button
          type="button"
@@ -64,7 +72,7 @@
       </button>
    </header>
 
-   <CaptureControl />
+   <CaptureControl announces={showTerminal} />
 
    {#if !showTerminal}
       <p class="wiretap__popped-out">{game.i18n.localize('WIRETAP.PoppedOut')}</p>

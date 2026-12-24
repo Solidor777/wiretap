@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { openTab, MARKER_CMD } from './fixtures.js';
 import { startSidecar, stopSidecar } from './sidecar.js';
 
@@ -90,11 +90,12 @@ test.describe('wiretap terminal toolbar', () => {
       await openTab(page, MARKER_CMD);
       const rows = page.locator('#sidebar section.wiretap .xterm-rows');
       await page.locator('#sidebar section.wiretap button.wiretap__toggle').click();
-      await expect(rows).toContainText('READY-MARK', { timeout: 15_000 });
-      // Restart closes the running PTY (the reset-on-close effect blanks the screen), then relaunches it: a
-      // fresh process reprints the marker. Asserting the marker disappears and returns proves the relaunch.
+      await expect(rows).toContainText(/READY-MARK pid \d+;/, { timeout: 15_000 });
+      const firstId = (await rows.textContent()).match(/pid (\d+);/)[1];
+      // Restart closes the running PTY, blanks the screen and launches the command again. The blank can be shorter than
+      // the time between two samples, so the proof is what stays: only the new process's id is on the screen.
       await tool(page, 'Restart').click();
-      await expect(rows).not.toContainText('READY-MARK', { timeout: 10_000 });
-      await expect(rows).toContainText('READY-MARK', { timeout: 15_000 });
+      await expect(rows).toContainText(new RegExp(`READY-MARK pid (?!${firstId};)\\d+;`), { timeout: 15_000 });
+      await expect(rows).not.toContainText(`pid ${firstId};`);
    });
 });

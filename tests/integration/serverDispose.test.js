@@ -3,7 +3,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import net from 'node:net';
 import path from 'node:path';
 import { reservePort } from '../portPool.js';
-import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /** @type {{ terminalThrows: boolean, mcpCloseThrows: boolean }} Failure switches read by the mocked modules. */
 const failures = vi.hoisted(() => ({ terminalThrows: false, mcpCloseThrows: false }));
@@ -77,16 +77,17 @@ async function poll(check, what) {
 }
 
 /**
- * Build the skill folder options of one test: a new scratch root and a recycle bin stand-in inside it, so no test
- * writes under the module's real `.wiretap` or runs the real `trash`.
- * @returns {{ root: string, trash: Function }} The skill folder options.
+ * Build the file options of one test's sidecar: a new data folder and a skill folder recycle bin stand-in inside it, so
+ * no test runs the real `trash`.
+ * @returns {{ dataFolder: string, allowedOrigins: string[], skills: { trash: Function } }} The sidecar options.
  */
-function scratchSkills() {
-   /** @type {string} The new scratch root holding `.wiretap`. */
-   const root = scratchRoot('serverDispose');
+function scratchOptions() {
+   /** @type {string} The new data folder. */
+   const dataFolder = scratchRoot('serverDispose');
    return {
-      root,
-      trash: fakeTrash(path.join(root, 'bin')),
+      dataFolder,
+      allowedOrigins: TEST_ALLOWED_ORIGINS,
+      skills: { trash: fakeTrash(path.join(dataFolder, 'bin')) },
    };
 }
 
@@ -100,17 +101,13 @@ describe('createWiretapServer dispose ordering', () => {
       failures.terminalThrows = true;
       /** @type {number} The MCP port under test. */
       const mcpPort = await reservePort();
-      const server = createWiretapServer(0, mcpPort, 'full', {
-         skills: scratchSkills(),
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
-      });
+      const server = createWiretapServer(0, mcpPort, 'full', scratchOptions());
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */
       const socketPort = server.io.httpServer.address().port;
       await poll(() => isListening(mcpPort), 'the MCP port to accept connections');
 
-      expect(() => server.dispose()).toThrow('terminal dispose failed');
+      await expect(server.dispose()).rejects.toThrow('terminal dispose failed');
       await poll(async () => !(await isListening(mcpPort)), 'the MCP port to be released');
       await poll(async () => !(await isListening(socketPort)), 'the socket port to be released');
    });
@@ -119,17 +116,13 @@ describe('createWiretapServer dispose ordering', () => {
       failures.mcpCloseThrows = true;
       /** @type {number} The MCP port under test. */
       const mcpPort = await reservePort();
-      const server = createWiretapServer(0, mcpPort, 'full', {
-         skills: scratchSkills(),
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
-      });
+      const server = createWiretapServer(0, mcpPort, 'full', scratchOptions());
       await server.ready;
       /** @type {number} The Socket.IO port assigned to the server. */
       const socketPort = server.io.httpServer.address().port;
       expect(await isListening(socketPort)).toBe(true);
 
-      expect(() => server.dispose()).toThrow('mcp close failed');
+      await expect(server.dispose()).rejects.toThrow('mcp close failed');
       await poll(async () => !(await isListening(socketPort)), 'the socket port to be released');
    });
 });

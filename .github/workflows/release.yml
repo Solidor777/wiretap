@@ -1,0 +1,71 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: verify
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22.18.0
+      - name: Tagged commit is on main
+        if: github.event_name == 'push'
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Release tag
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            echo "TAG=$GITHUB_REF_NAME" >> "$GITHUB_ENV"
+          else
+            echo "TAG=v$(node -p "require('./module.json').version")" >> "$GITHUB_ENV"
+          fi
+      - run: npm ci
+      - run: npm run build
+      - run: npm run check:release
+      - name: Stage
+        run: node scripts/stage-release.mjs --tag "$TAG" --out "$RUNNER_TEMP/ud/Data/modules/wiretap"
+      - name: Smoke test the staged sidecar
+        run: node scripts/smoke-sidecar.mjs "$RUNNER_TEMP/ud/Data/modules/wiretap" "$RUNNER_TEMP/ud"
+      - name: Zip
+        run: |
+          cd "$RUNNER_TEMP/ud/Data/modules/wiretap" && zip -r -X "$GITHUB_WORKSPACE/wiretap.zip" . -x 'node_modules/*'
+          unzip -l "$GITHUB_WORKSPACE/wiretap.zip"
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(node -p "require('./module.json').version")
+          PRERELEASE=""
+          case "$VERSION" in
+            *-*) PRERELEASE="--prerelease" ;;
+          esac
+          gh release create "$TAG" wiretap.zip "$RUNNER_TEMP/ud/Data/modules/wiretap/module.json" --verify-tag \
+            --title "Wiretap $VERSION" --notes-file "$RUNNER_TEMP/ud/Data/modules/wiretap-notes.md" $PRERELEASE
+      - name: Keep the dry-run zip
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@v7
+        with:
+          name: wiretap-dry-run
+          path: wiretap.zip

@@ -42,7 +42,7 @@ wiretap/
 ├── .stylelintrc.json           # copied verbatim
 ├── jsconfig.json               # copied; ~/* → src/*, foundry globs kept
 ├── .gitignore                  # already present (titan-derived) — keep
-├── README.md / CHANGELOG.md / LICENSE-MIT
+├── README.md / CHANGELOG.md / LICENSE
 ├── lang/en.json                # WIRETAP.* localization keys
 ├── src/
 │   ├── index.js                # entry: import global SCSS, register hooks
@@ -101,7 +101,7 @@ Exact titan version pins are copied so the build behaves identically to the know
   "bugs": "https://github.com/Solidor777/wiretap/issues",
   "manifest": "https://github.com/Solidor777/wiretap/releases/latest/download/module.json",
   "download": "https://github.com/Solidor777/wiretap/releases/latest/download/wiretap.zip",
-  "license": "LICENSE-MIT"
+  "license": "LICENSE"
 }
 ```
 

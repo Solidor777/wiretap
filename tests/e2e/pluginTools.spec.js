@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
@@ -6,7 +6,7 @@ import { idOf } from './writeHelpers.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
-import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
+import { E2E_PREFIX, recordDocument, teardownRecorded } from './registry.js';
 import { e2eLog } from './log.js';
 import {
    FIXTURE_IMAGE_TOOL_NAME,
@@ -161,8 +161,6 @@ test.describe('wiretap plugin tools', () => {
    });
 
    test.afterEach(async ({ page }) => {
-      /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
-      let settled;
       try {
          // A failed approval test can leave a window open with its call waiting; closing it answers Deny and frees
          // the call.
@@ -175,13 +173,10 @@ test.describe('wiretap plugin tools', () => {
          });
          await client?.close();
          client = undefined;
-         // Anything the flow created and did not record is swept and fails the test, as does any leftover.
-         settled = await settleRegistry(page);
          await restoreGateSettings(page);
       } finally {
          await restoreFixturePlugin(page);
       }
-      assertSettled(settled);
    });
 
    test('returns the fixture plugin image to the agent as an image item', async ({ page }) => {

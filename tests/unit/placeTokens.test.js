@@ -1,12 +1,10 @@
-import path from 'node:path';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { placeTokens } from '~/bridge/scripts/tokens.js';
 import { spreadPositions } from '~/bridge/scripts/placement.js';
 import { addToCombat } from '~/bridge/scripts/combat.js';
 import { viewNumbers } from '~/bridge/view/viewCore.js';
 import { createCallApproval } from '~/bridge/approvals/callApproval.js';
+import { BaseToken, foundryUtils, hasFoundrySource } from './foundrySource.js';
 import { installWriteWorld } from './mockWriteWorld.js';
 import { WRITTEN_UUIDS_KEY } from '$shared/protocol.js';
 
@@ -30,32 +28,6 @@ vi.mock('~/bridge/scripts/combat.js', () => ({
 vi.mock('~/bridge/view/viewCore.js', () => ({
    viewNumbers: vi.fn(),
 }));
-
-/** @type {string} The module repository root, found as `scripts/e2e-foundry-server.mjs` finds it. */
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-
-/** @type {string} The Foundry user-data directory: three levels above the module folder unless overridden. */
-const dataPath = process.env.FOUNDRY_DATA_PATH ?? path.resolve(repoRoot, '..', '..', '..');
-
-/**
- * The installed Foundry application directory, the one the e2e server launches (`scripts/e2e-foundry-server.mjs`): a
- * sibling of the data directory unless overridden.
- * @type {string}
- */
-const appDir = process.env.FOUNDRY_APP_DIR ?? path.resolve(dataPath, '..', 'foundry');
-
-/**
- * Foundry's own `BaseToken` document class, loaded from the installed Foundry with Node's own module loader (the test
- * runner's loader does not resolve Foundry's ES modules by path), so a hex token's expected spaces come from Foundry's
- * real `_getHexagonalOffsets`.
- * @type {Function}
- */
-const { default: FoundryBaseToken } = createRequire(import.meta.url)(
-   path.join(appDir, 'common', 'documents', 'token.mjs'),
-);
-
-/** @type {object} Foundry's own utility functions, loaded from the installed Foundry for `FoundryBaseToken` to call. */
-const foundryUtils = createRequire(import.meta.url)(path.join(appDir, 'common', 'utils', '_module.mjs'));
 
 /** @type {number} Foundry's token shape `CONST.TOKEN_SHAPES.ELLIPSE_1` (`common/constants.mjs:1182`). */
 const ELLIPSE_1 = 0;
@@ -1600,75 +1572,78 @@ describe('placeTokens result, actors, conditions and combat', () => {
 });
 
 describe('placeTokens on a hex scene', () => {
-   it('plans a new 3x3 token with the ellipse shape Foundry gives it, for its spread and later groups', async () => {
-      scene.grid = {
-         type: 2,
-         size: 100,
-         sizeX: 100,
-         sizeY: 100,
-         isHexagonal: true,
-         columns: false,
-      };
-      goblin.prototypeToken.width = 3;
-      goblin.prototypeToken.height = 3;
-      globalThis.foundry.utils = {
-         ...foundryUtils,
-         ...globalThis.foundry.utils,
-      };
-      vi.mocked(spreadPositions)
-         .mockReturnValueOnce({
-            positions: [
+   it.skipIf(!hasFoundrySource)(
+      'plans a new 3x3 token with the ellipse shape Foundry gives it, for its spread and later groups',
+      async () => {
+         scene.grid = {
+            type: 2,
+            size: 100,
+            sizeX: 100,
+            sizeY: 100,
+            isHexagonal: true,
+            columns: false,
+         };
+         goblin.prototypeToken.width = 3;
+         goblin.prototypeToken.height = 3;
+         globalThis.foundry.utils = {
+            ...foundryUtils,
+            ...globalThis.foundry.utils,
+         };
+         vi.mocked(spreadPositions)
+            .mockReturnValueOnce({
+               positions: [
+                  {
+                     x: 500,
+                     y: 500,
+                  },
+               ],
+               skipped: 0,
+            })
+            .mockReturnValueOnce({
+               positions: [
+                  {
+                     x: 200,
+                     y: 200,
+                  },
+               ],
+               skipped: 0,
+            });
+         await placeTokens({
+            scene: SCENE_ID,
+            level: L1,
+            groups: [
                {
-                  x: 500,
-                  y: 500,
+                  actor: goblin.uuid,
+                  at: {
+                     x: 550,
+                     y: 550,
+                  },
+               },
+               {
+                  actor: goblin.uuid,
+                  at: {
+                     x: 250,
+                     y: 250,
+                  },
                },
             ],
-            skipped: 0,
-         })
-         .mockReturnValueOnce({
-            positions: [
-               {
-                  x: 200,
-                  y: 200,
-               },
-            ],
-            skipped: 0,
          });
-      await placeTokens({
-         scene: SCENE_ID,
-         level: L1,
-         groups: [
-            {
-               actor: goblin.uuid,
-               at: {
-                  x: 550,
-                  y: 550,
-               },
-            },
-            {
-               actor: goblin.uuid,
-               at: {
-                  x: 250,
-                  y: 250,
-               },
-            },
-         ],
-      });
-      /** @type {{ width: number, height: number, shape: number }} The size the first spread planned with. */
-      const size = vi.mocked(spreadPositions).mock.calls[0][0].size;
-      // A 3x3 ellipse covers other spaces than a 3x3 rectangle on a row grid (a 2x2 covers the same ones), so a wrong
-      // shape shows here.
-      expect(FoundryBaseToken._getHexagonalOffsets(3, 3, ELLIPSE_1, false))
-         .not.toEqual(FoundryBaseToken._getHexagonalOffsets(3, 3, RECTANGLE_1, false));
-      expect(FoundryBaseToken._getHexagonalOffsets(size.width, size.height, size.shape, false))
-         .toEqual(FoundryBaseToken._getHexagonalOffsets(3, 3, ELLIPSE_1, false));
-      expect(vi.mocked(spreadPositions).mock.calls[1][0].occupied).toContainEqual({
-         x: 500,
-         y: 500,
-         width: 3,
-         height: 3,
-         shape: ELLIPSE_1,
-      });
-      expect(created[0].shape).toBe(ELLIPSE_1);
-   });
+         /** @type {{ width: number, height: number, shape: number }} The size the first spread planned with. */
+         const size = vi.mocked(spreadPositions).mock.calls[0][0].size;
+         // A 3x3 ellipse covers other spaces than a 3x3 rectangle on a row grid (a 2x2 covers the same ones), so a
+         // wrong shape shows here.
+         expect(BaseToken._getHexagonalOffsets(3, 3, ELLIPSE_1, false))
+            .not.toEqual(BaseToken._getHexagonalOffsets(3, 3, RECTANGLE_1, false));
+         expect(BaseToken._getHexagonalOffsets(size.width, size.height, size.shape, false))
+            .toEqual(BaseToken._getHexagonalOffsets(3, 3, ELLIPSE_1, false));
+         expect(vi.mocked(spreadPositions).mock.calls[1][0].occupied).toContainEqual({
+            x: 500,
+            y: 500,
+            width: 3,
+            height: 3,
+            shape: ELLIPSE_1,
+         });
+         expect(created[0].shape).toBe(ELLIPSE_1);
+      },
+   );
 });

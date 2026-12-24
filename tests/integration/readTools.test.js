@@ -14,19 +14,19 @@ function textOf(result) {
 }
 
 /**
- * Parse the issues of an MCP input-validation refusal, whose text is the error code and tool name followed by the
- * issues as JSON.
+ * Read the reason of an MCP input-validation refusal, whose text is the error code and tool name followed by one line
+ * per issue: the message, then ` at <argument>` when the issue has a path.
  * @param {{ content: { type: string, text?: string }[] }} result - The refused tool result.
  * @param {string} tool - The tool name the refusal must name.
- * @returns {Array<{ code: string, path: Array<string | number> }>} The validation issues.
+ * @returns {string} The issue lines.
  */
-function issuesOf(result, tool) {
+function reasonOf(result, tool) {
    /** @type {string} The prefix of every input-validation refusal. */
    const prefix = `MCP error -32602: Input validation error: Invalid arguments for tool ${tool}: `;
    /** @type {string} The refusal text. */
    const text = textOf(result);
    expect(text.startsWith(prefix)).toBe(true);
-   return JSON.parse(text.slice(prefix.length));
+   return text.slice(prefix.length);
 }
 
 /**
@@ -209,12 +209,7 @@ describe('the core read tools over the bridge', () => {
          })
          .catch((error) => error);
       expect(overCap.isError).toBe(true);
-      expect(issuesOf(overCap, 'get_document')).toMatchObject([
-         {
-            code: 'too_big',
-            path: ['maxBytes'],
-         },
-      ]);
+      expect(reasonOf(overCap, 'get_document')).toMatch(/^Too big: .* at maxBytes$/);
       expect(gm.invokes).toHaveLength(0);
    });
 
@@ -326,17 +321,14 @@ describe('the core read tools over the bridge', () => {
          },
       });
       const before = gm.invokes.length;
-      for (const [name, args, issue] of [
+      for (const [name, args, reason] of [
          [
             'search_documents',
             {
                documentName: 'Actor',
                limit: 0,
             },
-            {
-               code: 'too_small',
-               path: ['limit'],
-            },
+            /^Too small: .* at limit$/,
          ],
          [
             'search_documents',
@@ -344,18 +336,12 @@ describe('the core read tools over the bridge', () => {
                documentName: 'Actor',
                maxBytes: 16000,
             },
-            {
-               code: 'unrecognized_keys',
-               path: [],
-            },
+            /^Unrecognized key: "maxBytes"$/,
          ],
          [
             'search_documents',
             {},
-            {
-               code: 'invalid_type',
-               path: ['documentName'],
-            },
+            /^Invalid input: .* at documentName$/,
          ],
          [
             'describe_schema',
@@ -363,18 +349,12 @@ describe('the core read tools over the bridge', () => {
                documentName: 'Actor',
                path: 'p'.repeat(513),
             },
-            {
-               code: 'too_big',
-               path: ['path'],
-            },
+            /^Too big: .* at path$/,
          ],
          [
             'describe_schema',
             {},
-            {
-               code: 'invalid_type',
-               path: ['documentName'],
-            },
+            /^Invalid input: .* at documentName$/,
          ],
       ]) {
          const refused = await client.callTool({
@@ -382,7 +362,7 @@ describe('the core read tools over the bridge', () => {
             arguments: args,
          });
          expect(refused.isError, name).toBe(true);
-         expect(issuesOf(refused, name), name).toMatchObject([issue]);
+         expect(reasonOf(refused, name), name).toMatch(reason);
       }
       expect(gm.invokes).toHaveLength(before);
       const described = await client.callTool({

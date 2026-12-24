@@ -1,5 +1,91 @@
 # Closed bugs
 
+## A terminal command could outlive the sidecar on Windows
+
+- **Was:** two full `npm test` runs on 2026-12-23 each left `node tests/e2e/marker.js` running, started by
+  `tests/integration/claudeRequests.test.js`. A user's sidecar did the same: a command launched just before Ctrl-C
+  stayed.
+- **Cause (measured):** node-pty holds a `kill()` back until the console's first output and runs it in the sidecar's own
+  process, and the sidecar exited right after `dispose()`. With an exit before the first output the command was still
+  running 10 s later in 16 of 16 runs, 4 of them through `server/index.ts` and its SIGINT handler; with an exit after
+  the output, in 0 of 12.
+- **Fixed:** closing the terminal and `dispose()` share one path on Windows: `taskkill /T /F` on the PTY's process, then
+  node-pty's `kill()`, then a wait for the PTY's exit, all within 30 s (`TERMINAL_END_LIMIT_MS`), after which the
+  process that may still run is logged. `dispose()` is asynchronous, and `shutdown` and `awaitStartup` exit only after
+  it. Waiting for node-pty's kill alone was not enough: 2 of 72 runs left a program the shell was just starting. With
+  both steps none of 188 runs left a process. Tests: "has ended a command disposed before its first output"
+  (`tests/integration/terminal.test.js`), "terminal manager dispose and the end of the command"
+  (`tests/unit/sidecarPty.test.js`) and `tests/unit/shutdown.test.js`. `claudeRequests.test.js` awaits the dispose of
+  its sidecar.
+
+## A failed e2e setup cleaned up a crashed run with no time bound
+
+- **Was:** when the global setup threw after a crashed run, Playwright still ran `tests/e2e/global-teardown.js`, which
+  took the crashed run's pending `test/state/run.json` for a live one: it would delete every chat message and restore
+  every setting changed since the crashed run started, with no upper time bound and whoever made the change. Read from
+  Playwright's runner and `tests/e2e/registry.js`; never seen in a run.
+- **Cause (read):** `playwright.config.mjs` named the teardown under `globalTeardown`, and Playwright runs a configured
+  teardown even when the setup threw.
+- **Fixed:** the global setup returns the teardown and the config names none, so it runs only after a setup that
+  finished (`11af935`). The cleanup itself is now bounded to what the run's own users made (`fee31dc`), and crash
+  recovery to the run's last settle or heartbeat (`f400961`). Unit tests: "global setup returns the teardown, and the
+  config names none" and "a setup step that throws runs no teardown step" (`tests/unit/e2eRegistry.test.js`). Not run
+  live: a setup that fails after a real crash.
+
+## The toolbar e2e looked for a blank screen shorter than its sampling
+
+- **Was:** `tests/e2e/toolbar.spec.js` "Restart relaunches the command" sometimes failed at
+  `not.toContainText('READY-MARK')`: 2 of 14 runs with the settle fixture, 0 of 24 with the plain Playwright `test`, too
+  few to tell whether the fixture matters; it does nothing while a test body runs.
+- **Cause:** the test looked for the blank terminal between the two launches. Measured in 24 passing runs: the blank can
+  last as little as 0.13 s. Inferred: Playwright's samples, up to about 0.5 s apart, missed it; no failing run was
+  instrumented. The dots after the marker were too few for the first process in both failures, so the relaunch happened.
+- **Fixed:** `tests/e2e/marker.js` prints its process id, and the test compares the id on the screen before and after
+  the restart, which stays there (`c2efaf4`). It passed live on 2026-12-23
+  (`debug/dumps/e2e-followups-fixwave.txt`).
+
+## The e2e sidecar stop's process read and the observer's connection reset (closed by the owner)
+
+- **Was:**
+  - [Flaky test] `tests/e2e/answerButtons.spec.js` afterAll failed once (2026-12-20, run of the file alone, all four
+    test bodies passed): `stopSidecar` threw "process table read failed before taskkill of <pid>; its processes were not
+    awaited", cause "process table read took over 10000 ms" (`PROCESS_READ_MS`). The kill ran; afterwards no port of
+    30000, 31416-31419 listened and no wired claude ran. The run came right after about 40 claude launches whose
+    measurement read the process table with `Get-CimInstance` several times a second.
+    - Cause reading (2026-12-22, MEASURED with scratch scripts, 24 logical processors, about 450 processes): on a quiet
+      machine a PowerShell start takes 158-183 ms, the CIM query inside PowerShell 162-264 ms, the whole read 497-600 ms
+      (about 38 KB of output). Concurrent CIM reads do not reach the limit: 32 at once took 2.3 s at most, and a read
+      beside six back-to-back read loops (about 8 reads a second) took 0.66-0.73 s. With 24 busy loops on every
+      processor, new processes starve: three PowerShell starts that run nothing took 10.6, 11.3 and 12.9 s, and in a
+      second run one `tasklist` took 86.8 s while a `cscript` WMI read took 2.1 s. So WMI contention and the output size
+      are ruled out; any process start, the reader's or `taskkill`'s, can pass 10 s on a saturated machine, and a
+      cheaper reader (`cscript`, `tasklist`) starves the same way. Cause: machine overload, outside the stop helper.
+    - Proposal, no code change: run e2e specs only on a machine not saturated by other work (no load-making measurement
+      during or right before a run); the stop already kills on a failed read and only its report fails. Raising
+      `PROCESS_READ_MS` or retrying the read would push the stop past the 60 s hook limit and would still not bound a
+      starved start. Owner decision: keep the entry open as an environment limit, or close it as not a code defect.
+  - [Flaky test] `observedRequests` (`tests/e2e/launchedClaude.js`) threw `TypeError: fetch failed`, cause `read
+    ECONNRESET`, once in a scratch measurement over the wiring sidecar's observer (2026-12-20, run 3 launch 3 of
+    `debug/dumps/answer-limit3-readings-20261220T130603Z.json`), while the launched claude had connected normally. Not
+    seen in a real spec run.
+    - Cause reading (2026-12-22, MEASURED, Node v26.11.1, undici 8.11.2): the observer's handler cannot throw (two
+      string comparisons and `JSON.stringify` of plain rows). Keep-alive is not reachable as a reset source: the server
+      sends `Keep-Alive: timeout=5` and closes an idle socket after 6 s (`keepAliveTimeout` 5,000 plus
+      `keepAliveTimeoutBuffer` 1,000), while `fetch` drops an idle pooled socket after 3 s (reused after 2.9 s, new
+      after 3.1 s), so a 3 s margin; gaps of 4-7 s (33 requests) and client stalls of 2-8 s with the event loop blocked
+      gave no error. Polling the real wiring observer (`startWiringSidecar`, `observedRequests`) gave 0 errors in 699
+      polls at 250 ms plus 27 at random 0-8 s gaps. The exact error `read ECONNRESET` comes when the server process is
+      ended while a request is in flight (a request to an idle ended server gives `ECONNREFUSED`). The scratch script of
+      that run is gone and the launched claude's debug log shows no wiretap disconnect, so the cause cannot be read from
+      the evidence. Owner decision: keep the entry open until it recurs with a record, or close it as not reproduced.
+- **Cause:** the slow read is machine saturation, measured: the read alone takes 0.5-0.6 s idle and at most 2.3 s
+  with 32 reads at once, while an empty PowerShell start took 10.6-12.9 s and one `tasklist` 86.8 s with every
+  processor busy, so any process-table reader starves the same way. The reset did not reproduce in 726 polls of the
+  real observer over 5 minutes; that error appears only when the sidecar is killed mid-request
+  (`.superpowers/sdd/2026-12-22-flaky-holds/flaky-report.md`).
+- **Closed:** the owner closed both on 2026-12-23. The README says e2e runs need a machine that is not saturated; the
+  reset is reopened if it is seen again.
+
 ## Crash recovery re-created removed settings with no time bound
 
 - **Was:** `restoreCrashedRun` (`tests/e2e/runRecord.js`) re-created every setting the crashed run's snapshot held and
@@ -79,10 +165,11 @@
   idle and 4.1 to 4.8 s with all 24 logical processors busy, the tree (`cmd.exe`, `node.exe` ×3, `cmd.exe`) ends by the
   first read after the kill, the ports are free 0 to 1 ms later, and a whole stop takes 1.8 s idle and 9.6 to 10.6 s
   under that load. CPU load alone does not reach 60 s; an unbounded read is the one step that can.
-- **Fixed:** each table read is bounded by `PROCESS_READ_MS` (10 s): `readWithin` fails a read still running then, and
+- **Fixed:** each table read is bounded by `PROCESS_READ_MS` (20 s): `readWithin` fails a read still running then, and
   `execFile` ends its PowerShell. An overlong read before the kill is handled as a failed read (the kill runs, then the
   stop throws with the read error as its `cause`); one during the wait fails the wait naming the limit. The
-  `taskkill` run is bounded by `KILL_MS` (5 s). A failed stop reports within about 56 s. Tests:
+  `taskkill` run is bounded by `KILL_MS` (10 s) and the wait by `PROCESS_END_MS` (60 s). A failed stop reports within
+  about 110 s, inside the 120 s hook limit (`playwright.config.mjs`). Tests:
   `tests/unit/e2eSidecarStop.test.js` "rejects when a table read does not finish within its limit" and "kills when the
   table read before the kill stalls, then reports the overlong read" (both time out without the change); one run of the
   spec passed.
@@ -454,21 +541,21 @@
   `47c9521` and `89dd74e` (that diff is docs, `endProcessTree` with the same `taskkill` call, and its unit test).
   Deleting the agent user while its browser was live did not stall the next join page: Foundry's client logs out when
   its own user is deleted, which closes the socket.
-- **Fix:** `stopSidecar` (`tests/e2e/sidecar.js`, through `killAndAwaitTree`) reads the sidecar's process
-  tree before `taskkill` (each process an id plus creation time) and waits in Node, up to 30 s, until none of them
-  runs, throwing with the name and id of each one still alive. A sidecar that has already exited is neither killed
-  nor awaited (its id may belong to another program by then); a failed table read still lets the kill run and is
-  reported after it, and a failed stop after a failed launch rides along as the launch error's `cause`. Both agent
-  specs' `afterAll` then restore the gate settings, and only then run `waitForAgentLogout(page, userId)`
-  (`tests/e2e/agentUser.js`, an in-page check of at most 1000 ms that Foundry no longer counts the agent user active)
-  right before the settle deletes the user; a failed check skips the deletion but never the settings restore, and a
-  failed restore is thrown after the settle (with a later failure, both in one `AggregateError`).
-  `tests/unit/e2eSidecarStop.test.js` covers the tree, the wait, the exited child and the failed read on synthetic
-  process tables; `tests/unit/e2eAgentLogout.test.js` runs the page predicate against a stubbed `game`, so a wrong
-  condition fails it (checked by mutating it two ways). Measured over 3 runs of the three agent specs: 6 agent sidecar
-  stops waited 1.3 to 8.1 s in Node after `taskkill`, and the GM page then saw the agent user inactive at its first
-  look in 6 of 6 (7 to 30 ms). After the fix: 2 full `npx playwright test` runs in a row, 107 passed and 1 skipped
-  each.
+- **Fix:** `stopSidecar` (`tests/e2e/sidecar.js`, through `killAndAwaitTree`) reads the sidecar's process tree before
+  `taskkill` (each process an id plus creation time) and waits in Node, up to 60 s, until none of them runs, throwing
+  with the name and id of each one still alive. The agent sidecar first gets 30 s (`SELF_CLOSE_MS`) to close itself and
+  is killed only when it does not. A sidecar that has already exited is neither killed nor awaited (its id may belong to
+  another program by then); a failed table read still lets the kill run and is reported after it, and a failed stop
+  after a failed launch rides along as the launch error's `cause`. Both agent specs' `afterAll` then restore the gate
+  settings, and only then run `waitForAgentLogout(page, userId)` (`tests/e2e/agentUser.js`, an in-page check of at most
+  1000 ms that Foundry no longer counts the agent user active) right before the settle deletes the user; a failed check
+  skips the deletion but never the settings restore, and a failed restore is thrown after the settle (with a later
+  failure, both in one `AggregateError`). `tests/unit/e2eSidecarStop.test.js` covers the tree, the wait, the exited
+  child and the failed read on synthetic process tables; `tests/unit/e2eAgentLogout.test.js` runs the page predicate
+  against a stubbed `game`, so a wrong condition fails it (checked by mutating it two ways). Measured over 3 runs of the
+  three agent specs: 6 agent sidecar stops waited 1.3 to 8.1 s in Node after `taskkill`, and the GM page then saw the
+  agent user inactive at its first look in 6 of 6 (7 to 30 ms). After the fix: 2 full `npx playwright test` runs in a
+  row, 107 passed and 1 skipped each.
 
 ## A closed GM tab stays a human endpoint for about 45 s
 
@@ -961,7 +1048,7 @@
   only failure: `test-results/` held one folder (the end of the run's output was cut).
 - **Rerun:** the spec alone, right after: 7 passed in 4.8 minutes. CPU load was 68 % before it started, and Google
   Drive's sync process used the most CPU time on the machine.
-- **Diagnosis (2026-11-28, measured; full report C:/Users/emper/.claude/work/m20-bugs/backup-timeout-diagnosis.md):**
+- **Diagnosis (2026-11-28, measured; full report <home>/.claude/work/m20-bugs/backup-timeout-diagnosis.md):**
   on this machine every move to the Windows recycle bin takes 31 to 60 s to return, though the file is gone after
   about 1 s. `trash`'s own `windows-trash.exe` run alone took 54.8 to 59.5 s; the VB `SendToRecycleBin` delete took
   42.1 s and the Explorer delete verb 57.6 s, so it is Windows, not the package, Wiretap or the folder. The wait did
