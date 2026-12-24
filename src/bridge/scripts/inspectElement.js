@@ -87,6 +87,7 @@ export async function inspectElementHandler(args, ctx) {
       picture = await takePicture(element, args.method ?? 'auto', {
          view,
          agent: endpoint === 'agent',
+         signal: ctx.signal,
       });
       base.picture = 'failed' in picture
          ? picture

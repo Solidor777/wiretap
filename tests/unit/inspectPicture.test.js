@@ -22,6 +22,10 @@ const png = (length) => 'data:image/png;base64,iVBORw0KGgo' + 'A'.repeat(length)
 let made;
 /** Number of toDataURL calls. */
 let renders;
+/** The signal of the call under test; `controller` aborts it. */
+let signal;
+/** Aborts the call under test. */
+let controller;
 /** The length of the next toDataURL text, after the PNG signature. */
 let dataLength;
 
@@ -78,6 +82,8 @@ beforeEach(() => {
    made = [];
    renders = 0;
    dataLength = 100;
+   controller = new AbortController();
+   signal = controller.signal;
    captureState.status = 'off';
    vi.mocked(ensureCapture).mockReset();
    vi.mocked(captureFrame).mockReset();
@@ -154,7 +160,7 @@ describe('takePicture', () => {
       const frame = { id: 'frame' };
       captureState.status = 'on';
       vi.mocked(captureFrame).mockResolvedValue({ frame, width: 2560, height: 1440 });
-      const result = await takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas });
+      const result = await takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas, signal });
       expect(made[0].draws).toEqual([[frame, 200, 100, 1200, 800, 0, 0, 1200, 800]]);
       expect(made[1]).toMatchObject({ width: 1200, height: 800 });
       expect(result).toEqual({ method: 'exact', scale: 0.5, data: expect.any(String) });
@@ -164,7 +170,7 @@ describe('takePicture', () => {
    it('starts capture on an agent endpoint before choosing', async () => {
       const { element, child } = elementWithChild();
       const rect = { x: 100, y: 50, width: 600, height: 400 };
-      const deps = { view: viewOf(rect, child), agent: true, createCanvas };
+      const deps = { view: viewOf(rect, child), agent: true, createCanvas, signal };
       vi.mocked(ensureCapture).mockImplementation(async () => {
          captureState.status = 'on';
          return true;
@@ -183,7 +189,7 @@ describe('takePicture', () => {
       Object.defineProperty(element, 'offsetWidth', { value: 1000 });
       Object.defineProperty(element, 'offsetHeight', { value: 600 });
       const rect = { x: 0, y: 0, width: 500, height: 300 };
-      const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas });
+      const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal });
       expect(toCanvas).toHaveBeenCalledWith(element, expect.objectContaining({
          pixelRatio: 1,
          width: 1000,
@@ -199,7 +205,7 @@ describe('takePicture', () => {
       for (const status of ['on', 'off']) {
          captureState.status = status;
          for (const method of ['auto', 'exact', 'redrawn']) {
-            const deps = { view: viewOf(rect, child), agent: false, createCanvas };
+            const deps = { view: viewOf(rect, child), agent: false, createCanvas, signal };
             await takePicture(element, method, deps).catch(() => {});
          }
       }
@@ -211,7 +217,7 @@ describe('takePicture', () => {
       Object.defineProperty(element, 'offsetWidth', { value: 2560 });
       Object.defineProperty(element, 'offsetHeight', { value: 400 });
       const rect = { x: 0, y: 0, width: 2560, height: 400 };
-      const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas });
+      const result = await takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal });
       expect(toCanvas).toHaveBeenCalledWith(element, expect.objectContaining({
          pixelRatio: 0.5,
          width: 2560,
@@ -227,7 +233,7 @@ describe('takePicture', () => {
       const rect = { x: 100, y: 50, width: 600, height: 400 };
       captureState.status = 'on';
       vi.mocked(captureFrame).mockRejectedValue(new Error('no frame'));
-      const result = await takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas });
+      const result = await takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas, signal });
       expect(result.method).toBe('redrawn');
    });
 
@@ -237,7 +243,7 @@ describe('takePicture', () => {
       captureState.status = 'on';
       vi.mocked(captureFrame).mockRejectedValue(new Error('no frame'));
       await expect(
-         takePicture(element, 'exact', { view: viewOf(rect, child), agent: false, createCanvas }),
+         takePicture(element, 'exact', { view: viewOf(rect, child), agent: false, createCanvas, signal }),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
       expect(toCanvas).not.toHaveBeenCalled();
    });
@@ -247,7 +253,7 @@ describe('takePicture', () => {
       const rect = { x: 0, y: 0, width: 300, height: 200 };
       vi.mocked(toCanvas).mockRejectedValue(new Error('x'));
       await expect(
-         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas }),
+         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal }),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
    });
 
@@ -255,7 +261,7 @@ describe('takePicture', () => {
       const { element } = elementWithChild();
       const rect = { x: 0, y: 0, width: 0, height: 200 };
       await expect(
-         takePicture(element, 'auto', { view: viewOf(rect, null), agent: true, createCanvas }),
+         takePicture(element, 'auto', { view: viewOf(rect, null), agent: true, createCanvas, signal }),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
       expect(toCanvas).not.toHaveBeenCalled();
       expect(ensureCapture).not.toHaveBeenCalled();
@@ -267,7 +273,7 @@ describe('takePicture', () => {
       const rect = { x: 0, y: 0, width: 300, height: 200 };
       dataLength = 880001;
       await expect(
-         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas }),
+         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal }),
       ).rejects.toMatchObject({
          code: 'CAPTURE_TOO_LARGE',
          message: 'The picture does not fit the image size bound; inspect a smaller element.',
@@ -288,8 +294,60 @@ describe('takePicture', () => {
          },
       });
       await expect(
-         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas: tainted }),
+         takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas: tainted, signal }),
       ).resolves.toEqual({ failed: 'CAPTURE_FAILED' });
+   });
+});
+
+describe('takePicture for a call that has ended', () => {
+   it('neither captures nor redraws once the wait for sharing was aborted', async () => {
+      const { element, child } = elementWithChild();
+      const rect = { x: 100, y: 50, width: 600, height: 400 };
+      vi.mocked(ensureCapture).mockImplementation(async () => {
+         controller.abort();
+         return false;
+      });
+      const pending = takePicture(element, 'auto', { view: viewOf(rect, child), agent: true, createCanvas, signal });
+      await expect(pending).rejects.toBe(signal.reason);
+      expect(ensureCapture).toHaveBeenCalledWith(signal);
+      expect(captureFrame).not.toHaveBeenCalled();
+      expect(toCanvas).not.toHaveBeenCalled();
+   });
+
+   it('does not fall back to the redraw when the abort ended the exact capture', async () => {
+      const { element, child } = elementWithChild();
+      const rect = { x: 100, y: 50, width: 600, height: 400 };
+      captureState.status = 'on';
+      vi.mocked(captureFrame).mockImplementation(async () => {
+         controller.abort();
+         throw new Error('no frame');
+      });
+      const pending = takePicture(element, 'auto', { view: viewOf(rect, child), agent: false, createCanvas, signal });
+      await expect(pending).rejects.toBe(signal.reason);
+      expect(captureFrame).toHaveBeenCalledWith(signal);
+      expect(toCanvas).not.toHaveBeenCalled();
+   });
+
+   it('gives the redraw hooks that stop it at each of its stages, and encodes nothing', async () => {
+      const { element } = elementWithChild();
+      const rect = { x: 0, y: 0, width: 300, height: 200 };
+      let options;
+      vi.mocked(toCanvas).mockImplementation(async (target, given) => {
+         options = given;
+         // Before the abort every hook lets the redraw go on.
+         expect(given.filter(target)).toBe(true);
+         expect(given.imagePlaceholder).toBeUndefined();
+         expect(given.style.left).toBe('0px');
+         controller.abort();
+         return createCanvas(300, 200);
+      });
+      const pending = takePicture(element, 'redrawn', { view: viewOf(rect, null), agent: false, createCanvas, signal });
+      await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      expect(options.fetchRequestInit.signal).toBe(signal);
+      expect(() => options.filter(element)).toThrow(signal.reason);
+      expect(() => options.imagePlaceholder).toThrow(signal.reason);
+      expect(() => options.style).toThrow(signal.reason);
+      expect(renders).toBe(0);
    });
 });
 
@@ -316,9 +374,9 @@ describe('buildFontCss', () => {
          fontRule('@font-face { font-family: A; src: url("../fonts/a.woff2") format("woff2"); }', parent),
          { type: 4, cssRules: [fontRule('@font-face { font-family: B; src: url(b.woff2); }', parent)] },
       );
-      const css = await buildFontCss({ styleSheets: [parent], baseURI: 'http://localhost:30000/game' }, load);
-      expect(load).toHaveBeenCalledWith('http://localhost:30000/fonts/a.woff2');
-      expect(load).toHaveBeenCalledWith('http://localhost:30000/css/b.woff2');
+      const css = await buildFontCss({ styleSheets: [parent], baseURI: 'http://localhost:30000/game' }, signal, load);
+      expect(load).toHaveBeenCalledWith('http://localhost:30000/fonts/a.woff2', signal);
+      expect(load).toHaveBeenCalledWith('http://localhost:30000/css/b.woff2', signal);
       expect(css).toContain('font-family: A');
       expect(css).toContain('font-family: B');
       expect(css).not.toContain('a.woff2');
@@ -334,7 +392,22 @@ describe('buildFontCss', () => {
       const parent = sheet([]);
       parent.cssRules.push(fontRule('@font-face { font-family: C; src: url(c.woff2); }', parent));
       const load = vi.fn(async () => null);
-      const css = await buildFontCss({ styleSheets: [unreadable, parent], baseURI: 'http://localhost:30000/' }, load);
+      const css = await buildFontCss({ styleSheets: [unreadable, parent], baseURI: 'http://localhost:30000/' }, signal, load);
       expect(css).toBe('');
+   });
+
+   it('loads no further font once the call was aborted', async () => {
+      const parent = sheet([]);
+      parent.cssRules.push(
+         fontRule('@font-face { font-family: A; src: url(a.woff2); }', parent),
+         fontRule('@font-face { font-family: B; src: url(b.woff2); }', parent),
+      );
+      const load = vi.fn(async () => {
+         controller.abort();
+         return null;
+      });
+      const pending = buildFontCss({ styleSheets: [parent], baseURI: 'http://localhost:30000/' }, signal, load);
+      await expect(pending).rejects.toBe(signal.reason);
+      expect(load).toHaveBeenCalledTimes(1);
    });
 });
