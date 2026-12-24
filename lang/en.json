@@ -5,6 +5,11 @@
       "Launch": "Launch",
       "Close": "Close",
       "PoppedOut": "Terminal is popped out.",
+      "Connection": {
+         "Connecting": "Connecting",
+         "Connected": "Connected",
+         "Disconnected": "Disconnected"
+      },
       "Capture": {
          "Allow": "Allow capture",
          "Stop": "Stop capture",

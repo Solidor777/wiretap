@@ -1,5 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import lang from '../../lang/en.json';
 import Wiretap from '~/components/Wiretap.svelte';
 import { popoutState } from '~/bridge/popoutState.svelte.js';
 import { connection } from '~/bridge/TerminalConnection.svelte.js';
@@ -111,7 +113,36 @@ describe('Wiretap.svelte', () => {
       const badge = screen.getAllByRole('status').find((node) => node.classList.contains('wiretap__status'));
       expect(badge.getAttribute('aria-live')).toBe('polite');
       expect(badge.classList.contains('wiretap__status')).toBe(true);
-      expect(badge.textContent.trim()).toBe('connected');
+   });
+
+   it('shows the lang text of every connection status and keeps the raw value on the badge', () => {
+      for (const status of ['connecting', 'connected', 'disconnected']) {
+         connection.status = status;
+         const { container, unmount } = render(Wiretap, { props: { foundryApp: {} } });
+         const badge = container.querySelector('.wiretap__status');
+         const key = status[0].toUpperCase() + status.slice(1);
+         expect(badge.textContent.trim()).toBe('WIRETAP.Connection.' + key);
+         expect(badge.dataset.status).toBe(status);
+         expect(lang.WIRETAP.Connection[key]).toBeTruthy();
+         unmount();
+      }
+   });
+
+   it('announces the connection only in the panel that shows the terminal, and shows the badge in both', async () => {
+      const docked = render(Wiretap, { props: { foundryApp: { isPopout: false } } });
+      const popout = render(Wiretap, { props: { foundryApp: { isPopout: true } } });
+      await tick();
+      const badges = [docked, popout].map(({ container }) => container.querySelector('.wiretap__status'));
+      expect(badges.map((badge) => badge.textContent.trim())).toEqual([
+         'WIRETAP.Connection.Disconnected',
+         'WIRETAP.Connection.Disconnected',
+      ]);
+      expect(badges.map((badge) => badge.getAttribute('role'))).toEqual([null, 'status']);
+      expect(badges.map((badge) => badge.getAttribute('aria-live'))).toEqual([null, 'polite']);
+      popout.unmount();
+      await tick();
+      expect(badges[0].getAttribute('role')).toBe('status');
+      expect(badges[0].getAttribute('aria-live')).toBe('polite');
    });
 
    it('shows the capture control right after the header, outside the terminal conditional', () => {
