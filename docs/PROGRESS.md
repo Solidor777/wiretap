@@ -601,11 +601,14 @@ throwaway worlds and on dnd5e 5.3.3 in part. Readings (MEASURED, live, headless)
 [`experiments/2026-12-24-describe-schema-systems.md`](experiments/2026-12-24-describe-schema-systems.md).
 
 - **Result:** no call failed, none went behind a handle and no field was missing. One defect: a field that validates its
-  entries was called free-form. It is fixed in `schemaWalk.js` ([`CLOSED_BUGS.md`](CLOSED_BUGS.md)) and proved live.
+  entries, or holds one schema per type, was called free-form. It is fixed in `schemaWalk.js`
+  ([`CLOSED_BUGS.md`](CLOSED_BUGS.md)) and proved live. The path by type name was proved on the shapes of a Region in
+  the titan world, not on pf2e or draw-steel.
 - **Open:** Foundry refuses to load the installed dnd5e, a source checkout without its built `dnd5e.css`. Only its data
   models were read, inside another system's page, and no dnd5e document was written ([`TODO.md`](TODO.md)).
-- **Tests** (MEASURED): `schemaWalk` and the related files, 8 files, 127 tests passed; the new cases failed before the
-  change. No full test run and no e2e run.
+- **Tests** (MEASURED): `schemaWalk` and the related files, 8 files, 127 tests passed; after the path by type name,
+  10 files, 203 tests passed; the new cases failed before each change. Live, headless: `searchSchema.spec.js`, 6 passed.
+  No full test run.
 
 ## M12 status
 
