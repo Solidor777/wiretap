@@ -163,7 +163,7 @@ Open items:
 - The Allow capture click was simulated in Playwright GM sessions on the `chrome` (160) and `msedge` (159) channels:
   `tests/e2e/inspectElement.spec.js`, 5 passed on each (readings R8). The share prompt itself is answered by the
   auto-accept switch in those runs, not by a person.
-- Tab capture on a custom `browserPath` agent browser is unmeasured.
+- Tab capture on a custom `browserPath` agent browser: measured on 2026-12-23 with an installed Chrome (readings R9).
 
 ## Dispatcher mode status
 
@@ -563,6 +563,28 @@ decisions are PLAN.md D45 to D48; the design is `specs/2026-12-20-wiretap-releas
   ("Linux CI status").
 - **Not proven yet:** the release workflow has never run on GitHub; its dry run needs the file on `main`. An install and
   an update through Foundry itself have not been tried.
+
+## Cleanup round status
+
+Built 2026-12-23, on branch `e2e-followups`: the last small items of `TODO.md`.
+
+- **What changed:**
+  - The connection badge shows a text from `lang/en.json`, and only the panel that shows the terminal announces a change
+    (`61e414a`). Before, both open panels held a live region for it (MEASURED in a unit test that renders both).
+  - A picture of `inspect_element` stops when its call ends: the font and image downloads, the wait for a frame and the
+    redraw (`7b01142`). A share request the browser does not answer within 2 s is given up, and a grant that comes
+    later is stopped. The Allow capture button has no such bound.
+  - A redraw also ends at the 8 s limit while it blocks the page (`55a6b82`). The live reading showed that no abort can
+    reach the page during the library's clone.
+- **Tests** (MEASURED, `npx vitest run`): `Wiretap`, `captureState`, `inspectPicture`, `inspectElement` and
+  `CaptureControl`, 5 files, 78 tests passed; the new tests failed before the change. Live, headless:
+  `inspectElement.spec.js` and `toolbar.spec.js`, 10 passed.
+- **Readings** (MEASURED, live, on a busy machine, `debug/dumps/element-capture-20261224T015102Z/`; readings R9 in
+  [`experiments/2026-12-18-element-capture-readings.md`](experiments/2026-12-18-element-capture-readings.md)):
+  - An agent browser named by the path of an installed Chrome 160 takes exact pictures; the first took 467 to 552 ms.
+  - With every sidebar tab and several sheets open, the redraw of one window took 0.6 to 3.6 s and of the sidebar up to
+    4.0 s. The redraw of the whole page passes 8 s: it blocked the page for 17 s, and now ends with `SCRIPT_TIMEOUT`
+    after 8.0 s. The limit itself is unchanged.
 
 ## M12 status
 

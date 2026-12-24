@@ -20,24 +20,8 @@ Wiretap is done.
 - [ ] File tools beyond listing user data (not built in M23): uploading files, file previews (names are enough for
       now), and file sources other than Foundry user data (core `public` files, S3)
 
-- [ ] Localize the sidebar connection badge: `src/components/Wiretap.svelte` shows the raw status word (`connected` and
-      the others) in English in every language
-
-- [ ] A style miss: in `README.md`, the "Calling a saved tool" paragraph of "Agent-saved scripts", the line that opens
-      "client with the `runAgentScript` operation" is 134 columns wide
-
-- [ ] Status announced twice (inferred, not measured): with the pop-out open and the sidebar tab visible, two
-      `src/components/Wiretap.svelte` panels each have a polite status live region, so a screen reader may announce a
-      connection status change twice
-
-## Element capture (inspect_element)
-
-- [ ] Tab capture is unmeasured on a custom `browserPath` agent browser; the readings cover the default, `chromium`,
-      `chrome` and `msedge` Playwright settings only. Measure it before claiming exact pictures there
-- [ ] The redraw plus the style rule search run against the 8 s script limit and are unmeasured on module-heavy worlds.
-      Pass the call's abort signal to `takePicture` so a timed-out redraw and its font downloads stop
-- [ ] `ensureCapture` has no time bound: a share request that never answers (possible on an unmeasured browser) holds
-      every later automatic picture until the script timeout. Add a bound
+- [ ] The capture status line (`src/components/CaptureControl.svelte`) is a polite live region in both panels, so with
+      the pop-out open and the sidebar tab visible a capture change may be announced twice
 
 ## Add-on skills (optional later work)
 
