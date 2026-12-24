@@ -31,6 +31,7 @@ import { encodeWithin, IMAGE_BASE64_MAX } from '~/bridge/view/encode.js';
  * @property {import('~/bridge/inspect/elements.js').InspectView} view - The browser view.
  * @property {boolean} agent - Whether this client is an agent endpoint.
  * @property {AbortSignal} signal - The call's signal; an abort stops the picture at its next step.
+ * @property {number} endsAt - When the script limit passes, on the `performance.now()` clock.
  * @property {(width: number, height: number) => PictureCanvas} [createCanvas] - Makes a canvas; defaults to a page
  * canvas.
  */
@@ -315,6 +316,24 @@ async function exactSource(rect, view, createCanvas, signal) {
 }
 
 /**
+ * Stop a redraw whose call has ended. The clock is read beside the signal because the library clones a tree without
+ * giving the page a turn: the timer that aborts the signal cannot run until the clone is done, and the clone of a
+ * whole page full of windows takes longer than the script limit.
+ * @param {PictureDeps} deps - The call's signal and the end of the script limit.
+ * @returns {void}
+ * @throws {ScriptError} SCRIPT_TIMEOUT when the script limit has passed; the abort reason when the call was aborted.
+ */
+function stopIfEnded({ signal, endsAt }) {
+   signal.throwIfAborted();
+   if (performance.now() > endsAt) {
+      throw new ScriptError(
+         'SCRIPT_TIMEOUT',
+         'The redraw did not finish within the script limit; inspect a smaller element.',
+      );
+   }
+}
+
+/**
  * Redraw the element with html-to-image, from its own top-left corner, at a pixel ratio that keeps the longest side
  * within the image bound. The redraw is slow on a large window, so the source is drawn once per call to stay within
  * the 8 second script limit.
@@ -327,10 +346,12 @@ async function exactSource(rect, view, createCanvas, signal) {
  * @param {Element} element - The element to draw.
  * @param {{ width: number, height: number }} rect - The element's untransformed layout size in CSS pixels, which is
  * the size the library draws because the root reset removes any transform.
- * @param {AbortSignal} signal - The call's signal.
+ * @param {PictureDeps} deps - The call's signal and the end of the script limit.
  * @returns {Promise<PictureCanvas>} The canvas the library drew. Rejects when the call ends.
  */
-async function redrawnSource(element, rect, signal) {
+async function redrawnSource(element, rect, deps) {
+   /** @type {AbortSignal} The call's signal, which also ends the downloads. */
+   const { signal } = deps;
    /** @type {number} The longest image side allowed. */
    const sideMax = getBudget('IMAGE_MAX_SIDE_PIXELS').value;
    /** @type {string} The page fonts as CSS; empty when they cannot be read, so the redraw falls back to defaults. */
@@ -348,15 +369,15 @@ async function redrawnSource(element, rect, signal) {
       fontEmbedCSS,
       fetchRequestInit: { signal },
       filter: () => {
-         signal.throwIfAborted();
+         stopIfEnded(deps);
          return true;
       },
       get imagePlaceholder() {
-         signal.throwIfAborted();
+         stopIfEnded(deps);
          return undefined;
       },
       get style() {
-         signal.throwIfAborted();
+         stopIfEnded(deps);
          return ROOT_RESET;
       },
    });
@@ -366,10 +387,10 @@ async function redrawnSource(element, rect, signal) {
  * Take the picture of one element.
  * @param {Element} element - The element to picture.
  * @param {'auto' | 'exact' | 'redrawn'} requested - The method the caller asked for.
- * @param {PictureDeps} deps - The browser view, whether this client is an agent endpoint, the call's signal and a
- * canvas factory.
+ * @param {PictureDeps} deps - The browser view, whether this client is an agent endpoint, the call's signal and
+ * time limit, and a canvas factory.
  * @returns {Promise<Picture | { failed: 'CAPTURE_FAILED' }>} The picture, or the failed note.
- * @throws {ScriptError} CAPTURE_NOT_ALLOWED, CAPTURE_NOT_VISIBLE or CAPTURE_TOO_LARGE. Rejects with the
+ * @throws {ScriptError} CAPTURE_NOT_ALLOWED, CAPTURE_NOT_VISIBLE, CAPTURE_TOO_LARGE or SCRIPT_TIMEOUT. Rejects with the
  * abort reason when the call ends.
  */
 export async function takePicture(element, requested, deps) {
@@ -413,7 +434,7 @@ export async function takePicture(element, requested, deps) {
       }
    }
    try {
-      source ??= await redrawnSource(element, layout, deps.signal);
+      source ??= await redrawnSource(element, layout, deps);
       deps.signal.throwIfAborted();
       /** @type {number} The scale that brings the longest source side within the image bound. */
       const base = Math.min(1, getBudget('IMAGE_MAX_SIDE_PIXELS').value / Math.max(source.width, source.height));
@@ -442,7 +463,7 @@ export async function takePicture(element, requested, deps) {
       };
    } catch (error) {
       deps.signal.throwIfAborted();
-      if (error instanceof ScriptError && error.code === TOO_LARGE.code) {
+      if (error instanceof ScriptError) {
          throw error;
       }
       return failedNote();
