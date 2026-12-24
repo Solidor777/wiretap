@@ -14,8 +14,8 @@
 - **Fixed:** the walker describes `element` like the element of a list, and a path steps into it by any key or `*`. For
   a class it does not know, it lists the fields found in the instance's own properties under `inner`. An object whose
   entries are themselves free-form (`flags`) stays `free`. A field with one schema per type keeps `types` without
-  `free`, and a path steps into a type by its name (`shapes.*.rectangle`), as Foundry's own schema lookup does; any other
-  segment is `PATH_NOT_FOUND` with the valid names. No system or system class is named in the code. Tests:
+  `free`, and a path steps into a type by its name (`shapes.*.rectangle`), as Foundry's own schema lookup does; any
+  other segment is `PATH_NOT_FOUND` with the valid names. No system or system class is named in the code. Tests:
   "describeField: fields that hold other fields" and the `stepInto` cases in `tests/unit/schemaWalk.test.js`, and the
   Region case in `tests/e2e/searchSchema.spec.js`. Live readings:
   [`experiments/2026-12-24-describe-schema-systems.md`](experiments/2026-12-24-describe-schema-systems.md).
