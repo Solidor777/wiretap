@@ -398,4 +398,54 @@ test.describe('wiretap search_documents and describe_schema', () => {
       expect(password.isError).toBe(true);
       expect(password.text).toContain('PATH_EXCLUDED');
    });
+
+   test('describes one shape type of a Region, and a region written with the listed fields is stored as written',
+      async ({ page }) => {
+         const list = await callJson('describe_schema', {
+            documentName: 'Region',
+            path: 'shapes.*',
+         }, SCHEMA_MAX);
+         expect(list.schema.free).toBeUndefined();
+         expect(list.schema.types).toContain('rectangle');
+         const { schema } = await callJson('describe_schema', {
+            documentName: 'Region',
+            path: 'shapes.*.rectangle',
+         }, SCHEMA_MAX);
+         // One value per listed field, chosen by its class alone; the numbers differ, so a swapped field would show.
+         const shape = Object.fromEntries(Object.entries(schema.fields).map(([name, field], index) => [
+            name,
+            {
+               StringField: 'rectangle',
+               BooleanField: true,
+               NumberField: 100 + index,
+               AngleField: 100 + index,
+            }[field.class],
+         ]));
+         expect(shape).toMatchObject({
+            type: 'rectangle',
+            width: expect.any(Number),
+            height: expect.any(Number),
+         });
+         const [scene] = await callJson('create_documents', createArguments('Scene', [
+            { name: `${E2E_PREFIX}Region ${Date.now()}` },
+         ]));
+         await recordDocument(page, {
+            documentName: 'Scene',
+            id: idOf(scene.uuid),
+            uuid: scene.uuid,
+            createdBy: 'searchSchema.spec',
+         });
+         const [region] = await callJson('create_documents', createArguments(
+            'Region',
+            [
+               {
+                  name: `${E2E_PREFIX}Region`,
+                  shapes: [shape],
+               },
+            ],
+            { parentUuid: scene.uuid },
+         ));
+         const stored = await page.evaluate(async (uuid) => (await fromUuid(uuid)).toObject().shapes, region.uuid);
+         expect(stored).toEqual([shape]);
+      });
 });

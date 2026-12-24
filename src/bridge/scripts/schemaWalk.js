@@ -4,12 +4,13 @@
  * construction: a depth limit, a node limit, a cycle guard and capped lists. Free-form fields (ObjectField, AnyField,
  * JSONField and their subclasses) are marked instead of expanded, unless they hold other fields: an object whose
  * entries all follow one `element` field (TypedObjectField) is described by that element, and a class the walker does
- * not know by the fields in its own properties. Embedded collections and documents are referred to by document name
+ * not know by the fields in its own properties. A field with one schema per type (TypedSchemaField) names its types,
+ * and a path steps into one of them by its name. Embedded collections and documents are referred to by document name
  * instead of inlined, and a TypeDataField is resolved by the requested subtype.
  */
 
 import { cleanForLog } from '$shared/logText.js';
-import { truncateUtf8 } from '$shared/utf8.js';
+import { truncateUtf8, utf8Bytes } from '$shared/utf8.js';
 import { USER_EXCLUDED_FIELDS } from '~/bridge/scripts/canonical.js';
 
 /**
@@ -53,6 +54,12 @@ const NAMES_MAX = 12;
  * @type {number}
  */
 const ECHO_MAX_BYTES = 48;
+
+/**
+ * Longest error message, in UTF-8 bytes.
+ * @type {number}
+ */
+export const MESSAGE_MAX_BYTES = 256;
 
 /**
  * How the walker treats each field class. A field takes the kind of the first class name in its prototype chain that
@@ -404,7 +411,6 @@ export function describeField(field, state, depth = 0) {
          node.document = reference;
       }
    } else if (kind === 'typed') {
-      node.free = true;
       /** @type {string[]} The names of every type of the field. */
       const types = Object.keys(field.types ?? {});
       node.types = types.slice(0, NAMES_MAX);
@@ -482,6 +488,29 @@ export function outlineFields(schema, state) {
 }
 
 /**
+ * Complete an error message with a list of valid names, keeping the message within `MESSAGE_MAX_BYTES`.
+ * @param {string} prefix - The text before the list.
+ * @param {string[]} names - The valid names.
+ * @returns {string} The prefix and the names that fit, the rest counted.
+ */
+export function listNames(prefix, names) {
+   /** @type {string[]} The names listed whole. */
+   const listed = [];
+   for (const name of names) {
+      if (utf8Bytes(`${prefix}${[
+         ...listed,
+         name,
+      ].join(', ')} (+99 more)`) > MESSAGE_MAX_BYTES) {
+         break;
+      }
+      listed.push(name);
+   }
+   /** @type {number} The names left out of the list. */
+   const more = names.length - listed.length;
+   return `${prefix}${listed.join(', ')}${more > 0 ? ` (+${more} more)` : ''}`;
+}
+
+/**
  * @typedef {{ ok: true, field: object } | { ok: false, code: string, message: string }} StepOutcome
  */
 
@@ -544,7 +573,22 @@ export function stepInto(field, segment, state) {
          `No path leads below a ${classOf(field)}; its own path lists its inner fields, not '${shown}'.`,
       );
    }
-   if (kind === 'free' || kind === 'typed') {
+   if (kind === 'typed') {
+      /** @type {Record<string, object>} The schema of each type by its name. */
+      const types = field.types ?? {};
+      // Foundry's own schema lookup (`TypedSchemaField#_getField`) reads the segment below such a field as a type name.
+      if (!Object.hasOwn(types, segment)) {
+         return refuse(
+            'PATH_NOT_FOUND',
+            listNames(`Unknown type '${shown}' of this field. Valid: `, Object.keys(types)),
+         );
+      }
+      return {
+         ok: true,
+         field: types[segment],
+      };
+   }
+   if (kind === 'free') {
       return refuse('PATH_FREE_FORM', `The field holds free-form data; nothing below '${shown}' is described.`);
    }
    /** @type {Record<string, object> | undefined} The children to choose from. */

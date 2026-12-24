@@ -11,7 +11,14 @@ import { cleanForLog } from '$shared/logText.js';
 import { truncateUtf8, utf8Bytes } from '$shared/utf8.js';
 import { USER_EXCLUDED_FIELDS, exportDocument } from '~/bridge/scripts/canonical.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
-import { createWalkState, describeField, outlineFields, stepInto } from '~/bridge/scripts/schemaWalk.js';
+import {
+   MESSAGE_MAX_BYTES,
+   createWalkState,
+   describeField,
+   listNames,
+   outlineFields,
+   stepInto,
+} from '~/bridge/scripts/schemaWalk.js';
 
 /**
  * Longest caller text echoed in an error, in UTF-8 bytes.
@@ -24,12 +31,6 @@ const ECHO_MAX_BYTES = 48;
  * @type {number}
  */
 const LOG_CAUSE_MAX_BYTES = 120;
-
-/**
- * Longest error message, in UTF-8 bytes.
- * @type {number}
- */
-const MESSAGE_MAX_BYTES = 256;
 
 /**
  * Most example keys listed when the example is cut.
@@ -76,32 +77,6 @@ const MINIMAL_DATA = Object.freeze({
  * @property {string} [subtype] - The subtype; the base type (or the first type) when omitted.
  * @property {string} [path] - A dotted path into the schema.
  */
-
-/**
- * List the valid subtypes in an error message that fits `MESSAGE_MAX_BYTES`.
- * @param {string} documentName - The class.
- * @param {string} subtype - The refused subtype.
- * @param {string[]} types - The valid subtypes.
- * @returns {string} The error text, at most 256 bytes.
- */
-function unknownSubtypeMessage(documentName, subtype, types) {
-   /** @type {string} The text before the list. */
-   const prefix = `Unknown subtype '${cleanForLog(subtype, ECHO_MAX_BYTES)}' of ${documentName}. Valid: `;
-   /** @type {string[]} The types listed whole. */
-   const listed = [];
-   for (const type of types) {
-      if (utf8Bytes(`${prefix}${[
-         ...listed,
-         type,
-      ].join(', ')} (+99 more)`) > MESSAGE_MAX_BYTES) {
-         break;
-      }
-      listed.push(type);
-   }
-   /** @type {number} The types left out of the list. */
-   const more = types.length - listed.length;
-   return `${prefix}${listed.join(', ')}${more > 0 ? ` (+${more} more)` : ''}`;
-}
 
 /**
  * Build the blank example export of a class and subtype in memory, never persisted. A class whose construction fails
@@ -192,7 +167,10 @@ function resolveRequest(params) {
    if (subtype === undefined) {
       subtype = types.includes(CONST.BASE_DOCUMENT_TYPE) ? CONST.BASE_DOCUMENT_TYPE : types[0];
    } else if (!types.includes(subtype)) {
-      throw fail('ARGS_INVALID', unknownSubtypeMessage(documentName, subtype, types));
+      throw fail(
+         'ARGS_INVALID',
+         listNames(`Unknown subtype '${cleanForLog(subtype, ECHO_MAX_BYTES)}' of ${documentName}. Valid: `, types),
+      );
    }
    return {
       documentName,
