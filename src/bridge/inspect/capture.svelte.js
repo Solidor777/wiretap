@@ -9,8 +9,9 @@ export const FRAME_WAIT_MS = 1000;
 
 /**
  * Longest wait, in milliseconds, of an automatic picture for the browser's answer to a share request. With no answer
- * the picture is redrawn, so the wait, the frame wait and the slowest measured redraw (3,259 ms, see
- * `docs/experiments/2026-12-18-element-capture-readings.md`) together stay inside the 8,000 ms script limit.
+ * the picture is redrawn, so the wait and the redraw share the 8,000 ms script limit: a grant was measured at 240 to
+ * 281 ms and the redraw of the whole page with no window open at up to 5,110 ms
+ * (`docs/experiments/2026-12-18-element-capture-readings.md`, R9).
  * @type {number}
  */
 export const GRANT_WAIT_MS = 2000;
