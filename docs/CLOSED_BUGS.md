@@ -7,14 +7,17 @@
   the entries: a write made from that answer was refused (draw-steel `system.power.effects`: "does not have a valid
   type") or lost its values without an error (`prototypeToken.detectionModes`, a core field). A system's own class that
   keeps its inner fields in its own properties (pf2e `RecordField`, `DataUnionField`) was reported as free-form or as a
-  bare leaf, with no inner field named.
+  bare leaf, with no inner field named. A field with one schema per type (`TypedSchemaField`, such as the shapes of a
+  Region) named its types but was also called `free: true`, and no path led to the fields of a type.
 - **Cause (read):** `src/bridge/scripts/schemaWalk.js` treated every subclass of `ObjectField` as free-form and never
-  looked at the fields such a class holds.
+  looked at the fields such a class holds; it treated `TypedSchemaField` as free-form too.
 - **Fixed:** the walker describes `element` like the element of a list, and a path steps into it by any key or `*`. For
   a class it does not know, it lists the fields found in the instance's own properties under `inner`. An object whose
-  entries are themselves free-form (`flags`) stays `free`. No system or system class is named in the code. Tests:
-  "describeField: fields that hold other fields" and the two new `stepInto` cases in `tests/unit/schemaWalk.test.js`.
-  Live readings:
+  entries are themselves free-form (`flags`) stays `free`. A field with one schema per type keeps `types` without
+  `free`, and a path steps into a type by its name (`shapes.*.rectangle`), as Foundry's own schema lookup does; any other
+  segment is `PATH_NOT_FOUND` with the valid names. No system or system class is named in the code. Tests:
+  "describeField: fields that hold other fields" and the `stepInto` cases in `tests/unit/schemaWalk.test.js`, and the
+  Region case in `tests/e2e/searchSchema.spec.js`. Live readings:
   [`experiments/2026-12-24-describe-schema-systems.md`](experiments/2026-12-24-describe-schema-systems.md).
 
 ## A terminal command could outlive the sidecar on Windows

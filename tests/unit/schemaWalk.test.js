@@ -162,7 +162,6 @@ describe('describeField: free-form fields are marked, never expanded', () => {
       };
       expect(walk(schemaTyped).node).toEqual({
          class: 'TypedSchemaField',
-         free: true,
          types: [
             'one',
             'two',
@@ -517,6 +516,56 @@ describe('stepInto', () => {
       expect(stepInto(field, '__proto__', state()).code).toBe('PATH_UNSAFE_SEGMENT');
       const flags = new F.DocumentFlagsField({ element: new F.ObjectField() });
       expect(stepInto(flags, 'x', state()).code).toBe('PATH_FREE_FORM');
+   });
+
+   it('steps from a typed schema field into one type by its own name only', () => {
+      const field = new F.TypedSchemaField();
+      field.types = {
+         mockBox: new F.SchemaField({ width: new F.NumberField({ min: 0 }) }),
+         mockDot: new F.SchemaField({ radius: new F.NumberField() }),
+      };
+      const step = stepInto(field, 'mockBox', state());
+      expect(step).toEqual({
+         ok: true,
+         field: field.types.mockBox,
+      });
+      expect(walk(step.field).node).toEqual({
+         class: 'SchemaField',
+         fields: {
+            width: {
+               class: 'NumberField',
+               min: 0,
+            },
+         },
+      });
+      for (const segment of [
+         'width',
+         'type',
+         '*',
+         '0',
+      ]) {
+         const refusal = stepInto(field, segment, state());
+         expect(refusal, segment).toMatchObject({
+            ok: false,
+            code: 'PATH_NOT_FOUND',
+         });
+         expect(refusal.message, segment).toContain('mockBox, mockDot');
+      }
+      field.types = Object.create({ mockInherited: new F.SchemaField({}) });
+      expect(stepInto(field, 'mockInherited', state()).code).toBe('PATH_NOT_FOUND');
+      expect(stepInto(field, 'constructor', state()).code).toBe('PATH_UNSAFE_SEGMENT');
+   });
+
+   it('keeps the refusal of an unknown type within the error limit and counts the types left out', () => {
+      const field = new F.TypedSchemaField();
+      field.types = Object.fromEntries(Array.from({ length: 60 }, (_, index) => [
+         `mockType${index}`,
+         new F.SchemaField({}),
+      ]));
+      const { message } = stepInto(field, 'x'.repeat(200), state());
+      expect(new TextEncoder().encode(message).length).toBeLessThanOrEqual(256);
+      const [, listed, more] = /Valid: (.+) \(\+(\d+) more\)$/.exec(message);
+      expect(listed.split(', ').length + Number(more)).toBe(60);
    });
 
    it('does not call a field that keeps inner fields free-form when it refuses a step', () => {
