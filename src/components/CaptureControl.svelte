@@ -9,6 +9,9 @@
       unavailable: 'WIRETAP.Capture.Status.Unavailable',
    };
 
+   /** @type {{ announces: boolean }} Whether a screen reader reads a status change from this panel. */
+   let { announces } = $props();
+
    /**
     * Start or stop sharing, depending on the current status.
     * @returns {void}
@@ -36,8 +39,8 @@
    <span
       class="wiretap__capture-status"
       data-status={captureState.status}
-      role="status"
-      aria-live="polite"
+      role={announces ? 'status' : undefined}
+      aria-live={announces ? 'polite' : undefined}
    >
       {game.i18n.localize(STATUS_KEYS[captureState.status])}
    </span>

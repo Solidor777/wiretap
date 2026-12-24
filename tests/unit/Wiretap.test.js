@@ -128,7 +128,7 @@ describe('Wiretap.svelte', () => {
       }
    });
 
-   it('announces the connection only in the panel that shows the terminal, and shows the badge in both', async () => {
+   it('announces the connection and the capture only in the panel that shows the terminal', async () => {
       const docked = render(Wiretap, { props: { foundryApp: { isPopout: false } } });
       const popout = render(Wiretap, { props: { foundryApp: { isPopout: true } } });
       await tick();
@@ -139,6 +139,9 @@ describe('Wiretap.svelte', () => {
       ]);
       expect(badges.map((badge) => badge.getAttribute('role'))).toEqual([null, 'status']);
       expect(badges.map((badge) => badge.getAttribute('aria-live'))).toEqual([null, 'polite']);
+      const captures = [docked, popout].map(({ container }) => container.querySelector('.wiretap__capture-status'));
+      expect(captures.map((line) => line.getAttribute('role'))).toEqual([null, 'status']);
+      expect(captures.map((line) => line.getAttribute('aria-live'))).toEqual([null, 'polite']);
       popout.unmount();
       await tick();
       expect(badges[0].getAttribute('role')).toBe('status');

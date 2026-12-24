@@ -20,9 +20,6 @@ Wiretap is done.
 - [ ] File tools beyond listing user data (not built in M23): uploading files, file previews (names are enough for
       now), and file sources other than Foundry user data (core `public` files, S3)
 
-- [ ] The capture status line (`src/components/CaptureControl.svelte`) is a polite live region in both panels, so with
-      the pop-out open and the sidebar tab visible a capture change may be announced twice
-
 ## Add-on skills (optional later work)
 
 - [ ] Optional (owner: not needed now): a sidecar watcher that restores the skill folder when anything but Wiretap
