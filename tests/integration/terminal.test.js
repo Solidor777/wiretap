@@ -114,7 +114,10 @@ describe('Wiretap sidecar terminal manager', () => {
       });
       handlers[TERMINAL_LAUNCH]({ command: 'node', cols: 80, rows: 24 });
       await manager.dispose();
-      expect(emit.mock.calls.map(([event]) => event), 'the dispose ended without the exit of the terminal').toContain(TERMINAL_EXIT);
+      expect(
+         emit.mock.calls.map(([event]) => event),
+         'the dispose ended without the exit of the terminal',
+      ).toContain(TERMINAL_EXIT);
       // A busy machine can still list a process for seconds after Windows accepted its end.
       await vi.waitFor(
          () => expect(() => process.kill(child.pid, 0), 'Windows still lists the command').toThrow('ESRCH'),

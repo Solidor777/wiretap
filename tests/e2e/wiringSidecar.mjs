@@ -13,7 +13,7 @@
 // before the body is parsed. Started only by tests/e2e/sidecar.js; never part of the shipping build.
 import diagnosticsChannel from 'node:diagnostics_channel';
 import http from 'node:http';
-import { isMcpHostAllowed } from '../../server/origins.ts';
+import { isLoopbackHost } from '../../server/origins.ts';
 import { GATE_OBSERVER_PORT } from './ports.js';
 
 /**
@@ -76,7 +76,7 @@ await import('./fullSidecar.mjs');
 
 /** @type {http.Server} The observer: `GET /` gives `{ requests }`; loopback only; refuses a foreign Host. */
 const observer = http.createServer((request, response) => {
-   if (!isMcpHostAllowed(request.headers.host, GATE_OBSERVER_PORT)) {
+   if (!isLoopbackHost(request.headers.host, GATE_OBSERVER_PORT)) {
       response.statusCode = 403;
       response.end();
       return;

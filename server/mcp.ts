@@ -29,7 +29,7 @@ import {
 } from './mcpSessions.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { describeCause } from './logText.ts';
-import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
+import { isLoopbackHost, isOriginAllowed } from './origins.ts';
 import { CLAUDE_HOOK_PATH } from './mcpWiring.ts';
 import type { ClaudeRequests } from './claudeRequests.ts';
 import {
@@ -1603,7 +1603,7 @@ export function startMcpServer(
          // browser page of another origin, or a DNS-rebinding page addressing this port under another name, gets 403.
          if (
             !isOriginAllowed(req.headers.origin, options.allowedOrigins)
-            || !isMcpHostAllowed(req.headers.host, boundPort)
+            || !isLoopbackHost(req.headers.host, boundPort)
          ) {
             rejectRequest(req, res, 403);
             return;

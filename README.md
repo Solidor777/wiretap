@@ -135,7 +135,8 @@ creating a document never asks (see [Write permissions](#write-permissions)).
   and `style.css`. Package with `npm run build` and then `npm run check:release`; the e2e leftovers (`registerProbe.js`,
   `TerminalConnection.svelte.js` and their `.map` files) must be recycled with `trash` before packaging
 - `npm test` — unit and integration tests (Vitest), including the context-budget test that holds every MCP tool
-  definition and representative result to the budgets in `shared/budgets.js`
+  definition and representative result to the budgets in `shared/budgets.js`; run `npm run build` first, because one
+  test reads the build's source map
 - `npx tsx tests/measure/measureContext.mjs` — manual report of the real tool list and fixture result sizes against
   those budgets (not part of CI; needs no Foundry)
 - `npm run test:e2e` — end-to-end tests (Playwright)

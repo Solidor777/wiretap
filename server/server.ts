@@ -7,7 +7,7 @@ import { startMcpServer } from './mcp.ts';
 import { createClaudeRequests, type ClaudeRequests } from './claudeRequests.ts';
 import { truncateUtf8 } from './utf8.ts';
 import { createLogThrottle } from './logThrottle.ts';
-import { isMcpHostAllowed, isOriginAllowed } from './origins.ts';
+import { isLoopbackHost, isOriginAllowed } from './origins.ts';
 import type { AgentScriptStoreOptions } from './agentScripts.ts';
 import { startAgent, type AgentOptions } from './agentRunner.ts';
 import type { BackupStoreOptions } from './backups.ts';
@@ -61,7 +61,7 @@ function handshakeRefusal(
          value: req.headers.origin,
       };
    }
-   if (!isMcpHostAllowed(req.headers.host, boundPort)) {
+   if (!isLoopbackHost(req.headers.host, boundPort)) {
       return {
          what: 'Host',
          value: req.headers.host,

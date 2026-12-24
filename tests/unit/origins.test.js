@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, it, expect } from 'vitest';
-import { isMcpHostAllowed, isOriginAllowed } from '../../server/origins.ts';
+import { isLoopbackHost, isOriginAllowed } from '../../server/origins.ts';
 import { TEST_ALLOWED_ORIGINS } from './backupTestHelpers.js';
 
 describe('isOriginAllowed', () => {
@@ -26,18 +26,18 @@ describe('isOriginAllowed', () => {
    });
 });
 
-describe('isMcpHostAllowed', () => {
+describe('isLoopbackHost', () => {
    it('compares against the port it is given, including an ephemeral port', () => {
-      expect(isMcpHostAllowed('127.0.0.1:54321', 54321)).toBe(true);
-      expect(isMcpHostAllowed('127.0.0.1:54321', 0)).toBe(false);
+      expect(isLoopbackHost('127.0.0.1:54321', 54321)).toBe(true);
+      expect(isLoopbackHost('127.0.0.1:54321', 0)).toBe(false);
    });
 
    it.each(['127.0.0.1:31417', 'localhost:31417', 'LOCALHOST:31417'])('allows the Host %s', (host) => {
-      expect(isMcpHostAllowed(host, 31417)).toBe(true);
+      expect(isLoopbackHost(host, 31417)).toBe(true);
    });
 
    it('allows a Host with no port on port 80, which a browser leaves out', () => {
-      expect(isMcpHostAllowed('localhost', 80)).toBe(true);
+      expect(isLoopbackHost('localhost', 80)).toBe(true);
    });
 
    it.each([
@@ -49,6 +49,6 @@ describe('isMcpHostAllowed', () => {
       '127.0.0.1:31418',
       'localhost.evil.example:31417',
    ])('refuses the Host %j', (host) => {
-      expect(isMcpHostAllowed(host, 31417)).toBe(false);
+      expect(isLoopbackHost(host, 31417)).toBe(false);
    });
 });

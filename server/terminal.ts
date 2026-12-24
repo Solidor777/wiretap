@@ -44,8 +44,8 @@ export const TERMINAL_END_LIMIT_MS: number = 30_000;
 // terminal output as it arrives, so the GM sees why nothing new started.
 const LAUNCH_IGNORED_NOTICE: string = '\r\n[Wiretap] A terminal is already running; the launch was ignored.\r\n';
 
-// The output chunk that replaces the screen while a terminal is ending on Windows, which can take seconds: it resets the
-// colours, clears the screen and homes the cursor, so a full-screen program leaves nothing behind it.
+// The output chunk that replaces the screen while a terminal is ending on Windows, which can take seconds: it resets
+// the colours, clears the screen and homes the cursor, so a full-screen program leaves nothing behind it.
 const CLOSING_NOTICE: string = '\x1b[0m\x1b[2J\x1b[H[Wiretap] Closing the terminal...\r\n';
 
 // Length of one window of the ignored-launch log throttle, in milliseconds.
