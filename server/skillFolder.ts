@@ -1,12 +1,12 @@
 /**
  * The skill folder: the allowed skills written as native Claude Code skills under
- * `<root>/.wiretap/skills-<mcpPort>/.claude/skills/<name>/`, the directory a terminal-launched `claude` receives with
+ * `<dataFolder>/skills-<mcpPort>/.claude/skills/<name>/`, the directory a terminal-launched `claude` receives with
  * `--add-dir`, and the mirror that keeps it equal to the skills the router's default order lists. This is the second
  * importer of the `trash` package (after `server/backups.ts`): a skill, file or folder that is no longer listed leaves
  * through the recycle bin, never by a permanent delete. A sync does not wait on the recycle bin, whose every call on
  * Windows starts a helper process that takes hundreds of milliseconds: it moves each unwanted path at once into a new
  * directory of its own (`fs.mkdtempSync`, so a move never overwrites or merges) in the port's holding area
- * `<root>/.wiretap/skills-<mcpPort>-holding/`, outside the add-dir path, and hands that directory to the recycle bin
+ * `<dataFolder>/skills-<mcpPort>-holding/`, outside the add-dir path, and hands that directory to the recycle bin
  * without awaiting it. A recycle that fails is logged and its directory stays in the holding area; the first sync of a
  * folder (the sync at sidecar start) recycles whatever the holding area holds. Each sync moves before it writes, so a
  * name or path that changed only in case lands correctly on Windows, where the two names share one folder entry.
@@ -25,11 +25,8 @@ import trash from 'trash';
 import type { TrashFunction } from './backups.ts';
 import { createLogThrottle } from './logThrottle.ts';
 import { describeCause } from './logText.ts';
-import { defaultConfigRoot, refuseSymbolicLink } from './mcpConfigFile.ts';
+import { refuseSymbolicLink } from './mcpConfigFile.ts';
 import type { RegistrySkill } from './skillRegistry.ts';
-
-// Name of the module-local directory holding every Wiretap file, relative to the root.
-const WIRETAP_DIR_NAME: string = '.wiretap';
 
 // Suffix of the holding area's directory name, after `skills-<mcpPort>`.
 const HOLDING_SUFFIX: string = '-holding';
@@ -49,10 +46,10 @@ const LOG_LIMIT: number = 10;
 // Length of one throttle window in milliseconds.
 const LOG_WINDOW_MS: number = 60_000;
 
-/** Injectable dependencies of the skill folder; each has a production default. */
+/** The data folder and the injectable dependencies of the skill folder; each dependency has a production default. */
 export interface SkillFolderOptions {
-   /** The directory holding `.wiretap/`; default the module root. */
-   root?: string;
+   /** The data folder, which holds the skill folder and its holding area. */
+   dataFolder: string;
    /** The recycle bin; default the `trash` package. */
    trash?: TrashFunction;
    /** Receives one sidecar log line; default `console.log`. */
@@ -61,7 +58,7 @@ export interface SkillFolderOptions {
 
 /** The skill folder of one MCP port. */
 export interface SkillFolder {
-   /** The `--add-dir` path, `<root>/.wiretap/skills-<mcpPort>`. */
+   /** The `--add-dir` path, `<dataFolder>/skills-<mcpPort>`. */
    addDir: string;
    /** Create the skills directory when missing and return the add-dir path; throws on a symbolic link. */
    ensure(): string;
@@ -104,32 +101,30 @@ interface SkillTree {
 /**
  * The `--add-dir` path of a port's skill folder.
  * @param {number} mcpPort - The loopback port the Wiretap MCP server listens on.
- * @param {string} [root] - The directory that contains `.wiretap/`; defaults to the module root.
- * @returns {string} `<root>/.wiretap/skills-<mcpPort>`.
+ * @param {string} dataFolder - The data folder.
+ * @returns {string} `<dataFolder>/skills-<mcpPort>`.
  */
-export function skillsAddDir(mcpPort: number, root: string = defaultConfigRoot()): string {
-   return path.join(root, WIRETAP_DIR_NAME, `skills-${mcpPort}`);
+export function skillsAddDir(mcpPort: number, dataFolder: string): string {
+   return path.join(dataFolder, `skills-${mcpPort}`);
 }
 
 /**
- * Create `<addDir>/.claude/skills` one level at a time (mode 0o700 on creation only), refusing each of `.wiretap`,
+ * Create `<addDir>/.claude/skills` one level at a time (mode 0o700 on creation only), refusing each of the data folder,
  * `skills-<port>`, `.claude` and `skills` when it is a symbolic link before anything is created inside it.
  * @param {number} mcpPort - The loopback port the Wiretap MCP server listens on.
- * @param {string} [root] - The directory that contains `.wiretap/`; defaults to the module root.
+ * @param {string} dataFolder - The data folder.
  * @returns {string} The add-dir path.
  * @throws {Error} When one of the four directories is a symbolic link or cannot be created.
  */
-export function ensureSkillsDir(mcpPort: number, root: string = defaultConfigRoot()): string {
+export function ensureSkillsDir(mcpPort: number, dataFolder: string): string {
    // The add-dir path.
-   const addDir: string = skillsAddDir(mcpPort, root);
-   // The directory checked and created at each step.
-   let dir: string = root;
-   for (const name of [
-      WIRETAP_DIR_NAME,
-      path.basename(addDir),
-      ...SKILLS_SUBPATH,
+   const addDir: string = skillsAddDir(mcpPort, dataFolder);
+   for (const dir of [
+      dataFolder,
+      addDir,
+      path.join(addDir, SKILLS_SUBPATH[0]),
+      path.join(addDir, ...SKILLS_SUBPATH),
    ]) {
-      dir = path.join(dir, name);
       refuseSymbolicLink(dir, 'use the skill folder');
       fs.mkdirSync(dir, {
          recursive: true,
@@ -152,12 +147,12 @@ function isLink(target: string): boolean {
 /**
  * Create the skill folder of one MCP port.
  * @param {number} mcpPort - The loopback port the Wiretap MCP server listens on.
- * @param {SkillFolderOptions} [options] - The root, recycle bin and log sink.
+ * @param {SkillFolderOptions} options - The data folder, recycle bin and log sink.
  * @returns {SkillFolder} The folder.
  */
-export function createSkillFolder(mcpPort: number, options: SkillFolderOptions = {}): SkillFolder {
-   // The directory that contains `.wiretap/`.
-   const root: string = options.root ?? defaultConfigRoot();
+export function createSkillFolder(mcpPort: number, options: SkillFolderOptions): SkillFolder {
+   // The data folder.
+   const dataFolder: string = options.dataFolder;
    // The recycle bin.
    const moveToTrash: TrashFunction = options.trash ?? trash;
    // The throttled log sink; a broken folder must not flood the sidecar log on every registry push.
@@ -169,11 +164,9 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
       noun: 'skill folder lines',
    });
    // The add-dir path.
-   const addDir: string = skillsAddDir(mcpPort, root);
+   const addDir: string = skillsAddDir(mcpPort, dataFolder);
    // The directory holding one folder per skill.
    const skillsDir: string = path.join(addDir, ...SKILLS_SUBPATH);
-   // The `.wiretap` directory.
-   const wiretapDir: string = path.join(root, WIRETAP_DIR_NAME);
    // The holding area: unwanted paths wait here, outside the add-dir path, for the recycle bin.
    const holdingDir: string = `${addDir}${HOLDING_SUFFIX}`;
    // Whether the holding area's leftovers from an earlier run were handed to the recycle bin.
@@ -200,14 +193,14 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
    }
 
    /**
-    * Create the holding area when missing (mode 0o700 on creation only), refusing `.wiretap` and the holding area
+    * Create the holding area when missing (mode 0o700 on creation only), refusing the data folder and the holding area
     * itself when either is a symbolic link before anything is created inside it.
     * @returns {void}
     * @throws {Error} When either directory is a symbolic link or cannot be created.
     */
    function ensureHoldingDir(): void {
       for (const dir of [
-         wiretapDir,
+         dataFolder,
          holdingDir,
       ]) {
          refuseSymbolicLink(dir, 'use the skill holding area');
@@ -413,7 +406,7 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
     */
    async function sync(skills: RegistrySkill[]): Promise<boolean> {
       try {
-         ensureSkillsDir(mcpPort, root);
+         ensureSkillsDir(mcpPort, dataFolder);
       } catch (cause) {
          logFailure('create', skillsDir, cause);
          return false;
@@ -458,7 +451,7 @@ export function createSkillFolder(mcpPort: number, options: SkillFolderOptions =
 
    return {
       addDir,
-      ensure: (): string => ensureSkillsDir(mcpPort, root),
+      ensure: (): string => ensureSkillsDir(mcpPort, dataFolder),
       sync,
    };
 }

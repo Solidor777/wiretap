@@ -50,14 +50,14 @@ function matchResult(count) {
 describe('the update_matching rows spill', () => {
    /** @type {ReturnType<typeof createHarness>} The sidecar, fake GM clients and cleanup. */
    const harness = createHarness();
-   /** @type {string} The scratch root of the sidecar's write log. */
-   let root;
+   /** @type {string} The data folder of the sidecar. */
+   let dataFolder;
    /** @type {Client[]} The SDK clients connected to the sidecar's own MCP server. */
    let clients = [];
 
    beforeEach(async () => {
-      root = scratchRoot('rows-spill');
-      await harness.start({ serverOptions: { writeLog: { root } } });
+      dataFolder = scratchRoot('rows-spill');
+      await harness.start({ serverOptions: { dataFolder } });
    });
 
    afterEach(async () => {
@@ -122,14 +122,16 @@ describe('the update_matching rows spill', () => {
    }
 
    /**
-    * Read the lines of the write log file, oldest first.
-    * @returns {Array<{ tool: string, uuids: string[], uuidCount: number }>} The parsed lines.
+    * Wait for the first line of the write log file and read it. The call that logs does not wait for the append, and an
+    * append creates the file before it writes the line, so the wait is for the line and not for the file.
+    * @returns {Promise<{ tool: string, uuids: string[], uuidCount: number }>} The parsed line.
     */
-   async function logLines() {
+   async function firstLogLine() {
       /** @type {string} The log file path. */
-      const file = path.join(root, '.wiretap', 'write-log.jsonl');
-      await expect.poll(() => fs.existsSync(file), { timeout: 1000 }).toBe(true);
-      return fs.readFileSync(file, 'utf8').split('\n').filter((line) => line !== '').map((line) => JSON.parse(line));
+      const file = path.join(dataFolder, 'write-log.jsonl');
+      await expect.poll(() => fs.existsSync(file) && fs.readFileSync(file, 'utf8').includes('\n'), { timeout: 1000 })
+         .toBe(true);
+      return JSON.parse(fs.readFileSync(file, 'utf8').split('\n')[0]);
    }
 
    it('keeps the counts and failures of a large real run inline and puts only its rows behind a handle', async () => {
@@ -172,8 +174,8 @@ describe('the update_matching rows spill', () => {
       /** @type {Client} The agent session. */
       const client = await connect(() => matchResult(120));
       await callJson(client, 'update_matching', 'big');
-      /** @type {Array<{ tool: string, uuids: string[], uuidCount: number }>} The log lines. */
-      const [line] = await logLines();
+      /** @type {{ tool: string, uuids: string[], uuidCount: number }} The one line of the call. */
+      const line = await firstLogLine();
       expect(line.tool).toBe('update_matching');
       expect(line.uuidCount).toBe(120);
       expect(line.uuids[0]).toBe('Item.MOCKITEM00000000');

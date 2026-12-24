@@ -178,9 +178,10 @@ function makeBridge() {
 
 /**
  * @typedef {object} Fixture
- * @property {string} root - The scratch root holding `.wiretap/`.
+ * @property {string} root - The scratch root.
+ * @property {string} dataFolder - The data folder, inside the scratch root; not created.
  * @property {ReturnType<typeof fakeTrash>} trash - The fake recycle bin.
- * @property {BackupStore} store - The real store over the scratch root.
+ * @property {BackupStore} store - The real store over the data folder.
  * @property {ReturnType<typeof makeBridge>} bridge - The fake bridge.
  * @property {string[]} logs - The tools' log lines.
  * @property {ToolRegistration[]} tools - The registrations for a session with no endpoint restriction.
@@ -195,11 +196,13 @@ function makeBridge() {
 function setup(options = {}) {
    /** @type {string} The scratch root. */
    const root = scratchRoot('backupTools');
+   /** @type {string} The folder the sidecar files belong in. */
+   const dataFolder = path.join(root, 'data');
    /** @type {ReturnType<typeof fakeTrash>} The fake recycle bin. */
    const trash = fakeTrash(path.join(root, 'bin'));
-   /** @type {BackupStore} The real store over the scratch root. */
+   /** @type {BackupStore} The real store over the data folder. */
    const store = createBackupStore({
-      root,
+      dataFolder,
       trash: options.trash ?? trash,
       now: () => new Date(Date.UTC(2026, 10, 21, 0, 0, 0, 0) + (tick += 1)),
       randomSuffix: () => `s${String(tick).padStart(7, '0')}`,
@@ -217,6 +220,7 @@ function setup(options = {}) {
    })(undefined, CONNECTION, ASK_FOR);
    return {
       root,
+      dataFolder,
       trash,
       store,
       bridge,
@@ -374,23 +378,23 @@ const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir';
 
 /**
  * Write a valid backup into a real directory and reach it through links: a named folder that is a link to it, and a
- * `.wiretap` that is a link to its parent, so the default folder resolves to it too.
+ * data folder that is a link to its parent, so the default folder resolves to it too.
  * @param {Fixture} fixture - The store, fake bridge and tools.
  * @returns {Promise<{ link: string, target: string, file: string }>} The linked named folder, the real folder and the
  * file.
  */
 async function linkedFolders(fixture) {
-   /** @type {string} The real directory standing in for `.wiretap`. */
-   const realWiretap = path.join(fixture.root, 'real-wiretap');
+   /** @type {string} The real directory standing in for the data folder. */
+   const realData = path.join(fixture.root, 'real-data');
    /** @type {string} The real folder holding the backup. */
-   const target = path.join(realWiretap, 'backups');
+   const target = path.join(realData, 'backups');
    fs.mkdirSync(target, { recursive: true });
    /** @type {string} The backup. */
    const file = await writeBackup(fixture.store, target);
    /** @type {string} A named folder that links to the real folder. */
    const link = path.join(fixture.root, 'link');
    fs.symlinkSync(target, link, DIR_LINK);
-   fs.symlinkSync(realWiretap, path.join(fixture.root, '.wiretap'), DIR_LINK);
+   fs.symlinkSync(realData, fixture.dataFolder, DIR_LINK);
    return {
       link,
       target,
@@ -776,7 +780,7 @@ describe('backup_documents', () => {
          __bytes: expect.any(Number),
       });
       expect(fixture.bridge.sinkCount).toBe(0);
-      expect(fs.existsSync(path.join(fixture.root, '.wiretap'))).toBe(false);
+      expect(fs.existsSync(fixture.dataFolder)).toBe(false);
       expect(fixture.bridge.calls[0].params).toEqual({
          documentName: 'Actor',
          dryRun: true,
@@ -1576,7 +1580,7 @@ describe('restore_backup', () => {
       });
    });
 
-   it('refuses to restore from a folder that is a link or whose .wiretap is a link', async () => {
+   it('refuses to restore from a folder that is a link or whose data folder is a link', async () => {
       /** @type {Fixture} The store, fake bridge and tools under test. */
       const fixture = setup();
       fixture.bridge.endpoint.gateState.allowBackupAnyFolder = true;
@@ -1679,7 +1683,7 @@ describe('list_backups and delete_backup', () => {
       expect(await fixture.call('delete_backup', { file })).toMatchObject({ trashed: true });
    });
 
-   it('refuses to delete from a folder that is a link or whose .wiretap is a link', async () => {
+   it('refuses to delete from a folder that is a link or whose data folder is a link', async () => {
       /** @type {Fixture} The store, fake bridge and tools under test. */
       const fixture = setup();
       fixture.bridge.endpoint.gateState.allowBackupAnyFolder = true;

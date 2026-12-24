@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { login } from './fixtures.js';
@@ -6,7 +6,7 @@ import { E2E_MCP_PORT } from './ports.js';
 import { startGateSidecar, stopSidecar } from './sidecar.js';
 import { recordGateSettings, restoreGateSettings, setPermissions } from './gates.js';
 import { createArguments, firstSubtype, idOf } from './writeHelpers.js';
-import { E2E_PREFIX, assertSettled, recordDocument, settleRegistry, teardownRecorded } from './registry.js';
+import { E2E_PREFIX, recordDocument, teardownRecorded } from './registry.js';
 
 /**
  * The write log window on the live world: a write made through MCP shows in the window opened from the GM-only
@@ -65,10 +65,7 @@ test.describe('wiretap write log window', () => {
          await client?.close();
          client = undefined;
       } finally {
-         // Anything the flow created and did not record is swept and fails the test, as does any leftover.
-         const settled = await settleRegistry(page);
          await restoreGateSettings(page);
-         assertSettled(settled);
       }
    });
 

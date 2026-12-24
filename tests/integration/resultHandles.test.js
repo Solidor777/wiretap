@@ -11,7 +11,7 @@ import { sanitizeRegistry } from '../../server/toolRegistry.ts';
 import { BRIDGE_IDENTIFY, BRIDGE_INVOKE, PROTOCOL_VERSION } from '../../shared/protocol.js';
 import { createDocumentsArgs, createDocumentsScript, registryPayload } from '../unit/scriptFixtures.js';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /** @type {string} The answer for a handle that cannot be read, with the default store bounds. */
 const HANDLE_NOT_FOUND_TEXT = 'HANDLE_NOT_FOUND: Handle not found: it may have expired (1800 s unread) or been evicted '
@@ -92,8 +92,8 @@ describe('large results become handles', () => {
     */
    async function start() {
       server = createWiretapServer(0, await reservePort(), 'mcp-only', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('resultHandles-sidecar'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       gm = ioClient(`http://127.0.0.1:${server.io.httpServer.address().port}`);
@@ -113,7 +113,8 @@ describe('large results become handles', () => {
          dom: true,
       });
       mcp = startMcpServer(server.bridge, 0, {
-         agentScripts: { root: scratchRoot('agent-scripts-harness') },
+         dataFolder: scratchRoot('resultHandles-mcp'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
          tools: [
             {
                name: 'test_big_result',
@@ -404,7 +405,10 @@ describe('large results become handles', () => {
             subscribe: () => () => undefined,
          },
          0,
-         { agentScripts: { root: scratchRoot('agent-scripts-harness') } },
+         {
+            dataFolder: scratchRoot('resultHandles-mcp'),
+            allowedOrigins: TEST_ALLOWED_ORIGINS,
+         },
       );
       await failing.ready;
       const failingClient = new Client({

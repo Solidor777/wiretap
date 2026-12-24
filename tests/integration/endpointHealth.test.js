@@ -16,7 +16,7 @@ import {
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Yield to the real event loop until a condition holds, failing after 1000 ms of wall-clock time. Uses `setImmediate`
@@ -83,8 +83,8 @@ describe('endpoint health over Socket.IO', () => {
    async function start() {
       mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('endpointHealth'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       return server.io.httpServer.address().port;

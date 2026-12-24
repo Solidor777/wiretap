@@ -2,11 +2,12 @@ import { defineConfig } from '@playwright/test';
 
 export default defineConfig({
    testDir: './tests/e2e',
-   timeout: 60_000,
+   // Also the limit of each hook: stopping a sidecar on a loaded machine may take about 110 s before it reports which
+   // process did not end (PROCESS_END_MS in tests/e2e/sidecar.js), and a hook cut off earlier loses that report.
+   timeout: 120_000,
    fullyParallel: false,
    workers: 1,
    globalSetup: './tests/e2e/global-setup.js',
-   globalTeardown: './tests/e2e/global-teardown.js',
    use: {
       baseURL: 'http://localhost:30000',
       headless: true,

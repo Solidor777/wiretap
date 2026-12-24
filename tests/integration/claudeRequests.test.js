@@ -14,9 +14,13 @@ import {
 } from '../../shared/protocol.js';
 import { SWEEP_EVENTS } from '../../server/mcpWiring.ts';
 import { reservePort } from '../portPool.js';
-import { fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, fakeTrash, scratchRoot } from '../unit/backupTestHelpers.js';
 import { raw } from './mcpHttp.js';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** @type {string} The repository root, the start folder of a command that names a file of the repository. */
+const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 /** @type {object} A permission request body of Claude's Bash tool. */
 const BASH = {
@@ -88,31 +92,32 @@ describe('claude hook route', () => {
    /** @type {{ close: () => void } | undefined} A bare MCP server to close. */
    let bare;
 
-   afterEach(() => {
+   // The dispose waits for the terminal's command to end, on a busy machine for up to 30 s.
+   afterEach(async () => {
       for (const client of clients) {
          client.close();
       }
       clients = [];
       bare?.close();
       bare = undefined;
-      server?.dispose();
+      await server?.dispose();
       server = undefined;
-   });
+   }, 40_000);
 
    /**
-    * Start a full-mode sidecar with scratch roots.
+    * Start a sidecar with a scratch data folder.
     * @param {'full' | 'mcp-only'} [mode] - The server mode.
     * @returns {Promise<number>} The MCP port.
     */
    async function start(mode = 'full') {
-      /** @type {string} The scratch root of the skill folder. */
-      const root = scratchRoot('claudeRequests');
+      /** @type {string} The data folder, which also holds the recycle bin. */
+      const dataFolder = scratchRoot('claudeRequests');
       /** @type {number} The loopback port the MCP server listens on. */
       const mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, mode, {
-         skills: { root, trash: fakeTrash(path.join(root, 'bin')) },
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder,
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
+         skills: { trash: fakeTrash(path.join(dataFolder, 'bin')) },
       });
       await server.ready;
       return mcpPort;
@@ -232,7 +237,12 @@ describe('claude hook route', () => {
       const mcpPort = await start();
       const a = await connect();
       const b = await connect();
-      a.socket.emit(TERMINAL_LAUNCH, { command: 'node tests/e2e/marker.js', cols: 80, rows: 24 });
+      a.socket.emit(TERMINAL_LAUNCH, {
+         command: 'node tests/e2e/marker.js',
+         cols: 80,
+         rows: 24,
+         cwd: REPOSITORY_ROOT,
+      });
       let settled = false;
       const posted = raw(mcpPort, { path: '/claude-hook', body: BASH }).then((response) => {
          settled = true;
@@ -329,7 +339,8 @@ describe('claude hook route', () => {
          },
          mcpPort,
          {
-            agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
+            dataFolder: scratchRoot('claudeRequests-mcp'),
+            allowedOrigins: TEST_ALLOWED_ORIGINS,
             claudeRequests,
             limits: { requestTimeoutMs: 100, headersTimeoutMs: 100, timeoutCheckMs: 20, socketIdleMs: 50 },
          },

@@ -142,16 +142,16 @@ function setup() {
 }
 
 /**
- * Parse the issues out of the SDK's argument validation text.
- * @param {string} message - The validation text: a fixed start naming the tool, then the issues as JSON.
+ * Read the reason out of the SDK's argument validation text.
+ * @param {string} message - The validation text: a fixed start naming the tool, then one line per issue.
  * @param {string} name - The tool name the text names.
- * @returns {Array<{ code: string, path: Array<string | number> }>} The zod issues the text lists, in order.
+ * @returns {string} The issue lines, in order.
  */
-function issuesOf(message, name) {
+function reasonOf(message, name) {
    /** @type {string} The fixed start of the text. */
    const head = `MCP error -32602: Input validation error: Invalid arguments for tool ${name}: `;
    expect(message.startsWith(head)).toBe(true);
-   return JSON.parse(message.slice(head.length));
+   return message.slice(head.length);
 }
 
 describe('isListedInDispatcher', () => {
@@ -301,8 +301,7 @@ describe('dispatcher tools', () => {
          args: { text: 'x'.repeat(9) },
       }, EXTRA);
       expect(result.isError).toBe(true);
-      const issues = issuesOf(text(result), 'mock_fixed');
-      expect(issues[0].path).toEqual(['text']);
+      expect(reasonOf(text(result), 'mock_fixed')).toMatch(/^Too big: .* at text$/);
       expect(handlers.mock_fixed).not.toHaveBeenCalled();
    });
 
@@ -316,7 +315,7 @@ describe('dispatcher tools', () => {
          },
       }, EXTRA);
       expect(strictResult.isError).toBe(true);
-      expect(issuesOf(text(strictResult), 'mock_strict')[0].code).toBe('unrecognized_keys');
+      expect(reasonOf(text(strictResult), 'mock_strict')).toBe('Unrecognized key: "extra"');
       expect(handlers.mock_strict).not.toHaveBeenCalled();
       await tools.run_change_script.handler({
          name: 'mock_fixed',

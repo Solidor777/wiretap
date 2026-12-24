@@ -16,7 +16,8 @@ and stay checked.
 
 - One GitHub Actions workflow, `.github/workflows/ci.yml`, with one Linux job that runs everything that needs no
   Foundry: `npm ci`, type check, eslint, stylelint, `npm test` (unit and integration), `npm run build` and
-  `npm run check:release`.
+  `npm run check:release`. Limit: the seven hex placement tests check against Foundry's own licensed source, so they run
+  only on a machine with Foundry installed; the job lists them by name as skipped (triage class 7).
 - eslint is a real gate: any warning fails it, on CI and on the owner's machine alike.
 - The five POSIX mode assertions execute on Linux, and on Windows they report as skipped, never as passed. The CI
   log names each of the five with its pass mark, so the proof that they ran is in the log.
@@ -73,8 +74,9 @@ and stay checked.
   lies inside the range outbound sockets draw from on Linux, which is the exact race the pool exists to avoid.
   `tests/unit/portPool.test.js` checks the pool against `EPHEMERAL_FIRST = 49152`, whose comment calls 49152 the first
   port of both the Windows and the Linux range; for Linux that is wrong.
-- Read in the tests: every test that recycles a file injects `fakeTrash` or a `vi.fn` stand-in; no test imports
-  `trash`. So CI does not exercise the real `trash` package on Linux.
+- Read in the tests: every test that recycles a file injects `fakeTrash` or a `vi.fn` stand-in, except one.
+  `tests/unit/skillFolder.test.js` recycles a skill folder that holds a link through the real `trash` package, so CI
+  exercises the package on Linux in that one case.
 - Read in `eslint.config.js`: every `jsdoc/*` rule is level 1 (a warning), and `eslint .` exits 0 on warnings, so
   today only the Svelte recommended errors can fail a lint run. Measured (`npx eslint . --ignore-pattern test/ -f
   json`): three warnings, all `jsdoc/*`: one in `src/components/terminalController.js` (the `paste` method's block,
@@ -104,17 +106,17 @@ and stay checked.
 
 ### Node version
 
-- `package.json` gains `"engines": { "node": "^22.12.0 || >=24.0.0" }`. 22.12.0 is the lowest version every
-  installed package accepts (the floor of vite, vite-plugin-svelte and rolldown), and Node 22 is still supported until
-  2027-04-30. Node 23 is left out because vitest and vite-plugin-svelte refuse it (and it has ended). Wiretap claims
-  no version it cannot run on.
-- CI runs on exactly `22.12.0`, the floor, so a use of a newer Node API in the sidecar or tests fails in CI instead of
+- `package.json` gains `"engines": { "node": "^22.18.0 || >=24.0.0" }`. 22.18.0 is the lowest Node 22 version that runs
+  the sidecar's TypeScript files with plain `node`, without a flag or a warning (the release design runs it that way).
+  Every installed package accepts it (vite, vite-plugin-svelte and rolldown need 22.12), and Node 22 is still supported
+  until 2027-04-30. Node 23 is left out because vitest and vite-plugin-svelte refuse it (and it has ended). Wiretap
+  claims no version it cannot run on.
+- CI runs on exactly `22.18.0`, the floor, so a use of a newer Node API in the sidecar or tests fails in CI instead of
   on a user's machine. The owner's machine runs Node 26 (read: `node --version` gives v26.11.1).
 - Rule: the `engines` floor and the CI `node-version` are the same version and change together, in one commit, never
   one without the other. When Node 22 reaches its end of life, both move to the next supported LTS. A search of
-  `server/`, `shared/` and `scripts/` for APIs newer than 22.12 (`RegExp.escape`, `registerHooks`, `styleText`,
-  `matchesGlob`, `fs.glob`, `getBuiltinModule`, `Error.isError`, `Float16Array`, `using`, `Promise.try`, the new
-  `Set` methods) found none.
+  `server/`, `shared/` and `scripts/` for language features and APIs that 22.18.0 lacks (`RegExp.escape`,
+  `Error.isError`, `Float16Array`, `using`, `Promise.try`) found none.
 
 ### The workflow file
 
@@ -139,12 +141,12 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 9
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: 22.12.0
+          node-version: 22.18.0
           cache: npm
       - name: Runner facts
         run: |
@@ -180,7 +182,8 @@ Rules for the file:
 - `npm ci` runs install scripts (node-pty needs its build); never add `--ignore-scripts`.
 - The "Runner facts" step prints the values the triage rule below needs (Node, npm, processors, umask, the dynamic port
   range). It changes nothing and stays, so every later failure can be read against the runner it ran on.
-- `timeout-minutes: 30` is a first guess. After three green runs, set it to about three times the slowest of them.
+- `timeout-minutes: 9` is three times the slowest of three green runs (178 s), rounded up to a whole minute. A new value
+  is measured the same way.
 - Steps run in order and the job stops at the first failure. Lint runs before the tests so the cheap checks fail first.
 
 ### eslint as a gate
@@ -264,12 +267,17 @@ Each failure is classed before anything is changed:
    limit in `tests/unit/SuperviseServer.test.js`). No CI-only timeout, no `retry`.
 4. **Install or network** (`npm ci` cannot reach the registry, a node-gyp toolchain missing): rerun once for a network
    error; a missing toolchain is fixed in the workflow (an `apt-get install` step for the missing package).
-5. **The floor is too low** (a Node API or behaviour missing in 22.12.0): the code is rewritten to the floor's API
+5. **The floor is too low** (a Node API or behaviour missing in 22.18.0): the code is rewritten to the floor's API
    when that is reasonable. Otherwise `engines` and the CI `node-version` move up together to the lowest version that
    has it, with the reason in the commit. Never move only one of the two.
 6. **A restrictive umask**: if "Runner facts" shows a umask that strips group or other bits (for example `077`), a
    file created with no mode at all already comes out 0o600, so the five mode tests prove nothing. The test step then
    sets `umask 022` before `npm test` in its `run` line. No product or test change.
+7. **A test that needs the licensed Foundry source**: the runner has no Foundry and never will. The test is skipped,
+   visibly and by name, when that source is absent, never by platform: `it.skipIf(!hasFoundrySource)` from
+   `tests/unit/foundrySource.js`. Only the tests that need the source carry it; the rest of the file still runs. These
+   are the seven hex placement tests (six in `tests/unit/placement.test.js`, one in `tests/unit/placeTokens.test.js`),
+   so a hex placement fault shows only on a machine with Foundry installed.
 
 Each fix is its own commit. The job is done when a run on the pushed branch is green with no test changed in a way
 the rules above forbid.
@@ -291,11 +299,10 @@ the rules above forbid.
 - `docs/TODO.md`: the "POSIX mode assertions" entry is deleted, and the eslint half of the "Two style misses" entry
   is removed (its README half stays).
 - `README.md`: a short "Continuous integration" line in the development section: what the workflow runs, that it runs
-  on the Node floor, and that e2e runs only locally. The Node requirement (`^22.12.0 || >=24.0.0`) is stated next to
+  on the Node floor, and that e2e runs only locally. The Node requirement (`^22.18.0 || >=24.0.0`) is stated next to
   the sidecar start paragraph, the closest place the README has to an install section.
-- `docs/POST_WORK_FINDINGS.md`: the "A recycled link keeps its target, measured on Windows only" entry stays open with
-  one added line: CI does not close it, because every test injects a fake recycle bin and the real `trash` never runs
-  in the suite.
+- `docs/POST_WORK_FINDINGS.md`: the entry on a recycled link keeping its target stays open, narrowed to a move across
+  devices: the one test that runs the real `trash` passes on Linux, but does not prove a cross-device move.
 - The `wiretap-build-test` skill: the CI job, the Node floor rule, the eslint warning gate and its `test/` and
   `debug/` ignores, and the new port pool range. `docs/PROGRESS.md` records the work and the first run's measured
   duration.

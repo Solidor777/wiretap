@@ -40,7 +40,8 @@ const LINE = '{"a":1}\n';
 
 /**
  * @typedef {object} Fixture
- * @property {string} root - The scratch root that holds `.wiretap/`.
+ * @property {string} root - The scratch root.
+ * @property {string} dataFolder - The data folder, inside the scratch root; not created.
  * @property {string} bin - The fake recycle bin directory.
  * @property {ReturnType<typeof fakeTrash>} trash - The fake recycle bin.
  * @property {BackupStore} store - The store under test.
@@ -49,21 +50,24 @@ const LINE = '{"a":1}\n';
 /**
  * Build a store over a fresh scratch root and a fake recycle bin.
  * @param {BackupStoreOptions} [options] - Options that replace the defaults of the fixture.
- * @returns {Fixture} The root, the bin directory, the fake recycle bin and the store.
+ * @returns {Fixture} The root, the data folder, the bin directory, the fake recycle bin and the store.
  */
 function setup(options = {}) {
    /** @type {string} The scratch root. */
    const root = scratchRoot('backups');
+   /** @type {string} The folder the sidecar files belong in. */
+   const dataFolder = path.join(root, 'data');
    /** @type {string} The fake recycle bin directory. */
    const bin = path.join(root, 'bin');
    /** @type {ReturnType<typeof fakeTrash>} The fake recycle bin. */
    const trash = fakeTrash(bin);
    return {
       root,
+      dataFolder,
       bin,
       trash,
       store: createBackupStore({
-         root,
+         dataFolder,
          trash,
          ...options,
       }),
@@ -120,10 +124,10 @@ describe('resolveFolder', () => {
    it('resolves no folder to the default, and to the setting when the setting is set', () => {
       /** @type {Fixture} A store over a fresh scratch root. */
       const fixture = setup();
-      expect(fixture.store.defaultFolder).toBe(path.join(fixture.root, '.wiretap', 'backups'));
+      expect(fixture.store.defaultFolder).toBe(path.join(fixture.dataFolder, 'backups'));
       expect(fixture.store.resolveFolder(undefined, '')).toEqual({
          kind: 'default',
-         path: path.join(fixture.root, '.wiretap', 'backups'),
+         path: path.join(fixture.dataFolder, 'backups'),
       });
       expect(fixture.store.resolveFolder(undefined, fixture.root)).toEqual({
          kind: 'setting',
@@ -148,9 +152,9 @@ describe('resolveFolder', () => {
          });
       }
       expect(fixture.store.resolveFolder(path.join(fixture.root, 'other'), setting).kind).toBe('named');
-      /** @type {BackupStore} The same root on a case-sensitive platform. */
+      /** @type {BackupStore} The same data folder on a case-sensitive platform. */
       const linux = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          trash: fixture.trash,
          platform: 'linux',
       });
@@ -191,7 +195,7 @@ describe('checkFolder', () => {
       /** @type {ResolvedFolder} The default folder. */
       const def = fixture.store.resolveFolder(undefined, '');
       expect(fixture.store.checkFolder(def, false)).toBe(false);
-      expect(fs.existsSync(path.join(fixture.root, '.wiretap'))).toBe(false);
+      expect(fs.existsSync(fixture.dataFolder)).toBe(false);
       expect(fixture.store.checkFolder(def, true)).toBe(true);
       expect(fs.statSync(def.path).isDirectory()).toBe(true);
       expect(fixture.store.checkFolder(def, false)).toBe(true);
@@ -223,7 +227,37 @@ describe('checkFolder', () => {
       expect(fs.statSync(fixture.store.defaultFolder).mode & 0o777).toBe(0o700);
    });
 
-   it('refuses a folder that is a symbolic link, and a .wiretap that is one', () => {
+   it('refuses a setting or named folder that Foundry serves, reached directly or through a link', () => {
+      /** @type {Fixture} A store that knows the Foundry user data folder. */
+      const fixture = setup();
+      /** @type {string} The Foundry user data folder. */
+      const userData = path.join(fixture.root, 'ud');
+      /** @type {string} An existing folder that Foundry serves. */
+      const served = path.join(userData, 'Data', 'backups');
+      fs.mkdirSync(served, { recursive: true });
+      fs.symlinkSync(userData, path.join(fixture.root, 'link'), DIR_LINK);
+      /** @type {BackupStore} The store under test. */
+      const store = createBackupStore({
+         dataFolder: fixture.dataFolder,
+         trash: fixture.trash,
+         userData,
+      });
+      /** @type {string} The refusal after the words that name the folder. */
+      const why = ' is inside Foundry\'s Data folder, which Foundry serves to every visitor. Choose a folder outside '
+         + 'Data and move the backups there.';
+      expect(thrown(() => store.checkFolder(store.resolveFolder(undefined, served), true))).toMatchObject({
+         code: 'BACKUP_FOLDER_INVALID',
+         message: `The Backup folder setting${why}`,
+      });
+      /** @type {ResolvedFolder} The same folder, named by the caller through a linked parent. */
+      const linked = store.resolveFolder(path.join(fixture.root, 'link', 'Data', 'backups'), '');
+      expect(thrown(() => store.checkFolder(linked, false))).toMatchObject({
+         code: 'BACKUP_FOLDER_INVALID',
+         message: `The folder${why}`,
+      });
+   });
+
+   it('refuses a folder that is a symbolic link, and a data folder that is one', () => {
       /** @type {Fixture} A store over a fresh scratch root. */
       const fixture = setup();
       /** @type {string} A real directory the links point at. */
@@ -236,8 +270,8 @@ describe('checkFolder', () => {
          code: 'BACKUP_FOLDER_INVALID',
          message: 'The backup folder is a symbolic link.',
       });
-      fs.symlinkSync(target, path.join(fixture.root, '.wiretap'), DIR_LINK);
-      /** @type {ResolvedFolder} The default folder, under the linked `.wiretap`. */
+      fs.symlinkSync(target, fixture.dataFolder, DIR_LINK);
+      /** @type {ResolvedFolder} The default folder, under the linked data folder. */
       const def = fixture.store.resolveFolder(undefined, '');
       for (const create of [false, true]) {
          expect(thrown(() => fixture.store.checkFolder(def, create))).toMatchObject({
@@ -250,7 +284,7 @@ describe('checkFolder', () => {
 });
 
 describe('createFile', () => {
-   it('creates the file exclusively at 0o600 with a blank header, then writes the header in place', async () => {
+   it('creates the file exclusively with a blank header, then writes the header in place', async () => {
       /** @type {Date} The fixed creation time. */
       const created = new Date(Date.UTC(2026, 10, 21, 1, 2, 3, 4));
       /** @type {Fixture} A store over a fresh scratch root. */
@@ -285,9 +319,18 @@ describe('createFile', () => {
       expect(text.slice(0, HEADER_LINE_BYTES)).toBe(formatHeaderLine(header));
       expect(parseHeaderLine(text.slice(0, HEADER_LINE_BYTES))).toEqual(header);
       expect(text.slice(HEADER_LINE_BYTES)).toBe(LINE);
-      if (!isWindows) {
-         expect(fs.statSync(writer.filePath).mode & 0o777).toBe(0o600);
-      }
+   });
+
+   it.skipIf(isWindows)('creates the backup file at 0o600', async () => {
+      /** @type {Fixture} A store over a fresh scratch root. */
+      const fixture = setup();
+      /** @type {ResolvedFolder} The default folder. */
+      const folder = fixture.store.resolveFolder(undefined, '');
+      fixture.store.checkFolder(folder, true);
+      /** @type {import('../../server/backups.ts').BackupFileWriter} A new backup file being written. */
+      const writer = await fixture.store.createFile(folder);
+      writer.close();
+      expect(fs.statSync(writer.filePath).mode & 0o777).toBe(0o600);
    });
 
    it('never overwrites an existing file, and logs the failure through the given logger', async () => {
@@ -512,7 +555,7 @@ describe('trashFile and trashPath', () => {
       const trash = vi.fn(fixture.trash);
       /** @type {BackupStore} The store using the spy. */
       const store = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          trash,
       });
       /** @type {ResolvedFolder} A named folder. */
@@ -546,7 +589,7 @@ describe('trashFile and trashPath', () => {
       const name = path.basename(filePath);
       /** @type {BackupStore} A store whose recycle bin rejects. */
       const rejecting = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          trash: async () => {
             throw new Error('no bin');
          },
@@ -558,7 +601,7 @@ describe('trashFile and trashPath', () => {
       expect(fs.existsSync(filePath)).toBe(true);
       /** @type {BackupStore} A store whose recycle bin resolves without moving the file. */
       const idle = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          trash: async () => {},
       });
       await expect(idle.trashPath(filePath)).rejects.toMatchObject({
@@ -576,7 +619,7 @@ describe('trashFile and trashPath', () => {
       fs.writeFileSync(filePath, 'x');
       /** @type {BackupStore} A store whose recycle bin rejects with a long reason. */
       const store = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          trash: async () => {
             throw new Error('r'.repeat(500));
          },
@@ -602,7 +645,7 @@ describe('trashFile and trashPath', () => {
       let finish;
       /** @type {BackupStore} A store whose recycle bin moves the file at once and answers only when told. */
       const store = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          trash: async (paths) => {
             await fixture.trash(paths);
             await new Promise((resolve) => {
@@ -626,7 +669,7 @@ describe('trashFile and trashPath', () => {
       const name = path.basename(filePath);
       /** @type {BackupStore} A store whose recycle bin rejects after several of the store's checks. */
       const store = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          trash: async () => {
             await new Promise((resolve) => setTimeout(resolve, 350));
             throw new Error('no bin');
@@ -654,7 +697,7 @@ describe('trashFile and trashPath', () => {
       const lines = [];
       /** @type {BackupStore} A store whose recycle bin moves the file at once and fails only when told. */
       const store = createBackupStore({
-         root: fixture.root,
+         dataFolder: fixture.dataFolder,
          log: (line) => lines.push(line),
          trash: async (paths) => {
             await fixture.trash(paths);

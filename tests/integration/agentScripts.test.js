@@ -220,7 +220,7 @@ describe('agent-saved scripts through the sidecar, the bridge and the SDK client
          expect(refused.isError).toBe(true);
          expect(refused.content[0].text.startsWith('GATE_DENIED: ')).toBe(true);
          expect(Buffer.byteLength(refused.content[0].text)).toBeLessThanOrEqual(256);
-         expect(fs.existsSync(path.join(harness.agentScriptsRoot(), '.wiretap', 'agent-scripts.json'))).toBe(false);
+         expect(fs.existsSync(path.join(harness.dataFolder(), 'agent-scripts.json'))).toBe(false);
       });
 
    it('disables with every gate closed and the tool leaves every session', async () => {

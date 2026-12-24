@@ -112,3 +112,42 @@ or a descendant at all five points:
   - Either channel without the switch: the request does not settle within 5 s (the prompt is never answered).
 - `tests/e2e/inspectElement.spec.js` run with its channel set to `chrome` and then `msedge` (the spec unchanged
   otherwise): 5 passed on each, including the Allow capture click and the exact picture.
+
+## R9: a browser named by its path, and redraws on a full page (2026-12-23)
+
+Probe: a temporary e2e spec (recycled after the runs) on the live e2e world with the agent sidecar, its agent file
+naming `browserPath` `C:/Program Files/Google/Chrome/Application/chrome.exe` (160.0.8195.44), headless, 1920 x 1080.
+Times are from the MCP client, so they hold the whole call: the style rule search, the picture and the transport. The
+machine was busy with other work (processor queue 48 to 142), so quiet times are lower. Raw lines:
+`debug/dumps/element-capture-20261224T015102Z/agent.txt`, `agent2.txt`, `agent3.txt`.
+
+Exact pictures: `inspect_element` of `body` with `method: exact`, the first call of the page (it starts the share),
+552, 489 and 467 ms in three runs, each `exact`. The Game Settings window: 78 and 97 ms. Two of the pictures, looked at:
+the page and the window as drawn, nothing cut off.
+
+Time from `getDisplayMedia` to the grant, five in a row in each of three runs, while the page already shared itself:
+240 to 281 ms in 14 of 15; one took 4,723 ms.
+
+Redraws. "Full page": every sidebar tab popped out, two actor sheets, an item sheet, a scene sheet and Game Settings
+open, 39 rendered applications, 7,657 elements.
+
+| Target | Page | Times (ms) |
+| --- | --- | --- |
+| Whole page (`body`) | no window open | 4959, 5110, 4270 |
+| Game Settings | full | 1933, 1678, 1752, 1642, 1655, 1949 |
+| Actor sheet | full | 1524, 1786, 1452 |
+| Compendium tab, popped out | full | 709, 721, 595, 705, 590, 575 |
+| Chat tab, popped out | full | 3585, 3100, 3165, 3001, 3258, 2911 |
+| Sidebar, collapsed | full | 3858, 3971, 3716, 3853, 3501, 3879 |
+| Whole page (`body`) | full | not done in 8 s |
+
+The style rule search alone (no picture) took 27 to 118 ms on the full page.
+
+The whole full page: with only the abort signal to stop it, the page answered nothing for 17,154 ms. The agent got
+`ENDPOINT_TIMEOUT` after 11,024 ms, and calls until the end got `ENDPOINT_UNAVAILABLE`. The library clones the tree
+without giving the page a turn, so the timer of the limit could not run. With the clock read before each cloned node the
+call ended with `SCRIPT_TIMEOUT` after 8,006 ms and the page answered 57 ms later.
+
+A cancelled redraw of the whole page with no window open, with `fetch` watched: cancelled at 30 ms, 2 font downloads
+had begun and none followed. Cancelled at 2,000 ms (the message reached the page when the clone ended), 121 of 136
+downloads ended with `AbortError`. The next redraw loaded all 136 again, so no aborted image was kept as missing.

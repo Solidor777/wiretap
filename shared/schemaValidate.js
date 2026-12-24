@@ -428,6 +428,22 @@ function visit(state, path) {
 }
 
 /**
+ * Count the characters of a string as Unicode code points, as JSON Schema defines `minLength` and `maxLength` and as
+ * the sidecar's zod counts them; an emoji outside the basic plane is one character, not two. The two sides must count
+ * alike, or the client refuses an argument the sidecar let through.
+ * @param {string} text - The string.
+ * @returns {number} The number of code points.
+ */
+export function codePointLength(text) {
+   /** @type {number} The code points counted so far. */
+   let count = 0;
+   for (const _ of text) {
+      count++;
+   }
+   return count;
+}
+
+/**
  * Compile a string node.
  * @param {Record<string, unknown>} node - The JSON Schema node to compile.
  * @param {CompileState} state - The node count and guideline measurements of this compile.
@@ -466,10 +482,10 @@ function compileString(node, state) {
       if (typeof value !== 'string') {
          return problem(path, 'expected a string');
       }
-      if (minLength !== undefined && value.length < minLength) {
+      if (minLength !== undefined && codePointLength(value) < minLength) {
          return problem(path, `needs at least ${minLength} characters`);
       }
-      if (maxLength !== undefined && value.length > maxLength) {
+      if (maxLength !== undefined && codePointLength(value) > maxLength) {
          return problem(path, `allows at most ${maxLength} characters`);
       }
       return { value };

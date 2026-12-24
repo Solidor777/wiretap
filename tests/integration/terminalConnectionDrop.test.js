@@ -5,7 +5,7 @@ import { io as ioClient } from 'socket.io-client';
 import { createWiretapServer } from '../../server/server.ts';
 import { TerminalConnection } from '~/bridge/TerminalConnection.svelte.js';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * @typedef {object} TcpRelay
@@ -15,7 +15,8 @@ import { scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Start a TCP relay in front of the sidecar, so a test can cut every connection the client made at once without
- * knowing which Engine.IO transport each one carries.
+ * knowing which Engine.IO transport each one carries. The first bytes of a connection hold its HTTP request, whose
+ * `Host` is rewritten to the sidecar's port, because the sidecar refuses a handshake that names any other.
  * @param {number} targetPort - The sidecar's Socket.IO port.
  * @returns {Promise<TcpRelay>} The listening relay.
  */
@@ -31,7 +32,10 @@ async function startRelay(targetPort) {
          socket.on('close', () => open.delete(socket));
          socket.on('error', () => undefined);
       }
-      inbound.pipe(outbound);
+      inbound.once('data', (head) => {
+         outbound.write(head.toString('latin1').replace(/^Host: .*$/im, `Host: 127.0.0.1:${targetPort}`), 'latin1');
+         inbound.pipe(outbound);
+      });
       outbound.pipe(inbound);
    });
    /** @type {number} The relay's port. */
@@ -80,8 +84,8 @@ describe('TerminalConnection against the real sidecar', () => {
       const port = await reservePort();
       /** @type {ReturnType<typeof createWiretapServer>} The sidecar under test. */
       const server = createWiretapServer(port, 0, 'mcp-only', {
-         agentScripts: { root: scratchRoot('terminalConnectionDrop') },
-         writeLog: { root: scratchRoot('terminalConnectionDrop-write-log') },
+         dataFolder: scratchRoot('terminalConnectionDrop'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       cleanups.push(() => server.dispose());
       await server.ready;

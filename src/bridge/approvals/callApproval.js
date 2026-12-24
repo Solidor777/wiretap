@@ -9,6 +9,7 @@ import {
    sanitizePermission,
 } from '$shared/writePermissions.js';
 import { GATE_DENIED } from '$shared/protocol.js';
+import { codePointLength } from '$shared/schemaValidate.js';
 import { ScriptError } from '~/bridge/scripts/registry.js';
 import { createNeedList, needKey, needOf, summarizeNeeds } from '~/bridge/approvals/needs.js';
 
@@ -172,7 +173,7 @@ export function checkReason(reason) {
    if (reason === undefined) {
       return undefined;
    }
-   if (typeof reason !== 'string' || reason.length > REASON_MAX_CHARS) {
+   if (typeof reason !== 'string' || codePointLength(reason) > REASON_MAX_CHARS) {
       throw new ScriptError('ARGS_INVALID', `reason must be text of at most ${REASON_MAX_CHARS} characters.`);
    }
    return reason;

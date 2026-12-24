@@ -207,20 +207,20 @@ function backupNames(dir) {
 describe('backup tools over a real socket', () => {
    /** @type {Awaited<ReturnType<typeof startHarness>>} The sidecar, fake GM client and SDK client. */
    let harness;
-   /** @type {string} The scratch root holding `.wiretap/backups`. */
-   let root;
+   /** @type {string} The data folder, which also holds the recycle bin. */
+   let dataFolder;
    /** @type {string} The default backup folder. */
    let defaultFolder;
    /** @type {string} The recycle bin stand-in's directory. */
    let binDir;
 
    beforeEach(async () => {
-      root = scratchRoot('backupTools');
-      defaultFolder = path.join(root, '.wiretap', 'backups');
-      binDir = path.join(root, 'bin');
+      dataFolder = scratchRoot('backupTools');
+      defaultFolder = path.join(dataFolder, 'backups');
+      binDir = path.join(dataFolder, 'bin');
       harness = await startHarness({
          backups: {
-            root,
+            dataFolder,
             trash: fakeTrash(binDir),
          },
       });

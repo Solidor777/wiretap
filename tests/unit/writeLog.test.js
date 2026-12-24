@@ -31,21 +31,21 @@ const CALL = {
 };
 
 /**
- * The path of the log file under a root.
- * @param {string} root - The write log root.
- * @returns {string} The absolute path of `<root>/.wiretap/write-log.jsonl`.
+ * The path of the log file in a data folder.
+ * @param {string} dataFolder - The folder the log is written in.
+ * @returns {string} The absolute path of `<dataFolder>/write-log.jsonl`.
  */
-function logFile(root) {
-   return path.join(root, '.wiretap', WRITE_LOG_FILE_NAME);
+function logFile(dataFolder) {
+   return path.join(dataFolder, WRITE_LOG_FILE_NAME);
 }
 
 /**
- * Read the lines of the log file under a root.
- * @param {string} root - The write log root.
+ * Read the lines of the log file in a data folder.
+ * @param {string} dataFolder - The folder the log is written in.
  * @returns {string[]} The non-empty lines of the file.
  */
-function fileLines(root) {
-   return fs.readFileSync(logFile(root), 'utf8').split('\n').filter((line) => line !== '');
+function fileLines(dataFolder) {
+   return fs.readFileSync(logFile(dataFolder), 'utf8').split('\n').filter((line) => line !== '');
 }
 
 /**
@@ -229,16 +229,16 @@ describe('withoutWrittenUuids', () => {
 
 describe('createWriteLog', () => {
    it('appends one JSON line with exactly the entry fields', async () => {
-      /** @type {string} The scratch root of this log. */
-      const root = scratchRoot('write-log-unit');
+      /** @type {string} The data folder of this log. */
+      const dataFolder = scratchRoot('write-log-unit');
       /** @type {ReturnType<typeof createWriteLog>} The log under test. */
       const log = createWriteLog({
-         root,
+         dataFolder,
          now: () => NOW,
       });
       await log.append(entryWith('create_documents', 'Actor.A'));
       /** @type {string[]} The lines of the file. */
-      const lines = fileLines(root);
+      const lines = fileLines(dataFolder);
       expect(lines).toHaveLength(1);
       /** @type {Record<string, unknown>} The parsed line. */
       const line = JSON.parse(lines[0]);
@@ -267,11 +267,11 @@ describe('createWriteLog', () => {
    });
 
    it('never writes document values', async () => {
-      /** @type {string} The scratch root of this log. */
-      const root = scratchRoot('write-log-unit');
+      /** @type {string} The data folder of this log. */
+      const dataFolder = scratchRoot('write-log-unit');
       /** @type {ReturnType<typeof createWriteLog>} The log under test. */
       const log = createWriteLog({
-         root,
+         dataFolder,
          now: () => NOW,
       });
       await log.append(entryOf('create_documents', {
@@ -286,16 +286,16 @@ describe('createWriteLog', () => {
          code: 'OK',
       }, CALL));
       /** @type {string} The whole file text. */
-      const text = fs.readFileSync(logFile(root), 'utf8');
+      const text = fs.readFileSync(logFile(dataFolder), 'utf8');
       expect(text).toContain('Actor.A');
       expect(text).not.toContain('MOCK_NAME_A');
    });
 
    it('moves a full file to the recycle bin through trash and starts a new one', async () => {
-      /** @type {string} The scratch root of this log. */
-      const root = scratchRoot('write-log-unit');
+      /** @type {string} The data folder of this log. */
+      const dataFolder = scratchRoot('write-log-unit');
       /** @type {string} The directory the recycle bin stand-in moves files into. */
-      const binDir = path.join(root, 'bin');
+      const binDir = path.join(dataFolder, 'bin');
       /** @type {import('vitest').Mock} The recycle bin stand-in: it moves the file into the bin directory. */
       const trash = vi.fn(async (file) => {
          fs.mkdirSync(binDir, { recursive: true });
@@ -303,33 +303,33 @@ describe('createWriteLog', () => {
       });
       /** @type {ReturnType<typeof createWriteLog>} The log under test. */
       const log = createWriteLog({
-         root,
+         dataFolder,
          rotateBytes: 300,
          now: () => NOW,
          trash,
       });
       await log.append(entryWith('create_documents', 'Actor.FIRST'));
       /** @type {number} The size of the file after one entry. */
-      const oneLine = fs.statSync(logFile(root)).size;
+      const oneLine = fs.statSync(logFile(dataFolder)).size;
       expect(oneLine).toBeGreaterThan(150);
       expect(oneLine).toBeLessThan(300);
       expect(trash).not.toHaveBeenCalled();
       await log.append(entryWith('update_documents', 'Actor.SECOND'));
       expect(trash).toHaveBeenCalledTimes(1);
-      expect(path.resolve(trash.mock.calls[0][0])).toBe(path.resolve(logFile(root)));
+      expect(path.resolve(trash.mock.calls[0][0])).toBe(path.resolve(logFile(dataFolder)));
       /** @type {string[]} The lines of the new file. */
-      const lines = fileLines(root);
+      const lines = fileLines(dataFolder);
       expect(lines).toHaveLength(1);
       expect(JSON.parse(lines[0]).uuids).toEqual(['Actor.SECOND']);
       expect(fs.readFileSync(path.join(binDir, 'old.jsonl'), 'utf8')).toContain('Actor.FIRST');
    });
 
    it('reads newest first, filters by tool and by uuid, and pages with a cursor', async () => {
-      /** @type {string} The scratch root of this log. */
-      const root = scratchRoot('write-log-unit');
+      /** @type {string} The data folder of this log. */
+      const dataFolder = scratchRoot('write-log-unit');
       /** @type {ReturnType<typeof createWriteLog>} The log under test. */
       const log = createWriteLog({
-         root,
+         dataFolder,
          now: () => NOW,
       });
       await log.append(entryWith('create_documents', 'Actor.A'));
@@ -363,11 +363,11 @@ describe('createWriteLog', () => {
    });
 
    it('reads 50 entries by default and at most 200', async () => {
-      /** @type {string} The scratch root of this log. */
-      const root = scratchRoot('write-log-unit');
+      /** @type {string} The data folder of this log. */
+      const dataFolder = scratchRoot('write-log-unit');
       /** @type {ReturnType<typeof createWriteLog>} The log under test. */
       const log = createWriteLog({
-         root,
+         dataFolder,
          now: () => NOW,
       });
       for (let index = 0; index < 250; index += 1) {
@@ -383,15 +383,15 @@ describe('createWriteLog', () => {
    });
 
    it('an unwritable log never fails the call and logs one warning', async () => {
-      /** @type {string} The scratch root of this log. */
-      const root = scratchRoot('write-log-unit');
-      // A file where the log directory belongs makes every write fail.
-      fs.writeFileSync(path.join(root, '.wiretap'), 'MOCK_NOT_A_DIRECTORY');
+      /** @type {string} The data folder of this log. */
+      const dataFolder = path.join(scratchRoot('write-log-unit'), 'data');
+      // A file where the data folder belongs makes every write fail.
+      fs.writeFileSync(dataFolder, 'MOCK_NOT_A_DIRECTORY');
       /** @type {import('vitest').Mock} The log line sink. */
       const warn = vi.fn();
       /** @type {ReturnType<typeof createWriteLog>} The log under test. */
       const log = createWriteLog({
-         root,
+         dataFolder,
          now: () => NOW,
          log: warn,
       });

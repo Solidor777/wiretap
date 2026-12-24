@@ -1,10 +1,16 @@
 import net from 'node:net';
 
-/** @type {number} First port of the pool; above Foundry (30000) and the default MCP port (31417). */
-export const PORT_POOL_FIRST = 32000;
+/**
+ * @type {number} First port of the pool. The whole pool sits below the dynamic ranges that outbound sockets draw from
+ * (Linux 32768-60999, Windows 49152-65535) and clear of Foundry (30000) and the sidecar (31416-31419).
+ */
+export const PORT_POOL_FIRST = 20000;
 
-/** @type {number} Last port of the pool; the OS dynamic range, shared with outbound sockets, starts at 49152. */
-export const PORT_POOL_LAST = 48999;
+/**
+ * @type {number} Last port of the pool: the port before Foundry's 30000, and so below the sidecar ports (31416-31419)
+ * and both dynamic ranges (Linux 32768-60999, Windows 49152-65535).
+ */
+export const PORT_POOL_LAST = 29999;
 
 /** @type {number} Ports in one worker's slice of the pool. */
 const SLICE_SIZE = 300;
@@ -38,9 +44,10 @@ function canBind(port) {
 }
 
 /**
- * Reserve a loopback TCP port for a server the test starts next. Ports come from a pool below the OS dynamic range,
- * sliced per vitest worker. Asking the OS for port 0 and releasing it instead draws from the range that outbound
- * client sockets use, so another worker's connection can take the port before the real server binds (EADDRINUSE).
+ * Reserve a loopback TCP port for a server the test starts next. Ports come from a pool below the Linux and Windows
+ * dynamic ranges, sliced per vitest worker. Asking the OS for port 0 and releasing it instead draws from the range that
+ * outbound client sockets use, so another worker's connection can take the port before the real server binds
+ * (EADDRINUSE).
  * @returns {Promise<number>} A port that is bindable now and that no other worker of the run hands out.
  */
 export async function reservePort() {

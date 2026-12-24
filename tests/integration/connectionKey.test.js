@@ -77,14 +77,14 @@ describe('the connection key of an MCP session', () => {
    });
 
    it('carries a valid restore reason to the GM client with the restore', async () => {
-      /** @type {string} The scratch root holding `.wiretap/backups`. */
-      const root = scratchRoot('connectionKey-reason');
-      /** @type {{ root: string, trash: Function }} The backup store options of the sidecar and the test. */
-      const backups = {
-         root,
-         trash: fakeTrash(path.join(root, 'bin')),
-      };
-      const store = createBackupStore(backups);
+      /** @type {string} The data folder, which also holds the recycle bin. */
+      const dataFolder = scratchRoot('connectionKey-reason');
+      /** @type {ReturnType<typeof fakeTrash>} The recycle bin stand-in of the sidecar and the test. */
+      const trash = fakeTrash(path.join(dataFolder, 'bin'));
+      const store = createBackupStore({
+         dataFolder,
+         trash,
+      });
       /** @type {import('../../server/backups.ts').ResolvedFolder} The default folder. */
       const folder = {
          path: store.defaultFolder,
@@ -102,7 +102,10 @@ describe('the connection key of an MCP session', () => {
          documents: 1,
       });
       harness = createHarness();
-      await harness.start({ backups });
+      await harness.start({
+         dataFolder,
+         backups: { trash },
+      });
       const gm = await harness.connectGm({
          answer: () => ({
             ok: true,

@@ -18,7 +18,7 @@ import {
    PROTOCOL_VERSION,
 } from '../../shared/protocol.js';
 import { reservePort } from '../portPool.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Retry an async check every 20 ms until it returns a truthy value, failing after 1000 ms.
@@ -92,8 +92,8 @@ describe('endpoint routing over Socket.IO', () => {
    async function start() {
       mcpPort = await reservePort();
       server = createWiretapServer(0, mcpPort, 'mcp-only', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('endpointRouting'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       return server.io.httpServer.address().port;

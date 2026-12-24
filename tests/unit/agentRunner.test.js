@@ -18,7 +18,7 @@ const CONFIG = {
 };
 
 // The agent file path the runner names in its lines.
-const FILE_PATH = 'C:/mock/.wiretap/agent.json';
+const FILE_PATH = 'C:/mock/Wiretap/agent.json';
 
 // The sidecar address handed to every login.
 const SIDECAR_URL = 'http://127.0.0.1:31416';

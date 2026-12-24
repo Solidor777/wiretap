@@ -3,6 +3,128 @@
 A Foundry VTT v14 module that adds a tab and a bridge for AI agents inside Foundry. Built with
 Svelte 5 (runes), SCSS, and Vite.
 
+## Install and quick start
+
+In this file `<user data>` is Foundry's user data folder (the User Data Path in Foundry's configuration), the folder
+that holds `Config`, `Data` and `Logs`.
+
+### What you need
+
+- **Foundry VTT 14**, build 14.370 or later, running on the computer you play on. Open it in a browser on that same
+  computer at `http://localhost:<port>` or `http://127.0.0.1:<port>`, where `<port>` is the port Foundry is configured
+  for (30000 unless you changed it; `https` when Foundry has a certificate). The sidecar reads the port from
+  `<user data>/Config/options.json` at each start. For any other address (a `--port` launch, a reverse proxy, a LAN
+  name) set `WIRETAP_FOUNDRY_ORIGIN` to the address in the browser bar without its path, for example
+  `http://localhost:31000` (see [Environment variables](#environment-variables)). Chrome does not let a plain `http`
+  page on a public address reach the sidecar, whatever this variable says.
+- **Node.js** `^22.18.0 || >=24.0.0` (22.18 or a later 22, or 24 and up), with npm.
+- **Claude Code**, installed and signed in, for the terminal. Other MCP clients can connect without it (see
+  [MCP modes](#mcp-modes)).
+- **Network access** on the first start and on the first start after an update, to download the sidecar's packages.
+- **Linux only:** python3, make and a C++ compiler, because the terminal package node-pty is compiled during the
+  install. On Debian or Ubuntu: `sudo apt install build-essential python3`. On Fedora:
+  `sudo dnf install gcc-c++ make python3`. Windows and macOS, on x64 or ARM, need no build tools.
+
+Tested platforms: Windows (every test, including end-to-end) and Linux (unit and integration tests in CI). macOS is
+untested.
+
+### Install
+
+1. On Foundry's setup screen open **Add-on Modules**, choose **Install Module**, paste this into **Manifest URL** and
+   install:
+
+   ```
+   https://github.com/Solidor777/wiretap/releases/latest/download/module.json
+   ```
+
+2. Open your world as a GM and enable Wiretap under **Manage Modules**.
+
+A clone of the repository does not work as it is, because the built files in `dist/` are not tracked. To run from a
+clone: `npm ci`, then `npm run build`.
+
+### Start the sidecar
+
+Wiretap's terminal needs a small local Node program, the sidecar: it runs the real terminal, which a browser cannot.
+In the module folder, `<user data>/Data/modules/wiretap`:
+
+- **Windows:** double-click `scripts/start-wiretap.cmd`.
+- **macOS/Linux:** run `sh scripts/start-wiretap.sh`. Name `sh`: Foundry's installer does not mark the script as
+  executable.
+
+The first start checks the Node.js version and installs the sidecar's packages (`npm ci --omit=dev`, a minute or two).
+The console window stays up while the sidecar runs, and its log shows `listening on http://127.0.0.1:31416`. Keep it
+open.
+
+**To stop the sidecar, press Ctrl-C in that window, or close the window.** Prefer Ctrl-C: the sidecar then ends the
+command running in the terminal before it exits. On Windows it waits up to 30 s for that command to end; a second Ctrl-C
+exits at once and can leave the command running. Closing the window ends the command too, but Windows gives the sidecar
+only about 5 s for it.
+
+### First connection
+
+1. Reload Foundry as the GM and open the **Wiretap** tab in the sidebar. It connects on its own once the sidecar is up;
+   until then it shows a "Sidecar not running" panel.
+2. Click **Launch**. The terminal runs `claude`, already connected to Wiretap's tools, in the `workspace` folder of
+   Wiretap's data folder (the **Terminal Starting Folder** setting names another one).
+3. Claude Code asks whether you trust the folder when it starts in one you have not trusted yet
+   ([Claude Code security](https://code.claude.com/docs/en/security)). Accept it to go on.
+
+**GM only.** Only a GM user gets the Wiretap tab and its terminal, and a player's Configure Settings does not show the
+five per-client terminal settings (sidecar URL, terminal command, terminal folder, theme, font size). Limit: the sidecar
+trusts every process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not
+stopped; the check in the browser closes the normal route.
+
+### Where your data is
+
+Wiretap's data folder is `<user data>/Wiretap/`, beside Foundry's `Data` folder. It holds the
+[backups](#document-backups), the [saved agent scripts](#agent-saved-scripts), the [agent file](#headless-agent), the
+[write log](#write-log) and `workspace/`, the folder the terminal starts in, plus files the sidecar writes again by
+itself. `WIRETAP_DATA_DIR` names another folder, never one inside `Data`, which Foundry serves to every visitor. An
+update or uninstall of the module leaves the data folder alone. When you no longer want it, move it to the recycle bin
+by hand.
+
+### Updating
+
+Stop the sidecar first, then update Wiretap on Foundry's setup screen. The next start of the sidecar installs its
+packages again. An update removes every file in the module folder, so keep your own files in `workspace/`.
+
+### Environment variables
+
+The sidecar reads these when it starts:
+
+- `WIRETAP_DATA_DIR`: Wiretap's data folder; default `<user data>/Wiretap`. An absolute path outside
+  `<user data>/Data`; any other value stops the start with an error. Needed when the module folder is a link to a clone
+  outside `<user data>/Data/modules`. Such an install cannot find Foundry's configuration, so it also needs
+  `WIRETAP_FOUNDRY_ORIGIN` when Foundry is not on `http` port 30000.
+- `WIRETAP_FOUNDRY_ORIGIN`: the one address the Foundry page is opened at, in place of the two from Foundry's
+  configuration (see [Origin validation](#origin-validation)). Scheme, host and port, with no path and no slash at the
+  end; any other value stops the start with an error.
+- `WIRETAP_PORT`: the port the Wiretap tab connects to; default 31416. After a change, set **Sidecar Server URL** in
+  Wiretap's settings to match in each GM's browser. That address must use `127.0.0.1` or `localhost` and the
+  sidecar's own port: the sidecar refuses any other name, a proxy that passes its own name on, and a tunnel on another
+  port.
+- `WIRETAP_MCP_PORT`: the port of the MCP endpoint; default 31417.
+- `WIRETAP_MODE`: `full` (default) or `mcp-only` (see [MCP modes](#mcp-modes)).
+- `WIRETAP_PTY_BACKEND`: Windows only, for debugging the terminal: `conpty` (default), `conpty-dll` or `winpty`.
+
+### Safety
+
+The sidecar listens on 127.0.0.1 only, so other computers cannot reach it, but it has no key and trusts every process on
+your computer. It refuses browser pages other than Foundry's and Wiretap's own dev server's (see [Origin
+validation](#origin-validation)). Only a GM gets the tab. The risk gates start closed (see [Settings and risk
+gates](#settings-and-risk-gates)), and a change or delete of a document asks the GM first unless you set it otherwise;
+creating a document never asks (see [Write permissions](#write-permissions)).
+
+### Known limits
+
+- An agent browser you name yourself with `browserPath` gives exact pictures from `inspect_element` when it is Google
+  Chrome (measured with Chrome 160 on Windows); other browsers named by path are untested (see
+  [Headless agent](#headless-agent)).
+- The answer buttons do not cover every prompt Claude shows (see [Terminal buttons](#terminal-buttons)).
+- `describe_schema` is checked only on Foundry's core classes and one game system; another system's own field classes
+  show as single fields named by their class (see [MCP sessions](#mcp-sessions-and-registered-tools)).
+- Wiretap's texts are in English only (see [`lang/en.json`](lang/en.json)).
+
 ## Development
 
 - `npm run dev` — Vite dev server (proxies to Foundry on :30000)
@@ -14,27 +136,48 @@ Svelte 5 (runes), SCSS, and Vite.
   and `style.css`. Package with `npm run build` and then `npm run check:release`; the e2e leftovers (`registerProbe.js`,
   `TerminalConnection.svelte.js` and their `.map` files) must be recycled with `trash` before packaging
 - `npm test` — unit and integration tests (Vitest), including the context-budget test that holds every MCP tool
-  definition and representative result to the budgets in `shared/budgets.js`
+  definition and representative result to the budgets in `shared/budgets.js`; run `npm run build` first, because one
+  test reads the build's source map
 - `npx tsx tests/measure/measureContext.mjs` — manual report of the real tool list and fixture result sizes against
   those budgets (not part of CI; needs no Foundry)
 - `npm run test:e2e` — end-to-end tests (Playwright)
+- Continuous integration — the GitHub Actions workflow `.github/workflows/ci.yml` runs the type check, eslint (any
+  warning fails), stylelint, the unit and integration tests, the build and the release check on Linux, on the lowest
+  supported Node version (`22.18.0`), for every push to `main` and every pull request. Two things run only on a machine
+  with Foundry installed, because Foundry is licensed: the e2e tests, and the seven hex placement unit tests, which the
+  workflow lists as skipped
 - `npm run foundry:start` — starts Foundry on the configured world if nothing answers on the port, and stops it when the
   process that ran the command ends
 
+### Releasing
+
+1. Check that `docs/OPEN_BUGS.md` holds no open bug and that CI is green on `main`.
+2. Set the version in `module.json`, `package.json` and `package-lock.json`
+   (`npm version <version> --no-git-tag-version` updates the last two) and write its `CHANGELOG.md` section. Set
+   `compatibility.verified` in `module.json` to the Foundry build of the last full e2e run. In each add-on's
+   `module.json`, set the `compatibility.minimum` of its `requires` entry for `wiretap` to the new version. Merge to
+   `main`.
+3. Run the release workflow by hand on `main`: `gh workflow run release.yml --ref main`. This dry run publishes nothing
+   and keeps the zip as the workflow artifact `wiretap-dry-run`. Before the first tag, install that zip once in a
+   throwaway Foundry user data folder, never over a clone: Foundry removes the module folder before it unpacks.
+4. Tag the merged commit `v<version>` on `main` and push the tag; the workflow publishes the release. Tag Wiretap
+   before its add-ons, whose manifests point at Wiretap's latest release.
+
 ## Running e2e / starting Foundry
 
-`npm run test:e2e` starts Foundry itself through `scripts/e2e-foundry-server.mjs` when nothing answers on
-`:30000`, reuses a running server otherwise, and stops a server it started when the run ends. The launched world
-(default `test-titan`) must have Wiretap enabled. Defaults derive from the module location (userdata three levels
-up, Foundry app in `<userdata>/../foundry`); override with `FOUNDRY_DATA_PATH`, `FOUNDRY_APP_DIR`, `FOUNDRY_PORT`,
-`FOUNDRY_WORLD`, `FOUNDRY_SERVER_LOG` (default `debug/dumps/e2e-server.log`). Before it starts or reuses a server, the
-launcher writes the e2e fixture plugin module to `<userdata>/Data/modules/wiretap-e2e-plugin` (overwriting, never
-deleting); the plugin-tool spec enables it in the world for its run and restores the world's module configuration
-after. Foundry reads module folders only when it starts, so a server started before the first install must be
-restarted once.
+`npm run test:e2e` starts Foundry itself through `scripts/e2e-foundry-server.mjs` when nothing answers on `:30000`,
+reuses a running server otherwise, and stops a server it started when the run ends. The launched world (default
+`test-titan`) must have Wiretap enabled. Defaults derive from the module location (userdata three levels up, Foundry app
+in `<userdata>/../foundry`); override with `FOUNDRY_DATA_PATH`, `FOUNDRY_APP_DIR`, `FOUNDRY_PORT`, `FOUNDRY_WORLD`,
+`FOUNDRY_SERVER_LOG` (default `debug/dumps/e2e-server.log`). Run e2e on a machine that is not saturated: with every
+processor busy, starting a helper process can take over 10 s, past the sidecar stop's time limits. Before it starts or
+reuses a server, the launcher writes the e2e fixture plugin module to `<userdata>/Data/modules/wiretap-e2e-plugin`
+(overwriting, never deleting); the plugin-tool spec enables it in the world for its run and restores the world's module
+configuration after. Foundry reads module folders only when it starts, so a server started before the first install must
+be restarted once.
 
-A spec that creates a document records it in the running list `test/state/registry.json` (gitignored, overwritten,
-never deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`,
+A spec that creates a document records it in the running list `test/state/registry.json` (gitignored, overwritten, never
+deleted) as soon as its id is known, and removes it with a Foundry document call (`document.delete()`,
 `pack.deleteCompendium()` for a world pack) after the test. An entry names its document by uuid: a world document
 `<Type>.<16-character id>`, a world pack `Compendium.world.<name>`, an embedded document under a world document, or a
 document inside a world pack. Before it deletes anything the teardown checks every recorded entry: an allowed type, a
@@ -43,40 +186,45 @@ prefix, a world document in no pack, an embedded document whose top document is 
 pack; if any entry fails, nothing is deleted and the run fails. Embedded and pack documents go first; a locked world
 pack is unlocked for the delete and locked again. A scene's combats go with the scene. After the teardown a sweep
 deletes (through the same checks) every world document named with the prefix that no running list recorded, then the
-chat messages posted since the run started and the hotbar slots of the e2e users whose macro is gone; the run fails when
-it finds any. A census then counts prefixed documents, every combat, every token whose actor no longer resolves, the
-run's chat messages and the broken hotbar slots; each test and the global teardown fail on a non-empty census.
+chat messages the run's own users posted since the run started, and empties those users' hotbar slots whose macro is
+gone; the test fails when it finds any. A census then counts prefixed documents, and the combats, chat messages and
+broken hotbar slots of the run's users, and tokens whose actor no longer resolves in a scene one of them last changed.
+This settle runs after every test (once per file for the specs whose tests share documents) and in the global teardown,
+and fails on a non-empty census.
+
+**The run's user.** The specs log in as `Wiretap GM`. The first run adds this user to the test world: a permanent
+Gamemaster with no password, which no run deletes. Anyone who can open that world's join page can log in as it, so use a
+test world only. To create it the setup logs in as `E2E GM 1`, which the world must have. It stops when a user named
+`Wiretap GM` exists without the Gamemaster role. Set `FOUNDRY_USER` to log in as another Gamemaster instead; nothing is
+created then, but whatever other people do as that user counts as the run's own. `FOUNDRY_PASSWORD` is the password of
+the user `FOUNDRY_USER` names and is typed for no one else.
+
+**What a run leaves alone.** A run deletes a chat message, or puts back a changed or added setting, only when one of its
+own users made it: the user it logs in as and the test users it creates. A message or setting change of anyone else, a
+combat someone else last changed, and a token without its actor in a scene someone else last changed stay. Each fails
+one test so you know about it, and is then accepted for the rest of the run. A setting that is removed during a run is
+the exception: Foundry does not say who removed it, so the run puts it back and fails the test. The run ends with one
+log line that names the other world documents changed since it started, split into those its own users changed last and
+the rest.
 
 The run file `test/state/run.json` (gitignored, overwritten, never deleted) holds the run's start time, its last settle
-time and a snapshot of the world's stored settings taken when the run starts. Each test's settle and the global teardown
-put back every setting that differs from the snapshot and fail when they had to. The global setup removes what a crashed
-run left: its documents, its chat messages and its setting changes up to its last settle; a chat message or setting
-changed after that is logged and left as it is. The suite refuses to run these steps in any world but `FOUNDRY_WORLD`
-(default `test-titan`), and refuses any world whose id does not start with `test-` unless
-`WIRETAP_E2E_ALLOW_WORLD=<exact world id>` is set. A recorded teardown tests each document again immediately before it
-deletes it, and a sweep that finds a prefixed document it must not delete deletes nothing. Risk: the sweep deletes every
-world document whose name starts with `Wiretap E2E ` (a chat message's `flavor`, a setting's key prefix `wiretap-e2e.`),
-including one a person made by hand in the test world; keep the prefix out of real documents. The chat sweep deletes
-every message posted in the test world during a run, whoever posted it. A running list or run file that cannot be read,
-belongs to another world or holds more than its limit (1,000 entries, 5,000 settings) is never replaced: the run fails
-instead.
+time, a snapshot of the world's stored settings taken when the run starts, the ids of the run's users and the ids of the
+messages, combats and tokens it accepted. While a run lives it also writes `test/state/heartbeat.json` every 2 s. A
+second run refuses to start while another one is alive, and so also for 30 s after a crash: wait and start again. Start
+one run at a time all the same: the setup looks for a live run three times (before the build, before it restores
+anything and before it ends a crashed run), and a run that begins between two looks can have its build overwritten or
+lose documents and messages. The suite runs with one worker and refuses more. The next setup removes what a crashed run
+left: its documents, and its users' chat messages and setting changes up to its last sign of life (the last settle or
+heartbeat); anything later, anything of someone else and any removed setting is logged and left as it is.
 
-## Running the sidecar
-
-Wiretap's terminal needs a small local Node sidecar (it runs the real PTY; a browser can't). Start it with
-a single action:
-
-- **Windows:** double-click `scripts/start-wiretap.cmd` in the module folder.
-- **macOS/Linux:** run `./scripts/start-wiretap.sh` from the module folder.
-
-A console window opens and stays up while the sidecar runs — its log shows `listening on http://127.0.0.1:31416`.
-**Close that window (or press Ctrl-C) to stop the sidecar.** The Wiretap tab (GM-only) connects automatically
-once the sidecar is up; until then it shows a "Sidecar not running" panel.
-
-**GM only.** Only a GM user gets the Wiretap tab and its terminal, and a player's Configure Settings does not show the
-five per-client terminal settings (sidecar URL, terminal command, terminal folder, theme, font size). Limit: the sidecar
-trusts every process on the same machine (`docs/PLAN.md` D6), so a connection made by hand from that machine is not
-stopped; the check in the browser closes the normal route.
+The suite refuses to run these steps in any world but `FOUNDRY_WORLD` (default `test-titan`), and refuses any world
+whose id does not start with `test-` unless `WIRETAP_E2E_ALLOW_WORLD=<exact world id>` is set. A recorded teardown tests
+each document again immediately before it deletes it, and a sweep that finds a prefixed document it must not delete
+deletes nothing. Risk: the sweep deletes every world document whose name starts with `Wiretap E2E ` (a chat message's
+`flavor`, a setting's key prefix `wiretap-e2e.`), including one a person made by hand in the test world; keep the prefix
+out of real documents. The sweep does not delete messages other people posted. A running list or run file that cannot be
+read, belongs to another world or holds more than its limit (1,000 entries, 5,000 settings) is never replaced: the run
+fails instead.
 
 ## Terminal buttons
 
@@ -152,17 +300,17 @@ The sidecar hosts a Streamable-HTTP MCP endpoint (default `http://127.0.0.1:3141
 port with `WIRETAP_MCP_PORT`) whose tools run against the live world through a GM-identified Foundry client.
 
 - **In-session (default, `full` mode):** when the Wiretap terminal launches `claude` followed only by plain arguments
-  (the default command is bare `claude`), the sidecar writes `.wiretap/mcp-<mcpPort>.json` in the module directory (the
-  parent of `server/`, resolved from the server's own location; the directory is mode 0o700, the file 0o600, gitignored)
-  and appends `--mcp-config "<path>"`, so that `claude` sees the Wiretap tools with no setup. Wiring follows an
+  (the default command is bare `claude`), the sidecar writes `<data folder>/mcp-<mcpPort>.json` in Wiretap's data
+  folder (`<user data>/Wiretap`, see Install and quick start) and appends `--mcp-config "<path>"`, so that `claude`
+  sees the Wiretap tools with no setup. The folder is created at mode 0o700, the file at 0o600. Wiring follows an
   allowlist: every argument must consist solely of `A-Z a-z 0-9 . _ : = / @ + , -`. Any other command line is launched
   unchanged and the skip is logged: a command that is not exactly `claude`, one that already passes `--mcp-config`, one
   with a standalone `--`, and one with any other character, which includes **every quoted argument** (for example
   `claude --append-system-prompt "..."` is not wired). The same applies if the config file cannot be written. The config
   file is rewritten on every wired launch (a symbolic link at the file path is refused) and is never deleted by the
   sidecar; a failed write is logged and the command is launched unchanged.
-- **Answer buttons:** on the same wired launch the sidecar also writes `.wiretap/claude-settings-<mcpPort>.json` (same
-  modes, same rules) and appends `--settings "<path>"`. The file holds four HTTP hooks that post to
+- **Answer buttons:** on the same wired launch the sidecar also writes `<data folder>/claude-settings-<mcpPort>.json`
+  (same modes, same rules) and appends `--settings "<path>"`. The file holds four HTTP hooks that post to
   `http://127.0.0.1:<mcpPort>/claude-hook`: `PermissionRequest` (600 s), `PostToolUse`, `PostToolUseFailure` and
   `SessionEnd` (5 s each). They feed the [terminal buttons](#terminal-buttons); `SessionEnd` clears what the ended
   session left open. A command that passes its own `--settings` is not given the file (one warning line is logged) and
@@ -196,7 +344,8 @@ machine (for example one you drive through remote control) reaches it over loopb
 
 1. In Foundry, create a user for the agent with the **Assistant GM** role, with or without a password. Wiretap never
    creates users or changes roles.
-2. Create `<module root>/.wiretap/agent.json` (gitignored with `.wiretap/`). Only `user` is required:
+2. Create `<data folder>/agent.json` in Wiretap's data folder (`<user data>/Wiretap`, see Install and quick start). Only
+   `user` is required:
 
    ```json
    { "user": "MOCK_AGENT" }
@@ -205,13 +354,13 @@ machine (for example one you drive through remote control) reaches it over loopb
    The optional keys:
 
    - `password`: the agent user's password. Leave it out for a user with no password.
-   - `foundryUrl`: the Foundry address, default `http://localhost:30000`. Its origin must be one of the allowed
-     origins (see [Origin validation](#origin-validation)), or the agent does not start.
+   - `foundryUrl`: the Foundry address; default: the first Foundry address the sidecar accepts. Its origin must be one
+     of the allowed origins (see [Origin validation](#origin-validation)), or the agent does not start.
    - `browserPath`: the path of a browser executable to use instead of the installed Chrome or Edge.
 
    The sidecar only reads this file; it never writes it. Unknown keys, a wrong type, a missing `user` or a file that is
    not valid JSON stop the agent (not the sidecar) with one log line naming the problem. A symbolic link at the file or
-   at `.wiretap` is refused.
+   at the data folder is refused.
 3. Start the sidecar with the option: `npm run server:start -- --agent`, or with `--mcp-only` too
    (`npm run server:start -- --mcp-only --agent`). Without `--agent` nothing about the agent runs. With `--agent`
    and no file, one line says where the file goes and the sidecar runs without an agent.
@@ -693,13 +842,15 @@ changes documents.
 - **`delete_backup`** takes `file` and `folder` and moves the file to the recycle bin.
 
 **Where backups go.** With no `folder`, a backup goes to the GM's **Backup folder** setting when it is set (an absolute
-path to a folder that exists) and otherwise to the default folder `.wiretap/backups/` in the module folder (created on
-first use; gitignored). A `folder` argument must be an absolute path to a folder that exists; naming any folder other
-than those two needs the `allowBackupAnyFolder` gate. Symbolic links (and Windows junctions) are refused for the folder
-and the file. The sidecar names every file (`<UTC time>-<8 random characters>.wtbackup.jsonl`), creates it exclusively
-so no file is ever overwritten, and opens, restores or deletes only a file of that name whose header checks out.
-`list_backups` and `delete_backup` work with no GM connected, on the default folder only; a backup and a restore need a
-GM's browser. One backup or restore runs at a time (`BACKUP_BUSY`).
+path to a folder that exists) and otherwise to the default folder `<data folder>/backups/` in Wiretap's data folder
+(`<user data>/Wiretap`, see Install and quick start), created on first use. A `folder` argument must be an absolute path
+to a folder that exists; naming any folder other than those two needs the `allowBackupAnyFolder` gate. A folder inside
+`<user data>/Data` is refused, because Foundry serves that folder to every visitor. Symbolic links (and Windows
+junctions) are refused for the folder and the file. The sidecar names every file
+(`<UTC time>-<8 random characters>.wtbackup.jsonl`), creates it exclusively so no file is ever overwritten, and opens,
+restores or deletes only a file of that name whose header checks out. `list_backups` and `delete_backup` work with no GM
+connected, on the default folder only; a backup and a restore need a GM's browser. One backup or restore runs at a time
+(`BACKUP_BUSY`).
 
 **What a backup holds.** A JSON Lines file: a header (world, Foundry and system versions, note, counts), then one line
 per document with its stored data, Folders first, parent before child. It is redacted like every read (no `User`
@@ -753,11 +904,11 @@ Both need a connected GM client (`NO_ENDPOINT` otherwise), and each change sends
 session whose tool list it changes.
 Every ack and every error text of the two tools is at most 256 bytes, and none holds the code or its hash.
 
-**Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom`
-script on a DOM-capable `agent` endpoint, else on a human GM tab), whatever the gates say, with `readOnlyHint` the
-inverse of `mutates`. On a call the sidecar validates the arguments against the saved schema, reads the enabled
-version from its store, checks the code against its hash and sends the code, hash and definition to the routed GM
-client with the `runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
+**Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom` script
+on a DOM-capable `agent` endpoint, else on a human GM tab), whatever the gates say, with `readOnlyHint` the inverse of
+`mutates`. On a call the sidecar validates the arguments against the saved schema, reads the enabled version from its
+store, checks the code against its hash and sends the code, hash and definition to the routed GM client with the
+`runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
 the hash again and compiles the code, then runs it in the same runtime as every script: the script's own `gate`,
 argument validation again, the 8 s limit (or `timeoutMs` when the saved schema declares it), the limit of 8 scripts at
 once (shared with every other script) and the result's wire limit; the result passes the sidecar's result enforcer with
@@ -765,8 +916,8 @@ the script's `budgetBytes`. A disabled or replaced version is never sent (`TOOL_
 already sent finishes. Saving does not compile the code: code that does not compile is answered at its first call with
 the fixed text `AGENT_SCRIPT_INVALID: The saved code does not compile; save a corrected version.`. An error the code
 throws while it runs reaches the agent as the engine's own message, cut to the error-text limit as for any script, and
-that message may name an identifier of the code; the stored code itself is never returned in a result, an error or a
-log line.
+that message may name an identifier of the code; the stored code itself is never returned in a result, an error or a log
+line.
 
 **The gate.** `allowAgentScripts` (world scope, GM only, off by default) allows saving, judged on the gate state the
 routed GM client reported to the sidecar, and running, judged by the GM client that runs the script from its own
@@ -806,17 +957,18 @@ no ask rule both ran. `mcp__wiretap__*` asks before every Wiretap tool.
 - The hash lives in the same file as the code, so it catches a change that did not come through `save_script`, such
   as a hand edit or a torn write, not a local process that rewrites both.
 
-**The store.** The scripts live only in the sidecar file `.wiretap/agent-scripts.json` in the module folder (mode 0o600
-when it is created; symbolic links and Windows junctions are refused for `.wiretap` and the file), rewritten whole on
-every save and disable. Code over 8,000 bytes of UTF-8 (a character outside ASCII counts 2 to 4 bytes), and a save that
-makes the file pass 1,000,000 bytes, are saved with a warning in the save's answer and a sidecar log line; nothing is
-refused for size. Disabled versions stay in the file. The store also refuses to write when its file changed on disk
-since it loaded (a file moved away, a hand edit, or another sidecar on the same module folder): every save and disable
-is then refused with `AGENT_SCRIPTS_WRITE_FAILED` until a restart reloads the file.
+**The store.** The scripts live only in the sidecar file `<data folder>/agent-scripts.json` in Wiretap's data folder
+(`<user data>/Wiretap`, see Install and quick start), at mode 0o600 when it is created. Symbolic links and Windows
+junctions are refused for the data folder and the file, and the file is rewritten whole on every save and disable. Code
+over 8,000 bytes of UTF-8 (a character outside ASCII counts 2 to 4 bytes), and a save that makes the file pass 1,000,000
+bytes, are saved with a warning in the save's answer and a sidecar log line; nothing is refused for size. Disabled
+versions stay in the file. The store also refuses to write when its file changed on disk since it loaded (a file moved
+away, a hand edit, or another sidecar on the same data folder): every save and disable is then refused with
+`AGENT_SCRIPTS_WRITE_FAILED` until a restart reloads the file.
 
-**When the store is full.** The GM stops the sidecar, moves `.wiretap/agent-scripts.json` to the recycle bin by hand and
-starts the sidecar again; the next start has an empty store, and every saved tool is gone. Wiretap never removes the
-file or an entry itself.
+**When the store is full.** The GM stops the sidecar, moves `<data folder>/agent-scripts.json` to the recycle bin by
+hand and starts the sidecar again; the next start has an empty store, and every saved tool is gone. Wiretap never
+removes the file or an entry itself.
 
 **An unusable file.** When the file is a symbolic link, cannot be read, is not JSON, has another shape, or holds a
 malformed entry, an entry whose code does not match its hash, a repeated version or two enabled versions of one name,
@@ -848,8 +1000,9 @@ points to it. Wiretap delivers both files to agents itself, the same way as the 
 [Guide skills](#guide-skills)):
 
 - **A `claude` that Wiretap's terminal launches** gets the skill as a file. When Wiretap wires its MCP config into the
-  launch, it also adds `--add-dir "<module root>/.wiretap/skills-<mcpPort>"`, and Claude Code loads every skill under
-  that folder's `.claude/skills/`. The folder exists only while the sidecar runs in `full` mode with an MCP port.
+  launch, it also adds `--add-dir "<data folder>/skills-<mcpPort>"`, a folder in Wiretap's data folder
+  (`<user data>/Wiretap`, see Install and quick start), and Claude Code loads every skill under that folder's
+  `.claude/skills/`. The folder exists only while the sidecar runs in `full` mode with an MCP port.
 - **Every MCP agent** can read it with `mcp__wiretap__read_skill`: with no arguments the tool lists the skills by name
   and description; `name` reads one skill's `SKILL.md`, and `name` with `file` reads another of its files.
 
@@ -1072,7 +1225,7 @@ call resolves to the view's text and PNG; return it as your tool's result. A too
 spell's area this way.
 
 **Asking the GM about a change that is not a document.** `await ctx.core.approveChange({ area, action, items, reason,
-detail, dryRun })` (Wiretap 0.0.2 or later) asks for approval of a change to your module's own data, such as a stored
+detail, dryRun })` (Wiretap 1.0.0 or later) asks for approval of a change to your module's own data, such as a stored
 preset, under the write permission settings, the way a document write is asked. `area` is `world`, `maps` or
 `compendiums` and `action` `change` or `delete`: together they name the setting that judges the change (`world` and
 `change` is **World changes**). `items` is a list of at least one `{ label, type }` whose text is not blank (text that
@@ -1238,7 +1391,8 @@ Known limits:
 - A skill folder that is itself a symbolic link or junction is left in place and logged, so a held or removed skill
   reached that way stays loadable. Only something outside Wiretap can put one there.
 - A removed or held skill goes to the recycle bin inside a folder named `<name>-<random>`; restoring it from there puts
-  it back in Wiretap's holding folder (`.wiretap/skills-<mcpPort>-holding/`), not in the skill folder.
+  it back in Wiretap's holding folder, `<data folder>/skills-<mcpPort>-holding/` in Wiretap's data folder
+  (`<user data>/Wiretap`, see Install and quick start), not in the skill folder.
 
 ## Large results and handles
 
@@ -1360,22 +1514,30 @@ live in `shared/budgets.js` (design reasons: `docs/PLAN.md` section 2.6).
 
 ## Origin validation
 
-Both listeners refuse a request from a browser page of another origin. The allowed origins are the single constant
-`ALLOWED_ORIGINS` in `server/origins.ts` (`http://localhost:30000` and `http://127.0.0.1:30000`, the Foundry page
-origins, plus `http://localhost:30001` and `http://127.0.0.1:30001`, the Vite dev-server page origins of `npm run dev`):
+Both listeners refuse a request from a browser page of another origin. The sidecar works out the allowed origins once,
+at its start (`server/foundryOrigins.ts`), so a change of Foundry's port needs a restart of the sidecar. The Foundry
+page's origins are the first of these that applies:
+
+1. The one origin in `WIRETAP_FOUNDRY_ORIGIN`, when it is set.
+2. `localhost` and `127.0.0.1` with the `port` of `<user data>/Config/options.json` (30000 when it names none), on
+   `https` when that file names both `sslCert` and `sslKey`, else on `http`.
+3. `http://localhost:30000` and `http://127.0.0.1:30000`, when that file is missing or cannot be used.
+
+`http://localhost:30001` and `http://127.0.0.1:30001`, the Vite dev-server page origins of `npm run dev`, are always
+added. The start log names the list and its source in the line `Wiretap sidecar | Foundry page: ...`. The checks:
 
 - **Socket.IO:** the handshake (`allowRequest`) is refused when it carries an `Origin` header that is not listed
-  (cross-site WebSocket hijack). A handshake with no `Origin` header, which is what a local non-browser process sends,
-  is accepted: the trust model is that same-machine processes are trusted, and there is still no authentication on
-  socket events. Each refused handshake is logged as `Wiretap sidecar | refused origin "<origin>"` (the origin cut to
-  64 bytes), at most 10 lines per minute, followed by one `N further origin refusals suppressed` line when the window
-  ends (written by the next refusal after the window).
+  (cross-site WebSocket hijack), when its `Host` is not `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding
+  defence), or when it asks for a JSONP answer, which a script tag of any page can do. A handshake with no `Origin`
+  header, which is what a local non-browser process sends, is accepted: the trust model is that same-machine processes
+  are trusted, and there is still no authentication on socket events. Each refused handshake is logged as
+  `Wiretap sidecar | refused Origin "<value>"` (or `Host`, `JSONP`; the value cut to 64 bytes), at most 10 lines per
+  minute, followed by one `N further handshake refusals suppressed` line when the window ends (written by the next
+  refusal after the window).
 - **MCP (`/mcp`):** a request with a listed-or-absent `Origin` and a `Host` of `127.0.0.1:<mcpPort>` or
   `localhost:<mcpPort>` is served; anything else gets `403` (DNS-rebinding defence). MCP clients send no `Origin`. The
   `Host` is compared with the port the server actually bound, so a server started on an ephemeral port (0) accepts its
   own Host.
-
-The list is not configurable yet; a Foundry served from another port or host needs the constant edited.
 
 ## Bridge routing and identify (protocol v7)
 
@@ -1567,15 +1729,15 @@ once, with the settings to set to Always allow named.
 
 ## Write log
 
-The sidecar writes one JSON line per call of a tool that changes the world, to `.wiretap/write-log.jsonl` in the module
-folder: every shipped, plugin and agent-saved tool whose definition says `mutates: true`, and the sidecar's own
-`restore_backup`, `delete_backup` and `save_script`. Refused, denied, timed-out and failed calls are logged too. A line
-holds `time`, `tool`, `endpoint` (`agent` or `human`, the kind of the client that ran the call; null for a sidecar tool
-or a call that ended in an error), `session` (the MCP session's connection key), `uuids` and `paths` (at most 20 of
-each, read from the tool's answer) with `uuidCount` and `pathCount`, `code` (`OK` or the error code) and `dryRun: true`
-for a dry run. It never holds a document value. A line that would take the file past 5,000,000 bytes first moves the
-full file to the recycle bin (never a permanent delete), and a new file starts. A failed log write is one sidecar log
-line and never fails the call.
+The sidecar writes one JSON line per call of a tool that changes the world, to `<data folder>/write-log.jsonl` in
+Wiretap's data folder (`<user data>/Wiretap`, see Install and quick start): every shipped, plugin and agent-saved tool
+whose definition says `mutates: true`, and the sidecar's own `restore_backup`, `delete_backup` and `save_script`.
+Refused, denied, timed-out and failed calls are logged too. A line holds `time`, `tool`, `endpoint` (`agent` or `human`,
+the kind of the client that ran the call; null for a sidecar tool or a call that ended in an error), `session` (the MCP
+session's connection key), `uuids` and `paths` (at most 20 of each, read from the tool's answer) with `uuidCount` and
+`pathCount`, `code` (`OK` or the error code) and `dryRun: true` for a dry run. It never holds a document value. A line
+that would take the file past 5,000,000 bytes first moves the full file to the recycle bin (never a permanent delete),
+and a new file starts. A failed log write is one sidecar log line and never fails the call.
 
 **What a line names.** The uuids and paths come from each tool's answer:
 
@@ -1631,10 +1793,10 @@ connection it says so.
 Wiretap registers its settings in Foundry's module settings. The client-scope settings (sidecar URL, terminal command,
 terminal folder, theme, font size, endpoint kind, and the hidden saved prompts `savedPrompts`) belong to each browser; a
 player's Configure Settings does not show the first five. The terminal folder (`terminalCwd`, client scope) is the
-absolute path of the folder the terminal command starts in; empty means the folder the sidecar was started in. Any other
-value that is not an absolute path to an existing folder (a relative path, a missing folder, a path to a file) starts
-the terminal in the sidecar's folder and shows a warning popup. The risk gates are world-scope, GM-only (`restricted`)
-settings, all off by default; each unlocks a class of dangerous operation for agents:
+absolute path of the folder the terminal command starts in; empty means the `workspace` folder in Wiretap's data folder.
+Any other value that is not an absolute path to an existing folder (a relative path, a missing folder, a path to a file)
+starts the terminal in that workspace folder and shows a warning popup. The risk gates are world-scope, GM-only
+(`restricted`) settings, all off by default; each unlocks a class of dangerous operation for agents:
 
 - `allowMacroExecution`: Running macros with `execute_macro` (arbitrary code), and writing code that runs later: a Macro
   `command`, a Macro `type` changed to `script`, an Adventure's stored macros, or a region behavior that runs a script
@@ -1648,7 +1810,8 @@ settings, all off by default; each unlocks a class of dangerous operation for ag
   irreversibly (previews need no gate); arbitrary-code paths (`execute_macro`, plugin tools, agent scripts) can delete a
   pack without it
 - `allowBackupAnyFolder`: Writing, listing, restoring and deleting backup files in a folder other than the default
-  (`.wiretap/backups` in the module folder) or the Backup folder setting
+  or the Backup folder setting; the default is `<data folder>/backups` in Wiretap's data folder
+  (`<user data>/Wiretap`, see Install and quick start)
 - `allowAgentScripts`: Saving and running agent-saved scripts (arbitrary code); turning one off needs no gate (see
   [Agent-saved scripts](#agent-saved-scripts))
 - `allowedPluginModules`: Plugin tools of the module ids listed (comma-separated; empty by default; see [Plugin
@@ -1656,8 +1819,8 @@ settings, all off by default; each unlocks a class of dangerous operation for ag
 
 Three more world-scope, GM-only settings are not gates:
 
-- `backupFolder`: The absolute path of the folder backups are written to; empty (the default) uses `.wiretap/backups` in
-  the module folder. A GM client sends it to the sidecar with its gate snapshot.
+- `backupFolder`: The absolute path of the folder backups are written to; empty (the default) uses
+  `<data folder>/backups`. A GM client sends it to the sidecar with its gate snapshot.
 - `skillDecisions`: Hidden (not in the settings window). The GM's Allow and Block choices for add-on skills that can run
   commands, one per skill name with the exact version; written by Review add-on skills (see [Skills that can run
   commands](#skills-that-can-run-commands)). A GM client sends it to the sidecar with its gate snapshot.
@@ -1681,11 +1844,6 @@ module) can call `game.settings.set` directly. While one is enabled, the guarant
 own can change a gate. The same holds for the [write permissions](#write-permissions): such code can set a permission
 to Always allow, or change and delete documents through Foundry directly, and no window opens. Only writes made
 through `ctx.core` (the core write functions a script is given) are judged by the permissions and asked about.
-
-Known limit (Foundry 14.364 and earlier builds): updating or deleting a wall, light or tile while the GM client is
-drawing its first scene of the session fails with `Cannot read properties of undefined (reading 'OBJECTS')`. This is a
-Foundry fault, fixed in Foundry 14.370. The e2e server is 14.370, so the limit applies only to Foundry 14.364 and
-earlier builds; there, retry once the scene has finished drawing.
 
 ## Documentation
 

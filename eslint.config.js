@@ -86,6 +86,8 @@ export default [
          'styles/',
          'templates/',
          'server/',
+         'test/',
+         'debug/',
          'node_modules/',
          'fix-comments.js',
          'count-long.cjs',

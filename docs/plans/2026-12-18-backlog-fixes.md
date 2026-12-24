@@ -17,7 +17,7 @@ Playwright (headless e2e), Foundry VTT v14.
 
 **Spec:** `docs/specs/2026-12-18-backlog-fixes-design.md` (all paths in this plan are relative to the repository root
 `C:/FoundryVTT/V14/dev/foundryuserdata/Data/modules/wiretap` unless absolute). The research behind each decision is in
-`C:/Users/emper/.claude/work/backlog-fixes/item-research.md` and `item-research.part2.md` to `part5.md` (outside the
+`<home>/.claude/work/backlog-fixes/item-research.md` and `item-research.part2.md` to `part5.md` (outside the
 repository; line numbers in it were checked against the code on 2026-12-18 and may drift).
 
 **Branch:** `backlog-fixes`. Commit each task as its own commit; do not push (the project pushes only when a whole
@@ -92,7 +92,7 @@ Tests
 Docs and skills
 - Each task's last step removes the `docs/TODO.md` entry it finishes (when the last entry under a heading goes, the
   heading goes too) and updates the `wiretap-*` skill files it names. The skills live outside the repository at
-  `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/<skill>/SKILL.md` with details in
+  `<home>/.claude/plugins/local/personal-skills/wiretap/skills/<skill>/SKILL.md` with details in
   `<skill>/references/`; describe the current state, not a change log.
 - Every `SKILL.md` stays under 20,000 characters, measured after the edit: `(Get-Content -Raw -Encoding UTF8
   '<path>').Length` in PowerShell. Several skills are within 700 characters of the limit (`wiretap-writes` 19,870;
@@ -1259,7 +1259,7 @@ files changed.
       `claude` launching without the tools, `terminalCwd` and reattach entries): none may remain, and no heading may be
       left empty.
 - [ ] **Step 4: Skill sizes.** For every `SKILL.md` under
-      `C:/Users/emper/.claude/plugins/local/personal-skills/wiretap/skills/` measure the characters (`(Get-Content -Raw
+      `<home>/.claude/plugins/local/personal-skills/wiretap/skills/` measure the characters (`(Get-Content -Raw
       -Encoding UTF8 '<path>').Length`): all under 20,000. List the skills whose files changed on this branch (`git diff
       --stat d229564..HEAD`) and confirm each one's skill text describes the final state; fix any that Tasks 1 to 9 left
       stale.

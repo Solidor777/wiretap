@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { INSPECT_PROPERTIES } from '../../src/bridge/inspect/cascade.js';
 import { takePicture } from '../../src/bridge/inspect/picture.js';
+import { SCRIPT_TIMEOUT_MS } from '../../src/bridge/scripts/callTool.js';
 import { ImageResult } from '../../src/bridge/scripts/imageResult.js';
 import { inspectElementDefinition } from '../../src/bridge/scripts/inspectDefinitions.js';
 import { inspectElementHandler } from '../../src/bridge/scripts/inspectElement.js';
@@ -199,6 +200,21 @@ describe('inspectElementHandler', () => {
       expect(result).not.toBeInstanceOf(ImageResult);
       expect(result.picture).toEqual({ failed: 'CAPTURE_FAILED' });
       expect(result.element.rules).toBeDefined();
+   });
+
+   it('hands the call\'s abort signal and the end of the script limit to the picture', async () => {
+      document.body.innerHTML = '<div id="target"></div>';
+      vi.mocked(takePicture).mockResolvedValue({ failed: 'CAPTURE_FAILED' });
+      vi.spyOn(performance, 'now').mockReturnValue(500);
+      await inspectElementHandler({
+         selector: '#target',
+         picture: true,
+      }, ctx);
+      vi.mocked(performance.now).mockRestore();
+      expect(vi.mocked(takePicture).mock.calls[0][2]).toMatchObject({
+         signal: ctx.signal,
+         endsAt: 500 + SCRIPT_TIMEOUT_MS,
+      });
    });
 
    it('passes the method and agent: false for a human endpoint', async () => {

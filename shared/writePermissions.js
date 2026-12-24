@@ -72,7 +72,7 @@ export const APPROVAL_WAIT_MS = 120000;
 export const TURN_GRANT_MS = 300000;
 
 /**
- * The longest reason text an agent may give, in characters.
+ * The longest reason text an agent may give, in characters (Unicode code points, as `codePointLength` counts).
  * @type {number}
  */
 export const REASON_MAX_CHARS = 500;

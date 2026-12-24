@@ -1,8 +1,11 @@
 // @vitest-environment node
+import fs from 'node:fs';
 import net from 'node:net';
+import path from 'node:path';
 import { describe, it, expect } from 'vitest';
 import { killAndAwaitTree, launch, processTree, stopSidecar, waitForProcessesGone } from '../e2e/sidecar.js';
 import { reservePort } from '../portPool.js';
+import { scratchRoot } from './backupTestHelpers.js';
 
 /**
  * @typedef {import('../e2e/sidecar.js').ProcessRow} ProcessRow
@@ -15,36 +18,48 @@ const TABLE = [
       parentPid: 1,
       name: 'cmd.exe',
       started: '10',
+      handles: 40,
+      connections: 0,
    },
    {
       pid: 101,
       parentPid: 100,
       name: 'node.exe',
       started: '11',
+      handles: 40,
+      connections: 0,
    },
    {
       pid: 102,
       parentPid: 101,
       name: 'chrome.exe',
       started: '12',
+      handles: 40,
+      connections: 0,
    },
    {
       pid: 103,
       parentPid: 102,
       name: 'chrome.exe',
       started: '13',
+      handles: 40,
+      connections: 0,
    },
    {
       pid: 200,
       parentPid: 1,
       name: 'chrome.exe',
       started: '20',
+      handles: 40,
+      connections: 0,
    },
    {
       pid: 201,
       parentPid: 200,
       name: 'chrome.exe',
       started: '21',
+      handles: 40,
+      connections: 0,
    },
 ];
 
@@ -85,6 +100,8 @@ describe('processTree', () => {
             parentPid: 101,
             name: 'other.exe',
             started: '5',
+            handles: 40,
+            connections: 0,
          },
       ];
       expect(processTree(table, 100).map((row) => row.pid)).not.toContain(300);
@@ -122,9 +139,31 @@ describe('waitForProcessesGone', () => {
             parentPid: 1,
             name: 'notepad.exe',
             started: '99',
+            handles: 40,
+            connections: 0,
          },
       ];
       await expect(waitForProcessesGone(processTree(TABLE, 100), read, BOUNDS)).resolves.toBeUndefined();
+   });
+
+   it('counts a listed process as ended only once it holds no handle and no connection', async () => {
+      /** @type {number} How many times the table was read. */
+      let reads = 0;
+      /**
+       * Read a table where the tree's terminated processes stay listed without handles, and one of them keeps a
+       * connection open for the first read.
+       * @returns {Promise<ProcessRow[]>} The table of this read.
+       */
+      const read = async () => {
+         reads++;
+         return TABLE.map((row) => ({
+            ...row,
+            handles: 0,
+            connections: row.pid === 103 && reads === 1 ? 1 : 0,
+         }));
+      };
+      await waitForProcessesGone(processTree(TABLE, 100), read, BOUNDS);
+      expect(reads).toBe(2);
    });
 
    it('rejects naming each process still alive after the limit', async () => {
@@ -147,13 +186,13 @@ describe('waitForProcessesGone', () => {
 
 describe('killAndAwaitTree', () => {
    /**
-    * Record the calls of a fake process table reader and kill, in order.
+    * Record the calls of a fake process table reader, tree kill and running child, in order.
     * @param {() => Promise<ProcessRow[]>} read - The reader whose calls are recorded.
-    * @returns {{ calls: string[], read: () => Promise<ProcessRow[]>, kill: (pid: number) => void }} The call
-    * record, the recording reader and the recording kill.
+    * @returns {{ calls: string[], read: () => Promise<ProcessRow[]>, kill: (pid: number) => void, child: object }} The
+    * call record, the recording reader, the recording tree kill and a running child that records its own kill.
     */
    const fakes = (read) => {
-      /** @type {string[]} The calls made, as `read` or `kill <pid>`. */
+      /** @type {string[]} The calls made, as `read`, `kill <pid>` or `end child`. */
       const calls = [];
       return {
          calls,
@@ -163,6 +202,15 @@ describe('killAndAwaitTree', () => {
          },
          kill: (pid) => {
             calls.push(`kill ${pid}`);
+         },
+         child: {
+            pid: 100,
+            exitCode: null,
+            signalCode: null,
+            kill: () => {
+               calls.push('end child');
+               return true;
+            },
          },
       };
    };
@@ -221,17 +269,14 @@ describe('killAndAwaitTree', () => {
          reads++;
          return reads <= 2 ? TABLE : TABLE.filter((row) => row.pid >= 200);
       });
-      await killAndAwaitTree({
-         pid: 100,
-         exitCode: null,
-         signalCode: null,
-      }, {
+      await killAndAwaitTree(fake.child, {
          ...fake,
          ...BOUNDS,
       });
       expect(fake.calls).toEqual([
          'read',
          'kill 100',
+         'end child',
          'read',
          'read',
       ]);
@@ -245,11 +290,7 @@ describe('killAndAwaitTree', () => {
          throw readError;
       });
       /** @type {Promise<void>} The stop whose rejection is checked. */
-      const ending = killAndAwaitTree({
-         pid: 100,
-         exitCode: null,
-         signalCode: null,
-      }, {
+      const ending = killAndAwaitTree(fake.child, {
          ...fake,
          ...BOUNDS,
       });
@@ -258,6 +299,7 @@ describe('killAndAwaitTree', () => {
       expect(fake.calls).toEqual([
          'read',
          'kill 100',
+         'end child',
       ]);
    });
 
@@ -265,11 +307,7 @@ describe('killAndAwaitTree', () => {
       /** @type {ReturnType<typeof fakes>} Fakes whose every read never settles. */
       const fake = fakes(stalledRead);
       /** @type {Promise<void>} The stop whose rejection is checked. */
-      const ending = killAndAwaitTree({
-         pid: 100,
-         exitCode: null,
-         signalCode: null,
-      }, {
+      const ending = killAndAwaitTree(fake.child, {
          ...fake,
          ...BOUNDS,
       });
@@ -278,6 +316,7 @@ describe('killAndAwaitTree', () => {
       expect(fake.calls).toEqual([
          'read',
          'kill 100',
+         'end child',
       ]);
    }, STALLED_READ_TEST_LIMIT_MS);
 });
@@ -306,14 +345,45 @@ function isListening(port) {
 }
 
 /**
- * Build the shell command of a stand-in sidecar that listens on one loopback port until it is ended. It also exits
- * when a connection sends it any byte, so a test whose stop failed can still end it (`endStandIn`).
+ * Write the script of a stand-in sidecar that listens on one loopback port until it is ended. It sends its process id
+ * to each connection, and exits when a connection sends it any byte, so a test whose stop failed can still end it
+ * (`endStandIn`). Launched with a channel, it closes its server when the channel closes, and so exits with code 0.
  * @param {number} port - The port it listens on.
- * @returns {string} A `node -e` command line that `launch` runs through the shell.
+ * @returns {string} The path of the script, in a new scratch root, for `launch`.
  */
-function listenCommand(port) {
-   return `node -e "require('node:net').createServer((s) => s.on('data', () => process.exit()))` +
-      `.listen(${port}, '127.0.0.1')"`;
+function standInScript(port) {
+   /** @type {string} The scratch directory of the script. */
+   const root = scratchRoot('e2e-sidecar-stop');
+   /** @type {string} The script path. */
+   const script = path.join(root, 'standIn.mjs');
+   fs.mkdirSync(root, { recursive: true });
+   fs.writeFileSync(script, [
+      'import net from \'node:net\';',
+      'const server = net.createServer((socket) => {',
+      '   socket.on(\'error\', () => {});',
+      '   socket.on(\'data\', () => process.exit());',
+      '   socket.write(String(process.pid));',
+      `}).listen(${port}, '127.0.0.1');`,
+      'process.once(\'disconnect\', () => server.close());',
+   ].join('\n'));
+   return script;
+}
+
+/**
+ * Read the process id a stand-in sidecar sends to a connection.
+ * @param {number} port - The port the stand-in listens on.
+ * @returns {Promise<number>} The id of the process that listens on the port.
+ */
+function standInPid(port) {
+   return new Promise((resolve, reject) => {
+      /** @type {net.Socket} The connection the id arrives on. */
+      const socket = net.connect(port, '127.0.0.1');
+      socket.once('data', (data) => {
+         socket.destroy();
+         resolve(Number(data));
+      });
+      socket.once('error', reject);
+   });
 }
 
 /**
@@ -339,6 +409,56 @@ async function endStandIn(port) {
    }).toBe(false);
 }
 
+describe('a launched sidecar', () => {
+   it('is the spawned child itself, and a stop whose table read and tree kill fail still ends it', async () => {
+      /** @type {number} The port the stand-in sidecar binds. */
+      const port = await reservePort();
+      try {
+         /** @type {import('node:child_process').ChildProcess} The launched stand-in. */
+         const child = await launch(standInScript(port), [port]);
+         expect(await standInPid(port)).toBe(child.pid);
+         /** @type {Promise<void>} The stop whose outcome is checked. */
+         const stopping = stopSidecar(child, {
+            read: async () => {
+               throw new Error('table unreadable');
+            },
+            kill: () => {},
+         });
+         if (process.platform === 'win32') {
+            await expect(stopping).rejects.toThrow('e2e sidecar: process table read failed before taskkill of');
+         } else {
+            // Other systems signal the process group and read no process table.
+            await stopping;
+         }
+         expect(await isListening(port)).toBe(false);
+      } finally {
+         await endStandIn(port);
+      }
+   }, PROCESS_TEST_LIMIT_MS);
+
+   it('closes by itself when it was launched to, and is not killed then', async () => {
+      /** @type {number} The port the stand-in sidecar binds. */
+      const port = await reservePort();
+      /** @type {number[]} The ids given to the tree kill. */
+      const killed = [];
+      try {
+         /** @type {import('node:child_process').ChildProcess} The launched stand-in. */
+         const child = await launch(standInScript(port), [port], true);
+         await stopSidecar(child, {
+            read: async () => [],
+            kill: (pid) => {
+               killed.push(pid);
+            },
+         });
+         expect(child.exitCode).toBe(0);
+         expect(killed).toEqual([]);
+         expect(await isListening(port)).toBe(false);
+      } finally {
+         await endStandIn(port);
+      }
+   }, PROCESS_TEST_LIMIT_MS);
+});
+
 describe('stopSidecar while a launch is in progress', () => {
    it('stops a sidecar whose launch has not returned yet, so a timed-out start leaves nothing running', async () => {
       /** @type {number} The port the stand-in sidecar binds. */
@@ -346,7 +466,7 @@ describe('stopSidecar while a launch is in progress', () => {
       /** @type {number} A second awaited port that nothing binds, so the launch never returns by itself. */
       const unbound = await reservePort();
       /** @type {Promise<unknown>} The launch, still awaiting its second port when the stop runs. */
-      const launching = launch(listenCommand(bound), [
+      const launching = launch(standInScript(bound), [
          bound,
          unbound,
       ]);
@@ -373,7 +493,7 @@ describe('stopSidecar while a launch is in progress', () => {
       await new Promise((resolve) => holder.listen(port, '127.0.0.1', resolve));
       try {
          /** @type {Promise<unknown>} The launch, waiting for the held port. */
-         const launching = launch(listenCommand(port), [port]);
+         const launching = launch(standInScript(port), [port]);
          launching.catch(() => {});
          await stopSidecar(undefined);
          // The port is still held, so the rejection comes before any spawn could have happened.

@@ -1,13 +1,15 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePtyOptions, DEFAULT_BACKEND } from '../../server/ptyOptions.ts';
 import { resolveSpawn } from '../../server/spawnCommand.ts';
-import { createTerminalManager } from '../../server/terminal.ts';
+import { createTerminalManager, TERMINAL_END_LIMIT_MS } from '../../server/terminal.ts';
 import { spawnCalls } from './spawnCalls.js';
 import {
+   TERMINAL_CLOSE,
    TERMINAL_DATA,
    TERMINAL_EXIT,
    TERMINAL_INPUT,
@@ -16,6 +18,12 @@ import {
    TERMINAL_SCROLLBACK_DEFAULT,
    TERMINAL_SCROLLBACK_WARN,
 } from '$shared/protocol.js';
+
+// The fake PTYs have no real process, so `taskkill` only reports that it returned.
+vi.mock('node:child_process', async (importOriginal) => ({
+   ...(await importOriginal()),
+   execFile: vi.fn((file, args, options, done) => done(null)),
+}));
 
 describe('resolvePtyOptions', () => {
    it('returns no backend options off Windows', () => {
@@ -54,7 +62,7 @@ describe('resolveSpawn', () => {
 });
 
 describe('terminal manager dispose', () => {
-   it('kills the active PTY and is idempotent', () => {
+   it('kills the active PTY and is idempotent', async () => {
       const child = {
          onData: vi.fn(),
          onExit: vi.fn(),
@@ -71,16 +79,155 @@ describe('terminal manager dispose', () => {
             handlers[event] = fn;
          },
       };
-      const manager = createTerminalManager(io, spawn);
+      const manager = createTerminalManager(io, spawn, { dataFolder: SCRATCH_ROOT });
       manager.handleConnection(socket);
       handlers[TERMINAL_LAUNCH]({ command: 'x', cols: 80, rows: 24 });
       expect(spawn.mock.calls.length).toBe(1);
 
-      manager.dispose();
-      expect(child.kill).toHaveBeenCalledTimes(1);
+      const disposing = manager.dispose();
+      await vi.waitFor(() => expect(child.kill).toHaveBeenCalledTimes(1));
+      child.onExit.mock.calls[0][0]({ exitCode: 0 });
+      await disposing;
       // A second dispose is a safe no-op (the term is already cleared).
-      manager.dispose();
+      await manager.dispose();
       expect(child.kill).toHaveBeenCalledTimes(1);
+   });
+});
+
+describe('terminal manager dispose and the end of the command', () => {
+   /** @type {PropertyDescriptor} The original process.platform descriptor, restored after each test. */
+   const platformDescriptor = Object.getOwnPropertyDescriptor(process, 'platform');
+
+   beforeEach(() => {
+      execFile.mockClear();
+      vi.useFakeTimers();
+   });
+
+   afterEach(() => {
+      Object.defineProperty(process, 'platform', platformDescriptor);
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+   });
+
+   /**
+    * Launch a command on a pretended platform, close it when asked to, dispose the manager and record whether the
+    * dispose has settled.
+    * @param {string} platform - The platform name to report from process.platform.
+    * @param {boolean} [close] - Whether a client closes the terminal before the dispose.
+    * @returns {{ child: object, state: { settled: boolean }, disposing: Promise<void> }} The PTY, record and dispose.
+    */
+   function disposeRunning(platform, close = false) {
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: platform });
+      const child = {
+         pid: 4242,
+         onData: vi.fn(),
+         onExit: vi.fn(),
+         write: vi.fn(),
+         resize: vi.fn(),
+         kill: vi.fn(),
+      };
+      const handlers = {};
+      const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child), { dataFolder: SCRATCH_ROOT });
+      manager.handleConnection({
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      handlers[TERMINAL_LAUNCH]({ command: 'x' });
+      if (close) {
+         handlers[TERMINAL_CLOSE]({});
+      }
+      const state = { settled: false };
+      const disposing = Promise.resolve(manager.dispose()).then(() => {
+         state.settled = true;
+      });
+      return {
+         child,
+         state,
+         disposing,
+      };
+   }
+
+   it.each([
+      ['a dispose', false],
+      ['a dispose right after a close', true],
+   ])('ends the tree, then the console, and waits for the exit on Windows for %s', async (_label, close) => {
+      const { child, state, disposing } = disposeRunning('win32', close);
+      await vi.advanceTimersByTimeAsync(TERMINAL_END_LIMIT_MS - 1);
+      expect(execFile.mock.calls.map(([file, args]) => [file, ...args])).toEqual([
+         ['taskkill', '/PID', '4242', '/T', '/F'],
+      ]);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(execFile.mock.invocationCallOrder[0]).toBeLessThan(child.kill.mock.invocationCallOrder[0]);
+      expect(state.settled).toBe(false);
+      child.onExit.mock.calls[0][0]({ exitCode: 1 });
+      await disposing;
+      expect(vi.getTimerCount()).toBe(0);
+   });
+
+   it('shows that the terminal is closing on Windows, and no later output, until it has ended', async () => {
+      Object.defineProperty(process, 'platform', { ...platformDescriptor, value: 'win32' });
+      const child = {
+         pid: 4242,
+         onData: vi.fn(),
+         onExit: vi.fn(),
+         kill: vi.fn(),
+      };
+      const io = { emit: vi.fn() };
+      const handlers = {};
+      const socket = {
+         emit: vi.fn(),
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      };
+      const manager = createTerminalManager(io, vi.fn(() => child), { dataFolder: SCRATCH_ROOT });
+      manager.handleConnection(socket);
+      handlers[TERMINAL_LAUNCH]({ command: 'x' });
+      const onData = child.onData.mock.calls[0][0];
+      onData('before');
+      handlers[TERMINAL_CLOSE]({});
+      onData('after');
+      handlers[TERMINAL_CLOSE]({});
+      const notice = '\x1b[0m\x1b[2J\x1b[H[Wiretap] Closing the terminal...\r\n';
+      const chunks = (emit) => emit.mock.calls
+         .filter(([event]) => event === TERMINAL_DATA)
+         .map(([, data]) => data.chunk);
+      expect(chunks(io.emit)).toEqual(['before', notice]);
+      manager.handleConnection(socket);
+      expect(chunks(socket.emit)).toEqual([notice]);
+      child.onExit.mock.calls[0][0]({ exitCode: 1 });
+      await manager.dispose();
+   });
+
+   it('closes the console on Windows only after a slow taskkill has ended the tree', async () => {
+      execFile.mockImplementationOnce((file, args, options, done) => setTimeout(done, 12_000));
+      const { child, disposing } = disposeRunning('win32');
+      await vi.advanceTimersByTimeAsync(11_999);
+      expect(child.kill).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      child.onExit.mock.calls[0][0]({ exitCode: 1 });
+      await disposing;
+   });
+
+   it('stops waiting on Windows at the limit and names the process that may still run', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { disposing } = disposeRunning('win32');
+      await vi.advanceTimersByTimeAsync(TERMINAL_END_LIMIT_MS);
+      await disposing;
+      expect(errorSpy.mock.calls).toEqual([
+         [`Wiretap sidecar | the terminal did not end within ${TERMINAL_END_LIMIT_MS} ms; process 4242 may still run`],
+      ]);
+   });
+
+   it('does not wait on Linux, where the kill signals at once', async () => {
+      const { child, disposing } = disposeRunning('linux');
+      await disposing;
+      expect(child.kill).toHaveBeenCalledTimes(1);
+      expect(execFile).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
    });
 });
 
@@ -100,7 +247,7 @@ describe('terminal manager second launch', () => {
       };
       const spawn = vi.fn(() => child);
       const io = { emit: vi.fn() };
-      const manager = createTerminalManager(io, spawn);
+      const manager = createTerminalManager(io, spawn, { dataFolder: SCRATCH_ROOT });
       /** @type {Record<string, Function>} The first socket's handlers. */
       const first = {};
       manager.handleConnection({
@@ -146,7 +293,7 @@ describe('terminal manager second launch', () => {
          kill: vi.fn(),
       };
       const spawn = vi.fn(() => child);
-      const manager = createTerminalManager({ emit: vi.fn() }, spawn);
+      const manager = createTerminalManager({ emit: vi.fn() }, spawn, { dataFolder: SCRATCH_ROOT });
       /** @type {Record<string, Function>} The socket's handlers. */
       const handlers = {};
       const socket = {
@@ -200,7 +347,7 @@ describe('terminal manager scrollback', () => {
          resize: vi.fn(),
          kill: vi.fn(),
       };
-      const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child));
+      const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child), { dataFolder: SCRATCH_ROOT });
       const handlers = {};
       manager.handleConnection({
          emit: vi.fn(),
@@ -278,7 +425,7 @@ const THIS_FILE = fileURLToPath(import.meta.url);
 const MISSING_DIR = path.join(SCRATCH_ROOT, 'mock-missing-folder');
 
 describe('terminal manager MCP auto-wiring', () => {
-   /** @type {string} The scratch root passed as `configRoot`; the real module directory is never reachable. */
+   /** @type {string} The scratch folder passed as `dataFolder`; the real data folder is never reachable. */
    const root = SCRATCH_ROOT;
    /** @type {import('vitest').MockInstance} Silences and records console.error output. */
    let errorSpy;
@@ -308,7 +455,7 @@ describe('terminal manager MCP auto-wiring', () => {
 
    /**
     * Create a manager with a fake spawner and a connected fake socket.
-    * @param {object} [options] - The manager options; `configRoot` defaults to the per-test scratch root.
+    * @param {object} [options] - The manager options; `dataFolder` defaults to the scratch folder.
     * @returns {{ spawn: Function, handlers: object, child: object, manager: object }} The spies and handlers.
     */
    function createManager(options) {
@@ -321,7 +468,7 @@ describe('terminal manager MCP auto-wiring', () => {
             handlers[event] = fn;
          },
       };
-      const manager = createTerminalManager({ emit: vi.fn() }, spawn, { configRoot: root, ...options });
+      const manager = createTerminalManager({ emit: vi.fn() }, spawn, { dataFolder: root, ...options });
       manager.handleConnection(socket);
       return { spawn, handlers, child, manager };
    }
@@ -335,7 +482,7 @@ describe('terminal manager MCP auto-wiring', () => {
     */
    function launchWith(command, options) {
       const writeConfig = vi.fn(() => '/tmp/mcp-31417.json');
-      const ensureSkillsDir = vi.fn(() => '/tmp/.wiretap/skills-31417');
+      const ensureSkillsDir = vi.fn(() => '/tmp/Wiretap/skills-31417');
       const writeSettings = vi.fn(() => '/tmp/claude-settings-31417.json');
       const { spawn, handlers } = createManager({
          writeConfig,
@@ -359,8 +506,8 @@ describe('terminal manager MCP auto-wiring', () => {
 
    it('spawns the wired command with all three flags as a verbatim string on win32', () => {
       usePlatform('win32');
-      const cfg = String.raw`C:\Users\Some User\wiretap\.wiretap\mcp-31417.json`;
-      const dir = String.raw`C:\Users\Some User\wiretap\.wiretap\skills-31417`;
+      const cfg = String.raw`D:\Games\Some User\Wiretap\mcp-31417.json`;
+      const dir = String.raw`D:\Games\Some User\Wiretap\skills-31417`;
       const writeConfig = vi.fn(() => cfg);
       const ensureSkillsDir = vi.fn(() => dir);
       const { spawn } = launchWith('claude', {
@@ -377,8 +524,8 @@ describe('terminal manager MCP auto-wiring', () => {
 
    it('spawns the wired command with all three flags as an sh -c argument array on POSIX', () => {
       usePlatform('linux');
-      const cfg = '/tmp/some user/.wiretap/mcp-31417.json';
-      const dir = '/tmp/some user/.wiretap/skills-31417';
+      const cfg = '/tmp/some user/Wiretap/mcp-31417.json';
+      const dir = '/tmp/some user/Wiretap/skills-31417';
       const { spawn } = launchWith('claude', {
          mcpPort: 31417,
          writeConfig: vi.fn(() => cfg),
@@ -395,14 +542,14 @@ describe('terminal manager MCP auto-wiring', () => {
       const { commandLine } = launchWith('claude --add-dir ../mine', { mcpPort: 31417 });
       expect(commandLine()).toMatch(/claude --add-dir \.\.\/mine --mcp-config "\/tmp\/mcp-31417\.json" --add-dir /);
       expect(commandLine()).toMatch(
-         /--add-dir "\/tmp\/\.wiretap\/skills-31417" --settings "\/tmp\/claude-settings-31417\.json"$/,
+         /--add-dir "\/tmp\/Wiretap\/skills-31417" --settings "\/tmp\/claude-settings-31417\.json"$/,
       );
    });
 
    it('spawns no --add-dir and logs when the skill folder path cannot be quoted', () => {
       const { commandLine } = launchWith('claude', {
          mcpPort: 31417,
-         ensureSkillsDir: vi.fn(() => '/tmp/50%/.wiretap/skills-31417'),
+         ensureSkillsDir: vi.fn(() => '/tmp/50%/Wiretap/skills-31417'),
       });
       expect(commandLine()).toMatch(
          /claude --mcp-config "\/tmp\/mcp-31417\.json" --settings "\/tmp\/claude-settings-31417\.json"$/,
@@ -414,7 +561,7 @@ describe('terminal manager MCP auto-wiring', () => {
 
    it('spawns no --add-dir and logs the error when the skill folder cannot be created', () => {
       /** @type {Error} The failure the folder creator throws. */
-      const failure = new Error('junction at .wiretap');
+      const failure = new Error('junction at the data folder');
       const { commandLine } = launchWith('claude', {
          mcpPort: 31417,
          ensureSkillsDir: vi.fn(() => {
@@ -570,23 +717,23 @@ describe('terminal manager MCP auto-wiring', () => {
       expect(errorSpy).toHaveBeenCalledTimes(1);
    });
 
-   it('spawns unchanged and logs when the real writer fails because the root is a regular file', () => {
-      /** @type {string} A regular file standing where the config root would be. */
+   it('spawns unchanged and logs when the real writer fails because the data folder is a regular file', () => {
+      /** @type {string} A regular file standing where the data folder would be. */
       const blocker = path.join(root, 'blocker.txt');
       fs.mkdirSync(root, { recursive: true });
       fs.writeFileSync(blocker, 'not a directory');
-      const { handlers, spawn } = createManager({ mcpPort: 31417, configRoot: blocker });
+      const { handlers, spawn } = createManager({ mcpPort: 31417, dataFolder: blocker });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       const { args } = spawnCalls(spawn)[0];
       expect(Array.isArray(args) ? args.join(' ') : args).not.toContain('--mcp-config');
       expect(errorSpy).toHaveBeenCalledTimes(1);
    });
 
-   it('writes the config to <configRoot>/.wiretap/mcp-<port>.json and wires that path', () => {
+   it('writes the config to <dataFolder>/mcp-<port>.json and wires that path', () => {
       const { handlers, spawn } = createManager({ mcpPort: 31417 });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       /** @type {string} The expected config file path. */
-      const file = path.join(root, '.wiretap', 'mcp-31417.json');
+      const file = path.join(root, 'mcp-31417.json');
       const { args } = spawnCalls(spawn)[0];
       expect(Array.isArray(args) ? args.join(' ') : args).toContain(`--mcp-config "${file}"`);
       expect(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers.wiretap.url).toBe('http://127.0.0.1:31417/mcp');
@@ -597,7 +744,7 @@ describe('terminal manager MCP auto-wiring', () => {
       const { spawn, handlers, child } = createManager({ mcpPort: 31417 });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       /** @type {string} The config file path. */
-      const file = path.join(root, '.wiretap', 'mcp-31417.json');
+      const file = path.join(root, 'mcp-31417.json');
       fs.writeFileSync(file, 'tampered');
       child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
@@ -607,7 +754,7 @@ describe('terminal manager MCP auto-wiring', () => {
    });
 
    it('calls the writer on every wired launch', () => {
-      const writeConfig = vi.fn(() => '/tmp/.wiretap/mcp-31417.json');
+      const writeConfig = vi.fn(() => '/tmp/Wiretap/mcp-31417.json');
       const { handlers, child } = createManager({ mcpPort: 31417, writeConfig });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       child.onExit.mock.calls[0][0]({ exitCode: 0, signal: 0 });
@@ -615,20 +762,20 @@ describe('terminal manager MCP auto-wiring', () => {
       expect(writeConfig).toHaveBeenCalledTimes(2);
    });
 
-   it('rethrows the kill error on dispose, clears the terminal and makes a second dispose a no-op', () => {
+   it('rethrows the kill error on dispose, clears the terminal and makes a second dispose a no-op', async () => {
       const { handlers, manager, child } = createManager({ mcpPort: 31417, writeConfig: vi.fn(() => '/tmp/c.json') });
       handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       child.kill.mockImplementation(() => {
          throw new Error('kill failed');
       });
-      expect(() => manager.dispose()).toThrow('kill failed');
-      expect(() => manager.dispose()).not.toThrow();
+      await expect(manager.dispose()).rejects.toThrow('kill failed');
+      await expect(manager.dispose()).resolves.toBeUndefined();
       expect(child.kill).toHaveBeenCalledTimes(1);
    });
 
-   it('disposes cleanly when no config was ever written', () => {
+   it('disposes cleanly when no config was ever written', async () => {
       const { manager } = createManager({ mcpPort: 31417 });
-      expect(() => manager.dispose()).not.toThrow();
+      await expect(manager.dispose()).resolves.toBeUndefined();
    });
 
    it.each([[123], [null], [{}], [['claude']], [true]])('launches nothing for a non-string command %j', (command) => {
@@ -653,7 +800,7 @@ describe('terminal state claude flag', () => {
       const child = { onData: vi.fn(), onExit: vi.fn(), write: vi.fn(), resize: vi.fn(), kill: vi.fn() };
       const io = { emit: vi.fn() };
       const handlers = {};
-      const manager = createTerminalManager(io, vi.fn(() => child));
+      const manager = createTerminalManager(io, vi.fn(() => child), { dataFolder: SCRATCH_ROOT });
       manager.handleConnection({
          emit: vi.fn(),
          on: (event, fn) => {
@@ -702,9 +849,10 @@ function createWiredManager(options) {
       },
    };
    const manager = createTerminalManager(io, spawn, {
+      dataFolder: SCRATCH_ROOT,
       mcpPort: 31417,
       writeConfig: () => '/tmp/mcp-31417.json',
-      ensureSkillsDir: () => '/tmp/.wiretap/skills-31417',
+      ensureSkillsDir: () => '/tmp/Wiretap/skills-31417',
       writeSettings: () => '/tmp/claude-settings-31417.json',
       ...options,
    });
@@ -839,7 +987,10 @@ describe('terminal manager onEnd', () => {
       const onEnd = vi.fn(() => {
          seen.push(...io.emit.mock.calls.map((call) => call[0]));
       });
-      const manager = createTerminalManager(io, vi.fn(() => child), { onEnd });
+      const manager = createTerminalManager(io, vi.fn(() => child), {
+         dataFolder: SCRATCH_ROOT,
+         onEnd,
+      });
       manager.handleConnection({
          emit: vi.fn(),
          on: (event, fn) => {
@@ -874,7 +1025,10 @@ describe('terminal manager onInput', () => {
       /** @type {Function} The input callback under test. */
       const onInput = vi.fn();
       /** @type {object} The terminal manager under test. */
-      const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child), { onInput });
+      const manager = createTerminalManager({ emit: vi.fn() }, vi.fn(() => child), {
+         dataFolder: SCRATCH_ROOT,
+         onInput,
+      });
       manager.handleConnection({
          emit: vi.fn(),
          on: (event, fn) => {
@@ -952,7 +1106,7 @@ describe('terminal start folder', () => {
       ['a file', THIS_FILE],
       ['a missing folder', MISSING_DIR],
       ['an empty string', ''],
-   ])('starts in the sidecar folder and warns cwd-missing for %s', (title, cwd) => {
+   ])('starts in the workspace and warns cwd-missing for %s', (title, cwd) => {
       const { io, handlers, spawn } = createWiredManager();
       handlers[TERMINAL_LAUNCH]({
          command: 'node x.js',
@@ -960,7 +1114,7 @@ describe('terminal start folder', () => {
          rows: 24,
          cwd,
       });
-      expect(spawnCalls(spawn)[0].cwd).toBe(process.cwd());
+      expect(spawnCalls(spawn)[0].cwd).toBe(path.join(SCRATCH_ROOT, 'workspace'));
       expect(io.emit).toHaveBeenCalledWith(TERMINAL_STATE, {
          running: true,
          claude: false,
@@ -986,10 +1140,10 @@ describe('terminal start folder', () => {
       expect(wire).not.toContain(MISSING_DIR.replaceAll('\\', '/'));
    });
 
-   it('starts in the sidecar folder with no warning when the launch sends no cwd', () => {
+   it('starts in the workspace with no warning when the launch sends no cwd', () => {
       const { io, handlers, spawn } = createWiredManager();
       handlers[TERMINAL_LAUNCH]({ command: 'node x.js', cols: 80, rows: 24 });
-      expect(spawnCalls(spawn)[0].cwd).toBe(process.cwd());
+      expect(spawnCalls(spawn)[0].cwd).toBe(path.join(SCRATCH_ROOT, 'workspace'));
       expect(stateCalls(io)[0]).not.toHaveProperty('warnings');
    });
 
@@ -1023,11 +1177,11 @@ describe('terminal start folder', () => {
       expect(state).not.toHaveProperty('warnings');
    });
 
-   it('keeps the MCP config root when a folder is named', () => {
+   it('keeps the data folder when a folder is named', () => {
       const writeConfig = vi.fn(() => '/tmp/mcp-31417.json');
       const named = createWiredManager({
          writeConfig,
-         configRoot: SCRATCH_ROOT,
+         dataFolder: SCRATCH_ROOT,
       });
       named.handlers[TERMINAL_LAUNCH]({
          command: 'claude',
@@ -1040,7 +1194,7 @@ describe('terminal start folder', () => {
       writeConfig.mockClear();
       const plain = createWiredManager({
          writeConfig,
-         configRoot: SCRATCH_ROOT,
+         dataFolder: SCRATCH_ROOT,
       });
       plain.handlers[TERMINAL_LAUNCH]({ command: 'claude', cols: 80, rows: 24 });
       expect(writeConfig).toHaveBeenCalledWith(31417, SCRATCH_ROOT);

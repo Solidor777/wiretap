@@ -12,6 +12,14 @@ import { fileURLToPath } from 'node:url';
 /** @type {string} The module root, two levels above this file. */
 const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+/** @type {string[]} The page origins a test's sidecar accepts: Foundry's default address and the Vite dev server. */
+export const TEST_ALLOWED_ORIGINS = [
+   'http://localhost:30000',
+   'http://127.0.0.1:30000',
+   'http://localhost:30001',
+   'http://127.0.0.1:30001',
+];
+
 /** @type {number} Counter that makes every scratch root of this process unique. */
 let counter = 0;
 

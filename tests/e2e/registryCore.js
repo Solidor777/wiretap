@@ -2,24 +2,35 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pendingGateSettingKeys } from './gates.js';
+import { HEARTBEAT_FILE, lastSignOfLife } from './heartbeat.js';
 import { e2eLog } from './log.js';
 import { pendingFixtureSettingKeys } from './pluginFixture.js';
-import { DEFAULT_RUN_FILE, compareSettings, readValidRunRecord, restoreSettings, touchRun } from './runRecord.js';
-
-// `runRecord.js` imports this module back: the names imported from it are read only inside functions and default
-// parameter values, never while this module evaluates.
+import {
+   E2E_PREFIX,
+   E2E_SETTING_KEY_PREFIX,
+   ID_PATTERN,
+   TEST_WORLD,
+   assertTestWorld,
+   listed,
+} from './registryShared.js';
+import {
+   DEFAULT_RUN_FILE,
+   acceptForeign,
+   addRunUsers,
+   compareSettings,
+   differenceLine,
+   readValidRunRecord,
+   restoreSettings,
+   runGmId,
+   splitDifferences,
+   touchRun,
+} from './runRecord.js';
 
 /** @type {string} The repo root, derived from this file's location. */
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 /** @type {string} The running list of documents the e2e flows created; overwritten, never deleted. */
 export const DEFAULT_RECORD_FILE = path.join(repoRoot, 'test', 'state', 'registry.json');
-
-/** @type {string} The name prefix of every document an e2e flow creates; census, sweep and teardown key on it. */
-export const E2E_PREFIX = 'Wiretap E2E ';
-
-/** @type {string} The world the census, sweep and teardown may touch; override with FOUNDRY_WORLD. */
-export const TEST_WORLD = process.env.FOUNDRY_WORLD || 'test-titan';
 
 /**
  * The world document types a flow may create and the teardown or sweep may delete, in deletion order: documents that
@@ -61,9 +72,6 @@ const PACK_CONFIG_SETTING = 'compendiumConfiguration';
 /** @type {string} The id prefix of every world pack an e2e flow creates: `world.` and the slug of `E2E_PREFIX`. */
 const E2E_PACK_ID_PREFIX = 'world.wiretap-e2e-';
 
-/** @type {string} The key prefix of every Setting document an e2e flow creates; a Setting has no name. */
-export const E2E_SETTING_KEY_PREFIX = 'wiretap-e2e.';
-
 /**
  * The field that carries the e2e prefix, by document type; a type not listed carries it in `name`. A chat message has
  * no name, so its `flavor` carries it; a setting has no name, so its `key` carries the setting prefix.
@@ -80,9 +88,6 @@ export const IDENTITY_RULES = Object.freeze({
    },
 });
 
-/** @type {RegExp} A Foundry document id: 16 alphanumeric characters. */
-const ID_PATTERN = /^[A-Za-z0-9]{16}$/;
-
 /** @type {RegExp} A world compendium pack id, `world.<name>`, with a pack name of 1 to 64 characters. */
 const PACK_ID_PATTERN = /^world\.[A-Za-z0-9_-]{1,64}$/;
 
@@ -97,9 +102,6 @@ const ENTRIES_MAX = 1000;
 
 /** @type {number} The longest `createdBy` text of an entry, in characters. */
 const CREATED_BY_MAX_CHARS = 64;
-
-/** @type {number} The most leftovers or violations a failure message lists. */
-const REPORT_MAX = 10;
 
 /**
  * @typedef {Record<string, { field: string, prefix: string }>} IdentityRules
@@ -137,15 +139,23 @@ const REPORT_MAX = 10;
  */
 
 /**
- * @typedef {RegistryOptions & { runFile?: string, crashedRun?: boolean }} SettleOptions
- * The options of a settle: the running list and world, the run file (`test/state/run.json` by default) and whether
- * the settle cleans up after a crashed run, which leaves the settings and the run file alone.
+ * @typedef {RegistryOptions & { runFile?: string, heartbeatFile?: string, crashedRun?: boolean }} SettleOptions
+ * The options of a settle: the running list and world, the run file (`test/state/run.json` by default), the heartbeat
+ * file (`test/state/heartbeat.json` by default), read only for a crashed run, and whether the settle cleans up after a
+ * crashed run, which leaves the settings and the run file alone.
  */
 
 /**
- * @typedef {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} EvaluatePage
- * The part of a Playwright page this module uses; unit tests pass a stand-in that runs the function in place.
+ * @typedef {object} SettleResult
+ * @property {string[]} swept - The unrecorded documents and the run users' chat messages deleted.
+ * @property {string[]} hotbar - The run users' hotbar slots emptied because their Macro is gone.
+ * @property {string[]} census - The leftovers still in the world.
+ * @property {string[]} settings - The settings put back.
+ * @property {string[]} foreign - The chat messages, combats, tokens without their actor and setting changes of
+ * anyone else, left as they are.
  */
+
+/** @typedef {import('./registryShared.js').EvaluatePage} EvaluatePage */
 
 /**
  * Tell an entry's kind from its uuid alone, by the count of its dot-separated parts. A uuid starting `Compendium.` is a
@@ -344,40 +354,6 @@ export function readValidRecord(file, world) {
 }
 
 /**
- * Throw unless the page is in the world the e2e suite may modify.
- * @param {EvaluatePage} page - The logged-in GM page.
- * @param {string} world - The only world that may be touched.
- * @returns {Promise<string>} The world id.
- */
-export async function assertTestWorld(page, world = TEST_WORLD) {
-   // The registry deletes by name prefix, so it only runs in a world that is marked as a test world by its id, or that
-   // the environment names exactly. A human-made document named with the prefix in such a world is deleted.
-   if (!world.startsWith('test-') && process.env.WIRETAP_E2E_ALLOW_WORLD !== world) {
-      throw new Error(
-         `e2e registry refuses world '${world}': its id must start with 'test-' ` +
-            'or WIRETAP_E2E_ALLOW_WORLD must name it.',
-      );
-   }
-   /** @type {string} The id of the world the page is in. */
-   const actual = await page.evaluate(() => game.world.id);
-   if (actual !== world) {
-      throw new Error(`e2e registry refuses to run in world '${actual}'; it only runs in '${world}'.`);
-   }
-   return actual;
-}
-
-/**
- * Format a bounded list for a failure message.
- * @param {string[]} lines - The items.
- * @returns {string} The first items and the count of the rest.
- */
-export function listed(lines) {
-   /** @type {string} The shown items. */
-   const shown = lines.slice(0, REPORT_MAX).join('; ');
-   return lines.length > REPORT_MAX ? `${shown}; and ${lines.length - REPORT_MAX} more` : shown;
-}
-
-/**
  * Record a document an e2e flow created, as soon as its id is known. The record survives a spec, a reload and a crash,
  * so the next run can tear the document down. An entry the teardown would refuse is refused here.
  * @param {EvaluatePage} page - The logged-in GM page, used for the world id.
@@ -414,8 +390,8 @@ export async function recordDocument(page, entry, { file = DEFAULT_RECORD_FILE, 
 
 /**
  * Inspect the recorded documents in the page or, with `remove`, delete them. Runs in the browser: it reads only its
- * argument and the Foundry globals. Both modes judge an embedded or pack-document entry with the same `judgeLeaf`, so
- * the inspection and the check repeated right before each delete cannot drift apart.
+ * argument and the Foundry globals. Both modes judge an entry with the same nested function (`judgeLeaf`, `judgePack`
+ * or `judgeWorldDocument`), so the inspection and the check repeated right before each delete cannot drift apart.
  * Without `remove` it checks that every recorded document is still one the teardown may delete and deletes nothing. A
  * pack is safe only when it is a world pack whose title starts with the e2e prefix. A User is safe only when it is
  * neither the signed-in user nor a Gamemaster (role 4), so a prefixed Assistant test user can be deleted. An embedded
@@ -499,58 +475,79 @@ async function inspectOrDeleteRecorded({
       };
    }
 
-   if (!remove) {
-      /** @type {string[]} The violations found. */
-      const violations = [];
-      for (const entry of entries) {
-         if (entry.kind !== 'world') {
-            /** @type {{ problem: string | null }} The judged leaf. */
-            const { problem } = await judgeLeaf(entry);
-            if (problem !== null) {
-               violations.push(problem);
-            }
-            continue;
-         }
-         if (entry.documentName === packType) {
-            /** @type {any} The recorded pack, or undefined when it no longer exists. */
-            const pack = game.packs.get(entry.id);
-            if (
-               pack &&
-               (
-                  pack.metadata.packageType !== 'world' ||
-                  typeof pack.title !== 'string' ||
-                  !pack.title.startsWith(prefix)
-               )
-            ) {
-               violations.push(`${entry.id} is not a world pack titled with the e2e prefix`);
-            }
-            continue;
-         }
-         /** @type {any} The resolved document, or null when it no longer exists. */
-         const document = await fromUuid(entry.uuid);
-         if (!document) {
-            continue;
-         }
+   /**
+    * Resolve a recorded world document in the page and judge it: the recorded class, in no pack and under no parent,
+    * the e2e prefix by its identity rule and, for a User, neither the signed-in user nor a Gamemaster.
+    * @param {KindedEntry} entry - The world entry of any type but a pack.
+    * @returns {Promise<{ problem: string | null, document: any }>} Why the document must not be deleted (null when it
+    * is safe or gone) and the document (null when it is gone).
+    */
+   async function judgeWorldDocument(entry) {
+      /** @type {any} The resolved document, or null when it no longer exists. */
+      const document = await fromUuid(entry.uuid);
+      /** @type {string | null} Why the document must not be deleted. */
+      let problem = null;
+      if (document) {
+         /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
+         const rule = rules[entry.documentName] ?? {
+            field: 'name',
+            prefix,
+         };
          if (document.documentName !== entry.documentName) {
-            violations.push(`${entry.uuid} resolves to a ${document.documentName}, not a ${entry.documentName}`);
+            problem = `${entry.uuid} resolves to a ${document.documentName}, not a ${entry.documentName}`;
          } else if (document.pack) {
-            violations.push(`${entry.uuid} is in a compendium`);
+            problem = `${entry.uuid} is in a compendium`;
          } else if (document.parent) {
-            violations.push(`${entry.uuid} is not a world document`);
+            problem = `${entry.uuid} is not a world document`;
          } else if (
             document.documentName === 'User' &&
             (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER)
          ) {
-            violations.push(`${entry.uuid} is the signed-in user or a game master`);
+            problem = `${entry.uuid} is the signed-in user or a game master`;
+         } else if (typeof document[rule.field] !== 'string' || !document[rule.field].startsWith(rule.prefix)) {
+            problem = `${entry.uuid} is not named with the e2e prefix`;
+         }
+      }
+      return {
+         problem,
+         document,
+      };
+   }
+
+   /**
+    * Find a recorded pack in the page and judge it: a world pack whose title starts with the e2e prefix.
+    * @param {KindedEntry} entry - The world entry of a pack.
+    * @returns {{ problem: string | null, pack: any }} Why the pack must not be deleted (null when it is safe or gone)
+    * and the pack (null when it is gone).
+    */
+   function judgePack(entry) {
+      /** @type {any} The recorded pack, or null when it no longer exists. */
+      const pack = game.packs.get(entry.id) ?? null;
+      /** @type {boolean} True when the pack is gone or is one the teardown may delete. */
+      const safe =
+         pack === null ||
+         (pack.metadata.packageType === 'world' && typeof pack.title === 'string' && pack.title.startsWith(prefix));
+      return {
+         problem: safe ? null : `${entry.id} is not a world pack titled with the e2e prefix`,
+         pack,
+      };
+   }
+
+   if (!remove) {
+      /** @type {string[]} The violations found. */
+      const violations = [];
+      for (const entry of entries) {
+         /** @type {string | null} Why the recorded document or pack must not be deleted. */
+         let problem;
+         if (entry.kind !== 'world') {
+            ({ problem } = await judgeLeaf(entry));
+         } else if (entry.documentName === packType) {
+            ({ problem } = judgePack(entry));
          } else {
-            /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
-            const rule = rules[entry.documentName] ?? {
-               field: 'name',
-               prefix,
-            };
-            if (typeof document[rule.field] !== 'string' || !document[rule.field].startsWith(rule.prefix)) {
-               violations.push(`${entry.uuid} is not named with the e2e prefix`);
-            }
+            ({ problem } = await judgeWorldDocument(entry));
+         }
+         if (problem !== null) {
+            violations.push(problem);
          }
       }
       return violations;
@@ -586,17 +583,13 @@ async function inspectOrDeleteRecorded({
    const gonePackIds = [];
    for (const entry of sorted) {
       if (entry.documentName === packType) {
-         /** @type {any} The recorded pack, or undefined when it no longer exists. */
-         const pack = game.packs.get(entry.id);
+         // The same test as the inspection, repeated for this pack immediately before it is deleted.
+         /** @type {{ problem: string | null, pack: any }} The judged pack. */
+         const { problem, pack } = judgePack(entry);
+         if (problem !== null) {
+            throw new Error(`${problem}.`);
+         }
          if (pack) {
-            // The same test as the inspection, repeated for this pack immediately before it is deleted.
-            if (
-               pack.metadata.packageType !== 'world' ||
-               typeof pack.title !== 'string' ||
-               !pack.title.startsWith(prefix)
-            ) {
-               throw new Error(`${entry.id} is no longer a world pack titled with the e2e prefix.`);
-            }
             if (pack.locked) {
                await pack.configure({ locked: false });
             }
@@ -605,27 +598,14 @@ async function inspectOrDeleteRecorded({
          gonePackIds.push(entry.id);
          continue;
       }
-      /** @type {any} The resolved document, or null when it no longer exists. */
-      const document = await fromUuid(entry.uuid);
+      // The same test as the inspection, repeated for this document immediately before it is deleted.
+      /** @type {{ problem: string | null, document: any }} The judged document. */
+      const { problem, document } = await judgeWorldDocument(entry);
+      if (problem !== null) {
+         throw new Error(`${problem}.`);
+      }
       if (!document) {
          continue;
-      }
-      // The same test as the inspection, repeated for this document immediately before it is deleted.
-      /** @type {{ field: string, prefix: string }} The field that must carry the e2e prefix. */
-      const rule = rules[entry.documentName] ?? {
-         field: 'name',
-         prefix,
-      };
-      if (
-         document.documentName !== entry.documentName ||
-         document.pack ||
-         document.parent ||
-         typeof document[rule.field] !== 'string' ||
-         !document[rule.field].startsWith(rule.prefix) ||
-         (entry.documentName === 'User' &&
-            (document.id === game.user.id || document.role === CONST.USER_ROLES.GAMEMASTER))
-      ) {
-         throw new Error(`${entry.uuid} is not named with the e2e prefix or is no longer a deletable world document.`);
       }
       await document.delete();
    }
@@ -662,18 +642,30 @@ async function removePackKeys({ configSetting, ids }) {
  * restored. Every entry is validated first (uuid grammar of its kind, world document, embedded document outside any
  * pack, document in a world pack or world pack, e2e prefix); if any is not safe, nothing is deleted, the record stays
  * pending and the call throws. Then the key of each recorded pack deleted or already gone is removed from
- * `core.compendiumConfiguration` (`removePackKeys`).
+ * `core.compendiumConfiguration` (`removePackKeys`). Before anything else, even when the running list is not pending,
+ * the recorded users and every user named with the e2e prefix join the pending run's users (`addRunUsers`), so what
+ * they made still counts as the run's once they are deleted.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} [options] - The file and world.
- * @returns {Promise<void>} Resolves once the recorded documents are gone; does nothing when nothing is pending.
- * @throws {Error} When the record is corrupt, belongs to another world, or names a document that must not be deleted.
+ * @param {SettleOptions} [options] - The running-list file, world and run file.
+ * @returns {Promise<void>} Resolves once the recorded documents are gone; deletes nothing when nothing is pending.
+ * @throws {Error} When the run file or the record is corrupt or belongs to another world, or the record names a
+ * document that must not be deleted.
  */
 export async function teardownRecorded(page, {
    file = DEFAULT_RECORD_FILE,
    world = TEST_WORLD,
+   runFile = DEFAULT_RUN_FILE,
 } = {}) {
    /** @type {RegistryRecord | null} The validated running list, or null when no file exists. */
    const record = readValidRecord(file, world);
+   /** @type {string[]} The ids of the recorded users. */
+   const recordedUserIds = (record?.entries ?? [])
+      .filter((entry) => entry.documentName === 'User')
+      .map((entry) => entry.id);
+   await addRunUsers(page, recordedUserIds, {
+      file: runFile,
+      world,
+   });
    if (record === null || !record.pending) {
       return;
    }
@@ -842,70 +834,137 @@ export async function sweepUnrecorded(page, { world = TEST_WORLD } = {}) {
  */
 
 /**
- * Find the chat window of a settle from the run file: none when the file is missing or not pending, the run start
- * onward during a run, and the run start to the last settle in a crashed-run recovery. Deleting messages by time is
- * the one exception to the e2e prefix rule, so it is bounded to the run: between runs other suites and people use the
- * world.
- * @param {SettleOptions} options - The world, run file and crashed-run flag.
- * @returns {ChatWindow | null} The window, or null when the settle touches no message by time.
+ * @typedef {object} RunScope
+ * @property {ChatWindow | null} window - The chat window; null when the settle touches no message.
+ * @property {string[]} runUserIds - The ids of the run's users; empty when no run is pending.
+ * @property {string[]} acceptedIds - The ids of other users' messages, combats and tokens already reported; empty when
+ * no run is pending.
+ */
+
+/**
+ * Find what a settle may clean up by time and user from the run file: nothing when the file is missing or not pending,
+ * the messages from the run start onward during a run, and those from the run start to the run's last sign of life
+ * (`lastSignOfLife`) in a crashed-run recovery. Deleting messages by time is the one exception to the e2e prefix rule,
+ * so it is bounded to the run and to its users: other suites and people use the world too.
+ * @param {SettleOptions} options - The world, run file, heartbeat file and crashed-run flag.
+ * @returns {RunScope} The chat window, the run's users and the accepted documents.
  * @throws {Error} When the run file is corrupt or belongs to another world.
  */
-function chatWindow({ world = TEST_WORLD, runFile = DEFAULT_RUN_FILE, crashedRun = false }) {
+function runScope({
+   world = TEST_WORLD,
+   runFile = DEFAULT_RUN_FILE,
+   heartbeatFile = HEARTBEAT_FILE,
+   crashedRun = false,
+}) {
    /** @type {import('./runRecord.js').RunRecord | null} The run file, validated. */
    const record = readValidRunRecord(runFile, world);
    if (record === null || !record.pending) {
-      return null;
+      return {
+         window: null,
+         runUserIds: [],
+         acceptedIds: [],
+      };
    }
    return {
-      from: record.runStartedAt,
-      to: crashedRun ? record.lastActiveAt : null,
+      window: {
+         from: record.runStartedAt,
+         to: crashedRun ? lastSignOfLife(record, heartbeatFile) : null,
+      },
+      runUserIds: record.runUserIds,
+      acceptedIds: record.acceptedIds,
    };
 }
 
 /**
- * List, and with `clear` remove, in the page, the chat messages in the run window and the hotbar slots of the e2e
- * users whose Macro is gone. The e2e users are every User whose name starts with the e2e prefix, plus the signed-in
- * user. Messages go in one `ChatMessage.deleteDocuments` call; a slot is emptied with `assignHotbarMacro(null, slot)`,
- * because deleting a Macro leaves its slot. Messages stamped after a bounded window's end are only listed in `late`.
- * Runs in the browser.
- * @param {{ prefix: string, window: ChatWindow | null, clear: boolean }} input - The e2e name prefix, the chat window
- * (null: no message is touched) and whether to remove what is found.
- * @returns {Promise<{ lines: string[], late: string[] }>} `ChatMessage <id> (since run start)` per message in the
- * window and `Hotbar <user name> slot <n>` per broken slot; `ChatMessage <id> at <ISO time> by <author name>` per
- * message after the window's end.
+ * @typedef {object} UserScan
+ * @property {string[]} messages - `ChatMessage <id> (since run start)` per message of a run user in the window.
+ * @property {string[]} hotbar - `Hotbar <user name> slot <n>` per broken slot of a run user.
+ * @property {string[]} leftovers - `Combat <id>` per combat a run user last changed and `Token <scene>.<id> (orphan)`
+ * per token without its actor in a scene a run user last changed.
+ * @property {Array<{ id: string, line: string }>} foreign - The messages of anyone else in the window and the other
+ * combats and tokens without their actor, each not accepted yet and with its line: `ChatMessage <id> at <ISO time> by
+ * <author name or id>`, `Combat <id> last changed by <user name or id>` or `Token <scene>.<id> (orphan) in a scene last
+ * changed by <user name or id>`.
+ * @property {string[]} late - The line per message stamped after the window's end.
  */
-async function windowAndHotbar({ prefix, window, clear }) {
-   /** @type {string[]} The messages and slots found. */
-   const lines = [];
+
+/**
+ * List, in the page, the chat messages in the run window, the broken hotbar slots of the run users, every combat and
+ * every token whose actor no longer resolves, split by whether a run user made or last changed them, and with `clear`
+ * remove the run users' messages and slots. The signed-in user counts as a run user, so a combat its earlier run left
+ * is a leftover when no run is pending. A combat names its last user in `_stats`; a token has no `_stats`, so its
+ * scene's stand in, which an embedded change does not move: they name who last changed the scene itself. Messages go in
+ * one `ChatMessage.deleteDocuments` call; a slot is emptied with `assignHotbarMacro(null, slot)`, because deleting a
+ * Macro leaves its slot. The author is read from `_source`, which keeps the id of a deleted user. Everything else is
+ * only listed. Runs in the browser: it reads only its argument and the Foundry globals.
+ * @param {RunScope & { clear: boolean }} input - The run scope and whether to remove what is found.
+ * @returns {Promise<UserScan>} What was found.
+ */
+async function scanByUser({ window, runUserIds, acceptedIds, clear }) {
+   /** @type {string[]} The ids of the run users' messages in the window. */
+   const ids = [];
+   /** @type {string[]} The run users' combats and tokens without their actor. */
+   const leftovers = [];
+   /** @type {Array<{ id: string, line: string }>} What anyone else made or last changed. */
+   const foreign = [];
    /** @type {string[]} The messages stamped after the window's end. */
    const late = [];
-   if (window !== null) {
-      /** @type {string[]} The ids of the messages in the window. */
-      const ids = [];
-      for (const message of game.messages) {
-         if (message.timestamp < window.from) {
-            continue;
-         }
-         if (window.to !== null && message.timestamp > window.to) {
-            // The author of a message can be a deleted user; the stored id then names it.
-            late.push(`ChatMessage ${message.id} at ${new Date(message.timestamp).toISOString()} by ${
-               message.author?.name ?? message._source.author
-            }`);
-            continue;
-         }
+   /** @type {string[]} The broken slots found. */
+   const hotbar = [];
+   for (const message of window === null ? [] : game.messages) {
+      if (message.timestamp < window.from) {
+         continue;
+      }
+      /** @type {string} The message with its time and author; the stored id names a deleted author. */
+      const line = `ChatMessage ${message.id} at ${new Date(message.timestamp).toISOString()} by ${
+         message.author?.name ?? message._source.author
+      }`;
+      if (window.to !== null && message.timestamp > window.to) {
+         late.push(line);
+      } else if (runUserIds.includes(message._source.author)) {
          ids.push(message.id);
+      } else if (!acceptedIds.includes(message.id)) {
+         foreign.push({
+            id: message.id,
+            line,
+         });
       }
-      if (clear && ids.length > 0) {
-         await ChatMessage.deleteDocuments(ids);
-      }
-      lines.push(...ids.map((id) => `ChatMessage ${id} (since run start)`));
    }
-   /** @type {Set<User>} The e2e users, the signed-in user included once. */
-   const users = new Set([...game.users].filter(
-      (user) => typeof user.name === 'string' && user.name.startsWith(prefix),
-   ));
-   users.add(game.user);
-   for (const user of users) {
+   /**
+    * List a combat or token as a run leftover or, unless it is accepted, as someone else's.
+    * @param {string} id - The document id.
+    * @param {string} line - The report line of a run leftover.
+    * @param {string} place - The words between the line and the user in someone else's line.
+    * @param {string | null} userId - The user who last changed the combat or the token's scene.
+    * @returns {void}
+    */
+   function sortByUser(id, line, place, userId) {
+      if (userId === game.user.id || runUserIds.includes(userId)) {
+         leftovers.push(line);
+      } else if (!acceptedIds.includes(id)) {
+         foreign.push({
+            id,
+            line: `${line}${place} last changed by ${game.users.get(userId)?.name ?? userId}`,
+         });
+      }
+   }
+   for (const combat of game.combats) {
+      sortByUser(combat.id, `Combat ${combat.id}`, '', combat._stats.lastModifiedBy);
+   }
+   for (const scene of game.scenes) {
+      for (const token of scene.tokens) {
+         if (token.actorId && !game.actors.has(token.actorId)) {
+            sortByUser(token.id, `Token ${scene.id}.${token.id} (orphan)`, ' in a scene', scene._stats.lastModifiedBy);
+         }
+      }
+   }
+   if (clear && ids.length > 0) {
+      await ChatMessage.deleteDocuments(ids);
+   }
+   for (const user of game.users) {
+      if (!runUserIds.includes(user.id)) {
+         continue;
+      }
       for (const [slot, macroId] of Object.entries(user.hotbar)) {
          if (game.macros.has(macroId)) {
             continue;
@@ -913,39 +972,51 @@ async function windowAndHotbar({ prefix, window, clear }) {
          if (clear) {
             await user.assignHotbarMacro(null, Number(slot));
          }
-         lines.push(`Hotbar ${user.name} slot ${slot}`);
+         hotbar.push(`Hotbar ${user.name} slot ${slot}`);
       }
    }
    return {
-      lines,
+      messages: ids.map((id) => `ChatMessage ${id} (since run start)`),
+      hotbar,
+      leftovers,
+      foreign,
       late,
    };
 }
 
 /**
- * Delete the chat messages of the run window and empty the e2e users' hotbar slots whose Macro is gone. Call it after
+ * Delete the run users' chat messages of the run window and empty their hotbar slots whose Macro is gone. Call it after
  * `sweepUnrecorded`: recorded and prefixed messages are gone by then, so the window finds only messages nothing else
- * accounted for. In a crashed-run recovery, the messages after the run's last settle are left and logged.
+ * accounted for. In a crashed-run recovery, the messages after the run's last sign of life and the messages, combats
+ * and tokens of anyone else are left and logged.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} options - The world, run file and crashed-run flag.
- * @returns {Promise<string[]>} `ChatMessage <id> (since run start)` per message deleted and
- * `Hotbar <user name> slot <n>` per slot emptied.
+ * @param {SettleOptions} options - The world, run file, heartbeat file and crashed-run flag.
+ * @returns {Promise<Omit<UserScan, 'late' | 'leftovers'>>} The messages deleted, the slots emptied and, in a
+ * live run only, what anyone else made or last changed, which is left.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
-async function sweepWindowAndHotbar(page, options) {
+async function sweepByUser(page, options) {
    await assertTestWorld(page, options.world ?? TEST_WORLD);
-   /** @type {{ lines: string[], late: string[] }} What the sweep removed and the later messages it left. */
-   const outcome = await page.evaluate(windowAndHotbar, {
-      prefix: E2E_PREFIX,
-      window: chatWindow(options),
+   /** @type {UserScan} What the sweep removed and what it left. */
+   const { messages, hotbar, foreign, late } = await page.evaluate(scanByUser, {
+      ...runScope(options),
       clear: true,
    });
-   if (outcome.late.length > 0) {
-      e2eLog(`left ${outcome.late.length} chat messages created after the crashed run's last settle: ${
-         listed(outcome.late)
+   if (late.length > 0) {
+      e2eLog(`left ${late.length} chat messages created after the crashed run's last sign of life: ${
+         listed(late)
       }`);
    }
-   return outcome.lines;
+   if (options.crashedRun && foreign.length > 0) {
+      e2eLog(`left ${foreign.length} items no run user made or changed: ${
+         listed(foreign.map(({ line }) => line))
+      }`);
+   }
+   return {
+      messages,
+      hotbar,
+      foreign: options.crashedRun ? [] : foreign,
+   };
 }
 
 /**
@@ -988,39 +1059,31 @@ function countLeftovers({ prefix, order, rules, packType, configSetting, packIdP
          }
       }
    }
-   for (const combat of game.combats ?? []) {
-      found.push(`Combat ${combat.id}`);
-   }
-   for (const scene of game.scenes ?? []) {
-      for (const token of scene.tokens ?? []) {
-         if (token.actorId && !game.actors.has(token.actorId)) {
-            found.push(`Token ${scene.id}.${token.id} (orphan)`);
-         }
-      }
-   }
    return found;
 }
 
 /**
  * Count what a finished run must not leave in the test world: world documents named with the e2e prefix, world packs
- * titled with it, `compendiumConfiguration` keys of e2e pack ids whose pack no longer exists, every combat, every
- * token whose actor no longer resolves, every chat message in the run window (see `chatWindow`) and every hotbar slot
- * of an e2e user whose Macro is gone. A non-empty result means a flow created something it did not record, a teardown
- * failed, or another run left combats behind.
+ * titled with it, `compendiumConfiguration` keys of e2e pack ids whose pack no longer exists, every combat a run user
+ * last changed, every token whose actor no longer resolves in a scene a run user last changed, every chat message a run
+ * user wrote in the run window (see `runScope`) and every hotbar slot of a run user whose Macro is gone. What anyone
+ * else made is not counted, because it would stop the next setup and fail every later settle. A non-empty result means
+ * a flow created something it did not record or a teardown failed.
  * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} [options] - The world, run file and crashed-run flag.
+ * @param {SettleOptions} [options] - The world, run file, heartbeat file and crashed-run flag.
  * @returns {Promise<string[]>} One line per leftover: `<DocumentName> <name>`, `Compendium <title>`,
- * `compendiumConfiguration <pack id>`, `Combat <id>`, `Token <scene>.<id>`, `ChatMessage <id> (since run start)`,
- * `Hotbar <user name> slot <n>`.
+ * `compendiumConfiguration <pack id>`, `Combat <id>`, `Token <scene>.<id> (orphan)`,
+ * `ChatMessage <id> (since run start)`, `Hotbar <user name> slot <n>`.
  * @throws {Error} When the page is not in the test world or the run file is corrupt.
  */
 export async function censusPrefixed(page, {
    world = TEST_WORLD,
    runFile = DEFAULT_RUN_FILE,
+   heartbeatFile = HEARTBEAT_FILE,
    crashedRun = false,
 } = {}) {
    await assertTestWorld(page, world);
-   /** @type {string[]} The leftover documents, packs, keys, combats and tokens. */
+   /** @type {string[]} The leftover documents, packs and keys. */
    const found = await page.evaluate(countLeftovers, {
       prefix: E2E_PREFIX,
       order: [...ALLOWED_DOCUMENT_NAMES],
@@ -1029,19 +1092,21 @@ export async function censusPrefixed(page, {
       configSetting: PACK_CONFIG_SETTING,
       packIdPrefix: E2E_PACK_ID_PREFIX,
    });
-   /** @type {{ lines: string[], late: string[] }} The messages in the run window and the broken hotbar slots. */
-   const extra = await page.evaluate(windowAndHotbar, {
-      prefix: E2E_PREFIX,
-      window: chatWindow({
+   /** @type {UserScan} The run users' messages, broken hotbar slots, combats and tokens. */
+   const { messages, hotbar, leftovers } = await page.evaluate(scanByUser, {
+      ...runScope({
          world,
          runFile,
+         heartbeatFile,
          crashedRun,
       }),
       clear: false,
    });
    return [
       ...found,
-      ...extra.lines,
+      ...leftovers,
+      ...messages,
+      ...hotbar,
    ];
 }
 
@@ -1068,12 +1133,14 @@ export function settingsSkip({ file = DEFAULT_RECORD_FILE, world = TEST_WORLD } 
 }
 
 /**
- * Put back every setting that differs from a pending run's snapshot, then move the run's `lastActiveAt` to the page
- * clock. The restore runs against the run's own snapshot and leaves out the keys of `settingsSkip`, whose owners put
- * them back later. A crashed-run settle, a missing run file and one that is not pending restore nothing.
+ * Put back every setting a run user changed or added since a pending run started and every removed one, then move the
+ * run's `lastActiveAt` to the page clock. The restore runs against the run's own snapshot and leaves out the keys of
+ * `settingsSkip`, whose owners put them back later. A setting anyone else changed or added is left. A crashed-run
+ * settle, a missing run file and one that is not pending restore nothing.
  * @param {EvaluatePage} page - The logged-in GM page.
  * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
- * @returns {Promise<string[]>} One line per setting restored; empty when nothing was due.
+ * @returns {Promise<{ restored: string[], foreign: import('./runRecord.js').SettingDifference[] }>} One line per
+ * setting restored and the differences left; both empty when nothing was due.
  * @throws {Error} When the page is not in the test world or the run file or running list is corrupt.
  */
 async function restoreRunSettings(page, {
@@ -1082,64 +1149,91 @@ async function restoreRunSettings(page, {
    runFile = DEFAULT_RUN_FILE,
    crashedRun = false,
 } = {}) {
-   if (crashedRun) {
-      return [];
-   }
-   /** @type {import('./runRecord.js').RunRecord | null} The run file, validated. */
-   const record = readValidRunRecord(runFile, world);
+   /** @type {import('./runRecord.js').RunRecord | null} The run file, validated; null in a crashed-run settle. */
+   const record = crashedRun ? null : readValidRunRecord(runFile, world);
    if (record === null || !record.pending) {
-      return [];
+      return {
+         restored: [],
+         foreign: [],
+      };
    }
-   /** @type {string[]} The lines of the settings put back. */
-   const lines = await restoreSettings(page, await compareSettings(page, record.settings, settingsSkip({
+   /** @type {ReturnType<typeof splitDifferences>} The differences from the snapshot by who made them. */
+   const { own, foreign } = splitDifferences(await compareSettings(page, record.settings, settingsSkip({
       file,
       world,
-   })));
+   })), record.runUserIds);
+   /** @type {string[]} The lines of the settings put back. */
+   const restored = await restoreSettings(page, own);
    await touchRun(page, {
       file: runFile,
       world,
    });
-   return lines;
-}
-
-/**
- * Tear down the recorded documents, sweep the unrecorded e2e documents, the chat messages of the run window and the
- * e2e users' broken hotbar slots, census the world and, while the run file is pending, put back the settings changed
- * since the run started and move its `lastActiveAt`, as the end of a spec or a run does.
- * @param {EvaluatePage} page - The logged-in GM page.
- * @param {SettleOptions} [options] - The running-list file, world, run file and crashed-run flag.
- * @returns {Promise<{ swept: string[], census: string[], settings: string[] }>} The unrecorded documents, messages and
- * slots removed, the remaining leftovers and the settings restored.
- */
-export async function settleRegistry(page, options = {}) {
-   await teardownRecorded(page, options);
-   /** @type {string[]} The unrecorded documents, messages and slots removed. */
-   const swept = [
-      ...(await sweepUnrecorded(page, options)),
-      ...(await sweepWindowAndHotbar(page, options)),
-   ];
-   /** @type {string[]} The leftovers the census found. */
-   const census = await censusPrefixed(page, options);
-   /** @type {string[]} The settings put back. */
-   const settings = await restoreRunSettings(page, options);
    return {
-      swept,
-      census,
-      settings,
+      restored,
+      foreign,
    };
 }
 
 /**
- * Throw when a settle found anything the running list did not record, left anything behind or restored a setting.
- * @param {{ swept: string[], census: string[], settings: string[] }} result - The outcome of `settleRegistry`.
- * @returns {void}
- * @throws {Error} Listing the unrecorded documents that were deleted, the leftovers and the settings restored.
+ * Tear down the recorded documents, sweep the unrecorded e2e documents, the run users' chat messages of the run window
+ * and their broken hotbar slots, census the world and, while the run file is pending, put back the settings the run
+ * changed and move its `lastActiveAt`, as the end of a spec or a run does. A message, combat, token without its actor
+ * or setting change of anyone else is left, listed in `foreign` and then accepted in the run file, so only one settle
+ * reports it. Accepting is the last step, so a settle that throws has accepted nothing and the next one still reports
+ * the change.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {SettleOptions} [options] - The running-list file, world, run file, heartbeat file and crashed-run flag.
+ * @returns {Promise<SettleResult>} What the settle removed, found, restored and left.
  */
-export function assertSettled({ swept, census, settings }) {
+export async function settleRegistry(page, options = {}) {
+   await teardownRecorded(page, options);
+   /** @type {string[]} The unrecorded documents removed. */
+   const documents = await sweepUnrecorded(page, options);
+   /** @type {Omit<UserScan, 'late' | 'leftovers'>} The messages and slots removed and the items left. */
+   const { messages, hotbar, foreign } = await sweepByUser(page, options);
+   /** @type {string[]} The leftovers the census found. */
+   const census = await censusPrefixed(page, options);
+   /** @type {Awaited<ReturnType<typeof restoreRunSettings>>} The settings put back and the differences left. */
+   const settings = await restoreRunSettings(page, options);
+   if (foreign.length > 0 || settings.foreign.length > 0) {
+      acceptForeign({
+         documentIds: foreign.map(({ id }) => id),
+         settings: settings.foreign,
+      }, {
+         file: options.runFile,
+         world: options.world,
+      });
+   }
+   return {
+      swept: [
+         ...documents,
+         ...messages,
+      ],
+      hotbar,
+      census,
+      settings: settings.restored,
+      foreign: [
+         ...foreign.map(({ line }) => line),
+         ...settings.foreign.map((difference) => differenceLine(difference, 'left as it is')),
+      ],
+   };
+}
+
+/**
+ * Throw when a settle found anything the running list did not record, emptied a hotbar slot, left anything behind,
+ * restored a setting or found a change no run user made.
+ * @param {SettleResult} result - The outcome of `settleRegistry`.
+ * @returns {void}
+ * @throws {Error} Listing what the settle deleted, emptied, found, restored and left.
+ */
+export function assertSettled({ swept, hotbar, census, settings, foreign }) {
    /** @type {string[]} The problems found. */
    const problems = [];
    if (swept.length > 0) {
       problems.push(`the sweep removed ${swept.length} unrecorded e2e items: ${listed(swept)}`);
+   }
+   if (hotbar.length > 0) {
+      problems.push(`the settle emptied ${hotbar.length} hotbar slots whose macro is gone: ${listed(hotbar)}`);
    }
    if (census.length > 0) {
       problems.push(`the census found ${census.length} leftovers: ${listed(census)}`);
@@ -1147,7 +1241,85 @@ export function assertSettled({ swept, census, settings }) {
    if (settings.length > 0) {
       problems.push(`the settle restored ${settings.length} settings the spec changed: ${listed(settings)}`);
    }
+   if (foreign.length > 0) {
+      problems.push(
+         `${foreign.length} items no run user made or changed were left as they are: ${listed(foreign)}`,
+      );
+   }
    if (problems.length > 0) {
       throw new Error(`e2e registry: ${problems.join('. ')}.`);
    }
+}
+
+/**
+ * List, in the page, the world documents changed since a time, split by who changed them last. Documents named with the
+ * e2e prefix and the User of the run's GM, which its hotbar changes touch, are left out. Runs in the browser: it reads
+ * only its argument and the Foundry globals.
+ * @param {{ types: string[], prefix: string, from: number, gmId: string, runUserIds: string[] }} input - The world
+ * document types to scan, the e2e name prefix, the run start in page-clock ms, and the ids of the run's GM and users.
+ * @returns {{ byRun: string[], byOthers: string[] }} `<Type> "<name>" (<uuid>)` per document changed.
+ */
+function changedDocuments({ types, prefix, from, gmId, runUserIds }) {
+   /** @type {string[]} The documents a run user changed last. */
+   const byRun = [];
+   /** @type {string[]} The documents anyone else changed last. */
+   const byOthers = [];
+   for (const type of types) {
+      for (const document of game.collections.get(type) ?? []) {
+         if (
+            // False for a document whose modified time is null, too.
+            !(document._stats.modifiedTime >= from) ||
+            (typeof document.name === 'string' && document.name.startsWith(prefix)) ||
+            (type === 'User' && document.id === gmId)
+         ) {
+            continue;
+         }
+         (runUserIds.includes(document._stats.lastModifiedBy) ? byRun : byOthers).push(
+            `${type} "${document.name}" (${document.uuid})`,
+         );
+      }
+   }
+   return {
+      byRun,
+      byOthers,
+   };
+}
+
+/**
+ * List the world documents changed since a pending run started that carry no e2e prefix, for a report at the run's end.
+ * Chat messages and settings are left out, because the settle has a net of its own for each, and so are packs, which
+ * carry no `_stats`. Changes nothing.
+ * @param {EvaluatePage} page - The logged-in GM page.
+ * @param {{ world?: string, runFile?: string }} [options] - The world and run file.
+ * @returns {Promise<{ byRun: string[], byOthers: string[] }>} `<Type> "<name>" (<uuid>)` per document, split by whether
+ * a run user changed it last; both empty when no run is pending.
+ * @throws {Error} When the page is not in the test world or the run file is corrupt.
+ */
+export async function listChangedDocuments(page, { world = TEST_WORLD, runFile = DEFAULT_RUN_FILE } = {}) {
+   await assertTestWorld(page, world);
+   /** @type {RunScope} The run start and users. */
+   const { window, runUserIds } = runScope({
+      world,
+      runFile,
+   });
+   if (window === null) {
+      return {
+         byRun: [],
+         byOthers: [],
+      };
+   }
+   return page.evaluate(changedDocuments, {
+      types: ALLOWED_DOCUMENT_NAMES.filter((name) => ![
+         'ChatMessage',
+         'Setting',
+         PACK_DOCUMENT_NAME,
+      ].includes(name)),
+      prefix: E2E_PREFIX,
+      from: window.from,
+      gmId: runGmId({
+         file: runFile,
+         world,
+      }),
+      runUserIds,
+   });
 }

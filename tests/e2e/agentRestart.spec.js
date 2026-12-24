@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createAgentUser, readObservation, waitForAgentLogout } from './agentUser.js';
@@ -8,6 +8,10 @@ import { recordGateSettings, restoreGateSettings } from './gates.js';
 import { E2E_MCP_PORT } from './ports.js';
 import { assertSettled, settleRegistry } from './registry.js';
 import { startAgentSidecar, stopSidecar } from './sidecar.js';
+import { runEveryStep } from './teardownSteps.js';
+
+// The tests share documents made in `beforeAll`, which a settle after each test would delete.
+test.use({ settleScope: 'file' });
 
 /** @type {number} The longest wait inside an already-loaded page or on the loopback sidecar, in milliseconds. */
 const POLL_MS = 1000;
@@ -117,41 +121,23 @@ test.afterAll(async ({ browser }) => {
       return;
    }
    test.setTimeout(HOOK_LIMIT_MS);
-   /** @type {Awaited<ReturnType<typeof settleRegistry>> | undefined} What the registry settle found. */
-   let settled;
-   try {
+   await runEveryStep([
       // The stop returns once the agent browser's processes have ended, so Foundry is closing the agent's connection.
-      await stopSidecar(sidecar);
-   } finally {
-      /** @type {import('@playwright/test').Page} The GM page that restores the world. */
-      const page = await openGmPage(browser);
-      /** @type {unknown} The error of the settings restore; the logout check and the settle still run after it. */
-      let restoreError = null;
-      try {
-         await restoreGateSettings(page);
-      } catch (error) {
-         restoreError = error;
-      }
-      try {
-         // The settle deletes the agent user; Foundry must have closed that user's connection first.
-         await waitForAgentLogout(page, agentUserId);
-         settled = await settleRegistry(page);
-      } catch (error) {
-         if (restoreError !== null) {
-            throw new AggregateError([
-               restoreError,
-               error,
-            ], 'agent spec teardown: the settings restore and a later step failed');
-         }
-         throw error;
-      } finally {
-         await closeGmPage(page);
-      }
-      if (restoreError !== null) {
-         throw restoreError;
-      }
-   }
-   assertSettled(settled);
+      () => stopSidecar(sidecar),
+      async () => {
+         /** @type {import('@playwright/test').Page} The GM page that restores the world. */
+         const page = await openGmPage(browser);
+         await runEveryStep([
+            () => restoreGateSettings(page),
+            async () => {
+               // The settle deletes the agent user; Foundry must have closed that user's connection first.
+               await waitForAgentLogout(page, agentUserId);
+               assertSettled(await settleRegistry(page));
+            },
+            () => closeGmPage(page),
+         ], 'world restore');
+      },
+   ], 'agent spec teardown');
 });
 
 test.describe('wiretap agent runner restart', () => {

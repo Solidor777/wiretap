@@ -1,7 +1,9 @@
 // @vitest-environment node
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { io as ioClient } from 'socket.io-client';
+import * as pty from 'node-pty';
 import { createWiretapServer } from '../../server/server.ts';
+import { createTerminalManager } from '../../server/terminal.ts';
 import {
    TERMINAL_LAUNCH,
    TERMINAL_INPUT,
@@ -9,7 +11,7 @@ import {
    TERMINAL_DATA,
    TERMINAL_EXIT,
 } from '../../shared/protocol.js';
-import { scratchRoot } from '../unit/backupTestHelpers.js';
+import { TEST_ALLOWED_ORIGINS, scratchRoot } from '../unit/backupTestHelpers.js';
 
 /**
  * Resolve once accumulated TERMINAL_DATA satisfies a predicate, or reject on timeout. The wait ends just before
@@ -47,8 +49,8 @@ describe('Wiretap sidecar terminal manager', () => {
 
    it('launches a command and streams output, then exits', async () => {
       server = createWiretapServer(0, 0, 'full', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('terminal'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       const port = server.io.httpServer.address().port;
@@ -68,8 +70,8 @@ describe('Wiretap sidecar terminal manager', () => {
 
    it('forwards input to the PTY and closes on demand', async () => {
       server = createWiretapServer(0, 0, 'full', {
-         agentScripts: { root: scratchRoot('agent-scripts-sidecar') },
-         writeLog: { root: scratchRoot('write-log-sidecar') },
+         dataFolder: scratchRoot('terminal'),
+         allowedOrigins: TEST_ALLOWED_ORIGINS,
       });
       await server.ready;
       const port = server.io.httpServer.address().port;
@@ -88,4 +90,38 @@ describe('Wiretap sidecar terminal manager', () => {
       client.close();
       expect(exit).toBeTruthy();
    });
+
+   // Only Windows holds a kill back until the first output; elsewhere the kill signals at once and nothing waits. The
+   // test limit is above the sum of the product's limit and the wait below, so a slow machine fails on a named step.
+   it.runIf(process.platform === 'win32')('has ended a command disposed before its first output', async () => {
+      /** @type {import('node-pty').IPty | undefined} The real PTY. */
+      let child;
+      const emit = vi.fn();
+      const handlers = {};
+      const manager = createTerminalManager(
+         { emit },
+         (...args) => {
+            child = pty.spawn(...args);
+            return child;
+         },
+         { dataFolder: scratchRoot('terminal') },
+      );
+      manager.handleConnection({
+         emit: () => undefined,
+         on: (event, fn) => {
+            handlers[event] = fn;
+         },
+      });
+      handlers[TERMINAL_LAUNCH]({ command: 'node', cols: 80, rows: 24 });
+      await manager.dispose();
+      expect(
+         emit.mock.calls.map(([event]) => event),
+         'the dispose ended without the exit of the terminal',
+      ).toContain(TERMINAL_EXIT);
+      // A busy machine can still list a process for seconds after Windows accepted its end.
+      await vi.waitFor(
+         () => expect(() => process.kill(child.pid, 0), 'Windows still lists the command').toThrow('ESRCH'),
+         { timeout: 15_000 },
+      );
+   }, 60_000);
 });

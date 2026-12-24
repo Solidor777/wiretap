@@ -2,19 +2,27 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import config from '../../playwright.config.mjs';
+import { checkDataFolderListing } from '../e2e/dataFolderGuard.js';
 import globalSetup from '../e2e/global-setup.js';
 import globalTeardown from '../e2e/global-teardown.js';
+import {
+   HEARTBEAT_FRESH_MS,
+   HEARTBEAT_INTERVAL_MS,
+   isRunAlive,
+   lastSignOfLife,
+   readHeartbeat,
+   startHeartbeat,
+} from '../e2e/heartbeat.js';
 import { e2eLog } from '../e2e/log.js';
-import { finalizeRegistry, finishRun } from '../e2e/registry.js';
+import { finalizeRegistry, finishRun, refuseLiveRun, restorePendingRegistry } from '../e2e/registry.js';
 import {
    ALLOWED_DOCUMENT_NAMES,
-   E2E_PREFIX,
-   E2E_SETTING_KEY_PREFIX,
-   TEST_WORLD,
    assertSettled,
    censusPrefixed,
    entryKind,
    entryProblem,
+   listChangedDocuments,
    recordDocument,
    recordProblem,
    settingsSkip,
@@ -22,6 +30,8 @@ import {
    sweepUnrecorded,
    teardownRecorded,
 } from '../e2e/registryCore.js';
+import { E2E_PREFIX, E2E_SETTING_KEY_PREFIX, TEST_WORLD } from '../e2e/registryShared.js';
+import { claimRunGm } from '../e2e/runGm.js';
 import {
    compareSettings,
    differenceLine,
@@ -30,6 +40,7 @@ import {
    readValidRunRecord,
    restoreCrashedRun,
    restoreSettings,
+   runGmId,
    runRecordProblem,
    startRun,
    touchRun,
@@ -54,6 +65,9 @@ const named = vi.hoisted(() => (name, result = () => undefined) => vi.fn((...arg
    return result(...args);
 }));
 
+/** @type {import('vitest').Mock} The heartbeat stop the mocked `beginRun` returns. */
+const stopHeartbeat = vi.hoisted(() => vi.fn());
+
 vi.mock('node:child_process', () => ({ execSync: named('execSync') }));
 vi.mock('../e2e/gates.js', () => ({
    pendingGateSettingKeys: named('pendingGateSettingKeys', () => mocked.gateKeys),
@@ -64,11 +78,19 @@ vi.mock('../e2e/pluginFixture.js', () => ({
    restorePendingFixtureRecord: named('restorePendingFixtureRecord', async () => {}),
 }));
 vi.mock('../e2e/pluginFixtureInstall.js', () => ({ installFixturePlugin: named('installFixturePlugin') }));
+vi.mock('../e2e/dataFolderGuard.js', () => ({
+   recordDataFolderListing: named('recordDataFolderListing'),
+   checkDataFolderListing: named('checkDataFolderListing'),
+   E2E_USER_DATA: 'MOCK_USER_DATA',
+   DATA_LISTING_FILE: 'MOCK_LISTING_FILE',
+}));
 vi.mock('../e2e/log.js', () => ({ e2eLog: named('e2eLog') }));
 vi.mock('../e2e/registry.js', () => ({
    restorePendingRegistry: named('restorePendingRegistry', async () => {}),
    restorePendingRun: named('restorePendingRun', async () => {}),
-   beginRun: named('beginRun', async () => {}),
+   ensureRunGm: named('ensureRunGm', async () => {}),
+   refuseLiveRun: named('refuseLiveRun'),
+   beginRun: named('beginRun', async () => stopHeartbeat),
    finalizeRegistry: named('finalizeRegistry', async () => {}),
    finishRun: named('finishRun', async () => {}),
 }));
@@ -382,18 +404,21 @@ function userOf(id, name, hotbar) {
 }
 
 /**
- * Add a mock chat message with no flavor, written by a user named `MOCK Author`.
+ * Add a mock chat message with no flavor. Its `author` is null when no mock user has the id, as Foundry gives for a
+ * deleted user.
  * @param {string} id - The id the sweep passes to `ChatMessage.deleteDocuments`.
  * @param {number} timestamp - The page-clock stamp, in ms since the epoch.
+ * @param {string} [authorId] - The stored author id.
  * @returns {Record<string, any>} The mock message.
  */
-function addMessage(id, timestamp) {
+function addMessage(id, timestamp, authorId = U) {
    return addDocument('ChatMessage', 0, {
       id,
       uuid: `ChatMessage.${id}`,
       name: undefined,
       timestamp,
-      author: { name: 'MOCK Author' },
+      author: users.find((user) => user.id === authorId) ?? null,
+      _source: { author: authorId },
    });
 }
 
@@ -406,11 +431,15 @@ function absentRunFile() {
 }
 
 /**
- * Name the running list of a teardown or sweep in the test now running, so the suite's real running list is never read.
- * @returns {{ file: string }} The running-list file.
+ * Name the running list and an absent run file for a teardown or sweep in the test now running, so the suite's real
+ * files are never read.
+ * @returns {{ file: string, runFile: string }} The running-list file and the run file.
  */
 function ownFiles() {
-   return { file };
+   return {
+      file,
+      runFile: absentRunFile(),
+   };
 }
 
 /** @type {{ evaluate: (fn: Function, arg?: unknown) => Promise<unknown> }} A page whose evaluate runs in place. */
@@ -490,6 +519,7 @@ afterEach(() => {
    delete globalThis.fromUuid;
    delete globalThis.ChatMessage;
    delete globalThis.CONST;
+   delete globalThis.User;
 });
 
 describe('entryProblem and recordProblem', () => {
@@ -857,7 +887,10 @@ describe('teardownRecorded', () => {
    it('does nothing when nothing is pending or no file exists', async () => {
       addDocument('Actor', 1);
       await teardownRecorded(page, ownFiles());
-      await teardownRecorded(page, { file: path.join(SCRATCH, 'never-written.json') });
+      await teardownRecorded(page, {
+         ...ownFiles(),
+         file: path.join(SCRATCH, 'never-written.json'),
+      });
       expect(deleted).toEqual([]);
    });
 
@@ -1106,7 +1139,7 @@ describe('safety of the record, the sweep and the world guard', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/is not named with the e2e prefix\./);
       expect(deleted).not.toContain(`Actor.${idOf(1)}`);
    });
 
@@ -1248,7 +1281,7 @@ describe('safety of the record, the sweep and the world guard', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/not named with the e2e prefix/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/is the signed-in user or a game master\./);
       // Refused by the sweep.
       await expect(sweepUnrecorded(page, ownFiles())).rejects.toThrow(/refuses to delete: User/);
       expect(deleted).toEqual([]);
@@ -1309,13 +1342,20 @@ describe('sweepUnrecorded', () => {
 });
 
 describe('censusPrefixed', () => {
-   it('counts prefixed documents, every combat and every token whose actor does not resolve', async () => {
+   it('counts prefixed documents and the signed-in user\'s combats and tokens without an actor', async () => {
       addDocument('Actor', 1);
       addDocument('Actor', 2, { name: 'MOCK_kept' });
-      world.combats = [{ id: 'combat1' }];
+      const byGm = { lastModifiedBy: game.user.id };
+      world.combats = [
+         {
+            id: 'combat1',
+            _stats: byGm,
+         },
+      ];
       world.scenes = [
          {
             id: 'scene1',
+            _stats: byGm,
             tokens: [
                {
                   id: 'tokenA',
@@ -1354,8 +1394,10 @@ describe('settleRegistry and assertSettled', () => {
       });
       expect(result).toEqual({
          swept: [],
+         hotbar: [],
          census: [],
          settings: [],
+         foreign: [],
       });
       expect(() => assertSettled(result)).not.toThrow();
    });
@@ -1371,7 +1413,12 @@ describe('settleRegistry and assertSettled', () => {
    });
 
    it('fails the run when the census is not empty', async () => {
-      world.combats = [{ id: 'combat1' }];
+      world.combats = [
+         {
+            id: 'combat1',
+            _stats: { lastModifiedBy: game.user.id },
+         },
+      ];
       const result = await settleRegistry(page, {
          file,
          runFile: absentRunFile(),
@@ -1383,8 +1430,10 @@ describe('settleRegistry and assertSettled', () => {
       const swept = Array.from({ length: 50 }, (_, index) => `Actor ${E2E_PREFIX}${index}`);
       expect(() => assertSettled({
          swept,
+         hotbar: [],
          census: [],
          settings: [],
+         foreign: [],
       })).toThrow(/and 40 more/);
    });
 });
@@ -1467,7 +1516,9 @@ describe('compendium packs', () => {
             return fn(arg);
          },
       };
-      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(/world\.racing/);
+      await expect(teardownRecorded(racing, ownFiles())).rejects.toThrow(
+         /is not a world pack titled with the e2e prefix\./,
+      );
       expect(pack.configure).not.toHaveBeenCalled();
       expect(pack.deleteCompendium).not.toHaveBeenCalled();
    });
@@ -1559,15 +1610,17 @@ describe('compendium packs', () => {
          packEntryOf('recorded'),
          entryOf('Actor', 1),
       ]));
-      /** @type {{ swept: string[], census: string[], settings: string[] }} The settle outcome. */
+      /** @type {import('../e2e/registryCore.js').SettleResult} The settle outcome. */
       const result = await settleRegistry(page, {
          file,
          runFile: absentRunFile(),
       });
       expect(result).toEqual({
          swept: [`Compendium ${E2E_PREFIX}pack unrecorded`],
+         hotbar: [],
          census: [],
          settings: [],
+         foreign: [],
       });
       expect(deleted).toEqual([
          `Actor.${idOf(1)}`,
@@ -1687,6 +1740,15 @@ const U2 = 'MOCKUSER00000002';
 /** @type {string} A mock user id no mock user has. */
 const GONE_USER = 'MOCKGONEUSER0001';
 
+/** @type {string} The id of a user outside the run, whom no mock user has. */
+const FOREIGN = 'MOCKFOREIGN00001';
+
+/** @type {string} The id of a chat message a user of the run wrote. */
+const MINE = 'MOCKMSGMINE00001';
+
+/** @type {string} The id of a chat message a user outside the run wrote. */
+const THEIRS = 'MOCKMSGTHEIRS001';
+
 /**
  * A `Map` of mock Setting documents by key and user that iterates its values, as the world setting collection does.
  * @extends {Map<string, object>}
@@ -1777,7 +1839,7 @@ function snap(number) {
 /**
  * Build a pending run record of the test world.
  * @param {object[]} [settings] - The setting snapshot.
- * @returns {object} The run record, started at 10 and last active at 20.
+ * @returns {object} The run record, started at 10, last active at 20 and with `U` as its only user.
  */
 function pendingRun(settings = []) {
    return {
@@ -1786,6 +1848,8 @@ function pendingRun(settings = []) {
       runStartedAt: 10,
       lastActiveAt: 20,
       settings,
+      runUserIds: [U],
+      acceptedIds: [],
    };
 }
 
@@ -1802,9 +1866,32 @@ function writeRun(record) {
 /** @type {string} The run file of the test now running. */
 let runFile;
 
+/** @type {string} The heartbeat file of the test now running; empty, so no heartbeat, until a test writes one. */
+let beatFile;
+
+/**
+ * Write a heartbeat straight to the heartbeat file.
+ * @param {object | string} beat - The heartbeat to write as JSON, or raw text.
+ * @returns {void}
+ */
+function writeBeat(beat) {
+   fs.mkdirSync(SCRATCH, { recursive: true });
+   fs.writeFileSync(beatFile, typeof beat === 'string' ? beat : JSON.stringify(beat));
+}
+
+/**
+ * Read the run file of the test now running.
+ * @returns {import('../e2e/runRecord.js').RunRecord} The parsed run record.
+ */
+function readRun() {
+   return JSON.parse(fs.readFileSync(runFile, 'utf8'));
+}
+
 describe('run file and settings snapshot', () => {
    beforeEach(() => {
       runFile = path.join(SCRATCH, `run-${serial}.json`);
+      beatFile = path.join(SCRATCH, `beat-${serial}.json`);
+      writeBeat('');
       writeRun({
          pending: false,
          world: TEST_WORLD,
@@ -1900,6 +1987,8 @@ describe('run file and settings snapshot', () => {
             snapOf('core.a', '1'),
             snapOf('core.b', '"x"', U),
          ],
+         runUserIds: [game.user.id],
+         acceptedIds: [],
       };
       expect(record).toEqual(expected);
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual(expected);
@@ -1931,6 +2020,8 @@ describe('run file and settings snapshot', () => {
             value: '1',
             modifiedTime: 5000,
             modifiedBy: 'E2E GM 1',
+            modifiedById: U,
+            liveValue: '3',
          },
          {
             key: 'core.b',
@@ -1939,6 +2030,8 @@ describe('run file and settings snapshot', () => {
             value: '"y"',
             modifiedTime: 5000,
             modifiedBy: 'E2E GM 1',
+            modifiedById: U,
+            liveValue: '"z"',
          },
          {
             key: 'core.gone',
@@ -1947,6 +2040,8 @@ describe('run file and settings snapshot', () => {
             value: '2',
             modifiedTime: null,
             modifiedBy: null,
+            modifiedById: null,
+            liveValue: null,
          },
          {
             key: 'core.new',
@@ -1955,6 +2050,8 @@ describe('run file and settings snapshot', () => {
             value: null,
             modifiedTime: 5000,
             modifiedBy: 'E2E GM 1',
+            modifiedById: U,
+            liveValue: '4',
          },
       ]);
    });
@@ -2056,13 +2153,18 @@ describe('run file and settings snapshot', () => {
    it('endRun writes the cleared record and returns nothing when nothing differs', async () => {
       addSetting('core.a', '1');
       writeRun(pendingRun([snapOf('core.a', '1')]));
-      expect(await endRun(page, { file: runFile })).toEqual([]);
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: [],
+         foreign: [],
+      });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
          pending: false,
          world: TEST_WORLD,
          runStartedAt: null,
          lastActiveAt: null,
          settings: [],
+         runUserIds: [],
+         acceptedIds: [],
       });
    });
 
@@ -2131,9 +2233,10 @@ describe('run file and settings snapshot', () => {
    it('endRun restores what differs, clears the record and returns the lines', async () => {
       const setting = addSetting('core.a', '2');
       writeRun(pendingRun([snapOf('core.a', '1')]));
-      expect(await endRun(page, { file: runFile })).toEqual([
-         'Setting core.a restored (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1',
-      ]);
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: ['Setting core.a restored (changed), last modified 1970-01-01T00:00:05.000Z by E2E GM 1'],
+         foreign: [],
+      });
       expect(setting.update).toHaveBeenCalledWith({ value: '1' });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8'))).toEqual({
          pending: false,
@@ -2141,9 +2244,14 @@ describe('run file and settings snapshot', () => {
          runStartedAt: null,
          lastActiveAt: null,
          settings: [],
+         runUserIds: [],
+         acceptedIds: [],
       });
       const cleared = fs.readFileSync(runFile, 'utf8');
-      expect(await endRun(page, { file: runFile })).toEqual([]);
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: [],
+         foreign: [],
+      });
       expect(fs.readFileSync(runFile, 'utf8')).toBe(cleared);
    });
 
@@ -2203,7 +2311,7 @@ describe('run file and settings snapshot', () => {
       ]);
    });
 
-   it('restoreCrashedRun restores up to the last settle and leaves removals, untimed and later changes', async () => {
+   it('restoreCrashedRun restores up to the last sign of life and leaves removed, untimed and later ones', async () => {
       const early = addSetting('core.a', '2', null, { modifiedTime: 2000 });
       const untimed = addSetting('core.untimed', '6', null, { modifiedTime: null });
       const late = addSetting('core.late', '2', null, {
@@ -2217,7 +2325,10 @@ describe('run file and settings snapshot', () => {
       });
       users.push(userOf(idOf(950), 'MOCK Person', {}));
       const notPending = fs.readFileSync(runFile, 'utf8');
-      expect(await restoreCrashedRun(page, { file: runFile })).toEqual({
+      expect(await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      })).toEqual({
          restored: [],
          left: [],
       });
@@ -2230,7 +2341,10 @@ describe('run file and settings snapshot', () => {
          ]),
          lastActiveAt: 2000,
       });
-      const { restored, left } = await restoreCrashedRun(page, { file: runFile });
+      const { restored, left } = await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      });
       expect(early.update).toHaveBeenCalledWith({ value: '1' });
       expect(Setting.create).not.toHaveBeenCalled();
       expect(late.update).not.toHaveBeenCalled();
@@ -2253,6 +2367,8 @@ describe('run file and settings snapshot', () => {
          runStartedAt: null,
          lastActiveAt: null,
          settings: [],
+         runUserIds: [],
+         acceptedIds: [],
       });
    });
 
@@ -2267,6 +2383,7 @@ describe('run file and settings snapshot', () => {
       const result = await settleRegistry(page, {
          file,
          runFile,
+         heartbeatFile: beatFile,
          crashedRun: true,
       });
       expect(JSON.parse(fs.readFileSync(runFile, 'utf8')).lastActiveAt).toBe(1000);
@@ -2345,8 +2462,7 @@ describe('run file and settings snapshot', () => {
          runStartedAt: 1000,
          lastActiveAt: 2000,
       });
-      // A live run's last settle deleted every message up to its chat sweep, so only a message stamped between that
-      // sweep and its `touchRun` write can still be inside the window.
+      // With no heartbeat the window ends at the run's last settle.
       addMessage('m1', 1999);
       addMessage('m2', 2000);
       addMessage('m3', 2001);
@@ -2354,6 +2470,7 @@ describe('run file and settings snapshot', () => {
       const result = await settleRegistry(page, {
          file,
          runFile,
+         heartbeatFile: beatFile,
          crashedRun: true,
       });
       expect(vi.mocked(ChatMessage.deleteDocuments).mock.calls).toEqual([
@@ -2366,35 +2483,53 @@ describe('run file and settings snapshot', () => {
       ]);
       expect(documents.has('ChatMessage.m3')).toBe(true);
       expect(result.swept).not.toContain('ChatMessage m3 (since run start)');
-      expect(vi.mocked(e2eLog)).toHaveBeenCalledWith(expect.stringMatching(
-         /left 1 chat messages created after the crashed run's last settle: ChatMessage m3 at 1970-01-01T00:00:02.001Z/,
+      expect(vi.mocked(e2eLog)).toHaveBeenCalledWith(expect.stringContaining(
+         'left 1 chat messages created after the crashed run\'s last sign of life: '
+            + 'ChatMessage m3 at 1970-01-01T00:00:02.001Z',
       ));
    });
 
-   it('counts and clears a broken hotbar slot of a prefixed user and of the signed-in user', async () => {
+   it('counts and clears a broken hotbar slot of every run user and reports it on its own', async () => {
       const player = userOf(idOf(901), 'Wiretap E2E Player', { 3: 'MOCKMACROGONE001' });
-      users.push(player);
       game.user = userOf(idOf(902), 'E2E GM 1', { 7: 'MOCKMACROGONE002' });
-      const census = await censusPrefixed(page, { runFile });
-      expect(census).toContain('Hotbar Wiretap E2E Player slot 3');
-      expect(census).toContain('Hotbar E2E GM 1 slot 7');
+      users.push(player, game.user);
+      writeRun({
+         ...pendingRun(),
+         runUserIds: [
+            game.user.id,
+            player.id,
+         ],
+      });
+      const lines = [
+         'Hotbar Wiretap E2E Player slot 3',
+         'Hotbar E2E GM 1 slot 7',
+      ];
+      expect(await censusPrefixed(page, { runFile })).toEqual(lines);
       const result = await settleRegistry(page, {
          file,
          runFile,
       });
       expect(player.assignHotbarMacro).toHaveBeenCalledWith(null, 3);
       expect(game.user.assignHotbarMacro).toHaveBeenCalledWith(null, 7);
-      expect(result.swept).toContain('Hotbar Wiretap E2E Player slot 3');
-      expect(result.swept).toContain('Hotbar E2E GM 1 slot 7');
+      expect(result.hotbar).toEqual(lines);
+      expect(result.swept).toEqual([]);
+      expect(() => assertSettled({
+         ...result,
+         census: [],
+      })).toThrow(/^e2e registry: the settle emptied 2 hotbar slots whose macro is gone: Hotbar Wiretap E2E Player/);
    });
 
-   it('leaves a slot whose macro exists and every user outside the set', async () => {
+   it('leaves a slot whose macro exists and every user outside the run', async () => {
       addDocument('Macro', 5, { name: 'MOCK macro' });
       const outsider = userOf(idOf(903), 'Someone Else', { 2: 'MOCKMACROGONE003' });
-      users.push(outsider);
       game.user = userOf(idOf(902), 'E2E GM 1', {
          4: idOf(5),
          6: 'MOCKMACROGONE004',
+      });
+      users.push(outsider, game.user);
+      writeRun({
+         ...pendingRun(),
+         runUserIds: [game.user.id],
       });
       const census = await censusPrefixed(page, { runFile });
       const result = await settleRegistry(page, {
@@ -2402,15 +2537,487 @@ describe('run file and settings snapshot', () => {
          runFile,
       });
       expect(outsider.assignHotbarMacro).not.toHaveBeenCalled();
-      // Control: the broken slot of the same user is the only one cleared and reported.
+      // Control: the broken slot of the run user is the only one cleared and reported.
       expect(vi.mocked(game.user.assignHotbarMacro).mock.calls).toEqual([
          [
             null,
             6,
          ],
       ]);
-      expect(census.filter((line) => line.startsWith('Hotbar '))).toEqual(['Hotbar E2E GM 1 slot 6']);
-      expect(result.swept.filter((line) => line.startsWith('Hotbar '))).toEqual(['Hotbar E2E GM 1 slot 6']);
+      expect(census).toEqual(['Hotbar E2E GM 1 slot 6']);
+      expect(result.hotbar).toEqual(['Hotbar E2E GM 1 slot 6']);
+   });
+
+   it('empties no hotbar slot when no run is pending', async () => {
+      game.user = userOf(idOf(902), 'E2E GM 1', { 6: 'MOCKMACROGONE004' });
+      users.push(game.user);
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+      });
+      expect(game.user.assignHotbarMacro).not.toHaveBeenCalled();
+      expect(result.hotbar).toEqual([]);
+      expect(result.census).toEqual([]);
+   });
+
+   it('a run file that is not pending needs no run users, and a pending one does', () => {
+      const idle = {
+         pending: false,
+         world: TEST_WORLD,
+         runStartedAt: null,
+         lastActiveAt: null,
+         settings: [],
+      };
+      expect(runRecordProblem(idle, TEST_WORLD)).toBeNull();
+      for (const runUserIds of [
+         undefined,
+         [],
+         ['short'],
+         Array.from({ length: 1001 }, (_, number) => idOf(number)),
+      ]) {
+         expect(runRecordProblem({
+            ...pendingRun(),
+            runUserIds,
+         }, TEST_WORLD)).toBe('runUserIds is not a list of 1 to 1000 user ids');
+      }
+      for (const acceptedIds of [
+         undefined,
+         ['short'],
+         Array.from({ length: 5001 }, (_, number) => idOf(number)),
+      ]) {
+         expect(runRecordProblem({
+            ...pendingRun(),
+            acceptedIds,
+         }, TEST_WORLD)).toBe('acceptedIds is not a list of at most 5000 document ids');
+      }
+   });
+
+   it('runGmId names the first run user of a pending run only', () => {
+      expect(runGmId({ file: runFile })).toBeNull();
+      writeRun({
+         ...pendingRun(),
+         runUserIds: [
+            U2,
+            U,
+         ],
+      });
+      expect(runGmId({ file: runFile })).toBe(U2);
+   });
+
+   it('a teardown lists prefixed and recorded users as run users before it deletes them', async () => {
+      const P = idOf(910);
+      const G = idOf(911);
+      const own = {
+         file,
+         runFile,
+      };
+      users.push(userOf(P, `${E2E_PREFIX}Player`, {}));
+      addDocument('User', 910, {
+         isGM: false,
+         role: 1,
+      });
+      writeRaw(pendingOf([
+         entryOf('User', 910),
+         entryOf('User', 911),
+      ]));
+      writeRun(pendingRun());
+      await teardownRecorded(page, own);
+      expect(deleted).toEqual([`User.${P}`]);
+      expect(readRun().runUserIds).toEqual([
+         U,
+         P,
+         G,
+      ]);
+      // A message the deleted user wrote is still the run's.
+      users = users.filter((user) => user.id !== P);
+      addMessage(MINE, 1500, P);
+      expect((await settleRegistry(page, own)).swept).toEqual([`ChatMessage ${MINE} (since run start)`]);
+   });
+
+   it('a teardown with no pending running list still lists a live prefixed user', async () => {
+      users.push(userOf(idOf(912), `${E2E_PREFIX}Unrecorded`, {}));
+      writeRun(pendingRun());
+      await teardownRecorded(page, {
+         file,
+         runFile,
+      });
+      expect(readRun().runUserIds).toEqual([
+         U,
+         idOf(912),
+      ]);
+   });
+
+   it('a settle deletes a run user message and reports a foreign one once', async () => {
+      const own = {
+         file,
+         runFile,
+      };
+      addMessage(MINE, 15);
+      addMessage(THEIRS, 15, FOREIGN);
+      writeRun(pendingRun());
+      const first = await settleRegistry(page, own);
+      expect(ChatMessage.deleteDocuments).toHaveBeenCalledExactlyOnceWith([MINE]);
+      expect(first.foreign).toEqual([`ChatMessage ${THEIRS} at 1970-01-01T00:00:00.015Z by ${FOREIGN}`]);
+      expect(first.census).toEqual([]);
+      expect(() => assertSettled(first)).toThrow(/1 items no run user made or changed were left as they are: Chat/);
+      expect(readRun().acceptedIds).toEqual([THEIRS]);
+      expect((await settleRegistry(page, own)).foreign).toEqual([]);
+      expect(documents.has(`ChatMessage.${THEIRS}`)).toBe(true);
+   });
+
+   it('a settle reports a foreign combat and a token without an actor in a foreign scene once', async () => {
+      const own = {
+         file,
+         runFile,
+      };
+      const remove = vi.fn();
+      const byForeign = { lastModifiedBy: FOREIGN };
+      world.combats = [
+         {
+            id: idOf(1),
+            _stats: { lastModifiedBy: U },
+            delete: remove,
+         },
+         {
+            id: idOf(2),
+            _stats: byForeign,
+            delete: remove,
+         },
+      ];
+      world.scenes = [
+         {
+            id: idOf(3),
+            _stats: byForeign,
+            tokens: [
+               {
+                  id: idOf(4),
+                  actorId: idOf(99),
+                  delete: remove,
+               },
+            ],
+         },
+      ];
+      writeRun(pendingRun());
+      const first = await settleRegistry(page, own);
+      expect(first.census).toEqual([`Combat ${idOf(1)}`]);
+      expect(first.foreign).toEqual([
+         `Combat ${idOf(2)} last changed by ${FOREIGN}`,
+         `Token ${idOf(3)}.${idOf(4)} (orphan) in a scene last changed by ${FOREIGN}`,
+      ]);
+      const second = await settleRegistry(page, own);
+      expect(second.census).toEqual(first.census);
+      expect(second.foreign).toEqual([]);
+      expect(remove).not.toHaveBeenCalled();
+   });
+
+   it('a crashed-run settle only warns about a foreign message and combat', async () => {
+      addMessage(THEIRS, 15, FOREIGN);
+      world.combats = [
+         {
+            id: idOf(2),
+            _stats: { lastModifiedBy: FOREIGN },
+         },
+      ];
+      writeRun(pendingRun());
+      vi.mocked(e2eLog).mockClear();
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+         heartbeatFile: beatFile,
+         crashedRun: true,
+      });
+      expect(result.foreign).toEqual([]);
+      expect(result.census).toEqual([]);
+      expect(ChatMessage.deleteDocuments).not.toHaveBeenCalled();
+      expect(vi.mocked(e2eLog).mock.calls).toEqual([
+         [expect.stringMatching(new RegExp(`^left 2 .*${THEIRS}.*Combat ${idOf(2)}`))],
+      ]);
+   });
+
+   it('a settle restores a run user setting, accepts a foreign one and restores a removed one', async () => {
+      const own = {
+         file,
+         runFile,
+      };
+      const mine = addSetting('core.mine', '2');
+      const theirs = addSetting('core.theirs', '2', null, { lastModifiedBy: FOREIGN });
+      const added = addSetting('core.new', '4', null, { lastModifiedBy: FOREIGN });
+      writeRun(pendingRun([
+         snapOf('core.mine', '1'),
+         snapOf('core.theirs', '1'),
+         snapOf('core.gone', '3'),
+      ]));
+      const first = await settleRegistry(page, own);
+      expect(mine.update).toHaveBeenCalledWith({ value: '1' });
+      expect(theirs.update).not.toHaveBeenCalled();
+      expect(added.delete).not.toHaveBeenCalled();
+      expect(Setting.create).toHaveBeenCalledTimes(1);
+      expect(first.settings).toHaveLength(2);
+      expect(first.foreign).toEqual([
+         expect.stringContaining('Setting core.new left as it is (added)'),
+         expect.stringContaining('Setting core.theirs left as it is (changed)'),
+      ]);
+      expect(readRun().settings).toEqual([
+         snapOf('core.mine', '1'),
+         snapOf('core.theirs', '2'),
+         snapOf('core.gone', '3'),
+         snapOf('core.new', '4'),
+      ]);
+      expect((await settleRegistry(page, own)).foreign).toEqual([]);
+   });
+
+   it('endRun leaves and names a foreign change', async () => {
+      const theirs = addSetting('core.theirs', '2', null, { lastModifiedBy: FOREIGN });
+      writeRun(pendingRun([snapOf('core.theirs', '1')]));
+      expect(await endRun(page, { file: runFile })).toEqual({
+         restored: [],
+         foreign: [expect.stringContaining('core.theirs left as it is (changed)')],
+      });
+      expect(theirs.update).not.toHaveBeenCalled();
+      expect(readRun().pending).toBe(false);
+   });
+
+   it('restoreCrashedRun leaves a setting someone else changed inside the window', async () => {
+      const theirs = addSetting('core.theirs', '2', null, {
+         modifiedTime: 15,
+         lastModifiedBy: FOREIGN,
+      });
+      writeRun(pendingRun([snapOf('core.theirs', '1')]));
+      const { restored, left } = await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      });
+      expect(restored).toEqual([]);
+      expect(left).toEqual([expect.stringContaining('core.theirs left as it is (changed)')]);
+      expect(theirs.update).not.toHaveBeenCalled();
+   });
+
+   it('crash recovery reaches to the last heartbeat and no further', async () => {
+      const EARLY = idOf(920);
+      const LATE = idOf(921);
+      addMessage(EARLY, 40);
+      addMessage(LATE, 51);
+      const inWindow = addSetting('core.a', '2', null, { modifiedTime: 40 });
+      const late = addSetting('core.late', '2', null, { modifiedTime: 51 });
+      writeRun(pendingRun([
+         snapOf('core.a', '1'),
+         snapOf('core.late', '1'),
+      ]));
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 50,
+      });
+      const result = await settleRegistry(page, {
+         file,
+         runFile,
+         heartbeatFile: beatFile,
+         crashedRun: true,
+      });
+      expect(result.swept).toEqual([`ChatMessage ${EARLY} (since run start)`]);
+      expect(result.census).toEqual([]);
+      expect(documents.has(`ChatMessage.${LATE}`)).toBe(true);
+      const { restored, left } = await restoreCrashedRun(page, {
+         file: runFile,
+         heartbeatFile: beatFile,
+      });
+      expect(restored).toEqual([expect.stringContaining('core.a restored')]);
+      expect(left).toEqual([expect.stringContaining('core.late left as it is')]);
+      expect(inWindow.update).toHaveBeenCalledWith({ value: '1' });
+      expect(late.update).not.toHaveBeenCalled();
+   });
+
+   it('lastSignOfLife uses only a readable heartbeat of the same run', () => {
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 50,
+      });
+      expect(lastSignOfLife(pendingRun(), beatFile)).toBe(50);
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 15,
+      });
+      expect(lastSignOfLife(pendingRun(), beatFile)).toBe(20);
+      writeBeat({
+         runStartedAt: 11,
+         beatAt: 50,
+      });
+      expect(lastSignOfLife(pendingRun(), beatFile)).toBe(20);
+      for (const unusable of [
+         '',
+         'null',
+         '{"runStartedAt":10}',
+      ]) {
+         writeBeat(unusable);
+         expect(lastSignOfLife(pendingRun(), beatFile), unusable).toBe(20);
+      }
+      expect(lastSignOfLife(pendingRun(), path.join(SCRATCH, 'beat-absent.json'))).toBe(20);
+   });
+
+   it('listChangedDocuments splits by who changed a document and skips prefixed, older and run GM ones', async () => {
+      const byU = {
+         modifiedTime: 10,
+         lastModifiedBy: U,
+      };
+      const ours = addDocument('Actor', 1, {
+         name: 'MOCK ours',
+         _stats: byU,
+      });
+      const other = addDocument('Item', 2, {
+         name: 'MOCK theirs',
+         _stats: {
+            modifiedTime: 10,
+            lastModifiedBy: FOREIGN,
+         },
+      });
+      addDocument('Actor', 3, { _stats: byU });
+      addDocument('Actor', 4, {
+         name: 'MOCK older',
+         _stats: {
+            ...byU,
+            modifiedTime: 9,
+         },
+      });
+      addDocument('Scene', 5, {
+         name: 'MOCK untimed',
+         _stats: {
+            ...byU,
+            modifiedTime: null,
+         },
+      });
+      addDocument('User', 6, {
+         id: U,
+         name: 'E2E GM 1',
+         _stats: byU,
+      });
+      for (const documentName of [
+         'ChatMessage',
+         'Setting',
+      ]) {
+         addDocument(documentName, 7, {
+            name: 'MOCK netted elsewhere',
+            _stats: byU,
+         });
+      }
+      expect(await listChangedDocuments(page, { runFile })).toEqual({
+         byRun: [],
+         byOthers: [],
+      });
+      writeRun(pendingRun());
+      expect(await listChangedDocuments(page, { runFile })).toEqual({
+         byRun: [`Actor "MOCK ours" (${ours.uuid})`],
+         byOthers: [`Item "MOCK theirs" (${other.uuid})`],
+      });
+      expect(deleted).toEqual([]);
+   });
+});
+
+describe('the heartbeat timer and the freshness of a run', () => {
+   beforeEach(() => {
+      beatFile = path.join(SCRATCH, `beat-${serial}.json`);
+      writeBeat('');
+      vi.useFakeTimers();
+   });
+
+   afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+   });
+
+   it('beats at once and on the interval, skips a later beat that fails and stops', () => {
+      vi.setSystemTime(1000);
+      const stop = startHeartbeat(10, beatFile);
+      expect(readHeartbeat(beatFile)).toEqual({
+         runStartedAt: 10,
+         beatAt: 1000,
+      });
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+         throw new Error('MOCK EBUSY');
+      });
+      vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+      expect(readHeartbeat(beatFile).beatAt).toBe(1000);
+      vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+      expect(readHeartbeat(beatFile).beatAt).toBe(5000);
+      stop();
+      vi.advanceTimersByTime(10 * HEARTBEAT_INTERVAL_MS);
+      expect(readHeartbeat(beatFile).beatAt).toBe(5000);
+   });
+
+   it('throws when the first beat cannot be written', () => {
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce(() => {
+         throw new Error('MOCK EACCES');
+      });
+      expect(() => startHeartbeat(10, beatFile)).toThrow('MOCK EACCES');
+      expect(vi.getTimerCount()).toBe(0);
+   });
+
+   it('a beat cut off half way leaves the last whole beat to read', () => {
+      vi.setSystemTime(1000);
+      const stop = startHeartbeat(10, beatFile);
+      const realWrite = fs.writeFileSync;
+      vi.spyOn(fs, 'writeFileSync').mockImplementationOnce((target) => {
+         realWrite(target, '');
+         throw new Error('MOCK cut write');
+      });
+      vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+      stop();
+      expect(readHeartbeat(beatFile)).toEqual({
+         runStartedAt: 10,
+         beatAt: 1000,
+      });
+   });
+
+   it('a run is alive only while it is pending and its own beat is fresh', () => {
+      vi.setSystemTime(100_000);
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 99_000,
+      });
+      expect(isRunAlive(pendingRun(), beatFile)).toBe(true);
+      expect(isRunAlive(null, beatFile)).toBe(false);
+      expect(isRunAlive({
+         ...pendingRun(),
+         pending: false,
+      }, beatFile)).toBe(false);
+      expect(isRunAlive({
+         ...pendingRun(),
+         runStartedAt: 11,
+      }, beatFile)).toBe(false);
+      writeBeat({
+         runStartedAt: 10,
+         beatAt: 100_000 - HEARTBEAT_FRESH_MS,
+      });
+      expect(isRunAlive(pendingRun(), beatFile)).toBe(false);
+   });
+});
+
+describe('claimRunGm', () => {
+   beforeEach(() => {
+      globalThis.User = { create: vi.fn(async () => {}) };
+   });
+
+   it('creates the user once, as a Gamemaster, only in the test world', async () => {
+      await claimRunGm(page);
+      expect(User.create).toHaveBeenCalledExactlyOnceWith({
+         name: 'Wiretap GM',
+         role: 4,
+      });
+      game.world.id = 'live-campaign';
+      await expect(claimRunGm(page)).rejects.toThrow(/refuses/);
+      expect(User.create).toHaveBeenCalledTimes(1);
+   });
+
+   it('keeps an existing Gamemaster and refuses a lower role', async () => {
+      const existing = {
+         ...userOf(idOf(930), 'Wiretap GM', {}),
+         role: 4,
+      };
+      users.push(existing);
+      await expect(claimRunGm(page)).resolves.toBeUndefined();
+      existing.role = 3;
+      await expect(claimRunGm(page)).rejects.toThrow(
+         'e2e refuses the user \'Wiretap GM\': it exists without the Gamemaster role.',
+      );
+      expect(User.create).not.toHaveBeenCalled();
    });
 });
 
@@ -2432,21 +3039,67 @@ describe('settings skip and run order', () => {
    });
 
    it(
-      'global setup restores the fixture, the gates, the documents and a crashed run before it starts the run',
+      'global setup restores in order before it starts the run, and looks for a live run again before the restores',
       async () => {
-         await globalSetup();
+         await globalSetup({ workers: 1 });
          expect(mocked.calls).toEqual([
+            'refuseLiveRun',
+            'recordDataFolderListing',
             'execSync',
             'execSync',
             'installFixturePlugin',
+            'ensureRunGm',
+            'refuseLiveRun',
             'restorePendingFixtureRecord',
             'restorePendingGateRecord',
             'restorePendingRegistry',
+            'refuseLiveRun',
             'restorePendingRun',
             'beginRun',
          ]);
       },
    );
+
+   it('global setup refuses more than one worker before it touches anything', async () => {
+      await expect(globalSetup({ workers: 2 })).rejects.toThrow(/one worker, not 2/);
+      expect(mocked.calls).toEqual([]);
+   });
+
+   it('global setup returns the teardown, and the config names none', async () => {
+      const teardown = await globalSetup({ workers: 1 });
+      expect(config.globalTeardown).toBeUndefined();
+      expect(mocked.calls).not.toContain('finalizeRegistry');
+      await teardown();
+      expect(mocked.calls.slice(-3)).toEqual([
+         'finalizeRegistry',
+         'finishRun',
+         'checkDataFolderListing',
+      ]);
+   });
+
+   it('the returned teardown stops the heartbeat even when it fails', async () => {
+      stopHeartbeat.mockClear();
+      const teardown = await globalSetup({ workers: 1 });
+      expect(stopHeartbeat).not.toHaveBeenCalled();
+      vi.mocked(finalizeRegistry).mockRejectedValueOnce(new Error('MOCK registry'));
+      await expect(teardown()).rejects.toThrow('MOCK registry');
+      expect(stopHeartbeat).toHaveBeenCalledTimes(1);
+   });
+
+   it('a live run stops the setup before the build', async () => {
+      vi.mocked(refuseLiveRun).mockImplementationOnce(() => {
+         throw new Error('MOCK alive');
+      });
+      await expect(globalSetup({ workers: 1 })).rejects.toThrow('MOCK alive');
+      expect(mocked.calls).toEqual([]);
+   });
+
+   it('a setup step that throws runs no teardown step', async () => {
+      vi.mocked(restorePendingRegistry).mockRejectedValueOnce(new Error('MOCK setup'));
+      await expect(globalSetup({ workers: 1 })).rejects.toThrow('MOCK setup');
+      expect(mocked.calls).not.toContain('finalizeRegistry');
+      expect(mocked.calls).not.toContain('beginRun');
+   });
 
    it('global teardown runs finishRun when finalizeRegistry throws and reports both failures', async () => {
       vi.mocked(finishRun).mockClear();
@@ -2463,5 +3116,12 @@ describe('settings skip and run order', () => {
       });
       const failure = await globalTeardown().catch((error) => error);
       expect(failure.message).toBe('MOCK registry\nMOCK settings');
+      vi.mocked(finishRun).mockImplementationOnce(async () => {
+         throw new Error('MOCK settings');
+      });
+      vi.mocked(checkDataFolderListing).mockImplementationOnce(() => {
+         throw new Error('MOCK listing');
+      });
+      await expect(globalTeardown()).rejects.toThrow(new Error('MOCK settings\nMOCK listing'));
    });
 });

@@ -428,7 +428,7 @@ git commit -m "chore: add build, lint, and test configs (titan parity)"
    "bugs": "https://github.com/Solidor777/wiretap/issues",
    "manifest": "https://github.com/Solidor777/wiretap/releases/latest/download/module.json",
    "download": "https://github.com/Solidor777/wiretap/releases/latest/download/wiretap.zip",
-   "license": "LICENSE-MIT"
+   "license": "LICENSE"
 }
 ```
 
@@ -1055,7 +1055,7 @@ git commit -m "test: add e2e smoke suite for sidebar tab and popout"
 ### Task 11: Project docs and TODO tracker
 
 **Files:**
-- Create: `README.md`, `CHANGELOG.md`, `LICENSE-MIT`, `TODO.md`
+- Create: `README.md`, `CHANGELOG.md`, `LICENSE`, `TODO.md`
 
 - [ ] **Step 1: Create `README.md`**
 
@@ -1083,7 +1083,7 @@ Svelte 5 (runes), SCSS, and Vite.
 - Initial package scaffold: Svelte 5 + SCSS + Vite build, Wiretap sidebar tab with pop-out.
 ```
 
-- [ ] **Step 3: Create `LICENSE-MIT`**
+- [ ] **Step 3: Create `LICENSE`**
 
 Use the standard MIT license text, copyright `2026 Solidor`.
 
@@ -1109,7 +1109,7 @@ Use the standard MIT license text, copyright `2026 Solidor`.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add README.md CHANGELOG.md LICENSE-MIT TODO.md
+git add README.md CHANGELOG.md LICENSE TODO.md
 git commit -m "docs: add README, changelog, license, and TODO tracker"
 ```
 
@@ -1126,6 +1126,6 @@ git commit -m "docs: add README, changelog, license, and TODO tracker"
 - §8 error handling → Task 7 (guarded registration) + Task 6 (`_onClose` unmount). ✓
 - §10 definition of done → Tasks 9 + 10. ✓
 
-**Placeholder scan:** No "TBD"/"add error handling"/"similar to" placeholders; every code step has complete content. `eslint.config.js` (Step 2.5) and `LICENSE-MIT` (Step 11.3) reference exact source/standard text rather than inlining boilerplate — both are unambiguous copies.
+**Placeholder scan:** No "TBD"/"add error handling"/"similar to" placeholders; every code step has complete content. `eslint.config.js` (Step 2.5) and `LICENSE` (Step 11.3) reference exact source/standard text rather than inlining boilerplate — both are unambiguous copies.
 
 **Type consistency:** `WiretapSidebarTab` (default export) used consistently in Tasks 6 and 7. `module.api._probe.tabRegistered()` / `.open()` / `.popout()` defined in Task 8 and called identically in Task 10. `__WIRETAP_PROBE__` define (Task 2) matches the guard (Task 7) and gated import target (Task 8). `Root.scss`/`Variables.scss` names consistent across Tasks 2 and 4. Props key `foundryApp` consistent across Tasks 5 and 6.

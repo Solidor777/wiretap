@@ -488,14 +488,12 @@ describe('the approval question of a call in an agent GM client', () => {
    });
 
    it('asks through restore_backup', async () => {
-      /** @type {string} The scratch root holding `.wiretap/backups`. */
-      const root = scratchRoot('approvalAsk-restore');
+      /** @type {string} The data folder, which also holds the recycle bin. */
+      const dataFolder = scratchRoot('approvalAsk-restore');
       harness = createHarness();
       await harness.start({
-         backups: {
-            root,
-            trash: fakeTrash(path.join(root, 'bin')),
-         },
+         dataFolder,
+         backups: { trash: fakeTrash(path.join(dataFolder, 'bin')) },
       });
       /** @type {object[]} The answers to the GM's questions. */
       const replies = [];

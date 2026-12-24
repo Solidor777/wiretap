@@ -4,7 +4,7 @@
  * placed at a known size (Foundry titles it Game Settings), with a style rule pair the test adds to check the cascade
  * the tool reports.
  */
-import { test, expect } from '@playwright/test';
+import { test, expect } from './settledTest.js';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { INSPECT_TEXT_MAX_BYTES } from '../../src/bridge/scripts/inspectDefinitions.js';
