@@ -594,6 +594,19 @@ Built 2026-12-23, on branch `e2e-followups`: the last small items of `TODO.md`.
     4.0 s. The redraw of the whole page passes 8 s: it blocked the page for 17 s, and now ends with `SCRIPT_TIMEOUT`
     after 8.0 s. The limit itself is unchanged.
 
+## describe_schema on other systems
+
+Checked 2026-12-24, on branch `schema-systems`: the owner's backlog item, on pf2e 8.2.0 and draw-steel 1.0.2 in
+throwaway worlds and on dnd5e 5.3.3 in part. Readings (MEASURED, live, headless):
+[`experiments/2026-12-24-describe-schema-systems.md`](experiments/2026-12-24-describe-schema-systems.md).
+
+- **Result:** no call failed, none went behind a handle and no field was missing. One defect: a field that validates its
+  entries was called free-form. It is fixed in `schemaWalk.js` ([`CLOSED_BUGS.md`](CLOSED_BUGS.md)) and proved live.
+- **Open:** Foundry refuses to load the installed dnd5e, a source checkout without its built `dnd5e.css`. Only its data
+  models were read, inside another system's page, and no dnd5e document was written ([`TODO.md`](TODO.md)).
+- **Tests** (MEASURED): `schemaWalk` and the related files, 8 files, 127 tests passed; the new cases failed before the
+  change. No full test run and no e2e run.
+
 ## M12 status
 
 Done 2026-12-13, on branch `m12-live-matrix`. It added tests, measurements and documentation; no shipping code changed,
