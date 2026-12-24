@@ -12,10 +12,11 @@ outside `system` once per class). A scratch script walked the live schema in the
 ## R0 dnd5e does not start here
 
 Foundry refuses the installed dnd5e 5.3.3: "The file "dnd5e.css" included by system dnd5e does not exist". The folder
-is a source checkout without its build output, and no file of the system was changed. So **dnd5e was not checked in a world of its own**.
-Instead its script and data models were loaded into the page of the draw-steel world and put in place of that system's
-models, in memory only. This shows how the walker reads dnd5e's fields. It does not show blank examples of its documents
-(27 of 32 failed, expected under another system's document classes) and no dnd5e document was written.
+is a source checkout without its build output, and no file of the system was changed. So **dnd5e was not checked in a
+world of its own**. Instead its script and data models were loaded into the page of the draw-steel world and put in
+place of that system's models, in memory only. This shows how the walker reads dnd5e's fields. It does not show blank
+examples of its documents (27 of 32 failed, expected under another system's document classes) and no dnd5e document was
+written.
 
 ## R1 Answers
 
@@ -43,7 +44,9 @@ models, in memory only. This shows how the walker reads dnd5e's fields. It does 
 
 ## R2 Field classes that hold structure
 
-Classes of the systems themselves, plus `TypedObjectField`, with the number of places over all subtypes.
+Classes of the systems themselves, plus `TypedObjectField`, with the number of places over all subtypes. The last column
+is the answer of the current code. The part about a path by type name was not run on these two systems: it was read from
+the code and measured on core's own such field, the shapes of a Region (R3).
 
 | Class (system) | Places | Holds | Answer before | Answer after |
 | --- | --- | --- | --- | --- |
@@ -51,8 +54,8 @@ Classes of the systems themselves, plus `TypedObjectField`, with the number of p
 | `ActivitiesField`, `AdvancementCollectionField` (dnd5e) | 7, 5 | an element that picks its model in code | free, element class name | the same |
 | `RecordField`, `KitEntriesField` (pf2e) | 5, 1 | a key field and a value field | free, nothing named | both under `inner` |
 | `DataUnionField` (pf2e) | 3 | a list of alternative fields | class name only | alternatives under `inner` |
-| `EffectBadgeField` (pf2e) | 1 | one schema per type | free, type names | the same |
-| `CollectionField` (draw-steel) | 13 | an element with one schema per type | free, element class name | `element` with the type names |
+| `EffectBadgeField` (pf2e) | 1 | one schema per type | free, type names | type names; a path by type name lists its fields |
+| `CollectionField` (draw-steel) | 13 | an element with one schema per type | free, element class name | `element` with the type names; a path by type name lists its fields |
 | `MembersField` (draw-steel) | 1 | an element schema without fields | free, element class name | `element` described |
 | `TypedObjectField` (core) | 11 pf2e, 9 draw-steel | one element field | free, element class name | `element` described |
 
@@ -67,19 +70,18 @@ expanded correctly before the fix too.
 
 | Field | Written | Result | Was the old text enough? |
 | --- | --- | --- | --- |
-| draw-steel `system.power.effects` | an entry without `type` | `VALIDATION_FAILED`, "does not have a valid type" | No: the valid types were not named; they are now |
+| draw-steel `system.power.effects` | an entry without `type` | `VALIDATION_FAILED`, "does not have a valid type" | No: the valid types were not named; they are now, and a path by type name lists the fields of each |
 | draw-steel `system.skills.modifiers` | `{ value: 1 }` in an entry | accepted, not stored | No: `edges`, `banes`, `bonuses` are named now |
 | core `prototypeToken.detectionModes` | an unknown key in an entry | accepted, key dropped | No: `enabled` and `range` are named now |
 | pf2e `system.subfeatures.senses` | `{ value: true }` in an entry | accepted, key dropped | No. From the new text, `{ range: 60 }` was stored |
 | pf2e `system.items` of a class | `{ name }` in an entry | stored | Only by a lucky guess |
 | pf2e `system.attributes.emitsSound` | `true`, `"encounter"`, other text, 5 | all stored | The alternatives are named now; the system enforces none on create |
-| pf2e `system.badge` | `{ type, value }` | stored | Yes for these; an unknown key was dropped |
+| pf2e `system.badge` | `{ type, value }` | stored | Yes for these; an unknown key was dropped. A path by type name lists the valid keys now |
+| core `shapes` of a Region (titan world) | every field that `shapes.*.rectangle` lists | stored as written | No: the fields of a type were not described; they are now |
 | pf2e slug, rank, rarity | `"MOCK Slug Text"`, 9, `"MOCK"` | made a slug; lowered to 4; refused | Yes |
 
 ## R4 What is still not described
 
-- A field with one schema per type (`TypedSchemaField`, such as a pf2e badge or a draw-steel effect) names its types but
-  not the fields of each type, and says `free: true`. A path has no way to name a type.
 - The entries of dnd5e `activities` and `advancement` stay free-form: their element picks a model from the entry's type
   in code, and the field instance offers nothing to read.
 - A key rule (`validateKey`) is code and is not described: a draw-steel effect under a key that is not a 16-character id
