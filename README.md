@@ -56,8 +56,9 @@ The console window stays up while the sidecar runs, and its log shows `listening
 open.
 
 **To stop the sidecar, press Ctrl-C in that window, or close the window.** Prefer Ctrl-C: the sidecar then ends the
-command running in the terminal before it exits. On Windows it waits up to 10 s for that command to end; a second Ctrl-C
-exits at once and can leave the command running. A closed window gives the sidecar no time to end the command itself.
+command running in the terminal before it exits. On Windows it waits up to 30 s for that command to end; a second Ctrl-C
+exits at once and can leave the command running. Closing the window ends the command too, but Windows gives the sidecar
+only about 5 s for it.
 
 ### First connection
 
@@ -99,7 +100,9 @@ The sidecar reads these when it starts:
   configuration (see [Origin validation](#origin-validation)). Scheme, host and port, with no path and no slash at the
   end; any other value stops the start with an error.
 - `WIRETAP_PORT`: the port the Wiretap tab connects to; default 31416. After a change, set **Sidecar Server URL** in
-  Wiretap's settings to match in each GM's browser.
+  Wiretap's settings to match in each GM's browser. That address must use `127.0.0.1` or `localhost` and the
+  sidecar's own port: the sidecar refuses any other name, a proxy that passes its own name on, and a tunnel on another
+  port.
 - `WIRETAP_MCP_PORT`: the port of the MCP endpoint; default 31417.
 - `WIRETAP_MODE`: `full` (default) or `mcp-only` (see [MCP modes](#mcp-modes)).
 - `WIRETAP_PTY_BACKEND`: Windows only, for debugging the terminal: `conpty` (default), `conpty-dll` or `winpty`.
@@ -839,8 +842,9 @@ changes documents.
 **Where backups go.** With no `folder`, a backup goes to the GM's **Backup folder** setting when it is set (an absolute
 path to a folder that exists) and otherwise to the default folder `<data folder>/backups/` in Wiretap's data folder
 (`<user data>/Wiretap`, see Install and quick start), created on first use. A `folder` argument must be an absolute path
-to a folder that exists; naming any folder other than those two needs the `allowBackupAnyFolder` gate. Symbolic links
-(and Windows junctions) are refused for the folder and the file. The sidecar names every file
+to a folder that exists; naming any folder other than those two needs the `allowBackupAnyFolder` gate. A folder inside
+`<user data>/Data` is refused, because Foundry serves that folder to every visitor. Symbolic links (and Windows
+junctions) are refused for the folder and the file. The sidecar names every file
 (`<UTC time>-<8 random characters>.wtbackup.jsonl`), creates it exclusively so no file is ever overwritten, and opens,
 restores or deletes only a file of that name whose header checks out. `list_backups` and `delete_backup` work with no GM
 connected, on the default folder only; a backup and a restore need a GM's browser. One backup or restore runs at a time
@@ -1521,11 +1525,13 @@ page's origins are the first of these that applies:
 added. The start log names the list and its source in the line `Wiretap sidecar | Foundry page: ...`. The checks:
 
 - **Socket.IO:** the handshake (`allowRequest`) is refused when it carries an `Origin` header that is not listed
-  (cross-site WebSocket hijack). A handshake with no `Origin` header, which is what a local non-browser process sends,
-  is accepted: the trust model is that same-machine processes are trusted, and there is still no authentication on
-  socket events. Each refused handshake is logged as `Wiretap sidecar | refused origin "<origin>"` (the origin cut to
-  64 bytes), at most 10 lines per minute, followed by one `N further origin refusals suppressed` line when the window
-  ends (written by the next refusal after the window).
+  (cross-site WebSocket hijack), when its `Host` is not `127.0.0.1:<port>` or `localhost:<port>` (DNS-rebinding
+  defence), or when it asks for a JSONP answer, which a script tag of any page can do. A handshake with no `Origin`
+  header, which is what a local non-browser process sends, is accepted: the trust model is that same-machine processes
+  are trusted, and there is still no authentication on socket events. Each refused handshake is logged as
+  `Wiretap sidecar | refused Origin "<value>"` (or `Host`, `JSONP`; the value cut to 64 bytes), at most 10 lines per
+  minute, followed by one `N further handshake refusals suppressed` line when the window ends (written by the next
+  refusal after the window).
 - **MCP (`/mcp`):** a request with a listed-or-absent `Origin` and a `Host` of `127.0.0.1:<mcpPort>` or
   `localhost:<mcpPort>` is served; anything else gets `403` (DNS-rebinding defence). MCP clients send no `Origin`. The
   `Host` is compared with the port the server actually bound, so a server started on an ephemeral port (0) accepts its
