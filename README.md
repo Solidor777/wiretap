@@ -117,7 +117,8 @@ creating a document never asks (see [Write permissions](#write-permissions)).
 
 ### Known limits
 
-- Exact pictures from `inspect_element` are untested on an agent browser you name yourself with `browserPath` (see
+- An agent browser you name yourself with `browserPath` gives exact pictures from `inspect_element` when it is Google
+  Chrome (measured with Chrome 160 on Windows); other browsers named by path are untested (see
   [Headless agent](#headless-agent)).
 - The answer buttons do not cover every prompt Claude shows (see [Terminal buttons](#terminal-buttons)).
 - `describe_schema` is checked only on Foundry's core classes and one game system; another system's own field classes
@@ -903,11 +904,11 @@ Both need a connected GM client (`NO_ENDPOINT` otherwise), and each change sends
 session whose tool list it changes.
 Every ack and every error text of the two tools is at most 256 bytes, and none holds the code or its hash.
 
-**Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom`
-script on a DOM-capable `agent` endpoint, else on a human GM tab), whatever the gates say, with `readOnlyHint` the
-inverse of `mutates`. On a call the sidecar validates the arguments against the saved schema, reads the enabled
-version from its store, checks the code against its hash and sends the code, hash and definition to the routed GM
-client with the `runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
+**Calling a saved tool.** A saved tool is listed in every session whose endpoint can run its `requires` (a `dom` script
+on a DOM-capable `agent` endpoint, else on a human GM tab), whatever the gates say, with `readOnlyHint` the inverse of
+`mutates`. On a call the sidecar validates the arguments against the saved schema, reads the enabled version from its
+store, checks the code against its hash and sends the code, hash and definition to the routed GM client with the
+`runAgentScript` operation; no client keeps a copy. That client checks `allowAgentScripts` in its own settings, checks
 the hash again and compiles the code, then runs it in the same runtime as every script: the script's own `gate`,
 argument validation again, the 8 s limit (or `timeoutMs` when the saved schema declares it), the limit of 8 scripts at
 once (shared with every other script) and the result's wire limit; the result passes the sidecar's result enforcer with
@@ -915,8 +916,8 @@ the script's `budgetBytes`. A disabled or replaced version is never sent (`TOOL_
 already sent finishes. Saving does not compile the code: code that does not compile is answered at its first call with
 the fixed text `AGENT_SCRIPT_INVALID: The saved code does not compile; save a corrected version.`. An error the code
 throws while it runs reaches the agent as the engine's own message, cut to the error-text limit as for any script, and
-that message may name an identifier of the code; the stored code itself is never returned in a result, an error or a
-log line.
+that message may name an identifier of the code; the stored code itself is never returned in a result, an error or a log
+line.
 
 **The gate.** `allowAgentScripts` (world scope, GM only, off by default) allows saving, judged on the gate state the
 routed GM client reported to the sidecar, and running, judged by the GM client that runs the script from its own
