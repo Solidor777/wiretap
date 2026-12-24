@@ -201,6 +201,16 @@ describe('inspectElementHandler', () => {
       expect(result.element.rules).toBeDefined();
    });
 
+   it('hands the call\'s abort signal to the picture', async () => {
+      document.body.innerHTML = '<div id="target"></div>';
+      vi.mocked(takePicture).mockResolvedValue({ failed: 'CAPTURE_FAILED' });
+      await inspectElementHandler({
+         selector: '#target',
+         picture: true,
+      }, ctx);
+      expect(vi.mocked(takePicture).mock.calls[0][2].signal).toBe(ctx.signal);
+   });
+
    it('passes the method and agent: false for a human endpoint', async () => {
       document.body.innerHTML = '<div id="target"></div>';
       vi.mocked(takePicture).mockResolvedValue({ failed: 'CAPTURE_FAILED' });
