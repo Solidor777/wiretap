@@ -7,7 +7,7 @@
 ## 0. Context
 
 Sub-project #2 shipped a `node-pty` + `xterm.js` terminal in the Wiretap tab. A first readability pass
-(commit `46f8b96`) hardcoded a Tokyo Night theme + 16px crisp monospace. Brainstorming (with the visual
+(commit `c9e6010`) hardcoded a Tokyo Night theme + 16px crisp monospace. Brainstorming (with the visual
 companion) settled that the user wants to **choose** the palette from a **dropdown**, not have one baked in.
 This spec supersedes the hardcoded theme block with a setting-driven theme system.
 

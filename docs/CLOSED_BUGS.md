@@ -47,8 +47,8 @@
 - **Cause (read):** `playwright.config.mjs` named the teardown under `globalTeardown`, and Playwright runs a configured
   teardown even when the setup threw.
 - **Fixed:** the global setup returns the teardown and the config names none, so it runs only after a setup that
-  finished (`11af935`). The cleanup itself is now bounded to what the run's own users made (`fee31dc`), and crash
-  recovery to the run's last settle or heartbeat (`f400961`). Unit tests: "global setup returns the teardown, and the
+  finished (`10f2f2b`). The cleanup itself is now bounded to what the run's own users made (`269d7f1`), and crash
+  recovery to the run's last settle or heartbeat (`81d2682`). Unit tests: "global setup returns the teardown, and the
   config names none" and "a setup step that throws runs no teardown step" (`tests/unit/e2eRegistry.test.js`). Not run
   live: a setup that fails after a real crash.
 
@@ -61,7 +61,7 @@
   last as little as 0.13 s. Inferred: Playwright's samples, up to about 0.5 s apart, missed it; no failing run was
   instrumented. The dots after the marker were too few for the first process in both failures, so the relaunch happened.
 - **Fixed:** `tests/e2e/marker.js` prints its process id, and the test compares the id on the screen before and after
-  the restart, which stays there (`c2efaf4`). It passed live on 2026-12-23
+  the restart, which stays there (`1457845`). It passed live on 2026-12-23
   (`debug/dumps/e2e-followups-fixwave.txt`).
 
 ## The e2e sidecar stop's process read and the observer's connection reset (closed by the owner)
@@ -516,7 +516,7 @@
 
 ## `SuperviseServer.test.js` "stop() kills the spawned server" fails now and then
 
-- **Was:** 1 of 2 full `npm test` runs on 2026-12-05 (after `56744d7`): `TypeError: Cannot read properties of null
+- **Was:** 1 of 2 full `npm test` runs on 2026-12-05 (after `e4fb249`): `TypeError: Cannot read properties of null
   (reading 'pid')` at `handle.child.pid`, then the same for `exitCode` in `afterEach`. The file alone passed.
 - **Cause (MEASURED, 2026-12-05):** `superviseServer` returns `child: null` only when `isPortInUse` reports the port in
   use (READ: `scripts/lib/superviseServer.mjs`). A temporary dump in the three spawning tests recorded the port's
@@ -539,7 +539,7 @@
 
 - **Was:** in the spec right after an agent spec's `afterAll` (`agentRestart.spec.js` or `agentRunner.spec.js`), a
   GM `login` (`tests/e2e/fixtures.js`) waited at `select[name="userId"]` until the hook or test limit. Seen in 3 of
-  3 full `npx playwright test` runs (2 at `89dd74e`, 1 at `13d36d8`); 0 of 8 runs of the agent specs in smaller
+  3 full `npx playwright test` runs (2 at `473f000`, 1 at `ce0fd3d`); 0 of 8 runs of the agent specs in smaller
   sets (alone, the three agent specs, or after `addonSkills.spec.js`).
 - **Cause (MEASURED, 2026-12-05, a temporary join-page trace of every `login`: WebSocket frames, page errors, console;
   a temporary `stopSidecar` trace: the sidecar's process tree, `taskkill` output and the agent's Chrome processes):**
@@ -558,7 +558,7 @@
   measurements ruled out: Foundry not answering the join data request (it answered in 1 ms); the restarted Foundry as
   a cause (the agent's Chrome outlived the stop in a run of `agentRunner.spec.js` alone, with no restart); load from
   another Playwright run as a requirement (the deleted-but-connected id alone reproduces the throw); a change between
-  `47c9521` and `89dd74e` (that diff is docs, `endProcessTree` with the same `taskkill` call, and its unit test).
+  `db95cdc` and `473f000` (that diff is docs, `endProcessTree` with the same `taskkill` call, and its unit test).
   Deleting the agent user while its browser was live did not stall the next join page: Foundry's client logs out when
   its own user is deleted, which closes the socket.
 - **Fix:** `stopSidecar` (`tests/e2e/sidecar.js`, through `killAndAwaitTree`) reads the sidecar's process tree before
@@ -719,7 +719,7 @@
   folder names ignore case on Windows, so `create_pack` with `name: "Monsters"` beside an existing `world.monsters`
   passed the check and would point the new pack at the existing pack's folder. Found and fixed before the live e2e run.
 - **Fix:** the handler compares the new id with every key of `game.packs` in lowercase and refuses a match with
-  `ARGS_INVALID` naming the existing pack id, on a real run and a dry run (`b41ab2e`).
+  `ARGS_INVALID` naming the existing pack id, on a real run and a dry run (`47323be`).
 - **Verified:** `tests/unit/createPack.test.js` "refuses a name that equals a world pack name when case is ignored, on
   a real run and on a dry run" asserts `ARGS_INVALID` with "already exists" for `name: "Foo"` beside `world.foo`, and
   that `createCompendium` is not called.
@@ -937,7 +937,7 @@
   `Math.min(quietMs, burstStart + maxWaitMs - current)`, which is negative for a trigger made after the maximum wait
   had passed. Node clamps a negative delay to 1 ms and prints `TimeoutNegativeWarning`. Seen about 3 times in about 6
   runs of the four session test files during M7; traced to that line.
-- **Fix:** the delay is `Math.max(0, Math.min(quietMs, burstStart + maxWaitMs - current))` (`d60adf1`), so a late
+- **Fix:** the delay is `Math.max(0, Math.min(quietMs, burstStart + maxWaitMs - current))` (`b07e7b8`), so a late
   trigger is scheduled with a delay of 0 and the debouncer still holds at most one timer.
 - **Verified:** the new test "schedules a trigger made after the maximum wait has passed with a delay of zero"
   (`tests/unit/mcpSessions.test.js`) failed before the fix (expected 0, received -100) and passes;
@@ -951,7 +951,7 @@
   largest listed definition first, the later registration first only among equal sizes. The `denyWiretapSettingWrite`
   JSDoc in `shared/gates.js` said "no skill can change a gate"; the rule covers every Wiretap tool. Found in M7.
 - **Fix:** both comments state the code's behaviour.
-- **Verified:** both comments read against the code (`2657996`): the `sendRegistry` JSDoc says plugin definitions are
+- **Verified:** both comments read against the code (`f09c1b0`): the `sendRegistry` JSDoc says plugin definitions are
   left out largest listed definition first, the later registration first among equal sizes, as
   `buildRegistryPayload` does; the `denyWiretapSettingWrite` JSDoc says no Wiretap tool can change a gate.
 
@@ -969,7 +969,7 @@
 - **Fix:** `connectGm` takes an optional `transports` setting; the senders use `['websocket']`. The sleep is gone.
   Each sender's ack is compared whole (refused, or accepted 0); the 2,000-entry sender is the only `agent` endpoint and
   its tools are read through `server.bridge.tools({ endpoint: 'agent' })`; the session connects with
-  `?endpoint=human` (`cf1586b`, `72c8880`, `c3053bd`).
+  `?endpoint=human` (`bae5593`, `be5b47e`, `40e02b7`).
 - **Verified:** the test takes 276 to 289 ms alone and 305 and 449 ms in two full `npm test` runs (152 files passed).
   Three payload mutations (the `apiVersion: 2` payload made valid, a bad name made good, the plain array wrapped in a
   valid payload) each fail the test.
@@ -984,7 +984,7 @@
   it starts, and a failed write rejects only its own call. The window re-reads the decisions on the
   `createSetting`, `updateSetting` and `deleteSetting` hooks for `wiretap.skillDecisions` (`SETTING_HOOKS`, now
   exported by `src/bridge/bridgeSettings.js`). A failed write shows the error notice `WIRETAP.SkillReview.WriteFailed`
-  (`d7b14fd`, `254e13c`).
+  (`8ce3c23`, `5566de3`).
 - **Verified:** the new tests in `tests/unit/SkillReview.test.js` (two windows sharing storage, refresh on the setting
   hook, the failure notice) failed before the fix (3 failed plus an unhandled rejection) and pass; "runs the next queued
   write after a failed one" (`tests/unit/skillReviewRows.test.js`) fails when the queue does not catch a failure.
@@ -998,7 +998,7 @@
 - **Fix:** `FENCE_SHELL_PATTERN` is `/^\s*(`{3,}|~{3,})\s*!/`. Claude Code's documentation shows only the form with no
   space and does not rule the spaced form out; whether it runs the spaced form is not measured (the probe run was
   refused by the permission check), and a false hold only asks the GM. `shellSnippet` scans forward from the fence
-  line without copying (`47a1493`, `ab0f231`).
+  line without copying (`a0c67d0`, `599f9d5`).
 - **Verified:** the new `tests/unit/skills.test.js` cases (```` !` and `~~~\t!`) failed before the fix and pass.
   Measured once with a scratch script, 52,000 fence lines: 1,036 ms before, 69 ms after.
 
@@ -1012,7 +1012,7 @@
   `<skillsDir>/x.md`); the recycle test polls the trash calls; `watchMirror()` spies on the mirror's no-argument
   `snapshot()` and `skills()` reads, so the keep tests wait on the keep branch running; e2e test 1 opens the module
   gate, waits for the guide to be listed (a sign only the reloaded page's endpoint can give), then closes the gate and
-  waits for it to go; the hold is released in `finally`; every local is typed (`7ffa495`, `08b2238`, `27c4f70`).
+  waits for it to go; the hold is released in `finally`; every local is typed (`f136525`, `1aaed2c`, `8001c2f`).
 - **Verified:** each fix was shown by a mutation the old test missed and the new one caught (recycle skipped; a forced
   throw inside the hold, which failed 6 tests before and 1 after; the mirror's keep condition removed), and the
   `../x.md` landing path was measured. Test 1 no longer checks the state where the gate was never opened: that needs
@@ -1025,14 +1025,14 @@
   break in the `OnceReady.js` doc comment; untyped locals in `tests/integration/addonSkills.test.js`; the example's
   `registerSpellTool` also registered the guide skill.
 - **Fix:** the lines are rewrapped, the comment reflowed, the locals typed, and the function renamed
-  `registerSpellToolAndSkill` (`75e7a68`, `7ffa495`).
+  `registerSpellToolAndSkill` (`97faf97`, `f136525`).
 - **Verified:** a line-length check finds no line over 120 columns in the changed files; eslint is clean.
 
 ## e2e sidecar stop waited for one port only
 
 - **Was:** `stopSidecar` in `tests/e2e/sidecar.js` waited only for port 31416, not the MCP port 31417.
 - **Fix:** `launch` records each child's ports and `stopSidecar` waits for every one; `startSidecar` launches with
-  both ports, so it also waits for 31417 to be free and probes it (`7ffa495`).
+  both ports, so it also waits for 31417 to be free and probes it (`f136525`).
 - **Verified:** by reading: every `stopSidecar` caller passes a child from `launch` or `null`.
 
 ## Add-on skills e2e: an allowed risky skill missed the 1,000 ms poll under CPU load (not a defect)
@@ -1061,7 +1061,7 @@
 
 ## Backup e2e: delete_backup test hit the 60,000 ms test limit in a full run
 
-- **Seen (2026-11-28, full `npm run test:e2e` at `27c4f70`):** `tests/e2e/backupTools.spec.js` "delete_backup moves
+- **Seen (2026-11-28, full `npm run test:e2e` at `8001c2f`):** `tests/e2e/backupTools.spec.js` "delete_backup moves
   the file to the recycle bin, and a second delete is BACKUP_NOT_FOUND" timed out at 60,000 ms with `MCP error -32000:
   Connection closed`. Its afterEach then reported that `delete_backup` of the test's backup returned
   `BACKUP_NOT_FOUND` while the file still existed. The five backup tests before it took 32.0 to 35.0 s each. It was the
@@ -1086,7 +1086,7 @@
 - **Fix (owner rulings 2026-11-29):** `trashPath` in `server/backups.ts` answers as soon as the path is gone,
   checked every 100 ms, or when the recycle bin answers, with no time limit on either; a recycle bin failure that
   arrives after the path is gone is logged. Three unit tests in `tests/unit/backups.test.js` cover the early answer, a
-  slow failure while the file is still there, and the late failure's log line (`093397d`). No per-test limit was
+  slow failure while the file is still there, and the late failure's log line (`7905789`). No per-test limit was
   raised.
 - **Verified:** `npm test` 152 files, 3,392 passed, 3 skipped; `npm run typecheck` and `npm run eslint` clean;
   `tests/e2e/backupTools.spec.js` 7 passed in 52.1 s; `npm run check:release` passes.

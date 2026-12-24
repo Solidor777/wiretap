@@ -846,7 +846,7 @@ skills describe the new state. This task writes them from the finished code.
   `wiretap-build-test/references/unit-tests.md`, `wiretap-build-test/references/test-layout.md`
 
 **Interfaces:**
-- Consumes: the code and tests of the earlier tasks (`git log --stat e301916..HEAD`), the screenshots and test results
+- Consumes: the code and tests of the earlier tasks (`git log --stat af001d2..HEAD`), the screenshots and test results
   of the real `claude` run (the dispatch carries them), the design document.
 - Produces: nothing other tasks use.
 

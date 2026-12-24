@@ -139,7 +139,7 @@ Inputs the spec implies but does not spell out, most likely to bite first; each 
 
 ## Measured baseline
 
-Measured with `npx tsx tests/measure/measureContext.mjs` on commit `10ffd14`: 19 listed tools, 10,426 B of definitions
+Measured with `npx tsx tests/measure/measureContext.mjs` on commit `54d4efc`: 19 listed tools, 10,426 B of definitions
 (maximum 16,000 B, 30 tools); the 14 scripts take 7,383 B of the 12,000 B the registry leaves them (16,000 less 800 per
 sidecar built-in), so two new definitions of at most 800 B each fit. The largest existing definition is `batch` at 795 B.
 

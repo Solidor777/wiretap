@@ -322,5 +322,5 @@ setting key `terminalTheme` matches the store and the `default: 'tokyo-night'` m
 `id`. The `$effect` assigns `term.options.theme`, and the Task 2 mock adds `options = {}` so that assignment
 is valid in unit tests. Theme ids in the Task 1 test (`IDS`) match the keys in `TERMINAL_THEMES`.
 
-**Note:** this supersedes the hardcoded theme block from commit `46f8b96` (Task 2 Step 3 replaces it); the
+**Note:** this supersedes the hardcoded theme block from commit `c9e6010` (Task 2 Step 3 replaces it); the
 fontSize/lineHeight/fontFamily from that pass are retained.
