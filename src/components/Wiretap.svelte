@@ -31,7 +31,7 @@
    });
 
    // The pop-out always shows the terminal; the docked tab shows it only when no pop-out is open. Only the panel that
-   // shows the terminal announces a connection change, so a screen reader reads it once while both panels are open.
+   // shows the terminal announces a connection or capture change, so a screen reader reads it once while both are open.
    const showTerminal = $derived(foundryApp.isPopout || !popoutState.open);
 
    /**
@@ -72,7 +72,7 @@
       </button>
    </header>
 
-   <CaptureControl />
+   <CaptureControl announces={showTerminal} />
 
    {#if !showTerminal}
       <p class="wiretap__popped-out">{game.i18n.localize('WIRETAP.PoppedOut')}</p>

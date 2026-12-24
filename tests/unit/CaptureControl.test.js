@@ -41,7 +41,7 @@ describe('CaptureControl', () => {
       ['unavailable', 'WIRETAP.Capture.Status.Unavailable'],
    ])('shows the status text and data-status for %s', (status, key) => {
       captureState.status = status;
-      render(CaptureControl);
+      render(CaptureControl, { props: { announces: true } });
       const line = screen.getByRole('status');
       expect(line.textContent.trim()).toBe(key);
       expect(line.getAttribute('data-status')).toBe(status);
